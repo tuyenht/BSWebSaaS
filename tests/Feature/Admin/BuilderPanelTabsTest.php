@@ -170,7 +170,11 @@ it('offers only the list settings that work with the present choice', function (
         // without its words the button is not drawn, whatever is chosen
         ->and(bptProps(LookRows::display('entry_grid', $schema('entry_grid'), ['variant' => 'zigzag'])))->toBe([])
         ->and(bptProps(LookRows::choices('cta', $schema('cta'), ['variant' => 'card'])))->toBe([])
-        ->and(bptProps(LookRows::choices('cta', $schema('cta'), ['variant' => 'card', 'button2_label' => 'Gọi'])))->toBe(['button2_tone']);
+        ->and(bptProps(LookRows::choices('cta', $schema('cta'), ['variant' => 'card', 'button2_label' => 'Gọi'])))->toBe(['button2_tone'])
+        // the pattern is drawn on a plain title band only
+        ->and(bptProps(LookRows::choices('page_header', $schema('page_header'), [])))->toBe(['overlay', 'pattern', 'mark'])
+        ->and(bptProps(LookRows::choices('page_header', $schema('page_header'), ['image_url' => 5])))->toBe(['overlay', 'mark'])
+        ->and(bptProps(LookRows::choices('page_header', $schema('page_header'), ['image_url' => 5, 'pattern' => 'on'])))->toBe(['overlay', 'pattern', 'mark']);
 });
 
 it('shows the choice in force: what the page draws on a block saved before the list settings, one card a move without `advance`', function (): void {
@@ -523,5 +527,23 @@ it('draws the picture\'s box in a shared block\'s form too', function (): void {
             ->assertSeeHtml("setBlockChoice(0, 'image_ratio', '4:3')")
             ->call('setBlockChoice', 0, 'image_ratio', '4:3')
             ->assertSet('blocks.0.props.image_ratio', '4:3');
+    });
+});
+
+it('says under «Độ rộng nội dung» why the widths look alike in the desktop preview', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = bptOpen([['type' => 'about', 'props' => ['heading' => 'Một']]]);
+        $note = __('entries.look_width_note');
+
+        expect($note)->not->toBe('entries.look_width_note')
+            ->and(bptTab($c, 'look'))->toContain('x-show="device === \'desktop\'">'.$note)
+            ->and(substr_count($c->html(), $note))->toBe(1)
+            // the number in the sentence is the width of that preview
+            ->and($note)->toContain('1080px')
+            ->and(file_get_contents(resource_path('js/admin-builder.js')))->toContain('WIDTHS = { desktop: 1080,')
+            // not where «Tràn viền» changes nothing
+            ->and(bptTab(bptOpen([['type' => 'cta', 'props' => ['heading' => 'Một']]]), 'look'))->not->toContain($note)
+            // the form under a block's row has no preview, so no note
+            ->and(bptOpen([['type' => 'about', 'props' => ['heading' => 'Hai']]], open: false)->html())->not->toContain($note);
     });
 });

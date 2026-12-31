@@ -5,16 +5,22 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Support;
 
 use App\Modules\Cms\Actions\SaveEntryDraft;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\LegalDocumentRejectedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
+use App\Modules\Media\Support\MediaKey;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
+use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -38,8 +44,11 @@ use Illuminate\Support\Facades\Gate;
  * meanwhile. A file deleted for good takes its rows along (MediaObserver), and so does a post purged for
  * good (EntryObserver). A post moved out of the section keeps its rows.
  *
+ * A post of the document library (DocumentLibrary) carries one such file, under the same checks and in the
+ * same rows: attachOne(), where a second one takes the place of the first.
+ *
  * of() reads no plan feature, no section and no right: the caller gates first, and asks only for posts
- * that are filed under the section now, since the rows of a post outside it are not its document files.
+ * that are filed under one of the two sections now, since the rows of a post outside it are not its document files.
  *
  * Holds no state, so it is Octane-safe.
  */
@@ -52,6 +61,9 @@ final readonly class LegalDocumentFiles
 
     /** The largest file a document takes. */
     public const int MAX_BYTES = 10 * 1024 * 1024;
+
+    /** The latest time of a replacement taken as real: the start of the year 2100 (Unix time). */
+    private const string LATEST = '4102444800';
 
     /** @var list<string> */
     public const array MIMES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
@@ -72,32 +84,201 @@ final readonly class LegalDocumentFiles
         }
 
         DB::transaction(function () use ($entry, $mediaUlids, $actor): void {
-            $locked = Entry::query()->whereKey($entry->id)->lockForUpdate()->first()
-                ?? throw (new ModelNotFoundException)->setModel(Entry::class, [$entry->id]);
-            $entry->setRawAttributes($locked->getAttributes(), true);
-            $entry->unsetRelation('taxonomies'); // categories loaded before the lock may be stale
-
-            if (! Gate::forUser($actor)->allows('update', $entry)) {
-                throw new AuthorizationException(__('entries.err_update_forbidden'));
-            }
-            $lock = $this->changes->scheduleLock($entry, $actor);
-            if ($lock !== null) {
-                throw new AuthorizationException(__('entries.err_'.$lock));
-            }
-            if ($entry->type !== 'post' || ($this->sections->forEntry($entry)['key'] ?? null) !== LegalDocumentSection::KEY) {
-                throw new LegalDocumentRejectedException('not_in_section');
-            }
-
+            $this->hold($entry, $actor);
+            $this->assertIn(LegalDocumentSection::KEY, $entry);
             $this->write($entry, $this->accepted($entry, $mediaUlids));
         });
     }
 
     /**
+     * Give a post of the document library its one file, in the place of the one it has, or take it off
+     * (null). $withEntry, when given, writes the post's own fields under the same lock and transaction: the
+     * file stands first, so a live post may be filed under the section in the same save. The post must be
+     * in the section once that is done, and a live one must keep a file (LegalDocumentPublication).
+     *
+     * @param  (Closure(Entry): void)|null  $withEntry
+     *
+     * @throws LegalDocumentRejectedException not_in_section · file_missing · file_type · file_size
+     * @throws IncompleteLegalDocumentException the post is on the website and would have no file there
+     * @throws SectionReadOnlyException the website's plan does not give the section
+     * @throws AuthorizationException the member may not change this post, or not while it is scheduled
+     * @throws ModelNotFoundException the post left meanwhile (purged), or is another website's
+     */
+    public function attachOne(Entry $entry, ?string $mediaUlid, User $actor, ?Closure $withEntry = null): void
+    {
+        DB::transaction(function () use ($entry, $mediaUlid, $actor, $withEntry): void {
+            $this->hold($entry, $actor);
+            if ($withEntry === null) {
+                $this->assertIn(DocumentLibrary::KEY, $entry);
+            }
+            $this->write($entry, $this->accepted($entry, $mediaUlid === null ? [] : [$mediaUlid]));
+            if ($withEntry !== null) {
+                $withEntry($entry);
+                $entry->unsetRelation('taxonomies'); // its categories may have changed: read the main one again
+                $this->assertIn(DocumentLibrary::KEY, $entry);
+            }
+            app(SectionWrites::class)->guard($entry);
+            app(LegalDocumentPublication::class)->guardLive($entry);
+        });
+    }
+
+    /**
+     * Whether the post has a file visitors can be given now: one in the Trash is none. For a write that
+     * holds the post's row lock: the files are read FOR KEY SHARE, as accepted() reads them, so a move to
+     * the Trash under way is waited for, and one that comes later sees what this write decided.
+     */
+    public static function holdAny(Entry $entry): bool
+    {
+        return self::holdAll([$entry]);
+    }
+
+    /**
+     * holdAny() for several posts at once: whether one of them has such a file. A run over many posts calls it
+     * for each lot of posts it locks, before the first of them, so that their files are locked in the order of
+     * the ids, as a move to the Trash locks them, and not post by post.
+     *
+     * When one of the posts has such a file, their files in the Trash are held too, though they do not count: one
+     * taken back out later could be sent there again. For those nothing is waited for, and one that somebody holds
+     * at that moment (it is being taken back out, or deleted for good) is passed over: a delete for good may itself
+     * wait for the post that has the file as its cover.
+     *
+     * @param  list<Entry>  $entries
+     */
+    public static function holdAll(array $entries): bool
+    {
+        $posts = array_values(array_map(static fn (Entry $entry): int => $entry->id, array_filter($entries, static fn (Entry $entry): bool => $entry->type === 'post')));
+
+        return $posts !== [] && self::holdFiles(self::rowsOf(...$posts));
+    }
+
+    /**
+     * @param  Builder<Mediable>  $rows  the document rows of the posts whose files are held, as holdAll() says
+     * @param  list<string>  $also  storage keys of other files held in the same read, so all of them are locked in one order
+     * @param  bool  $trashAlone  hold the files in the Trash also when there is no other: for a caller that counts the files later on
+     */
+    private static function holdFiles(Builder $rows, array $also = [], bool $trashAlone = false): bool
+    {
+        $rows->select('media_id');
+        $live = Media::query()->where(static fn (Builder $files) => $files->whereIn('id', clone $rows)
+            ->when($also !== [], static fn (Builder $files) => $files->orWhereIn('storage_key', $also)))
+            ->orderBy('id')->lock('for key share')->pluck('id');
+        if ($live->isNotEmpty() || $trashAlone) {
+            Media::onlyTrashed()->whereIn('id', $rows)->orderBy('id')->lock('for key share skip locked')->pluck('id');
+        }
+
+        return $live->isNotEmpty();
+    }
+
+    /**
+     * For a change that can turn posts on the website into documents of the library: the published posts with a stored
+     * document (in the Trash too) are locked in the order of their ids, then their files as holdAll() holds them. A
+     * file on its way to the Trash is waited for, so the change then counts its post as one without a file. One that
+     * lies in the Trash is held there until the change is done, also when the post has no other: taken out and sent
+     * back meanwhile, it could be counted as a file the post no longer has. One that somebody is taking back out at
+     * that very moment is not held (holdAll() says why nothing is waited for): sent back before the change is done,
+     * it can still be counted so. A post without a stored document has no file to lose. The caller asks before it
+     * writes a category: a save holds its post first, then its categories.
+     *
+     * @param  list<int>|null  $categories  only the posts filed first under one of these; null: every one
+     * @param  list<string>  $also  storage keys of other files the change goes on to hold: locked together with these, in one order
+     */
+    public static function holdPublished(?array $categories = null, array $also = []): void
+    {
+        self::holdPosts(Entry::query()->withTrashed()->where('type', 'post')->where('status', 'published')
+            ->whereIn('id', self::rows()->select('mediable_id'))
+            ->when($categories !== null, static fn (Builder $posts) => $posts
+                ->whereIn('id', self::filed($categories ?? [])->where('position', 0))), $also);
+    }
+
+    /**
+     * holdPublished() for a change that goes on to lock every post filed under these categories, in the order of
+     * their ids: all of them are locked here, in that same order, then the files of theirs. (A post filed there
+     * after this read is locked by the change itself, as before.)
+     *
+     * @param  list<int>  $categories
+     */
+    public static function holdFiled(array $categories): void
+    {
+        self::holdPosts(Entry::query()->withTrashed()->whereIn('id', self::filed($categories)));
+    }
+
+    /**
+     * @param  Builder<Entry>  $entries
+     * @param  list<string>  $also  as holdFiles() says; none is held here when there is no post
+     */
+    private static function holdPosts(Builder $entries, array $also = []): void
+    {
+        $posts = $entries->orderBy('id')->lockForUpdate()->pluck('id')->all();
+        if ($posts !== []) {
+            self::holdFiles(self::rows()->whereIntegerInRaw('mediable_id', $posts), $also, trashAlone: true);
+        }
+    }
+
+    /**
+     * @param  list<int>  $categories
+     * @return QueryBuilder the ids of the posts filed under them
+     */
+    private static function filed(array $categories): QueryBuilder
+    {
+        return DB::table('entry_taxonomies')->select('entry_id')
+            ->where('site_id', app(CurrentSite::class)->id())->whereIntegerInRaw('taxonomy_id', $categories);
+    }
+
+    /**
+     * holdAll() for a run in one transaction that locks its posts one by one, or in several lots: all of them are
+     * locked first (in the Trash too), in the order of their ids, as the lists lock theirs, then their files. A run
+     * without a stored document has no files to hold: it locks its posts as they come. Pages are left out: a move of
+     * theirs locks the page tree first.
+     *
+     * @param  list<Entry>  $entries
+     */
+    public static function holdRun(array $entries): void
+    {
+        $ids = array_values(array_map(static fn (Entry $entry): int => $entry->id, array_filter($entries, static fn (Entry $entry): bool => $entry->type === 'post')));
+        if (count($ids) < 2 || ! self::rowsOf(...$ids)->exists()) {
+            return;
+        }
+        self::holdAll(array_values(Entry::withTrashed()->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get(['id', 'type'])->all()));
+    }
+
+    /**
+     * Lock the post's row and judge the member on it as it stands now.
+     *
+     * @throws AuthorizationException
+     * @throws ModelNotFoundException
+     */
+    private function hold(Entry $entry, User $actor): void
+    {
+        $locked = Entry::query()->whereKey($entry->id)->lockForUpdate()->first()
+            ?? throw (new ModelNotFoundException)->setModel(Entry::class, [$entry->id]);
+        $entry->setRawAttributes($locked->getAttributes(), true);
+        $entry->unsetRelation('taxonomies'); // categories loaded before the lock may be stale
+
+        if (! Gate::forUser($actor)->allows('update', $entry)) {
+            throw new AuthorizationException(__('entries.err_update_forbidden'));
+        }
+        $lock = $this->changes->scheduleLock($entry, $actor);
+        if ($lock !== null) {
+            throw new AuthorizationException(__('entries.err_'.$lock));
+        }
+    }
+
+    /** @throws LegalDocumentRejectedException not_in_section */
+    private function assertIn(string $sectionKey, Entry $entry): void
+    {
+        if ($entry->type !== 'post' || ($this->sections->forEntry($entry)['key'] ?? null) !== $sectionKey) {
+            throw new LegalDocumentRejectedException('not_in_section');
+        }
+    }
+
+    /**
      * The files of each of these posts, the main one first, in one query whatever their number. A post
      * without files has no key. The ids are the caller's own (a page of documents); no file carries one.
+     * `hash`: the fingerprint of the file's content; `changed`: when it was put on the post,
+     * or its content was last replaced in the media library, whichever is later (Unix time).
      *
      * @param  list<int>  $entryIds
-     * @return array<int, list<array{ulid: string, name: string, mime: string, size: int, key: string}>>
+     * @return array<int, list<array{ulid: string, name: string, mime: string, size: int, key: string, hash: string, changed: int, width: int|null, height: int|null, alt: array<string, string>}>>
      */
     public function of(array $entryIds): array
     {
@@ -114,7 +295,7 @@ final readonly class LegalDocumentFiles
             ->orderBy('mediables.mediable_id')
             ->orderBy('mediables.sort_order')
             ->orderBy('mediables.id')
-            ->get(['media.ulid', 'media.slug', 'media.original_filename', 'media.mime', 'media.size', 'media.storage_key', 'mediables.mediable_id']);
+            ->get(['media.ulid', 'media.slug', 'media.original_filename', 'media.mime', 'media.size', 'media.storage_key', 'media.hash', 'media.width', 'media.height', 'media.alt', 'mediables.mediable_id', DB::raw(self::changedSql().' as changed')]);
 
         $files = [];
         foreach ($rows as $media) {
@@ -124,6 +305,11 @@ final readonly class LegalDocumentFiles
                 'mime' => $media->mime,
                 'size' => $media->size,
                 'key' => $media->storage_key,
+                'hash' => $media->hash,
+                'changed' => Cast::int($media->getAttribute('changed') ?? 0),
+                'width' => $media->width,
+                'height' => $media->height,
+                'alt' => array_filter($media->alt ?? [], is_string(...)),
             ];
         }
 
@@ -155,7 +341,7 @@ final readonly class LegalDocumentFiles
 
         $found = Media::query()->whereIn('ulid', $ulids)->orderBy('id')->lock('for key share')
             ->get(['id', 'ulid', 'mime', 'size'])->keyBy('ulid');
-        $attached = self::rowsOf($entry)->pluck('media_id')->all();
+        $attached = self::rowsOf($entry->id)->pluck('media_id')->all();
 
         $ids = [];
         foreach ($ulids as $ulid) {
@@ -178,16 +364,16 @@ final readonly class LegalDocumentFiles
     private function write(Entry $entry, array $mediaIds): void
     {
         // what of() reads now: the rows of files that are not in the Trash
-        $shown = self::rowsOf($entry)->whereIn('media_id', Media::query()->select('id'))->orderBy('sort_order')->orderBy('id')->pluck('media_id')->all();
+        $shown = self::rowsOf($entry->id)->whereIn('media_id', Media::query()->select('id'))->orderBy('sort_order')->orderBy('id')->pluck('media_id')->all();
         if (array_map(Cast::int(...), $shown) === $mediaIds) {
             return;
         }
 
-        self::rowsOf($entry)->when($mediaIds !== [], static fn (Builder $query) => $query->where(
+        self::rowsOf($entry->id)->when($mediaIds !== [], static fn (Builder $query) => $query->where(
             static fn (Builder $gone) => $gone->whereNull('media_id')->orWhereNotIn('media_id', $mediaIds),
         ))->delete();
 
-        $kept = self::rowsOf($entry)->get(['id', 'media_id', 'sort_order'])->keyBy('media_id');
+        $kept = self::rowsOf($entry->id)->get(['id', 'media_id', 'sort_order'])->keyBy('media_id');
         foreach ($mediaIds as $position => $mediaId) {
             $row = $kept->get($mediaId);
             if ($row === null) {
@@ -206,12 +392,31 @@ final readonly class LegalDocumentFiles
         }
     }
 
-    /** @return Builder<Mediable> the post's stored document rows */
-    private static function rowsOf(Entry $entry): Builder
+    /**
+     * SQL: when a file was put on its post, or its content last replaced in the media library, whichever is
+     * later (Unix time), over the tables `mediables` and `media`. A stored time of a replacement that is no
+     * number, or none between 1970 and LATEST, counts as none.
+     *
+     * @return literal-string
+     */
+    public static function changedSql(): string
     {
-        return Mediable::query()
-            ->where('mediable_type', 'entry')
-            ->where('mediable_id', $entry->id)
-            ->where('collection', self::COLLECTION);
+        $at = "media.meta #>> '{".MediaKey::PREVIOUS_KEYS.",-1,at}'";
+
+        // one CASE inside the other: the number is read only once it is known to be one
+        return "greatest(extract(epoch from mediables.created_at), case when jsonb_typeof(media.meta #> '{".MediaKey::PREVIOUS_KEYS.",-1,at}') = 'number'
+            then case when ({$at})::numeric between 0 and ".self::LATEST." then ({$at})::numeric end end)::bigint";
+    }
+
+    /** @return Builder<Mediable> the posts' stored document rows */
+    private static function rowsOf(int ...$posts): Builder
+    {
+        return self::rows()->whereIn('mediable_id', $posts);
+    }
+
+    /** @return Builder<Mediable> the stored document rows of every post */
+    private static function rows(): Builder
+    {
+        return Mediable::query()->where('mediable_type', 'entry')->where('collection', self::COLLECTION);
     }
 }

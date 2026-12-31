@@ -6,6 +6,7 @@ use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Livewire\Concerns\SaysWhoHasEntriesOpen;
 use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Support\CategoryTree;
+use App\Modules\Admin\Support\Entries\DocumentFileLabel;
 use App\Modules\Admin\Support\Entries\EntryListFilter;
 use App\Modules\Admin\Support\Entries\EntryListGuide;
 use App\Modules\Admin\Support\Entries\EntryListQuery;
@@ -61,6 +62,7 @@ use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryBytes;
 use App\Modules\Cms\Support\EntryCap;
@@ -70,6 +72,7 @@ use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
@@ -917,6 +920,9 @@ final class Index extends Component
 
                 return true;
             },
+            beforeChunk: function (array $rows): void {
+                LegalDocumentFiles::holdAll($rows);
+            },
             skipHeld: true,
         ), 'entries.bulk_moved', 'entries.bulk_skipped', replace: $replace);
     }
@@ -967,8 +973,9 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // the live Home page: the menu hides the item, the action refuses it
 
             return null;
-        } catch (ExpiredContentException|PublishBlockedException $refused) {
-            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+        } catch (IncompleteLegalDocumentException|ExpiredContentException|PublishBlockedException $refused) {
+            // a library document without its file; past its end time (the end time is moved or cleared first), or its
+            // content still holds an error of «Kiểm tra trước khi đăng»
             $this->refuse($refused->getMessage());
 
             return null;
@@ -1357,7 +1364,7 @@ final class Index extends Component
      * the same rule and policy as «Khôi phục» (a row restored or purged meanwhile is left out). A
      * branch of sub-pages or several moves joined in one message can hold more than BULK_LIMIT rows:
      * they come back BULK_LIMIT at a time, never refused for their number. A scheduled page is held as
-     * bulkRestore() holds it.
+     * bulkRestore() holds it, and a document whose file is gone comes back as a draft, as restore() says.
      */
     public function undoTrash(): void
     {
@@ -1374,7 +1381,11 @@ final class Index extends Component
         }
 
         $back = count($run['done']);
-        $said = $back === 0 ? [] : [Cast::string(__('entries.undo_trash_done', ['count' => $back, 'noun' => $this->words('entries.noun_'.$this->entryType)]))];
+        $said = match (true) {
+            $back === 0 => [],
+            $back === 1 && $run['drafts'] === 1 => [Cast::string(__('document_library.restored_draft'))],
+            default => [Cast::string(__('entries.undo_trash_done', ['count' => $back, 'noun' => $this->words('entries.noun_'.$this->entryType)])), ...$this->draftsBack($run['drafts'])],
+        };
         $why = [...array_keys($this->capWords), ...$run['why']];
         if ($why !== []) {
             // a section the plan does not give takes no post back, a scheduled page waits for the page above it, a
@@ -1383,7 +1394,7 @@ final class Index extends Component
 
             return;
         }
-        $said === [] ? $this->toastStaleRow() : $this->say($said[0]);
+        $said === [] ? $this->toastStaleRow() : $this->say(implode(' · ', $said));
     }
 
     /**
@@ -1821,7 +1832,8 @@ final class Index extends Component
      * address would lack that page's link) it comes back only for a member who may publish it
      * (ScheduledSubPages::trashedAbove); the parent first, or both ticked together, for everyone else. A page
      * with a scheduled page out of the Trash under it would move that one's address: it comes back only for a
-     * member that page is not locked for (ScheduledSubPages::movedByRestore).
+     * member that page is not locked for (ScheduledSubPages::movedByRestore). A live document of the library whose
+     * file is gone comes back as a draft (TransitionEntryStatus::restore), and the message says so.
      */
     public function restore(string $ulid): void
     {
@@ -1860,10 +1872,10 @@ final class Index extends Component
                     return 'held';
                 }
 
-                return $trashed->restore() ? 'back' : 'gone';
+                return app(TransitionEntryStatus::class)->restore($trashed, $user) ? 'draft' : 'back';
             });
-        } catch (SectionReadOnlyException $refused) {
-            $this->refuse($refused->getMessage());
+        } catch (AuthorizationException $refused) {
+            $this->refuse(SectionReadOnlyException::said($refused) ?? $this->refusalFor($entry, 'delete'));
 
             return;
         }
@@ -1874,6 +1886,14 @@ final class Index extends Component
         }
         if ($outcome === 'gone') {
             $this->toastStaleRow();
+
+            return;
+        }
+
+        if ($outcome === 'draft') {
+            $this->closeToast();
+            // it says what to do next, so it stays until the member closes it
+            $this->dispatch('bs-toast', text: Cast::string(__('document_library.restored_draft')), icon: self::infoIcon(), stay: true, close: Cast::string(__('admin.close')));
 
             return;
         }
@@ -1960,6 +1980,9 @@ final class Index extends Component
             'entries.bulk_skipped',
             fn (Entry $entry): bool => $this->whyNotPublish($entry, $user, $locale) === null,
             fn (Entry $entry): bool => $publish->attempt($entry, $locale, $user)['moved'],
+            beforeChunk: function (array $rows): void {
+                LegalDocumentFiles::holdAll($rows);
+            },
             skipHeld: true,
         ), $doneKey, 'entries.bulk_skipped');
     }
@@ -2080,13 +2103,20 @@ final class Index extends Component
     /**
      * «Khôi phục (N)». A scheduled page this member may not publish comes back once every page above it is
      * out of the Trash, those ticked with it included: ticked alone it is skipped, and the message says why.
-     * So is a page that would move the address of a scheduled page under it (restore()).
+     * So is a page that would move the address of a scheduled page under it (restore()). How many came back as
+     * drafts for want of their file is said after the count.
      */
     public function bulkRestore(): void
     {
         $run = $this->runRestore();
-        $this->reportBulk($run, 'entries.bulk_restored', 'entries.bulk_skipped_trash',
-            held: ($run['why'] ?? []) === [] ? null : implode(' ', $run['why']));
+        $more = $run === null ? [] : [...$this->draftsBack($run['drafts']), ...$run['why']];
+        $this->reportBulk($run, 'entries.bulk_restored', 'entries.bulk_skipped_trash', held: $more === [] ? null : implode(' ', $more));
+    }
+
+    /** @return list<string> how many documents came back from the Trash as drafts for want of their file; nothing for none */
+    private function draftsBack(int $count): array
+    {
+        return $count === 0 ? [] : [Cast::string(__('document_library.restored_drafts', ['count' => $count]))];
     }
 
     /**
@@ -2095,30 +2125,39 @@ final class Index extends Component
      * (ScheduledSubPages::movedByRestore), so the order of the rows changes nothing.
      *
      * @param  list<string>|null  $ulids  the rows «Hoàn tác» names, however many; the selection when null
-     * @return array{tally: array<string, int>, done: list<string>, held: array{row: int, for: int}|null, why: list<string>}|null as runBulk(), and why scheduled pages held rows back
+     * @return array{tally: array<string, int>, done: list<string>, held: array{row: int, for: int}|null, why: list<string>, drafts: int}|null as runBulk(), why scheduled pages held rows back, and how many documents came back as drafts
      */
     private function runRestore(?array $ulids = null): ?array
     {
         $user = $this->actingUser();
         /** @var array<int, non-empty-array<int, Entry>> $moved */
         $moved = [];
+        $drafts = 0;
+        $restore = app(TransitionEntryStatus::class);
         $run = $this->runBulk(
             'entries.bulk_restored',
             'entries.bulk_skipped_trash',
             function (Entry $entry) use ($user, &$moved): bool {
                 return $this->whyNotRestore($entry, $user) === null && ! isset($moved[$entry->id]);
             },
-            function (Entry $entry): bool {
-                $this->authorize('restore', $entry);
+            function (Entry $entry) use ($restore, $user, &$drafts): bool {
+                $drafts += $restore->restore($entry, $user) ? 1 : 0;
 
-                return $entry->restore();
+                return true;
             },
             $ulids,
             capped: $ulids === null,
             beforeChunk: function (array $rows) use ($user, &$moved): void {
                 $moved += $this->movedByRestore($rows, $user, lock: true);
+                LegalDocumentFiles::holdAll($rows);
             },
-            first: $this->lockPageTree(...),
+            first: function () use ($ulids): void {
+                $this->lockPageTree();
+                if ($ulids !== null && count($ulids) > self::BULK_LIMIT && $this->entryType === 'post') {
+                    // more than one lot: every document and its file are locked before the first of them
+                    LegalDocumentFiles::holdRun(array_values(Entry::withTrashed()->whereIn('ulid', $ulids)->get(['id', 'type'])->all()));
+                }
+            },
             waits: fn (array $rows): array => app(ScheduledSubPages::class)->trashedAbove($rows, $user),
         );
         if ($run === null) {
@@ -2130,7 +2169,7 @@ final class Index extends Component
             $why[] = $this->heldSentence($run['held']['row'], self::HELD_BY_PARENT);
         }
 
-        return $run + ['why' => $why];
+        return $run + ['why' => $why, 'drafts' => $drafts];
     }
 
     /**
@@ -2500,7 +2539,7 @@ final class Index extends Component
             return null;
         }
 
-        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_held' => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_blocked' => 0, 'entries.bulk_document_incomplete' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
+        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_held' => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_blocked' => 0, 'entries.bulk_document_incomplete' => 0, 'entries.bulk_document_no_file' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
         $done = [];
         $held = null;
         $counts = app(CategoryItemCounts::class);
@@ -2594,7 +2633,7 @@ final class Index extends Component
         $done = $doneKey === 'entries.bulk_unpublished' && $tally[$doneKey] > 0 && $this->closedSection() !== null
             ? ($tally[$doneKey] === 1 ? 'entries.ro_toast_off' : 'entries.ro_toast_off_bulk') : $doneKey;
         $parts = [$this->words($done, ['count' => $tally[$doneKey]] + $replace)];
-        foreach ([$skippedKey, 'entries.bulk_held', 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_blocked', 'entries.bulk_document_incomplete', 'entries.bulk_failed'] as $key) {
+        foreach ([$skippedKey, 'entries.bulk_held', 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_blocked', 'entries.bulk_document_incomplete', 'entries.bulk_document_no_file', 'entries.bulk_failed'] as $key) {
             if ($tally[$key] > 0) {
                 $parts[] = $this->words($key, ['count' => $tally[$key], 'noun' => $this->words('entries.noun_'.$this->entryType)]);
             }
@@ -2824,8 +2863,9 @@ final class Index extends Component
             return 'entries.bulk_governed';   // left as is: only the editor's approval block may move it
         } catch (ExpiredContentException) {
             return 'entries.bulk_expired';    // past its end time: it would come down again at once
-        } catch (IncompleteLegalDocumentException) {
-            return 'entries.bulk_document_incomplete'; // an official document without all its facts
+        } catch (IncompleteLegalDocumentException $refused) {
+            // an official document without all its facts, or a document of the library without its file
+            return $refused->lacksFile() ? 'entries.bulk_document_no_file' : 'entries.bulk_document_incomplete';
         } catch (EntryCapReachedException|SectionReadOnlyException $full) {
             $this->capWords[$full->getMessage()] = true;
 
@@ -3472,6 +3512,30 @@ final class Index extends Component
         ];
     }
 
+    /**
+     * The one file of each row of the document library's list, by the row's ulid, read in one query;
+     * a post without a file has no entry there. Null on every other list, which reads no file.
+     *
+     * @param  list<Entry>  $rows  the page's rows
+     * @return array{files: array<string, array{label: string, pdf: bool}>}|null
+     */
+    private function libraryView(array $rows): ?array
+    {
+        if ($this->entryType !== 'post' || ! DocumentLibrary::is($this->section)) {
+            return null;
+        }
+        $files = app(LegalDocumentFiles::class)->of(array_map(static fn (Entry $entry): int => $entry->id, $rows));
+        $shown = [];
+        foreach ($rows as $entry) {
+            $file = $files[$entry->id][0] ?? null;
+            if ($file !== null) {
+                $shown[$entry->ulid] = ['label' => DocumentFileLabel::kindAndSize($file['mime'], $file['size']), 'pdf' => $file['mime'] === 'application/pdf'];
+            }
+        }
+
+        return ['files' => $shown];
+    }
+
     /** "2026-10-08" as the date field sends it, a real day; anything else is dropped. */
     private static function dateOr(string $value): string
     {
@@ -4010,6 +4074,7 @@ final class Index extends Component
             'counts' => $counts,
             'facets' => $read['facets'],
             'documents' => $documents,
+            'library' => $this->libraryView(array_values(array_map(static fn (array $item): Entry => $item['entry'], $rows->items()))),
             'activeChips' => [...$catChips, ...($documents['chips'] ?? []), ...$this->activeChips($read['facets'])],
             'catOptions' => $catOptions,
             'rowCategory' => $rowCategory,

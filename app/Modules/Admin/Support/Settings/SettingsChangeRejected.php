@@ -14,7 +14,8 @@ use Throwable;
  * exception's message); for the website's manner of writing note_invalid (entries.write_ai.voice_note_invalid),
  * note_too_long, notes_too_many, those of its source posts (posts_none, posts_too_many, post_gone, and post_short with
  * the post's title in `post`) and of learning from them (learning: one is under way; day_used), and the codes of
- * AiPostDrafts::siteRefusal() (off, site, plan);
+ * AiPostDrafts::siteRefusal() (off, site, plan); for «Bảo mật & Nâng cao» own_app (members are asked for the
+ * authenticator app by someone whose own is off);
  * `field` the slot or section it is about. busy: another save of the site's settings held the lock longer than the screen waits
  * (SettingsWrite) — nothing was written, and trying again later works.
  */

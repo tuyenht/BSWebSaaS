@@ -35,10 +35,36 @@ test('a plan offers one more line until it is full; an empty picture’s place o
     assert.deepEqual(of('pricing', { plans: [{ features: 'a\n\nb' }, { features: 'a\nb\nc' }, {}] }), [['line', 'plans.0.features', 'add_line'], ['line', 'plans.2.features', 'add_line']]);
     assert.deepEqual(of('about', { image_url: null }), [['pic', 'image_url', 'add_pic']]);
     assert.deepEqual(of('about', { image_url: 5 }), []);
-    assert.deepEqual(of('team', { members: [{ photo: 3 }, {}] }), [['pic', 'members.1.photo', 'add_photo']]);
+    assert.deepEqual(of('team', { members: [{ photo: 3 }, {}] }), [['pic', 'members.0.photo', 'add_photo_on'], ['pic', 'members.1.photo', 'add_photo']], 'a photo that is there is changed');
     assert.deepEqual(of('testimonial', { items: [{}] }), [['pic', 'items.0.avatar', 'add_avatar']]);
+    assert.deepEqual(of('testimonial', { items: [{ avatar: 4 }] }), [['pic', 'items.0.avatar', 'add_avatar_on']]);
+    assert.deepEqual(of('features', { items: [{ icon: 'check', title: 'A' }] }, { pics: false }), [['pic', 'items.0.icon', 'add_icon']], 'an icon needs no library');
+    assert.deepEqual(of('quick_links', { items: [{ label: 'A' }] }), [['pic', 'items.0.icon', 'add_icon']]);
     assert.deepEqual(of('team', { members: [{}] }, { pics: false }), [], 'a member who may not open the library');
     assert.deepEqual(of('cta', { button2_label: '' }), [], 'a block the board draws no such button for');
+});
+
+test('a column with no part offers its place, each part counted in the column it is drawn in', () => {
+    const at = (cols, ...items) => of('columns', { cols, items: items.map((col) => ({ kind: 'text', col })) }).map(([kind, path, text]) => `${kind} ${path} ${text}`);
+    assert.deepEqual(at('3', '1', '3'), ['col cols.2.add add_col:2']);
+    assert.deepEqual(at('2', '1', '4'), [], 'a part past the last column stands in that one');
+    assert.deepEqual(at('4', undefined), ['col cols.2.add add_col:2', 'col cols.3.add add_col:3', 'col cols.4.add add_col:4'], 'no column is the first');
+    assert.deepEqual(at(3, '1'), ['col cols.2.add add_col:2'], 'a number that is no text is not read, as on the page');
+    assert.deepEqual(at('2', 2), ['col cols.2.add add_col:2'], 'nor is a part\'s own column when it is no text');
+    assert.deepEqual(at(undefined), ['col cols.1.add add_col:1', 'col cols.2.add add_col:2'], 'no number is two columns');
+    assert.ok(addShape({ i: 0, path: 'cols.2.add' }, 1));
+});
+
+test('a picture’s part of a column offers its place, named by its column, to a member who may open the library', () => {
+    const props = { cols: '2', items: [{ kind: 'text', col: '1' }, { kind: 'image', col: '4', image: null }, { kind: 'image', col: '1', image: 7 }] };
+    const offered = addsOf('columns', props, [], opt);
+    assert.deepEqual(offered.map((a) => [a.kind, a.path, a.text, a.name]), [
+        ['part', 'items.1.image', 'add_photo', 'add_photo: add_part:2'], ['part', 'items.2.image', 'add_photo', 'add_photo: add_part:1'],
+    ], 'a part past the last column is named by that one');
+    const twice = addsOf('columns', { cols: '2', items: ['1', '2', '1'].map((col) => ({ kind: 'image', col })) }, [], opt);
+    assert.deepEqual(twice.map((a) => a.name), ['add_photo: add_part:1 1', 'add_photo: add_part:2', 'add_photo: add_part:1 2'], 'two in one column have a number each');
+    assert.ok(offered.every((a) => addShape({ i: 0, path: a.path }, 1)));
+    assert.deepEqual(of('columns', props, { pics: false }), []);
 });
 
 test('a press writes the board’s words, a link where there is none, one line after the last', () => {
@@ -115,7 +141,7 @@ function editor(t, block, { adds = { on: true, pics: true, max: 12 } } = {}) {
     const sets = [];
     let commits = 0;
     b.$refs = { frame_a: { focus() {} } };
-    b.$nextTick = (f) => f();
+    b.$nextTick = (f) => f?.();
     b.$wire = {
         $id: 'ed', prose: false, layoutVersion: 0, layoutEpoch: 1, blocks: [block],
         set(path, value, live) {
@@ -302,6 +328,25 @@ const until = async (ok, what) => {
 /** The write of a press has ended and the page that shows it is asked for. */
 const landed = (e) => until(() => !e.b.adding && e.b.loading !== null, 'the page with the words is on its way');
 const ASKED = { type: 'text', i: 0, ask: 1, text: 'Nút phụ', path: 'cta2_label', of: 1, card: false, y: 10 };
+
+test('a picture asked for on the page opens though the next page took its place meanwhile, not once the member went elsewhere', async (t) => {
+    for (const [meanwhile, want] of [[() => {}, ['image_url']], [(e) => e.ready(), ['image_url']], [(e) => e.el('other').focus(), []]]) {
+        const e = live(t, { heading: 'H', image_url: '' });
+        await wait(20); // (nothing asked for as it opens is still on its way)
+        const opened = [];
+        e.b.addPic = (i, path) => opened.push(path);
+        e.el('fa').focus();
+        Object.assign(e.b.frames.b, { win: document.defaultView, nonce: 'm', rev: 0, print: e.b.printNow(), ids: ['abc123'], at: null });
+        e.b.loading = 'b';
+        const flush = e.b.flush;
+        e.b.flush = async function () {
+            await flush.call(this);
+            await meanwhile(e);
+        };
+        await e.b.addPress({ i: 0, path: 'image_url' });
+        assert.deepEqual(opened, want);
+    }
+});
 
 test('from a press to typing: the page drawn with the words is told once, and they open', async (t) => {
     const e = live(t);
@@ -497,4 +542,110 @@ test('a plan’s and a person’s place is found by the field its name was drawn
     ]);
     p.set(['pic', 'members.1.photo', 'Bấm để thêm ảnh']);
     assert.equal(p.own()[0].getAttribute('aria-label'), 'Bấm để thêm ảnh');
+});
+
+test('an icon and a photo that are there have a button over them; an item drawn with no icon has none', (t) => {
+    const names = new Map([['Nhanh', 'items.0.title'], ['Rẻ', 'items.1.title'], ['Gọi', 'items.2.label'], ['Lan', 'members.0.name']]);
+    const p = page(t, '<div data-pb-i="0"><ul><li><span class="sf-fcard__icon"><svg></svg></span><h3>Nhanh</h3></li><li><h3>Rẻ</h3></li><li><a><span class="sf-qlinks__icon"></span>Gọi</a></li><li><img class="sf-member__photo"><h3>Lan</h3></li></ul></div>', names);
+    p.set(['pic', 'items.0.icon', 'Đổi'], ['pic', 'items.1.icon', 'Đổi'], ['pic', 'items.2.icon', 'Đổi'], ['pic', 'members.0.photo', 'Đổi ảnh']);
+    assert.deepEqual(p.own().map((b) => [b.dataset.path, b.tagName, b.textContent]), [['items.0.icon', 'BUTTON', ''], ['items.2.icon', 'BUTTON', ''], ['members.0.photo', 'BUTTON', '']]);
+});
+
+test('an empty column pressed on the page opens its kinds in the panel and writes nothing', async (t) => {
+    const e = editor(t, { type: 'columns', props: { cols: '2', items: [{ kind: 'text', col: '1' }] } });
+    e.doc.getElementById('pb-right').innerHTML = '<section data-pb-col="0.2"><button data-pb-coladd="0.2"></button></section>';
+    let narrow = false;
+    globalThis.window.matchMedia = () => ({ matches: narrow });
+    let scrolled = 0;
+    globalThis.window.Element.prototype.scrollIntoView = function () { scrolled += this.dataset.pbCol === '0.2' ? 1 : 0; };
+    const h1fo = {};
+    Object.assign(e.b.$refs, { h1fo });
+    Object.assign(e.b, { inspTab: 'look', sub: { i: 0, prop: 'items' }, item: { i: 0, list: 'items', n: 0 }, drawer: null });
+    await e.b.addPress({ i: 0, path: 'cols.1.add' });
+    assert.equal(e.b.colOpen, null, 'a column with a part has no such place');
+    await e.b.addPress({ i: 0, path: 'cols.2.add' });
+    await until(() => e.doc.activeElement.dataset.pbColadd === '0.2', 'the focus is on the column’s button');
+    assert.deepEqual([e.b.colOpen, e.b.item, e.b.inspTab, e.b.sub, e.b.drawer, e.sets, e.b.adding, scrolled], [{ i: 0, col: 2 }, null, 'content', null, null, [], false, 1]);
+    narrow = true;
+    await e.b.addPress({ i: 0, path: 'cols.2.add' });
+    assert.deepEqual([e.b.drawer, e.b._drawerFrom === h1fo], ['right', true], 'closed, the focus has a place that stays');
+    // open already: it keeps the place the focus came from
+    const from = {};
+    e.b._drawerFrom = from;
+    await e.b.addPress({ i: 0, path: 'cols.2.add' });
+    assert.equal(e.b._drawerFrom, from);
+});
+
+test('an empty column’s button is as wide as the column, which gets the button’s height; a column that was not marked empty is not marked after', (t) => {
+    const p = page(t, '<section data-pb-i="0"><section class="sf-cols"><div class="sf-cols__grid"><div class="sf-cols__col"></div></div></section></section>');
+    const box = (width, height) => ({ left: 0, top: 0, right: width, bottom: height, width, height });
+    p.doc.defaultView.Element.prototype.getBoundingClientRect = function () {
+        return this.classList.contains('pbx-add--col') ? box(200, 130) : this.classList.contains('pbx-room--col') ? box(240, 0) : box(0, 0);
+    };
+    p.set(['col', 'cols.1.add', 'Cột 1 trống']);
+    assert.deepEqual([p.own()[0].style.width, p.doc.querySelector('.pbx-room--col').style.height], ['240px', '130px']);
+    p.set();
+    assert.equal(p.doc.querySelector('.sf-cols__col').className, 'sf-cols__col');
+});
+
+test('an empty column’s button stands in it, also where the page hides such a column, and leaves it as it was', (t) => {
+    const p = page(t, '<section data-pb-i="0"><section class="sf-cols"><div class="sf-cols__grid"><div class="sf-cols__col"><p>A</p></div><div class="sf-cols__col sf-cols__col--empty"></div></div></section></section>');
+    const before = p.doc.querySelector('[data-pb-i]').outerHTML;
+    p.set(['col', 'cols.2.add', 'Cột 2 trống'], ['col', 'cols.4.add', 'Cột 4 trống']);
+    const cell = p.doc.querySelectorAll('.sf-cols__col')[1];
+    assert.deepEqual([cell.className, cell.firstElementChild.className, p.own().map((b) => b.textContent)], ['sf-cols__col', 'pbx-room pbx-room--col', ['Cột 2 trống']]);
+    p.own()[0].click();
+    assert.deepEqual(p.sent, [{ type: 'add', i: 0, path: 'cols.2.add' }]);
+    p.set();
+    assert.equal(p.doc.querySelector('[data-pb-i]').outerHTML, before);
+});
+
+test('a column’s empty picture has its button over the place the page keeps; a picture drawn has none', (t) => {
+    const p = page(t, '<section data-pb-i="0"><section class="sf-cols"><div class="sf-cols__grid"><div class="sf-cols__col"><div data-pb-nopic="1"></div><img></div></div></section></section>');
+    p.doc.defaultView.Element.prototype.getBoundingClientRect = function () {
+        return this.hasAttribute('data-pb-nopic') ? { left: 20, top: 30, width: 240, height: 180, right: 260, bottom: 210 } : { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
+    };
+    const before = p.doc.querySelector('[data-pb-i]').outerHTML;
+    p.set(['part', 'items.1.image', 'Bấm để thêm ảnh', 'Bấm để thêm ảnh: Cột 1 · Ảnh'], ['part', 'items.2.image', 'Bấm để thêm ảnh']);
+    const [b, ...more] = p.own();
+    assert.deepEqual([b.textContent, b.getAttribute('aria-label'), b.querySelectorAll('svg').length, more.length], ['Bấm để thêm ảnh', 'Bấm để thêm ảnh: Cột 1 · Ảnh', 1, 0]);
+    assert.deepEqual([b.style.left, b.style.top, b.style.width, b.style.height], ['20px', '30px', '240px', '180px']);
+    b.click();
+    assert.deepEqual(p.sent, [{ type: 'add', i: 0, path: 'items.1.image' }]);
+    p.set();
+    assert.equal(p.doc.querySelector('[data-pb-i]').outerHTML, before);
+});
+
+test('a column’s empty picture pressed on the page opens that part in the panel, the focus on its picture’s button, and writes nothing', async (t) => {
+    const e = editor(t, { type: 'columns', props: { cols: '2', items: [{ kind: 'text', col: '1' }, { kind: 'image', col: '2', image: null }] } });
+    e.doc.getElementById('pb-right').innerHTML = '<div data-pb-item="0.items.1"><button data-pb-colback></button><div data-picker-home><button id="choose"></button></div></div>';
+    let narrow = false;
+    globalThis.window.matchMedia = () => ({ matches: narrow });
+    Object.assign(e.b.$refs, { h1fo: {} });
+    Object.assign(e.b, { inspTab: 'look', sub: { i: 0, prop: 'items' }, colOpen: { i: 0, col: 1 }, item: null, drawer: null });
+    await e.b.addPress({ i: 0, path: 'items.0.image' });
+    assert.equal(e.b.item, null, 'words have no picture');
+    await e.b.addPress({ i: 0, path: 'items.1.image' });
+    await until(() => e.doc.activeElement.id === 'choose', 'the focus is on «Chọn ảnh»');
+    assert.deepEqual([e.b.item, e.b.inspTab, e.b.sub, e.b.colOpen, e.b.drawer, e.sets, e.b.adding], [{ i: 0, list: 'items', n: 1 }, 'content', null, null, null, [], false]);
+    narrow = true;
+    await e.b.addPress({ i: 0, path: 'items.1.image' });
+    assert.equal(e.b.drawer, 'right');
+});
+
+test('a picture asked for on the page is not opened over a field the member went to while the words before it were sent', async (t) => {
+    const l = live(t);
+    const opened = [];
+    l.b.addPic = (i, path) => opened.push(path);
+    const flush = l.b.flush;
+    for (const away of [false, true]) {
+        l.b.flush = async function () {
+            await flush.call(this);
+            if (away) {
+                document.getElementById('other').focus();
+            }
+        };
+        await l.b.addPress({ i: 0, path: 'image_url' });
+        assert.equal(opened.length, 1);
+    }
 });

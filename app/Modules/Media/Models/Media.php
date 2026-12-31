@@ -85,8 +85,9 @@ final class Media extends Model
 
     /**
      * Set by TrashMedia and PurgeMedia on a row their own look (taken under its row lock) found not to
-     * be a brand image, so MediaObserver's last check does not ask again for each file. Never stored;
-     * the observer uses it once (BrandMediaIds).
+     * be a brand image (nor, on its way to the Trash, a published document's file), so MediaObserver's
+     * last check does not ask again for each file. Never stored; the observer uses it once (BrandMediaIds,
+     * PublishedFiles).
      */
     private bool $brandImageCleared = false;
 
@@ -231,12 +232,19 @@ final class Media extends Model
      */
     public static function typeAndSize(string $mime, int $bytes): string
     {
-        $kb = max(1, (int) round($bytes / 1024));
-        $size = $kb >= 1024
-            ? number_format($bytes / 1_048_576, 1, ',', '.').' MB'
-            : number_format($kb, 0, ',', '.').' KB';
+        $size = self::sizeLabel($bytes);
         $type = strtoupper(self::MIME_EXT_LABELS[$mime] ?? Str::after($mime, '/'));
 
         return $type === '' ? $size : $type.' · '.$size;
+    }
+
+    /** The size alone, as typeAndSize() writes it: "9,0 MB", "120 KB". */
+    public static function sizeLabel(int $bytes): string
+    {
+        $kb = max(1, (int) round($bytes / 1024));
+
+        return $kb >= 1024
+            ? number_format($bytes / 1_048_576, 1, ',', '.').' MB'
+            : number_format($kb, 0, ',', '.').' KB';
     }
 }

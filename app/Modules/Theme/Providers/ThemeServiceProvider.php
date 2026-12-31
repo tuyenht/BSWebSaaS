@@ -223,6 +223,28 @@ final class ThemeServiceProvider extends ServiceProvider
             'columns' => ['type' => 'enum', 'options' => SectionProps::GALLERY_COLUMNS, 'default' => '3'],
             'caption_style' => ['type' => 'enum', 'options' => SectionProps::GALLERY_CAPTIONS, 'default' => 'below'],
         ],
+        // Columns side by side, each holding small parts: one flat list, each part naming its column, so
+        // fewer columns lose nothing. A part uses the fields of its kind and keeps the others.
+        'columns' => [
+            'cols' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_COUNTS, 'default' => '2'],
+            'ratio' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_RATIOS, 'default' => 'equal'],
+            'items' => ['type' => 'list', 'max' => SectionProps::COLUMNS_MAX_ITEMS, 'max_each' => ['col', SectionProps::COLUMNS_MAX_PARTS], 'uses' => ['kind', SectionProps::COLUMNS_FIELDS], 'of' => [
+                'kind' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_KINDS, 'default' => 'text'],
+                'col' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_PLACES, 'default' => '1'],
+                'text' => ['type' => 'textarea'],
+                'level' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_LEVELS, 'default' => 'h3'],
+                'title' => ['type' => 'text'],
+                'label' => ['type' => 'text'],
+                'url' => ['type' => 'url', 'action' => 'label'],
+                'style' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_STYLES, 'default' => 'solid'],
+                'image' => ['type' => 'image'],
+                // What the picture shows; left blank for one that only decorates.
+                'alt' => ['type' => 'text'],
+                // A glyph key of theme::partials.icon, as a features card's.
+                'icon' => ['type' => 'text', 'translate' => false],
+                'size' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_SIZES, 'default' => 'm'],
+            ]],
+        ],
         'faq' => [
             'heading' => ['type' => 'text'],
             'items' => ['type' => 'list', 'max' => SectionProps::MAX_ITEMS, 'of' => [

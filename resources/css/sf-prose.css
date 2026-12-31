@@ -111,7 +111,7 @@
 
 .sf-doc__toc-box {
     padding: 1.5rem;
-    border-radius: 0.5rem;
+    border-radius: var(--rb, 0.5rem);
     background: var(--color-surface-tint, color-mix(in srgb, var(--color-surface) 94%, var(--color-dark)));
 }
 
@@ -273,7 +273,7 @@
     color: var(--color-text);
     margin-top: 1.15em;
     border: 1px solid var(--sf-table-line);
-    border-radius: 0.75rem;
+    border-radius: var(--rb, 0.75rem);
     overflow-x: auto;
     overscroll-behavior-x: contain;
     background:
@@ -391,7 +391,7 @@
     .sf-table--stack > table > tbody > tr,
     .sf-table--stack > table > tbody > tr > :is(th, td) { display: block; width: 100%; min-width: 0; }
     .sf-table--stack > table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-    .sf-table--stack > table > tbody > tr { border: 1px solid var(--sf-table-line); border-radius: 0.75rem; overflow: hidden; background: var(--color-surface); }
+    .sf-table--stack > table > tbody > tr { border: 1px solid var(--sf-table-line); border-radius: var(--rb, 0.75rem); overflow: hidden; background: var(--color-surface); }
     .sf-table--stack > table > tbody > tr + tr { margin-top: 0.75rem; }
     .sf-table--stack > table > tbody > tr:nth-child(2n) > :is(th, td) { background: none; }
     .sf-table--stack > table > tbody > tr > :is(th, td) { border-top: 1px solid var(--sf-table-line); padding: 0.6rem 0.9rem; }
@@ -436,7 +436,7 @@
     max-width: 100%;
     height: auto;
     margin-inline: auto;
-    border-radius: 0.375rem;
+    border-radius: var(--rb, 0.375rem);
 }
 
 .sf-prose__img--left {
@@ -580,13 +580,13 @@
 .sf-prose--article :is(.richtext, .sf-prose) blockquote {
     padding: 1rem 1.25rem;
     border-left: 4px solid var(--color-primary);
-    border-radius: 0 0.5rem 0.5rem 0;
+    border-radius: 0 var(--rb, 0.5rem) var(--rb, 0.5rem) 0;
     background: var(--color-surface-tint, color-mix(in srgb, var(--color-surface) 94%, var(--color-dark)));
     color: var(--color-text-strong);
 }
 
 .sf-prose--article :is(.richtext, .sf-prose) figure img {
-    border-radius: 0.5rem;
+    border-radius: var(--rb, 0.5rem);
     box-shadow: 0 10px 25px -10px rgb(0 0 0 / 0.3);
 }
 

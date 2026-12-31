@@ -33,6 +33,7 @@ use App\Modules\Cms\Support\BlockUsageIndex;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
@@ -94,6 +95,24 @@ final class Applier
         private readonly LegalDocumentPublication $documents,
     ) {}
 
+    /**
+     * A load that writes a category, a section or a post may turn posts into documents of the library: the published
+     * posts with a stored document and their files are locked here, and with them (when there is such a post) the
+     * files the plan names. Called with the dry run's plan, before the plan is read again: that read locks every
+     * category, and a save holds its post first, then its categories. Called once more after that read, for a post
+     * whose publishing was under way the first time: the read waited for it, so it is on the website now.
+     */
+    public function hold(Plan $plan, Planner $planner): void
+    {
+        foreach ($plan->items as $planned) {
+            if ($planned->writes() && in_array($planned->item->kind, ['taxonomy', 'section', 'post'], true)) {
+                LegalDocumentFiles::holdPublished(also: $this->mediaKeys($plan, $planner));
+
+                return;
+            }
+        }
+    }
+
     /** Returns how many items were written. */
     public function apply(Plan $plan, Planner $planner): int
     {
@@ -142,6 +161,9 @@ final class Applier
         // committed by now is not seen.
         $left = $this->documents->newlyUnfinished($unfinished);
         if ($left > 0) {
+            if ($this->documents->onlyFilesLack($unfinished)) {
+                throw new PackRejected("Refused: posts published on the website (the Trash included) would become documents of the library without a file: {$left} (take the posts off the website in the admin, load the pack, then choose their files and publish again; nothing was changed).");
+            }
             throw new PackRejected("Refused: posts published on the website (the Trash included) would become official documents without their type, number, issued_on or issuer: {$left} (take the posts off the website in the admin, load the pack, then fill them in and publish again; nothing was changed).");
         }
 
@@ -156,6 +178,22 @@ final class Applier
      * @return array<string, Media> storage key → row
      */
     private function mediaRows(Plan $plan, Planner $planner): array
+    {
+        $keys = $this->mediaKeys($plan, $planner);
+        if ($keys === []) {
+            return [];
+        }
+
+        $rows = [];
+        foreach (Media::query()->choosable()->whereIn('storage_key', $keys)->orderBy('id')->lock('for key share')->get(['id', 'ulid', 'storage_key', 'mime']) as $row) {
+            $rows[$row->storage_key] = $row;
+        }
+
+        return $rows;
+    }
+
+    /** @return list<string> the storage keys the plan's writes name, each once */
+    private function mediaKeys(Plan $plan, Planner $planner): array
     {
         $keys = [];
         foreach ($plan->items as $planned) {
@@ -180,17 +218,8 @@ final class Applier
                 }
             }
         }
-        $keys = array_values(array_unique(array_filter($keys, fn (mixed $key): bool => is_string($key) && $key !== '')));
-        if ($keys === []) {
-            return [];
-        }
 
-        $rows = [];
-        foreach (Media::query()->choosable()->whereIn('storage_key', $keys)->lock('for key share')->get(['id', 'ulid', 'storage_key', 'mime']) as $row) {
-            $rows[$row->storage_key] = $row;
-        }
-
-        return $rows;
+        return array_values(array_unique(array_filter($keys, fn (mixed $key): bool => is_string($key) && $key !== '')));
     }
 
     /**
@@ -624,10 +653,13 @@ final class Applier
         }
 
         $entry->unsetRelation('translations');
-        // a pack carries no document's facts: it may update a live official document, never put one up without them
+        // a pack carries no document's facts and no library document's file: it may update a live one, never put one up without them
         try {
             $this->documents->guardLive($entry);
         } catch (IncompleteLegalDocumentException $refused) {
+            if ($refused->lacksFile()) {
+                throw new PackRejected("Refused: {$planned->item->key} would be on the website as a document of the library without its file (load it as a draft, choose its file in the admin, then publish it).");
+            }
             throw new PackRejected("Refused: {$planned->item->key} would be on the website as an official document without: ".implode(', ', $refused->missing).' (load it as a draft and fill them in the admin).');
         }
         $this->reconciler->reconcile($entry);

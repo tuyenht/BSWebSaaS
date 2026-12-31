@@ -182,11 +182,11 @@
                                     title="{{ __('entries.pb.dup') }}" aria-label="{{ __('entries.pb.dup') }}: {{ $rowName }}">
                                 <x-bs-admin::icon name="ri-file-copy" :class="$miniGlyph" />
                             </button>
-                            <button type="button" class="pb-mini" data-pb-move="{{ $i }}:-1" x-on:click="move({{ $i }}, -1)" @disabled($i === 0) x-bind:disabled="busy || {{ $i === 0 ? 'true' : 'false' }}"
+                            <button type="button" class="pb-mini" data-pb-move="{{ $i }}:-1" x-on:click="move({{ $i }}, -1)" @disabled($i === 0) x-bind:disabled="moveOff({{ $i }}) || {{ $i === 0 ? 'true' : 'false' }}"
                                     title="{{ __('entries.pb.up') }}" aria-label="{{ __('entries.pb.up') }}: {{ $rowName }}">
                                 <x-bs-admin::icon name="ri-arrow-up" :class="$miniGlyph" />
                             </button>
-                            <button type="button" class="pb-mini" data-pb-move="{{ $i }}:1" x-on:click="move({{ $i }}, 1)" @disabled($i === $last) x-bind:disabled="busy || {{ $i === $last ? 'true' : 'false' }}"
+                            <button type="button" class="pb-mini" data-pb-move="{{ $i }}:1" x-on:click="move({{ $i }}, 1)" @disabled($i === $last) x-bind:disabled="moveOff({{ $i }}) || {{ $i === $last ? 'true' : 'false' }}"
                                     title="{{ __('entries.pb.down') }}" aria-label="{{ __('entries.pb.down') }}: {{ $rowName }}">
                                 <x-bs-admin::icon name="ri-arrow-down" :class="$miniGlyph" />
                             </button>
@@ -202,8 +202,14 @@
                             <ul class="pb-kids">
                                 @foreach ($parts as $part)
                                     <li>
-                                        <button type="button" class="pb-kid" data-pb-part="{{ $i }}.{{ $part['prop'] }}" x-on:click="part({{ $i }}, '{{ $part['prop'] }}')" aria-label="{{ __('entries.pb.part_of', ['part' => $part['label'], 'name' => $rowName]) }}"
-                                                x-bind:aria-pressed="sub !== null && sub.i === {{ $i }} && sub.prop === '{{ $part['prop'] }}' ? 'true' : 'false'" aria-pressed="false">
+                                        {{-- a part of a columns block is chosen as the panel's own list chooses it --}}
+                                        <button type="button" class="pb-kid" data-pb-part="{{ $i }}.{{ $part['prop'] }}" aria-label="{{ __('entries.pb.part_of', ['part' => $part['label'], 'name' => $rowName]) }}"
+                                                @if (isset($part['item']))
+                                                    x-on:click="colPart({{ $i }}, {{ $part['item'] }})" x-bind:aria-pressed="sel === {{ $i }} && itemAt({{ $i }}, 'items') === {{ $part['item'] }} ? 'true' : 'false'"
+                                                @else
+                                                    x-on:click="part({{ $i }}, '{{ $part['prop'] }}')" x-bind:aria-pressed="sub !== null && sub.i === {{ $i }} && sub.prop === '{{ $part['prop'] }}' ? 'true' : 'false'"
+                                                @endif
+                                                aria-pressed="false">
                                             <x-bs-admin::icon :name="$part['icon']" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)] shrink-0 opacity-75" /><span>{{ $part['label'] }}</span>
                                         </button>
                                     </li>

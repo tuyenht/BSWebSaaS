@@ -49,11 +49,14 @@
     $sfAfter = trim((string) (($slotHtml ?? [])['after_post'] ?? ''));
 @endphp
 <!doctype html>
-<html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}>
+<html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}{!! empty($motionOff) ? '' : ' data-motion="off"' !!}>
 <head>
 @include('theme::partials.head')
-@if (isset($legalDocument))
+@if (isset($legalDocument) || isset($libraryDocument))
 @include('theme::partials.legal-styles')
+@endif
+@if (isset($libraryDocument))
+@include('theme::partials.library-styles')
 @endif
 @include('theme::partials.tracking', ['trackingSlot' => 'head'])
 @include('theme::partials.embed-code', ['embedSlot' => 'head'])
@@ -69,6 +72,9 @@
 @if (isset($legalDocument))
 {{-- an official document has a page body of its own --}}
 @include('theme::partials.legal-document')
+@elseif (isset($libraryDocument))
+{{-- so has a document of the library --}}
+@include('theme::partials.library-document')
 @else
 @if ($sfRail)
     <div class="post-progress" aria-hidden="true"><span class="post-progress__bar"></span></div>

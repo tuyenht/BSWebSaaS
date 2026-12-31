@@ -271,10 +271,10 @@
     @endforeach
 
     {{-- Board 16's trial strip: the month's free lead emails near their cap (info) or used up (warning). New
-         leads are still kept and listed; only the email stops until the next month's first day. The website's
-         owner gets «Xem gói nâng cấp» (the plan lock's way to a higher plan) when the locked card would offer it
-         (upgrade invitation on, a support address), else nothing more; any other member the line asking the
-         owner. Not on the error card. --}}
+         leads are still kept and listed; only the email stops until the next month's first day. While
+         the platform invites upgrades, who handles the website's payments gets «Xem gói nâng cấp» (the plan
+         lock's way to a higher plan, when there is one) and any other member the line saying whom to ask.
+         Not on the error card. --}}
     @if ($trialMail !== null)
         <x-bs-admin::alert :color="$trialMail['out'] ? 'warning' : 'info'" role="status" data-state="trial-mail" :data-k="$trialMail['out'] ? 'out' : 'near'">
             <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -283,11 +283,9 @@
                     <b>{{ __($trialMail['out'] ? 'leads.trial_out_title' : 'leads.trial_near_title', ['used' => $trialMail['used'], 'cap' => $trialMail['cap'], 'month' => $trialMail['month'], 'month_name' => $trialMail['monthName']]) }}</b>
                     {{ __($trialMail['out'] ? 'leads.trial_out_text' : 'leads.trial_near_text', ['left' => $trialMail['left'], 'date' => $trialMail['next']]) }}
                 </span>
-                @if ($trialMail['owner'])
-                    @if ($trialMail['upgrade'] !== '')
-                        <x-bs-admin::plan-lock tone="primary" icon="ri-vip-crown" :href="$trialMail['upgrade']" :offer="true" />
-                    @endif
-                @else
+                @if ($trialMail['upgrade'])
+                    <x-bs-admin::plan-lock tone="primary" icon="ri-vip-crown" :offer="true" />
+                @elseif ($trialMail['ask'])
                     <span>{{ __('leads.trial_ask') }}</span>
                 @endif
             </div>
@@ -428,7 +426,7 @@
                             </span>
                             <span class="text-small text-text [overflow-wrap:anywhere]">{{ $contact !== [] ? implode(' · ', $contact) : __('leads.no_contact') }}</span>
                             <span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-text-muted">
-                                <span class="{{ $pill }} {{ $stTone[$rowSt] ?? $stTone['read'] }}"><x-bs-admin::icon :name="$stIcons[$rowSt] ?? 'ri-mail-open'" class="size-[calc(0.8125rem+var(--user-text-boost))]" />{{ __('leads.st_'.$rowSt) }}</span>
+                                <span class="inline-flex rounded-full bg-surface"><span class="{{ $pill }} {{ $stTone[$rowSt] ?? $stTone['read'] }}"><x-bs-admin::icon :name="$stIcons[$rowSt] ?? 'ri-mail-open'" class="size-[calc(0.8125rem+var(--user-text-boost))]" />{{ __('leads.st_'.$rowSt) }}</span></span>
                                 @if ($isFresh($lead))
                                     <span data-fresh class="inline-flex items-center whitespace-nowrap rounded-full bg-review px-1.5 text-caption font-semibold leading-normal text-on-review" title="{{ __('leads.spam_fresh_title') }}">{{ __('leads.spam_fresh') }}</span>
                                 @endif
@@ -699,7 +697,7 @@
 
     {{-- Below 940px, the lead's call / Zalo / email buttons stay at the bottom of the screen while it is read. --}}
     @if ($d !== null && $opened)
-        <div data-sticky-savebar class="sticky bottom-0 z-5 flex flex-wrap gap-2 rounded-b-md border-t border-border bg-surface px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] @min-[58.75rem]/kl:hidden">
+        <div data-sticky-savebar data-toast-clear class="sticky bottom-0 z-5 flex flex-wrap gap-2 rounded-b-md border-t border-border bg-surface px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] @min-[58.75rem]/kl:hidden">
             @if ($d['tel'])
                 <x-bs-admin::button color="primary" class="min-h-12 min-w-[min(100%,max-content)] flex-1" :href="$d['tel']" :navigate="false" data-guide="call"><x-bs-admin::icon name="ri-phone" class="size-4" /> {{ __('leads.call', ['phone' => $d['phone']]) }}</x-bs-admin::button>
                 <x-bs-admin::button variant="outline" color="secondary" class="min-h-12" :href="$d['zalo']" :navigate="false" target="_blank" rel="noopener" :aria-label="__('leads.zalo_aria')"><x-bs-admin::icon name="ri-chat-3" class="size-4" /> {{ __('leads.zalo_short') }}</x-bs-admin::button>

@@ -83,17 +83,18 @@ it('prints validThrough as the end of the day named by the Hạn nộp chip', fu
 
 it('prints validThrough as the post\'s end time when it has no Hạn nộp chip', function (): void {
     $siteId = jobSite();
+    $end = CarbonImmutable::now('UTC')->addMonth()->startOfSecond(); // still to come: a post past its end time has no page
     $post = fn (): Entry => Entry::query()->whereHas('translations', fn ($q) => $q->where('slug', 'tho-tien-cnc'))->firstOrFail();
-    app(Tenancy::class)->enter($siteId, fn () => $post()->forceFill(['expires_at' => CarbonImmutable::parse('2027-01-10 03:00', 'UTC')])->save());
+    app(Tenancy::class)->enter($siteId, fn () => $post()->forceFill(['expires_at' => $end])->save());
 
-    expect(jobLd(jobPage('/ha-noi/tho-tien-cnc'))['validThrough'])->toBe('2027-01-10T03:00:00+00:00');
+    expect(jobLd(jobPage('/ha-noi/tho-tien-cnc'))['validThrough'])->toBe($end->toIso8601String());
 });
 
 it('prints validThrough from the Hạn nộp chip when the post has an end time too', function (): void {
     $siteId = jobSite();
     app(Tenancy::class)->enter($siteId, function (): void {
         Entry::query()->whereHas('translations', fn ($q) => $q->where('slug', 'tho-tien-cnc'))->firstOrFail()->forceFill([
-            'expires_at' => CarbonImmutable::parse('2027-01-10 03:00', 'UTC'),
+            'expires_at' => CarbonImmutable::now('UTC')->addMonth(),
             'meta' => ['facts' => [['text' => ['vi' => 'Hạn nộp: 5/12/2026'], 'tone' => 'plain']]],
         ])->save();
     });

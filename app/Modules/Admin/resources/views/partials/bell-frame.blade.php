@@ -13,8 +13,8 @@
       (inserted, so a screen reader reads it out). Uses the component's $platform (where the foot
       leads), $unread, $badge, $loaded, $days, $supporting.
     - A still frame ($still true): on the console, whoever may not read its notices (staff who have not set
-      up the authenticator app yet, whose only open screen is their account; a member the console refuses):
-      the same panel shows the empty state, with no badge, no list and no request to a server.
+      up the authenticator app yet, whose only open screen is their account; a member the console refuses),
+      and on a website that asks for that app, a member without it on their account page: the same panel shows the empty state, with no badge, no list and no request to a server.
 --}}
 @php
     $unread = $still ? 0 : $unread;

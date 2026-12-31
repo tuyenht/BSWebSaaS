@@ -9,6 +9,7 @@ use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
+use App\Modules\Theme\Components\StyleProps;
 
 /**
  * The choices of a block's own schema that the page builder's panel draws on «Trình bày» (board 27),
@@ -37,6 +38,7 @@ final class LookRows
         'faq' => ['style'],
         'video' => ['player_width'],
         'page_header' => ['overlay', 'pattern', 'mark'],
+        'columns' => ['ratio'],
     ];
 
     /** How dark the layer over a page title band's photo can be made, in percent (board 27). */
@@ -47,11 +49,132 @@ final class LookRows
         'about' => ['image_ratio', 'image_corner'],
     ];
 
+    /** Kinds that «Tràn viền» does not make wider, or whose words keep a narrower column than «Chuẩn» gives. */
+    private const array OWN_WIDTH = ['hero_slider', 'cta', 'consult', 'recent_posts', 'category_list', 'file_card', 'form', 'richtext_html'];
+
     /** The settings of a row that scrolls. */
     private const array SCROLLING = ['autoplay', 'arrows', 'advance', 'loop'];
 
     /** The order the panel shows the `display` group in. */
     private const array DISPLAY = ['layout', 'columns', 'mobile', 'autoplay', 'arrows', 'advance', 'loop', 'view_all'];
+
+    /**
+     * Whether «Chuẩn» and «Tràn viền» differ for this block only on a page wider than the desktop preview.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function widerOnly(string $type, array $props): bool
+    {
+        return match ($type) {
+            'video', 'faq' => ! self::ownColumn($type, $props),
+            default => ! in_array($type, self::OWN_WIDTH, true),
+        };
+    }
+
+    /**
+     * Whether a player or a list of questions keeps all it shows in a column of its own, in the middle: the
+     * standard player and the questions that fold do. A heading at the left stands at the edge of the block's
+     * width, and a long line under the player fills it.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    private static function ownColumn(string $type, array $props): bool
+    {
+        if (($props['heading_align'] ?? null) === 'left' && SectionProps::text($props, 'heading') !== '') {
+            return false;
+        }
+
+        return match ($type) {
+            'video' => ($props['player_width'] ?? null) !== 'wide' && SectionProps::text($props, 'caption') === '',
+            'faq' => ($props['style'] ?? null) !== 'open',
+            default => false,
+        };
+    }
+
+    /**
+     * Whether a choice of the look every block shares does nothing on this block, so the panel does not offer
+     * it: the boxes of a side column fill their column and paint a ground of their own, the plain call to
+     * action has no column to widen, the image slider is edge to edge, a player and questions may keep a column
+     * of their own (ownColumn), and some kinds and layouts align all of their words themselves. One the block
+     * already holds stays offered beside the default, so it can be taken back. $value '' asks about the whole
+     * row.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function idle(string $type, string $prop, string $value, array $props): bool
+    {
+        $does = match ($prop) {
+            'scheme', 'bg_image' => ! in_array($type, ['consult', 'category_list', 'file_card'], true),
+            'width' => match ($type) {
+                'consult', 'recent_posts', 'category_list', 'file_card' => false,
+                'cta' => SectionProps::choice($props, 'variant', SectionProps::CTA_VARIANTS) !== 'default'
+                    || (SectionProps::choice($props, 'side', SectionProps::CTA_SIDES) === 'stats'
+                        && SectionProps::statEntries($props, 'side_items', SectionProps::CTA_SIDE_MAX_ITEMS) !== []),
+                'hero_slider' => $value !== 'full',
+                'faq', 'video' => $value !== 'full' || ! self::ownColumn($type, $props),
+                default => true,
+            },
+            'align' => match ($type) {
+                'page_header', 'hero_slider', 'cta', 'stats', 'partners', 'quick_links', 'team', 'video' => false,
+                'features' => ! in_array($props['variant'] ?? null, ['top-rule', 'icon-cards'], true),
+                'entry_grid' => ($props['variant'] ?? null) !== 'icon-cards',
+                default => true,
+            },
+            default => true,
+        };
+        $held = $props[$prop] ?? null;
+
+        return ! $does && ($held === null || ! in_array($value, ['', $held, StyleProps::SCHEMA[$prop]['default'] ?? null], true));
+    }
+
+    /**
+     * Whether the block's heading stands at the left while no alignment is chosen: the plain list of posts or
+     * products, drawn without tabs.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function headingLeft(string $type, array $props, bool $tabs): bool
+    {
+        return ! $tabs && match ($type) {
+            'entry_grid' => SectionProps::choice($props, 'variant', SectionProps::ENTRY_GRID_VARIANTS) === 'list',
+            'product_grid' => SectionProps::choice($props, 'variant', SectionProps::PRODUCT_GRID_VARIANTS) === 'grid',
+            default => false,
+        };
+    }
+
+    /**
+     * Whether a member gave this block an edge that shows its corners: a colour set other than the page's own,
+     * a photo or a shadow. A ground the block's kind or an older layout paints is not looked at, so the panel's
+     * line about corners has to be true on those blocks too.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function edgeChosen(array $props): bool
+    {
+        return SectionProps::choice($props, 'shadow', StyleProps::SHADOW) === 'soft'
+            || match (SectionProps::choice($props, 'bg', StyleProps::BG)) {
+                'image' => ! in_array($props['bg_image'] ?? null, [null, ''], true),
+                'scheme' => SectionProps::choice($props, 'scheme', StyleProps::SCHEMES) !== 'light',
+                default => false,
+            };
+    }
+
+    /**
+     * Whether every colour set looks the same on this block now: its own photos lie behind all of its words.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function photoBehind(string $type, array $props): bool
+    {
+        $has = static fn (mixed $of): bool => is_array($of) && ! in_array($of['image_url'] ?? null, [null, ''], true);
+        $slides = is_array($props['slides'] ?? null) ? $props['slides'] : [];
+
+        return match ($type) {
+            'page_header' => $has($props),
+            'hero_slider' => $slides !== [] && array_all($slides, $has),
+            default => false,
+        };
+    }
 
     /**
      * Whether this prop is on «Trình bày»: a choice made through Editor::setBlockChoice.
@@ -204,6 +327,9 @@ final class LookRows
      */
     public static function choices(string $type, array $schema, array $props): array
     {
+        if ($type === 'columns') {
+            return self::columns($schema, $props);
+        }
         $rows = [];
         foreach (self::LOOKS[$type] ?? [] as $prop) {
             $spec = $schema[$prop] ?? null;
@@ -215,12 +341,31 @@ final class LookRows
             // the second button's colour: only the card layout draws it, and only with a second button
             $idle = $prop === 'button2_tone'
                 && (($props['variant'] ?? null) !== 'card' || trim(Cast::string($props['button2_label'] ?? '')) === '');
+            // the thin lines are drawn on a plain band, never over a photo; once on, they can be turned off
+            $idle = $idle || ($prop === 'pattern' && ($props['pattern'] ?? null) !== 'on' && self::photoBehind($type, $props));
             if (is_array($spec) && (! $idle || self::unlisted($prop, $spec, $props))) {
                 $rows[] = self::row($prop, $spec, $props);
             }
         }
 
         return $rows;
+    }
+
+    /**
+     * «Bố cục cột»: the share of two columns (three and four always share evenly), and how they stack.
+     *
+     * @param  array<array-key, mixed>  $schema
+     * @param  array<array-key, mixed>  $props
+     * @return list<Row>
+     */
+    private static function columns(array $schema, array $props): array
+    {
+        $spec = $schema['ratio'] ?? null;
+        $share = ColumnsParts::count($props) === 2 && is_array($spec)
+            ? self::row('ratio', $spec, $props)
+            : self::line('ratio', 'entries.prop.ratio', Cast::string(__('entries.pb.col_even')));
+
+        return [$share, self::line('phone', 'entries.pb.col_phone_label', Cast::string(__('entries.pb.col_phone')))];
     }
 
     /**

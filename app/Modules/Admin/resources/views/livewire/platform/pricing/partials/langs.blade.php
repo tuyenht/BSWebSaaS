@@ -24,9 +24,16 @@
     $benBad = ! $isDef && $cur !== null && trim($cur['name']) !== '' && ($benLines < 3 || $benLines > 12);
 @endphp
 <section class="{{ $card }}" aria-labelledby="gb-tr-h">
-    <div class="flex flex-col gap-1 border-b border-border px-4 py-3">
-        <h2 id="gb-tr-h" class="{{ $h2 }}">{{ __('admin.pricing_tr_title') }}</h2>
-        <p class="{{ $sub }}">{{ __('admin.pricing_tr_sub', ['lang' => $defL]) }}</p>
+    <div class="flex flex-wrap items-start gap-3 border-b border-border px-4 py-3">
+        <div class="flex min-w-0 flex-1 flex-col gap-1">
+            <h2 id="gb-tr-h" tabindex="-1" class="{{ $h2 }}">{{ __('admin.pricing_tr_title') }}</h2>
+            <p class="{{ $sub }}">{{ __('admin.pricing_tr_sub', ['lang' => $defL]) }}</p>
+        </div>
+        @if ($canEdit)
+            <x-bs-admin::button size="sm" wire:click="translateMissing" :disabled="! $aiOn || $aiEmpty === []" wire:loading.attr="disabled" wire:target="translateMissing,translateNext,translateCell">
+                <x-bs-admin::icon name="ri-translate-2" class="size-4" />{{ $aiEmpty === [] ? __('admin.pricing_tr_ai_none') : __('admin.pricing_tr_ai_all', ['n' => count($aiEmpty)]) }}
+            </x-bs-admin::button>
+        @endif
     </div>
     <x-bs-admin::table>
         <caption class="sr-only">{{ __('admin.pricing_tr_caption') }}</caption>
@@ -43,7 +50,7 @@
                     @foreach (PricingBoard::LOCALES as $l)
                         @php [$ck, $ci, $cl] = $status($code, $l); @endphp
                         <td>
-                            <x-bs-admin::button size="sm" variant="ghost" color="primary" :aria-pressed="Index::k($code) === $trPlan && $l === $trLoc ? 'true' : 'false'" wire:click="pickCell({{ \Illuminate\Support\Js::from($code) }}, {{ \Illuminate\Support\Js::from($l) }})"
+                            <x-bs-admin::button id="gb-tr-cell-{{ Index::k($code) }}-{{ $l }}" size="sm" variant="ghost" color="primary" :aria-pressed="Index::k($code) === $trPlan && $l === $trLoc ? 'true' : 'false'" wire:click="pickCell({{ \Illuminate\Support\Js::from($code) }}, {{ \Illuminate\Support\Js::from($l) }})"
                                 :aria-label="__('admin.pricing_tr_cell_aria', ['plan' => PricingBoard::name($p), 'lang' => $locLabel($l), 'status' => $cl])">
                                 <x-bs-admin::badge soft :color="$tone[$ck]"><x-bs-admin::icon :name="$ci" class="size-3.5" />{{ $cl }}</x-bs-admin::badge>
                             </x-bs-admin::button>
@@ -78,23 +85,30 @@
                 @else
                     <div class="flex flex-col gap-1.5">
                         <label for="gb-tr-n" class="text-body font-medium text-text-strong">{{ __('admin.pricing_pk_name') }}</label>
-                        <input id="gb-tr-n" type="text" lang="{{ $trLoc }}" wire:model.live.blur="tr.{{ $trLoc }}.{{ $trPlan }}.name" maxlength="{{ Index::NAME_MAX }}" @readonly($ro)
+                        <input id="gb-tr-n" type="text" lang="{{ $trLoc }}" wire:model.live.blur="tr.{{ $trLoc }}.{{ $trPlan }}.name" maxlength="{{ Index::NAME_MAX }}" @readonly($ro) wire:loading.attr="readonly" wire:target="translateMissing,translateNext,translateCell"
                             aria-describedby="gb-tr-nc" class="field {{ $input }}">
                         <span id="gb-tr-nc" class="text-caption text-text-muted tabular-nums">{{ mb_strlen($cur['name']) }}/{{ Index::NAME_MAX }}</span>
                     </div>
                     <div class="flex flex-col gap-1.5">
                         <label for="gb-tr-f" class="text-body font-medium text-text-strong">{{ __('admin.pricing_pk_fit') }}</label>
-                        <input id="gb-tr-f" type="text" lang="{{ $trLoc }}" wire:model.live.blur="tr.{{ $trLoc }}.{{ $trPlan }}.fit" maxlength="{{ Index::FIT_MAX }}" @readonly($ro) class="field {{ $input }}">
+                        <input id="gb-tr-f" type="text" lang="{{ $trLoc }}" wire:model.live.blur="tr.{{ $trLoc }}.{{ $trPlan }}.fit" maxlength="{{ Index::FIT_MAX }}" @readonly($ro) wire:loading.attr="readonly" wire:target="translateMissing,translateNext,translateCell" class="field {{ $input }}">
                     </div>
                     <div class="flex flex-col gap-1.5">
                         <label for="gb-tr-b" class="text-body font-medium text-text-strong">{{ __('admin.pricing_tr_ben_label') }}</label>
-                        <textarea id="gb-tr-b" lang="{{ $trLoc }}" rows="4" wire:model.live.blur="tr.{{ $trLoc }}.{{ $trPlan }}.ben" @readonly($ro)
+                        <textarea id="gb-tr-b" lang="{{ $trLoc }}" rows="4" wire:model.live.blur="tr.{{ $trLoc }}.{{ $trPlan }}.ben" @readonly($ro) wire:loading.attr="readonly" wire:target="translateMissing,translateNext,translateCell"
                             aria-invalid="{{ $benBad ? 'true' : 'false' }}" @if ($benBad) aria-describedby="gb-tr-bh" @endif
                             class="field {{ $input }} min-h-22 resize-y py-2"></textarea>
                         @if ($benBad)
                             <p id="gb-tr-bh" class="m-0 flex items-start gap-1.5 text-small text-danger-text"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 size-4 shrink-0" />{{ __('admin.pricing_tr_ben_err') }}</p>
                         @endif
                     </div>
+                    @if ($canEdit && in_array([$trLoc, $trPlan], $aiEmpty, true))
+                        <div>
+                            <x-bs-admin::button size="sm" wire:click="translateCell" :disabled="! $aiOn" wire:loading.attr="disabled" wire:target="translateMissing,translateNext,translateCell">
+                                <x-bs-admin::icon name="ri-translate-2" class="size-4" />{{ __('admin.pricing_tr_ai_one') }}
+                            </x-bs-admin::button>
+                        </div>
+                    @endif
                     @if ($k === 'warn')
                         <x-bs-admin::alert color="warning" icon="ri-robot-2" role="status">{{ __('admin.pricing_tr_ai_note', ['lang' => $defL]) }}</x-bs-admin::alert>
                         @if ($canEdit)

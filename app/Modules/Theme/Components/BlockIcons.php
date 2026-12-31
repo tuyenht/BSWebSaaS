@@ -39,6 +39,7 @@ final class BlockIcons
     /** Which list of which block type holds icons, and from which set. */
     private const array LISTS = [
         'features' => ['items' => self::FEATURES],
+        'columns' => ['items' => self::FEATURES],
         'quick_links' => ['items' => self::LINKS],
         'about' => ['links' => self::LINKS],
     ];

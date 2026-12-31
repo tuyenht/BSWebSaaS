@@ -826,7 +826,7 @@ svg.sf-fc-bar__icon:has(.sf-fc__z) {
     overflow: auto;
     overscroll-behavior: contain;
     border: 0;
-    border-radius: 12px;
+    border-radius: var(--rb, 12px);
     background: var(--color-surface, #fff);
     color: var(--color-text-strong, #3c4765);
     box-shadow: 0 10px 30px -6px rgb(15 23 42 / 35%);
@@ -853,7 +853,7 @@ svg.sf-fc-bar__icon:has(.sf-fc__z) {
     gap: 10px;
     min-height: 44px;
     padding: 0 8px;
-    border-radius: 8px;
+    border-radius: var(--rb, 8px);
     color: inherit;
     text-decoration: none;
 }

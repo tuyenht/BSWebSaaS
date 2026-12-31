@@ -19,8 +19,10 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Js;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -393,10 +395,34 @@ it('draws the lock on a plan without AI words, or nothing where upgrades are not
         $page = caiPage($this->editor)->assertSeeHtml('data-ai-locked')->assertSee(__('media.drw.ai_lock_note'))->assertDontSeeHtml('data-ai-translate')->assertDontSeeHtml('data-ai-quota')
             // an editor of categories does not handle the payments: whom to ask, and no button
             ->assertSeeHtml('data-plan-lock-ask')->assertSee(__('admin.pu.ask_billing'))->assertDontSeeHtml('data-plan-lock-cta')->assertDontSee(__('admin.plan_lock.cta'));
+        // the lock's mark of the message, as the page hands it to the script
+        preg_match('/ d="([^"]+)"/', Blade::render('<x-bs-admin::icon name="ri-lock" />'), $lock);
+        expect($page->html())->toMatch('/lockMark.{0,400}'.preg_quote($lock[1], '/').'/s');
+        expect($page->html())->toContain(trim((string) Js::from(__('form_builder.ai.lock_toast_ask')), "'"));
         expect(caiCall($page, 'aiFill', caiItem($this->category->ulid), 'en')['message'])->toBe(__('catalog.ai.locked'));
         app(UpgradeInvitation::class)->set(false);
         caiPage($this->editor)->assertDontSeeHtml('data-ai-locked')->assertDontSeeHtml('data-ai-translate');
         TextTranslationAgent::assertNeverPrompted();
+    });
+    app(UpgradeInvitation::class)->set($was);
+});
+
+it('names in the lock\'s message the button drawn beside it, and none where no button is drawn', function (): void {
+    aiWordsPlan(0);
+    caiFake();
+    $owner = caiUser(['taxonomies.manage', 'entries.view', 'billing.manage', 'settings.manage']);
+    // the message as the page hands it to the drawer's script
+    $message = fn (string $text): string => substr((string) Js::from(['locked' => $text]), strlen("JSON.parse('{"), -strlen('}\')'));
+    $was = app(UpgradeInvitation::class)->isOn();
+    caiIn(['en'], function () use ($owner, $message): void {
+        app(UpgradeInvitation::class)->set(true);
+        caiPage($owner)->assertSeeHtml('data-plan-lock-cta')
+            ->assertSee($message('Gói hiện tại chưa có tính năng Dịch — bấm "Xem gói nâng cấp" ở ngay cạnh.'), false);
+
+        // no way to reach the support desk: nothing leads there
+        config(['support.mailbox' => '', 'mail.from.address' => '']);
+        caiPage($owner)->assertSeeHtml('data-ai-locked')->assertDontSeeHtml('data-plan-lock-cta')->assertDontSeeHtml('data-plan-lock-ask')
+            ->assertSee($message('Gói hiện tại chưa có tính năng Dịch.'), false);
     });
     app(UpgradeInvitation::class)->set($was);
 });

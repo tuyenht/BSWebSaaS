@@ -9,9 +9,9 @@
  * overriding `site_settings.theme.tokens` — no CSS edit needed (design.md §19).
  * An Vinh's current values (what you'll see if you inspect a rendered page):
  *   --ink      #111111 default → An Vinh #0f172a (slate-900) — headings, dark
- *              surface fills (header/footer), text-on-`--primary`
- *   --primary  #3b82f6 default → An Vinh #f59e0b (amber-500) — accent, CTA,
- *              section borders; hover/light shades are `color-mix()` off this
+ *              surface fills (header/footer)
+ *   primary    #3b82f6 default → An Vinh #f59e0b (amber-500) — the site's own
+ *              colour: accent, CTA, section borders (painted as `--color-primary`)
  *   --surface  #ffffff (card backgrounds; page-bg/pagination-bg are tints of it)
  *   --body     #333333 default → An Vinh #334155 (slate-700) — long-form copy;
  *              secondary/muted text shades are `color-mix()` off this
@@ -25,8 +25,9 @@
  *   surface = `var(--color-primary-text)` — ThemeResolver darkens the brand seed (hue kept) until it
  *   clears 4.5:1 against --surface AND the page background below, since breadcrumb and contact
  *   details sit straight on the page (a light brand like An Vinh's amber alone reads ≈2.1:1).
- *   `--primary` stays for fills, borders and text on the dark header/hero/footer, where the
- *   darkened role would read worse.
+ *   Fills, borders and accents are painted `var(--color-primary)` and what is drawn on a fill is
+ *   `var(--color-on-primary)`; brand-colored text and icons on the dark header/footer/bands are
+ *   `var(--color-primary-on-dark)`. The `primary` seed stays the colour the site chose.
  *
  * Architecture: BEM (.block__element--modifier), mobile-first, zero JS framework.
  * No @import 'tailwindcss' — passed through Vite as plain CSS.
@@ -49,7 +50,7 @@
  * fallback and the next page has Inter from the cache, so text never repaints late (measured on CI
  * 02/11, home page LCP 1.51 s with optional vs 1.65 s with swap). "Inter-Fallback" is local Arial
  * resized to Inter's metrics, so either look takes the same room: a site sets --font-body to
- * `Inter, Inter-Fallback, system-ui, sans-serif`.
+ * `Inter, Inter-Fallback, system-ui, sans-serif`, the default.
  */
 @font-face {
     font-family: "Inter";
@@ -74,6 +75,29 @@
        Ơ Ư, ỳ–ỹ, ₫, the shared combining marks): overlapping ranges made every Vietnamese page
        download this 74 KB file too. */
     unicode-range: U+0100-0101, U+0104-010F, U+0112-0127, U+012A-0130, U+0132-0151, U+0154-0167, U+016A-019F, U+01A2-01AE, U+01B1-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EFA-1EFF, U+20A0-20AA, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* The heading faces a website can pair with Inter (OFL, public/fonts/OFL-*.txt; bold only, built by
+   scripts/build-heading-fonts.py). One downloads only when a site's --font-heading names it. Their
+   family names are private, so a site's own `font` never picks up a bold-only file by name. */
+@font-face {
+    font-family: "Website Heading Sans";
+    font-style: normal;
+    font-weight: 400 900;
+    font-display: optional;
+    src: url("/fonts/heading-bvp.woff2") format("woff2");
+    /* Keep in step with RANGES in scripts/build-heading-fonts.py. */
+    unicode-range: U+0000-00FF, U+0102-0103, U+0110-0111, U+0128-0129, U+0131, U+0152-0153, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+2000-206F, U+2074, U+20AB-20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Website Heading Serif";
+    font-style: normal;
+    font-weight: 400 900;
+    font-display: optional;
+    src: url("/fonts/heading-serif.woff2") format("woff2");
+    /* Keep in step with RANGES in scripts/build-heading-fonts.py. */
+    unicode-range: U+0000-00FF, U+0102-0103, U+0110-0111, U+0128-0129, U+0131, U+0152-0153, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+2000-206F, U+2074, U+20AB-20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 @font-face {
@@ -120,6 +144,48 @@ html {
     }
 }
 
+/* The website has its motion switched off (data-motion="off" on <html>): every page behaves as for a
+   visitor who asked for less motion, whatever stylesheet the moving part is in. Nothing animates or
+   glides, a hover does not lift or zoom, and a number waiting to be counted up shows at once. */
+html[data-motion="off"] {
+    scroll-behavior: auto;
+}
+
+html[data-motion="off"] *,
+html[data-motion="off"] *::before,
+html[data-motion="off"] *::after {
+    animation: none !important;
+    transition: none !important;
+}
+
+html[data-motion="off"]::view-transition-group(*),
+html[data-motion="off"]::view-transition-old(*),
+html[data-motion="off"]::view-transition-new(*) {
+    animation: none !important;
+}
+
+html[data-motion="off"] :is(
+    .entry-grid__card:hover, .sf-card:hover, .sf-card:hover :is(.sf-card__img, .sf-card__icon, .sf-card__arrow),
+    :is(.sf-feature--link, .sf-fcard--link, .sf-hcard--link):hover .sf-card__arrow,
+    .sf-feature:hover, .sf-hcard:hover, .sf-qlinks__tile:hover, .cta__button.cta__button--pill:hover,
+    .sf-slide__cta:hover, .sf-fc__btn:hover, .sf-fc__dial:hover,
+    .sf-video__play:is(:hover, :focus-visible) .sf-video__icon
+) {
+    transform: none !important;
+}
+
+html[data-motion="off"] .sf-gallery__img {
+    scale: none !important;
+}
+
+html[data-motion="off"] .sf-factory:hover {
+    box-shadow: none;
+}
+
+html[data-motion="off"] .sf-stat__value [data-count] {
+    opacity: 1;
+}
+
 @media (max-width: 639.98px) {
     html {
         --sf-root: clamp(0.9375rem, var(--text-base, 1rem), 1rem);
@@ -148,6 +214,42 @@ body {
     font-size: 1rem;
     line-height: 1.6;
     -webkit-font-smoothing: antialiased;
+}
+
+/* A font pair's heading face (--font-heading, printed only for such a pair): headings, the website's
+   name as text and the titles drawn as something else than a heading. Without it nothing changes. */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+.site-footer__company,
+.site-footer__heading,
+.post-nav__title,
+.post-toc__title,
+.slot-recent__name,
+.slot-file__title,
+.sf-lib__name,
+.sf-doc__toc-title,
+.sf-cookie__title,
+.sf-empty-box__title,
+.lead-form__sent-title,
+.lead-form__fail-title,
+.sf-ad__title,
+.sf-fc-sheet__h,
+.sf-bnr-h,
+.sf-search__cta-t b,
+.sf-faq__q,
+.sf-cols__title,
+.category__item a,
+.latest-posts__item a,
+.post-toc-phone__summary,
+.sf-legal__link,
+.sf-legal__sum,
+.sf-legal__annex-n b,
+.sf-legal__sheet-h b {
+    font-family: var(--font-heading, inherit);
 }
 
 /* Form placeholders are text → same readable muted step as secondary copy (>=4.5:1 on the surface),
@@ -216,7 +318,7 @@ p {
     background: var(--color-surface);
     color: var(--color-text-strong);
     font-weight: 700;
-    border-radius: 0.375rem;
+    border-radius: var(--rc, 0.375rem);
 }
 
 .sf-skip:focus {
@@ -352,10 +454,11 @@ p {
     left: 0;
     z-index: 60;
     background: color-mix(in srgb, var(--color-dark) 85%, white);
-    border-radius: 0.375rem;
+    border-radius: var(--rb, 0.375rem);
     box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.4);
     min-width: 11rem;
-    padding: 0.375rem 0;
+    /* The rows' fills reach both sides: the first and last stay clear of a rounded corner. */
+    padding: max(0.375rem, var(--rb, 0px)) 0;
     display: none;
 }
 
@@ -373,7 +476,7 @@ p {
     color: color-mix(in srgb, var(--color-dark) 22%, white);
     font-size: 0.875rem;
     font-weight: 600;
-    border-radius: 0.25rem;
+    border-radius: var(--rc, 0.25rem);
     white-space: nowrap;
     transition: background 0.15s, color 0.15s;
 }
@@ -422,7 +525,7 @@ html:not(.sf-js) .site-nav__item:focus-within > .site-nav__list--level-1 {
     min-width: 2.5rem;
     min-height: 2.5rem;
     padding: 0;
-    border-radius: 0.25rem;
+    border-radius: var(--rc, 0.25rem);
     color: color-mix(in srgb, var(--color-dark) 22%, white);
 }
 
@@ -571,10 +674,10 @@ main:has(.hero, .sf-slider) .page__title {
     color: var(--color-surface);
 }
 
-/* On a photo (the title band) every level is white: over a white photo behind the 55% overlay it
-   still reads 4.76:1, where the light grey would not. */
+/* On the title band every level has the band's own colour: white over a photo (over a white one behind the
+   55% overlay it still reads 4.76:1, where the light grey would not), a colour set's words on its ground. */
 .page-band .sf-crumbs--dark,
-.page-band .sf-crumbs--dark .sf-crumbs__current {
+.page-band .sf-crumbs--dark :is(.sf-crumbs__current, .sf-crumbs__link:hover, .sf-crumbs__link:focus-visible) {
     color: inherit;
 }
 
@@ -722,7 +825,7 @@ main:has(.hero, .sf-slider) .page__title {
 
 .site-footer__link:hover,
 .site-footer__link:focus-visible {
-    color: var(--color-primary);
+    color: var(--color-primary-on-dark);
 }
 
 .site-footer__bottom {
@@ -764,6 +867,24 @@ main:has(.hero, .sf-slider) .page__title {
     .sf-container {
         padding-inline: 2rem;
     }
+}
+
+/* The notice bar above the header (theme::partials.header): the brand fill and its fitted text colour.
+   It is not sticky: it scrolls away with the page. */
+.sf-notice {
+    background: var(--color-primary);
+    color: var(--color-on-primary);
+    font-size: 0.875em;
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: center;
+}
+
+.sf-notice p {
+    margin: 0;
+    padding-block: 0.5em;
+    text-wrap: balance;
+    overflow-wrap: break-word;
 }
 
 /* Header: the top bar scrolls away, the main bar stays (sticky by the top bar's height). */
@@ -828,12 +949,12 @@ html:has(.sf-header--sticky) {
 }
 
 .sf-topbar__item .sf-icon {
-    color: var(--color-primary);
+    color: var(--color-primary-on-dark);
 }
 
 .sf-topbar__link:hover,
 .sf-topbar__link:focus-visible {
-    color: var(--color-primary);
+    color: var(--color-primary-on-dark);
 }
 
 /* Visibility by breakpoint (`from`), plus an optional "also below" for the phone on small screens. */
@@ -1000,7 +1121,7 @@ html:has(.sf-header--sticky) {
     justify-content: center;
     width: 2.75rem;
     height: 2.75rem;
-    border-radius: 0.375rem;
+    border-radius: var(--rc, 0.375rem);
     color: var(--color-on-dark, color-mix(in srgb, var(--color-dark) 40%, white));
 }
 
@@ -1038,7 +1159,7 @@ html:has(.sf-header--sticky) {
     min-width: max(44px, 2.75rem);
     min-height: max(44px, 2.75rem);
     padding: 0 0.75rem;
-    border-radius: 0.375rem;
+    border-radius: var(--rc, 0.375rem);
     color: var(--color-on-dark, color-mix(in srgb, var(--color-dark) 40%, white));
     font-weight: 600;
     white-space: nowrap;
@@ -1054,7 +1175,7 @@ html:has(.sf-header--sticky) {
     justify-content: center;
     min-height: max(44px, 2.75rem);
     padding: 0.4em 1em;
-    border-radius: 0.5rem;
+    border-radius: min(var(--rc, 0.5rem), 1.75rem);
     background: var(--color-primary);
     color: var(--color-on-primary);
     font-size: 0.875rem;
@@ -1199,7 +1320,7 @@ html:has(.sf-header--sticky) {
     justify-content: center;
     width: 2.75rem;
     height: 2.75rem;
-    border-radius: 0.375rem;
+    border-radius: var(--rc, 0.375rem);
     color: var(--color-on-dark, color-mix(in srgb, var(--color-dark) 40%, white));
     transition: background-color 0.3s, color 0.3s;
 }
@@ -1252,7 +1373,7 @@ html:has(.sf-header--sticky) {
     z-index: 3;
     display: none;
     padding: 0.3125rem 0.625rem;
-    border-radius: 0.375rem;
+    border-radius: var(--rb, 0.375rem);
     background: #fff;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
     color: #0f172a;
@@ -1316,7 +1437,7 @@ html:has(.sf-header--sticky) {
     max-height: calc(100dvh - var(--sf-spanel-top, 0px) - 1rem);
     overflow-y: auto;
     padding: 1.375rem 1.5rem 1.125rem;
-    border-radius: 0 0 1rem 1rem;
+    border-radius: 0 0 var(--rl, 1rem) var(--rl, 1rem);
     background: #fff;
     box-shadow: 0 18px 40px rgba(15, 23, 42, 0.22);
     color: #0f172a;
@@ -1356,7 +1477,7 @@ html:has(.sf-header--sticky) {
     gap: 0.75rem;
     height: 3.5rem;
     padding: 0 0.25rem 0 1.125rem;
-    border-radius: 0.75rem;
+    border-radius: var(--rb, 0.75rem);
     background: #fff;
     box-shadow: inset 0 0 0 1px #848e9e;
     color: #64748b;
@@ -1398,7 +1519,7 @@ html:has(.sf-header--sticky) {
     height: 3rem;
     padding: 0 1.375rem;
     border: 0;
-    border-radius: 0.5625rem;
+    border-radius: var(--rb, 0.5625rem);
     background: var(--color-primary);
     color: var(--color-on-primary, #0f172a);
     font: inherit;
@@ -1420,7 +1541,7 @@ html:has(.sf-header--sticky) {
     height: 3rem;
     gap: 0.5rem;
     padding: 0 0.125rem 0 1rem;
-    border-radius: 999px;
+    border-radius: var(--rc, 999px);
 }
 
 .sf-sfield--s .sf-sfield__in {
@@ -1430,7 +1551,7 @@ html:has(.sf-header--sticky) {
 .sf-sfield--s .sf-sfield__go {
     height: 2.75rem;
     padding: 0 1rem;
-    border-radius: 999px;
+    border-radius: var(--rc, 999px);
 }
 
 .sf-sform__x {
@@ -1478,7 +1599,7 @@ html:has(.sf-header--sticky) {
     align-items: center;
     min-height: 2.75rem;
     padding: 0 1.125rem;
-    border-radius: 999px;
+    border-radius: var(--rc, 999px);
     background: #fff;
     box-shadow: inset 0 0 0 1px #cbd5e1;
     color: #334155;
@@ -1548,7 +1669,7 @@ html:has(.sf-header--sticky) {
     .sf-sform--panel .sf-sfield {
         height: 3rem;
         gap: 0.5rem;
-        border-radius: 999px;
+        border-radius: var(--rc, 999px);
         padding: 0 0.125rem 0 1rem;
     }
 
@@ -1559,7 +1680,7 @@ html:has(.sf-header--sticky) {
     .sf-sform--panel .sf-sfield__go {
         height: 2.75rem;
         padding: 0 1rem;
-        border-radius: 999px;
+        border-radius: var(--rc, 999px);
     }
 
     .sf-sform--panel {
@@ -1590,7 +1711,7 @@ html:has(.sf-header--sticky) {
     min-height: 2.5rem;
     padding: 0.5rem 0.75rem;
     border: 0;
-    border-radius: 0.375rem;
+    border-radius: var(--rc, 0.375rem);
     background: none;
     color: var(--color-on-dark, color-mix(in srgb, var(--color-dark) 40%, white));
     font-family: inherit;
@@ -1671,7 +1792,7 @@ html:has(.sf-header--sticky) {
 :where(.sf-nav--desk) .sf-nav__sublink:hover,
 :where(.sf-nav--desk) .sf-nav__sublink:focus-visible,
 :where(.sf-nav--desk) .sf-nav__sublink[aria-current="page"] {
-    background: var(--color-dark-line, color-mix(in srgb, var(--color-dark) 75%, white));
+    background: var(--color-dark-line, var(--color-dark)); /* as .sf-factory__chip: the line mix is too light under brand text */
     color: var(--color-primary-on-dark, var(--color-primary));
 }
 
@@ -1686,9 +1807,9 @@ html:has(.sf-header--sticky) {
     z-index: 60;
     width: 14rem;
     margin-top: 0.75rem;
-    padding: 0.25rem 0;
+    padding: max(0.25rem, var(--rb, 0px)) 0;
     background: var(--color-dark-raised, color-mix(in srgb, var(--color-dark) 88%, white));
-    border-radius: 0.375rem;
+    border-radius: var(--rb, 0.375rem);
     box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.4), 0 4px 6px -4px rgba(0, 0, 0, 0.4);
     opacity: 0;
     visibility: hidden;
@@ -1722,7 +1843,7 @@ html:not(.sf-js) .sf-nav--desk .sf-nav__item--parent:focus-within > .sf-nav__pan
     height: 48px;
     padding: 0;
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--rb, 10px);
     background: color-mix(in srgb, #fff 14%, transparent);
     color: var(--color-on-dark, color-mix(in srgb, var(--color-dark) 40%, white));
     font-size: 12px;
@@ -2133,7 +2254,7 @@ html.sf-menu-open {
     position: absolute;
     inset: 2px 8px;
     z-index: -1;
-    border-radius: 10px;
+    border-radius: var(--rb, 10px);
 }
 
 @media (hover: hover) {
@@ -2242,7 +2363,7 @@ html:not(.sf-js) .sf-nav--mob .sf-nav__panel {
     min-height: 48px;
     margin: 6px 12px;
     padding: 10px 12px;
-    border-radius: 12px;
+    border-radius: var(--rb, 12px);
     box-shadow: var(--sf-dw-cta-ring);
     font-size: 1.0625rem;
     font-weight: 600;
@@ -2283,7 +2404,7 @@ html:not(.sf-js) .sf-nav--mob .sf-nav__panel {
     margin: 16px 24px 24px;
     padding: 8px 12px;
     border: 1px solid var(--sf-dw-ctl);
-    border-radius: 10px;
+    border-radius: var(--rb, 10px);
     color: var(--sf-dw-strong);
     font-size: 1rem;
     font-weight: 600;
@@ -2374,7 +2495,7 @@ html:not(.sf-js) .sf-nav--mob .sf-nav__panel {
     margin: 4px 0 0;
     padding: 0;
     border: 1px solid var(--sf-dw-ctl);
-    border-radius: 10px;
+    border-radius: var(--rb, 10px);
     list-style: none;
 }
 
@@ -2394,7 +2515,7 @@ html:not(.sf-js) .sf-nav--mob .sf-nav__panel {
     min-height: 44px;
     margin: -1px;
     padding: 0 8px;
-    border-radius: 10px;
+    border-radius: var(--rb, 10px);
     color: var(--sf-dw-ink);
     font-size: 0.9375rem;
     font-weight: 500;
@@ -2496,7 +2617,12 @@ html:not(.sf-js) .sf-nav--mob .sf-nav__panel {
 .sf-lang-r:focus-visible {
     outline: 2px solid var(--sf-dw-strong);
     outline-offset: -2px;
-    border-radius: 10px;
+}
+
+/* The back button is not here: its corner is a button's at rest and under focus alike. */
+.sf-lang-h:is(:focus-visible),
+.sf-lang-r:focus-visible {
+    border-radius: var(--rb, 10px);
 }
 
 @media (hover: hover) {
@@ -2633,7 +2759,7 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     min-height: 44px;
     padding: 0 14px 0 8px;
     border: 1px solid var(--sf-dw-ctl);
-    border-radius: 10px;
+    border-radius: var(--rc, 10px);
     background: none;
     color: var(--sf-dw-strong);
     font: inherit;
@@ -2652,6 +2778,8 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
 
 .sf-lang-sub__t {
     margin: 0;
+    /* A menu's title, though it is an h2: the body face, like the row that opens it. */
+    font-family: var(--font-body);
     color: var(--sf-dw-ink);
     font-size: 1.0625rem;
     font-weight: 600;
@@ -2667,7 +2795,7 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     margin: 12px 24px 4px;
     padding: 0 12px;
     border: 1px solid var(--sf-dw-ctl);
-    border-radius: 10px;
+    border-radius: var(--rb, 10px);
     color: var(--sf-dw-muted);
 }
 
@@ -2765,7 +2893,7 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     gap: 0.5rem;
     min-height: 48px;
     padding: 0.25rem 1rem;
-    border-radius: 12px;
+    border-radius: var(--rb, 12px);
     font-size: 1rem;
     font-weight: 700;
     text-align: center;
@@ -2882,7 +3010,7 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
 .sf-menu__badge {
     margin-left: 0.375rem;
     padding: 0.0625rem 0.375rem;
-    border-radius: 999px;
+    border-radius: var(--rc, 999px);
     background: var(--color-primary);
     color: var(--color-on-primary);
     font-size: 0.75rem;
@@ -3083,7 +3211,7 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
 }
 
 .sf-footer__fact .sf-icon {
-    color: var(--color-primary);
+    color: var(--color-primary-on-dark);
 }
 
 /* The hotline and email sit after a label in the same colour: a soft underline marks them as links
@@ -3288,7 +3416,7 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     padding: 1.5rem;
     background: var(--color-dark-raised, color-mix(in srgb, var(--color-dark) 88%, white));
     border: 1px solid var(--color-dark-line, color-mix(in srgb, var(--color-dark) 75%, white));
-    border-radius: 0.5rem;
+    border-radius: var(--rb, 0.5rem);
     transition: border-color 0.3s, box-shadow 0.3s;
 }
 
@@ -3307,9 +3435,9 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
 .sf-factory__icon {
     display: inline-flex;
     padding: 0.75rem;
-    background: var(--color-dark-line, color-mix(in srgb, var(--color-dark) 75%, white));
-    border-radius: 0.375rem;
-    color: var(--color-primary);
+    background: var(--color-dark-line, var(--color-dark)); /* as .sf-factory__chip: the line mix is too light under the brand colour */
+    border-radius: var(--rb, 0.375rem);
+    color: var(--color-primary-on-dark);
 }
 
 .sf-factory__titles {
@@ -3339,7 +3467,7 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     /* A site's own line color, else the dark fill: brand text (--color-primary-on-dark, readable on the
        dark fill and the card) would not reach 4.5:1 on the lighter line mix. */
     background: var(--color-dark-line, var(--color-dark));
-    border-radius: 0.375rem;
+    border-radius: var(--rc, 0.375rem);
     color: var(--color-primary-on-dark);
     font-size: 0.75rem;
     font-weight: 600;
@@ -3396,7 +3524,7 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     margin-top: 1.5rem;
     padding: 0.375rem 0.75rem;
     border: 1px solid color-mix(in srgb, var(--color-dark-line, #334155) 60%, var(--color-on-dark-muted, #94a3b8));
-    border-radius: 0.375rem;
+    border-radius: min(var(--rc, 0.375rem), 1.75rem);
     /* Its own text color, the card's name color, never one inherited from the footer: and no color
        transition, so no frame of it (a page load, a hover leaving) is ever drawn below 4.5:1. */
     color: var(--color-on-dark, color-mix(in srgb, var(--color-dark) 40%, white));
@@ -3436,8 +3564,15 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     min-height: 13rem;
     overflow: hidden;
     background: var(--sch-bg, var(--color-dark));
-    color: #fff;
+    color: var(--sch-body, #fff);
     text-align: center;
+}
+
+/* Over a photo every word is white, also in a colour set, whose words are fitted to its own ground: the
+   light grey, too, reads under 4.5:1 over a light photo behind the overlay. */
+.page-band:has(> .page-band__bg) {
+    --sch-head: #fff;
+    --sch-body: #fff;
 }
 
 .page-band__bg {
@@ -3483,21 +3618,11 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     text-wrap: pretty; /* no lone word on the last line (where the browser supports it) */
 }
 
-/* Over a photo the subtitle is white like the title: the light grey reads under 4.5:1 over a light
-   photo behind the overlay. */
-.page-band:has(> .page-band__bg) .page-band__subtitle {
-    color: var(--sch-body, currentColor);
-}
-
 /* The page's days under the title (the layout with a table of contents). */
 .page-band__dates {
     margin: 1rem 0 0;
     color: var(--sch-body, var(--color-on-dark, color-mix(in srgb, var(--color-dark) 40%, white)));
     font-size: 0.875rem;
-}
-
-.page-band:has(> .page-band__bg) .page-band__dates {
-    color: var(--sch-body, currentColor);
 }
 
 /* Touch screens: every control of the rich chrome reaches 44px, at every width. */
@@ -4024,15 +4149,15 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
 }
 
 /* ───── Page heads: title band variants, section head alignment and rule ───── */
-/* A title band without a photo: dark with the thin diagonal pattern the boards draw (45deg and -45deg lines, 10% white). */
+/* A title band without a photo: dark with the thin diagonal pattern the boards draw (45deg and -45deg lines, 10% of the title's colour: white, or the colour set's). */
 .page-band--pattern::before {
     content: "";
     position: absolute;
     inset: 0;
     opacity: 0.1;
     background-image:
-        repeating-linear-gradient(45deg, #fff 0 1px, transparent 1px 22px),
-        repeating-linear-gradient(-45deg, #fff 0 1px, transparent 1px 22px);
+        repeating-linear-gradient(45deg, var(--sch-head, #fff) 0 1px, transparent 1px 22px),
+        repeating-linear-gradient(-45deg, var(--sch-head, #fff) 0 1px, transparent 1px 22px);
     pointer-events: none;
 }
 
@@ -4058,7 +4183,16 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
 .page-band__mark .icon {
     width: 2.5rem;
     height: 2.5rem;
-    color: var(--color-dark);
+    color: inherit;
+}
+
+/* On the brand set's ground the disc would be the ground's own colour: it takes the main button's pair. */
+.sf-s--sch-brand .page-band__mark {
+    background: var(--sch-pri-bg);
+}
+
+.sf-s--sch-brand .page-band__mark .icon {
+    color: var(--sch-pri-fg);
 }
 
 @media (prefers-reduced-motion: no-preference) {

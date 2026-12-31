@@ -25,7 +25,7 @@ final class StructuredData
     /**
      * @param  array<string, mixed>  $page  the head's view data: brand, branchPlaces, canonical, lang, title,
      *                                      description, ldPage, posts, cards, websiteLd, productLd, jobLd,
-     *                                      articleLd, faqLd, breadcrumb, notFound, preview
+     *                                      articleLd, faqLd, files (the MediaObjects the page offers), breadcrumb, notFound, preview
      * @return array<string, mixed>|null
      */
     public static function build(array $page): ?array
@@ -153,6 +153,9 @@ final class StructuredData
             'isPartOf' => $siteId !== null ? ['@id' => $siteId] : null,
             'breadcrumb' => $breadcrumbId !== null ? ['@id' => $breadcrumbId] : null,
         ]);
+        if (is_array($page['files'] ?? null) && $page['files'] !== []) {
+            $node['associatedMedia'] = array_values($page['files']);
+        }
         if ($type === 'CollectionPage') {
             $items = self::listItems($page);
             if ($items !== []) {

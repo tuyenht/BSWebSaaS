@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Providers;
 use App\Modules\Shared\Contracts\EdgeCache;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\EdgeCachePause;
+use App\Modules\Storefront\Console\AiToolReadsReport;
 use App\Modules\Storefront\Console\FlushContactClicks;
 use App\Modules\Storefront\Console\FlushPageViews;
 use App\Modules\Storefront\Console\PruneConsentRecords;
@@ -22,8 +23,10 @@ use App\Modules\Storefront\EdgeCache\NullEdgeCache;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\EdgeCache\PurgeOnPublicChange;
 use App\Modules\Storefront\IndexNow\IndexNowNotices;
+use App\Modules\Storefront\Legal\LegalDocumentFrame;
 use App\Modules\Storefront\Legal\LegalDocumentPages;
 use App\Modules\Storefront\Search\SiteSearch;
+use App\Modules\Storefront\Support\CategoryContent;
 use App\Modules\Storefront\Support\DrawerProducts;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\SiteEmbedCode;
@@ -68,6 +71,8 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(EdgeCachePause::class);
         // Holds the scoped product-list lookup, so it lives per request too.
         $this->app->scoped(DrawerProducts::class);
+        // The document sections' categories, read once per request.
+        $this->app->scoped(CategoryContent::class);
         // Per request: whether this response printed the site's embed code (its CSP follows it).
         $this->app->scoped(SiteEmbedCode::class);
         // Per request: whether this response printed the website's Google tags (its CSP follows them).
@@ -76,6 +81,7 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(AdPixels::class);
         // whether this response printed the «Chat» button: its policy and caching follow it
         $this->app->scoped(ChatWidget::class);
+        $this->app->scoped(LegalDocumentFrame::class);
         // Per request: the consent banner this page shows, decided once for the bar and the footer link.
         $this->app->scoped(ConsentBanner::class);
         // Per request: the privacy page each language links, looked up once for the bar and the forms.
@@ -93,7 +99,7 @@ final class StorefrontServiceProvider extends ServiceProvider
     public function boot(): void
     {
         if ($this->app->runningInConsole()) {
-            $this->commands([FlushContactClicks::class, FlushPageViews::class, PruneConsentRecords::class, PruneContactClicks::class, PrunePageViews::class, PurgeEdgeCache::class, PurgeEdgeWaiting::class, RebuildSiteSearchWords::class, ReconcileConsentChoices::class]);
+            $this->commands([AiToolReadsReport::class, FlushContactClicks::class, FlushPageViews::class, PruneConsentRecords::class, PruneContactClicks::class, PrunePageViews::class, PurgeEdgeCache::class, PurgeEdgeWaiting::class, RebuildSiteSearchWords::class, ReconcileConsentChoices::class]);
         }
 
         // app(), not $this->app: under Octane each request runs in a clone of the booted app.
@@ -112,7 +118,8 @@ final class StorefrontServiceProvider extends ServiceProvider
             }
         });
 
-        // Changes made outside a tenant context that still change public pages (domains, plans).
+        // Changes outside the website's own content that still change its public pages (domains, plans,
+        // status), and the owner's press of «Làm mới website ngay».
         Event::listen(PublicSiteChanged::class, [PurgeOnPublicChange::class, 'site']);
         Event::listen(PlanGrantsChanged::class, [PurgeOnPublicChange::class, 'plan']);
         Event::listen(DomainNeedsAttention::class, [PurgeOnPublicChange::class, 'domain']);

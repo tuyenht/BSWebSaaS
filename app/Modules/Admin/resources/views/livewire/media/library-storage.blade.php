@@ -4,8 +4,8 @@
      compact meter at the foot of the folder column (level ok, wide screen), 'box' the upload panel's
      «Đã hết dung lượng» box. `full` renders only while the storage switch refuses uploads. The Trash
      buttons show to those who can open the Trash; the second button of the full state writes to
-     support (there is no plans page for a website yet) and is left out while no support address is set. While
-     the platform invites upgrades, a member who may not take one reads whom to ask instead ($planOffer). --}}
+     support, and is left out while no support address is set. While the platform invites upgrades it is the shared
+     plan lock: the way to the plans, or whom to ask for a member who may not take one ($planOffer). --}}
 @php
     $lv = $storage['level'];
     $barTone = ['ok' => 'bg-primary', 'warn' => 'bg-warning-base', 'full' => 'bg-danger-base'][$lv];
@@ -35,10 +35,10 @@
             @if ($canDelete)
                 <x-bs-admin::button color="primary" wire:click="openTrash"><x-bs-admin::icon name="ri-delete-bin" class="size-4" />{{ __('media.lib.st_clean_trash') }}</x-bs-admin::button>
             @endif
-            @if ($upsell && ! $planOffer)
-                <x-bs-admin::plan-lock :offer="false" />
+            @if ($upsell)
+                <x-bs-admin::plan-lock size="md" icon="ri-vip-crown" :offer="$planOffer" :label="__('media.lib.st_see_plans')" />
             @elseif ($contactHref !== '')
-                <x-bs-admin::button variant="outline" color="secondary" :href="$contactHref" :navigate="false"><x-bs-admin::icon :name="$upsell ? 'ri-vip-crown' : 'ri-customer-service-2'" class="size-4" />{{ __($upsell ? 'media.lib.st_see_plans' : 'media.lib.st_support') }}</x-bs-admin::button>
+                <x-bs-admin::button variant="outline" color="secondary" :href="$contactHref" :navigate="false"><x-bs-admin::icon name="ri-customer-service-2" class="size-4" />{{ __('media.lib.st_support') }}</x-bs-admin::button>
             @endif
         </div>
     </div>
@@ -72,10 +72,10 @@
                         @if ($canDelete)
                             <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="openTrash"><x-bs-admin::icon name="ri-delete-bin" class="size-4" />{{ __('media.lib.st_clean_trash') }}</x-bs-admin::button>
                         @endif
-                        @if ($upsell && ! $planOffer)
-                            <x-bs-admin::plan-lock :offer="false" />
+                        @if ($upsell)
+                            <x-bs-admin::plan-lock icon="ri-vip-crown" :offer="$planOffer" :label="__('media.lib.st_see_plans')" />
                         @elseif ($contactHref !== '')
-                            <x-bs-admin::button size="sm" variant="outline" color="secondary" :href="$contactHref" :navigate="false"><x-bs-admin::icon :name="$upsell ? 'ri-vip-crown' : 'ri-customer-service-2'" class="size-4" />{{ __($upsell ? 'media.lib.st_see_plans' : 'media.lib.st_support') }}</x-bs-admin::button>
+                            <x-bs-admin::button size="sm" variant="outline" color="secondary" :href="$contactHref" :navigate="false"><x-bs-admin::icon name="ri-customer-service-2" class="size-4" />{{ __('media.lib.st_support') }}</x-bs-admin::button>
                         @endif
                     </div>
                 </div>

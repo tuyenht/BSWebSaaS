@@ -17,7 +17,6 @@
     // board 27's order: the site's choice, none, the rule across the row, then the shapes
     $decor = ['inherit', 'none', ...\App\Modules\Theme\Theming\HeadingDecor::RULE_STYLES, ...\App\Modules\Theme\Theming\HeadingDecor::STYLES];
     $headDecor = in_array($props['heading_decor'] ?? null, $decor, true) ? $props['heading_decor'] : 'inherit';
-    $headAlign = ($props['heading_align'] ?? null) === 'left' ? 'left' : 'center';
     $hideOn = $props['hide_on'] ?? 'none';
     $motion = in_array($props['motion'] ?? null, \App\Modules\Theme\Components\StyleProps::MOTION, true) ? $props['motion'] : 'auto';
     $autoMotion = \App\Modules\Theme\Components\StyleProps::autoMotion($block['type']);
@@ -30,6 +29,15 @@
     $kindRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::choices($block['type'], $ownSchema, $props) : [];
     // the list's settings follow the tabs only where the page draws them (two sub-categories with posts)
     $tabsDrawn = $inPanel && $block['type'] === 'entry_grid' && app(\App\Modules\Admin\Support\Builder\ListCount::class)->drawsTabs($props, $fgLocale);
+    // a plain list draws a heading of its own until an alignment or a decoration is chosen: neither alignment is marked
+    $headAlign = match (true) {
+        in_array($props['heading_align'] ?? null, ['left', 'center'], true) => $props['heading_align'],
+        ! \App\Modules\Admin\Support\Builder\LookRows::headingLeft($block['type'], $props, $tabsDrawn) => 'center',
+        $headDecor === 'inherit' => null,
+        default => 'left',
+    };
+    // a choice that would change nothing on this block is not offered
+    $offered = static fn (string $prop, string $value = ''): bool => ! \App\Modules\Admin\Support\Builder\LookRows::idle($block['type'], $prop, $value, $props);
     // what the list is now is asked only in the panel; the count is read only when a row needs it
     $listRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::display($block['type'], $ownSchema, $props, $tabsDrawn,
         fn (): int => app(\App\Modules\Admin\Support\Builder\ListCount::class)->of($block['type'], $props, $fgLocale)) : [];
@@ -53,10 +61,12 @@
         </div>
     @endif
 
+    @if ($offered('scheme'))
     <fieldset class="block-look__group">
         <legend>@if ($inPanel)<x-bs-admin::icon name="ri-palette" :class="$legendIcon" />@endif{{ __('entries.look_scheme') }}</legend>
         <div class="block-look__schemes">
             @foreach (\App\Modules\Theme\Components\StyleProps::SCHEMES as $set)
+                @continue(! $offered('scheme', $set))
                 @php
                     $c = $schemeColours[$set];
                     $desc = __('entries.look_scheme_'.$set.'_desc');
@@ -90,10 +100,13 @@
         @endif
         @if ($look['image'])
             <p class="block-look__hint">{{ __('entries.look_image_on_note') }}</p>
+        @elseif (\App\Modules\Admin\Support\Builder\LookRows::photoBehind($block['type'], $props))
+            <p class="block-look__hint">{{ __('entries.look_photo_on_note') }}</p>
         @endif
         <p class="block-look__hint">{{ __('entries.look_scheme_note') }}</p>
     </fieldset>
-    @unless ($photoBlock)
+    @endif
+    @unless ($photoBlock || ! $offered('bg_image'))
         <fieldset class="block-look__group" data-picker-home>
             <legend>@if ($inPanel)<x-bs-admin::icon name="ri-image" :class="$legendIcon" />@endif{{ __('entries.look_image') }}</legend>
             @if ($look['image'])
@@ -137,13 +150,19 @@
             <p class="block-look__hint">{{ __('entries.look_spacing_unset') }}</p>
         @endif
         @foreach ($choiceRow as $prop => $values)
+            @continue(! $offered($prop))
             <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-{{ $prop }}">
                 <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-{{ $prop }}">{{ __('entries.look_'.$prop) }}</span>
                 <div class="seg seg-soft">
                     @foreach ($values as $value)
+                        @continue(! $offered($prop, $value))
                         <button type="button" wire:click="setLook({{ $i }}, '{{ $prop }}', '{{ $value }}')" aria-pressed="{{ ($props[$prop] ?? $values[$prop === 'width' ? 1 : 0]) === $value ? 'true' : 'false' }}">{{ __('entries.look_'.$prop.'_'.$value) }}</button>
                     @endforeach
                 </div>
+                @if ($inPanel && $prop === 'width' && \App\Modules\Admin\Support\Builder\LookRows::widerOnly($block['type'], $props))
+                    {{-- the desktop preview is narrower than a wide page, where the widths differ --}}
+                    <p class="block-look__hint" x-show="device === 'desktop'">{{ __('entries.look_width_note') }}</p>
+                @endif
             </div>
         @endforeach
         @foreach ($kindRows as $row)
@@ -177,8 +196,14 @@
         <div>
             <x-bs-admin::switch row wire:click="toggleLookSplit({{ $i }})" :checked="$look['split']">{{ __('entries.look_split') }}</x-bs-admin::switch>
             @foreach (['corner', 'shadow'] as $prop)
-                @php $on = ($props[$prop] ?? 'none') === 'soft'; @endphp
-                <x-bs-admin::switch row wire:click="setLook({{ $i }}, '{{ $prop }}', '{{ $on ? 'none' : 'soft' }}')" :checked="$on">{{ __('entries.look_'.$prop) }}</x-bs-admin::switch>
+                @php
+                    $on = ($props[$prop] ?? 'none') === 'soft';
+                    $noted = $on && $prop === 'corner' && ! \App\Modules\Admin\Support\Builder\LookRows::edgeChosen($props);
+                @endphp
+                <x-bs-admin::switch row wire:click="setLook({{ $i }}, '{{ $prop }}', '{{ $on ? 'none' : 'soft' }}')" :checked="$on" :aria-describedby="$noted ? ($idp ?? '').'look-corner-note-'.$i : null">{{ __('entries.look_'.$prop) }}</x-bs-admin::switch>
+                @if ($noted)
+                    <p class="block-look__hint" id="{{ $idp ?? '' }}look-corner-note-{{ $i }}">{{ __('entries.look_corner_note') }}</p>
+                @endif
             @endforeach
         </div>
     </fieldset>
@@ -203,6 +228,8 @@
             </div>
             @if ($look['first'])
                 <p class="block-look__hint">{{ __('entries.look_motion_first') }}</p>
+            @elseif (app(\App\Modules\Theme\Theming\ThemeResolver::class)->motionOff())
+                <p class="block-look__hint">{{ __('entries.look_motion_site_off') }}</p>
             @elseif ($motion === 'auto')
                 <p class="block-look__hint">{{ __('entries.look_motion_auto_hint', ['effect' => __('entries.look_summary_motion_'.$autoMotion)]) }}</p>
             @endif

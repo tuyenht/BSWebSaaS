@@ -1,7 +1,7 @@
 {{--
     The body of the list of official documents («Văn bản»), inside the category layout's page: the breadcrumb,
     the heading, the filters (plain GET forms, no script), then the documents, newest day issued first: a table
-    from 1024px, cards below it. Under the list only "previous" and "next": no page numbers and no total. With
+    from 1024px, cards below it and where large text leaves the table too little room. Under the list only "previous" and "next": no page numbers and no total. With
     no document at all, or none found, one empty block in place of the list. $legalDocuments comes from
     LegalDocumentListPage; every text is Blade-escaped, and a filter value that is none is never printed.
     Below 1024px the page shows the search box and «Lọc», which opens the whole form as a sheet (the browser's
@@ -96,6 +96,7 @@
             <a class="sf-legal__btn sf-legal__drop" href="{{ $sfLegal['plain'] }}">{{ __('storefront.legal_documents.clear') }}</a>
 @endif
         </div>
+        <div class="sf-legal__list">
         <table class="sf-legal__table">
             <thead>
                 <tr>
@@ -123,6 +124,7 @@
             <li class="sf-legal__card">@include('theme::partials.legal-card', ['row' => $sfRow, 'full' => true])</li>
 @endforeach
         </ul>
+        </div>
 @endif
 @if (! empty($pagination['prevUrl']) || ! empty($pagination['nextUrl']))
         <nav class="sf-legal__pages" aria-label="{{ __('storefront.pagination') }}">

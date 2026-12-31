@@ -159,6 +159,20 @@ it('copies the layout one to one: same blocks, order, look and references; fresh
     });
 });
 
+it('counts and translates of a part of a column only what its kind draws', function (): void {
+    bltFakeTranslator();
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $out = app(BlockLayoutTranslation::class)->build(['blocks' => [['type' => 'columns', 'props' => ['items' => [
+            ['kind' => 'button', 'label' => 'Xem', 'url' => '/'],
+            ['kind' => 'heading', 'text' => 'Xưởng', 'label' => 'Cũ', 'url' => '/cu'],
+        ]]]]], 'vi', 'en');
+
+        expect($out['report'])->toMatchArray(['translated' => 2, 'left' => 0, 'refs' => 1])
+            ->and($out['body']['blocks'][0]['props']['items'][1])->toBe(['kind' => 'heading', 'text' => '[en] Xưởng', 'label' => 'Cũ', 'url' => '/cu']);
+    });
+});
+
 it('sends all text in one batched call, each text once, from the source to the target language', function (): void {
     $fake = bltFakeTranslator();
 

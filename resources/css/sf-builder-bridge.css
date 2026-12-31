@@ -492,7 +492,7 @@ html :is(.site-header, .sf-header--sticky) {
 /*
  | Adding on the page itself (sf-builder-add.js, board 27 .pb3-addbtn, .pb3-bgchip): a dashed see-through
  | pill in the ink of the words around it, the smaller one under a plan's lines, a dark pill over a
- | banner's picture, and an empty picture's place. .pbx-room is the room one takes in the page.
+ | banner's picture, an empty picture's place, and an empty column's. .pbx-room is the room one takes in the page.
  */
 .pbx-add {
     z-index: 2;
@@ -557,6 +557,45 @@ html :is(.site-header, .sf-header--sticky) {
     font-size: calc(30px * var(--pbx-i, 1));
 }
 
+/* what a column still has to fill: a picture's part with none chosen yet, over its striped place
+   ([data-pb-nopic] below), and a column with no part, nearly solid so its words read on a dark band too */
+.pbx-add--part,
+.pbx-add--col {
+    justify-content: center;
+    padding: calc(8px * var(--pbx-i, 1));
+    color: #4a5361;
+    font-size: calc((13px + var(--pbx-b, 0px)) * var(--pbx-i, 1));
+    font-weight: 600;
+    text-align: center;
+    text-wrap: balance;
+    white-space: normal;
+}
+
+.pbx-add--part {
+    flex-direction: column;
+    overflow: hidden;
+
+    & svg {
+        width: calc(28px * var(--pbx-i, 1));
+        height: calc(28px * var(--pbx-i, 1));
+    }
+
+    &:hover {
+        background: rgb(255 255 255 / 0.5);
+    }
+}
+
+.pbx-add--col {
+    min-height: calc(120px * var(--pbx-i, 1));
+    border: calc(1px * var(--pbx-i, 1)) dashed #8a94a3;
+    border-radius: calc(10px * var(--pbx-i, 1));
+    background: rgb(255 255 255 / 0.9);
+
+    &:hover {
+        background: #fff;
+    }
+}
+
 .pbx-room {
     display: block;
     max-width: 100%;
@@ -577,9 +616,41 @@ html :is(.site-header, .sf-header--sticky) {
     }
 }
 
+.pbx-room--col {
+    width: 100%;
+    margin: 0;
+}
+
 .pbx-nopic.pbx-nopic {
     background: #eef1f6;
     box-shadow: none;
+}
+
+/*
+ | What a «Bố cục cột» block still has to fill keeps its place in this frame (columns.blade.php, board 27):
+ | a picture's part with none chosen yet, and each column with no part of a block with nothing to show, on a phone too.
+ */
+[data-pb-nopic] {
+    box-sizing: border-box;
+    min-height: 44px;
+    aspect-ratio: 4 / 3;
+    border: 1px dashed #d5dae2;
+    border-radius: 10px;
+    background: repeating-linear-gradient(45deg, #eef1f6, #eef1f6 8px, #f6f8fb 8px, #f6f8fb 16px);
+
+    :is(.sf-band--dark, .sf-s--sch-dark, .sf-s--sch-brand, .sf-s--image) & {
+        border-color: rgb(255 255 255 / 0.3);
+    }
+}
+
+[data-pb-hole][data-pb-hole] {
+    display: flex;
+    min-height: 120px;
+
+    &:not(:has(.pbx-room)) {
+        border: 1px dashed #8a94a3;
+        border-radius: 10px;
+    }
 }
 
 /*

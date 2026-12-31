@@ -1,8 +1,10 @@
 <?php
 
+use App\Modules\Monitoring\Support\LockOptionalEventMutex;
 use App\Modules\Rbac\Actions\PurgeTrashedRoles;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Console\Scheduling\CacheEventMutex;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -295,6 +297,11 @@ Schedule::command('monitoring:summary')
 // The Cloudflare Workers free plan allows 100,000 requests per UTC day for the whole account: mail
 // the owner at 50 / 80 / 100 percent. Quiet when the mailer or the Cloudflare token is not set.
 Schedule::command('monitoring:worker-quota')->hourly()->withoutOverlapping(10);
+
+// Warn the owner before the cache server is full. A full server refuses the write the overlap lock
+// needs, and this task is the one that must still run then.
+Schedule::command('monitoring:cache-memory')->hourly()->withoutOverlapping(10)
+    ->preventOverlapsUsing(new LockOptionalEventMutex(app(CacheEventMutex::class)));
 
 // The scheduler's heartbeat: a data-free ping an outside watcher expects every 5 minutes. Only
 // when an address is configured.

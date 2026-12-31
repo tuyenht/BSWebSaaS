@@ -72,6 +72,16 @@ it('offers pictures only to a member who may open the library, and says how many
     });
 });
 
+it('gives the page the words of an empty column’s place, its number left to the page', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $html = str_replace('\u0022', '"', html_entity_decode(addOnPageEditor(['entries.view', 'entries.create', 'entries.edit.any'])->html()));
+
+        expect($html)->toMatch('/"add_col":"[^"]*:n /')
+            // whose empty picture it is, for a screen reader
+            ->toMatch('/"add_part":"[^":]*:n [^":]*"/');
+    });
+});
+
 it('offers them to one who may', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         expect(addOnPageConfig(addOnPageEditor(['entries.view', 'entries.create', 'entries.edit.any', 'media.view'])))->toContain('"on":true,"pics":true');
@@ -124,6 +134,7 @@ it('leaves no trace of the builder’s buttons on a visitor’s page', function 
         $entry = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()->subDay(), 'meta' => []]);
         $entry->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'status' => 'published', 'body' => ['blocks' => [
             ['type' => 'hero', 'props' => ['heading' => 'Chào']], ['type' => 'about', 'props' => ['heading' => 'Về chúng tôi']],
+            ['type' => 'columns', 'props' => ['cols' => '2', 'items' => [['kind' => 'text', 'col' => '1', 'text' => 'Cột đầu']]]],
         ]]]);
         SiteRoute::query()->create(['locale' => 'vi', 'path' => '/gioi-thieu', 'entry_id' => $entry->id]);
     });
@@ -131,5 +142,6 @@ it('leaves no trace of the builder’s buttons on a visitor’s page', function 
 
     $this->get('http://a.test/gioi-thieu')->assertOk()->assertSee('Về chúng tôi')
         ->assertDontSee('pbx-', false)->assertDontSee('sf-builder-', false)
-        ->assertDontSee(__('entries.pb.add_btn2'))->assertDontSee('about__media', false);
+        ->assertDontSee(__('entries.pb.add_btn2'))->assertDontSee('about__media', false)
+        ->assertSee('Cột đầu')->assertDontSee(__('entries.pb.add_col', ['n' => 2]));
 });

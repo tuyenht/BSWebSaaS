@@ -1,5 +1,6 @@
 // Count-up for the stats block, loaded only on a page that has one. The server already prints the
-// final number, so print, search engines and reduced motion stay right. While this script is on its way
+// final number, so print, search engines, reduced motion and a website with its motion
+// switched off stay right. While this script is on its way
 // the stylesheet keeps a counted number transparent (only with scripting on and motion allowed), so the
 // final number never flashes before it drops to 0; if the script never runs, the stylesheet shows the
 // number after a short wait. Every number starts at 0 and counts up when it is 40% in view, the ones in
@@ -59,6 +60,9 @@ const start = () => {
 };
 
 // A browser without the `scripting` media feature never hid the number, so it keeps the final one.
-if ('IntersectionObserver' in window && matchMedia('(scripting: enabled) and (prefers-reduced-motion: no-preference)').matches) {
+// In the page builder's preview each number stands still: it is typed in there, and drawn again after every change.
+if (document.querySelector('meta[name="bs-pb"]')) {
+    document.querySelectorAll('[data-count]').forEach((el) => el.classList.add('is-counting'));
+} else if ('IntersectionObserver' in window && document.documentElement.dataset.motion !== 'off' && matchMedia('(scripting: enabled) and (prefers-reduced-motion: no-preference)').matches) {
     start();
 }

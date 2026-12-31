@@ -19,6 +19,7 @@ use App\Modules\Cms\Routing\ResolvedCategory;
 use App\Modules\Cms\Routing\ResolvedContent;
 use App\Modules\Cms\Routing\ResolvedProduct;
 use App\Modules\Cms\Routing\RouteResolver;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
@@ -32,6 +33,8 @@ use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\Legal\LegalDocumentFilters;
 use App\Modules\Storefront\Legal\LegalDocumentListPage;
 use App\Modules\Storefront\Legal\LegalDocumentPages;
+use App\Modules\Storefront\Library\LibraryListPage;
+use App\Modules\Storefront\Library\LibraryPages;
 use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Storefront\Rendering\EntryPage;
 use App\Modules\Storefront\Rendering\EntryPreviewPage;
@@ -218,7 +221,8 @@ final readonly class StorefrontController
         abort_unless(is_string($locale) && $this->locale->isEnabled($locale), 404);
 
         $entry = Entry::query()->where('ulid', $ulid)->addSelect([EntryCover::KEY => EntryCover::keySubquery()])
-            ->selectRaw(...app(LegalDocumentSection::class)->stateOfEntry('entries.id'))->first();
+            ->selectRaw(...app(LegalDocumentSection::class)->stateOfEntry('entries.id'))
+            ->selectRaw(...DocumentLibrary::stateOfEntry('entries.id'))->first();
         // not allowed answers like a missing entry (as the product preview does): a ulid probe learns nothing
         abort_unless($entry !== null && Gate::allows('preview', $entry), 404);
         $translation = $entry->translationFor($locale);
@@ -411,6 +415,9 @@ final readonly class StorefrontController
         if (app(LegalDocumentPages::class)->holds($taxonomy)) {
             return $this->renderLegalDocuments($resolved, $locale, $path, $chrome);
         }
+        if (app(LibraryPages::class)->holds($taxonomy)) {
+            return $this->renderLibrary($resolved, $locale, $path, $chrome);
+        }
         // The real list layout, with "follow the parent" already turned into a layout name or null.
         $listTemplate = $this->categoryTemplates->list($taxonomy);
         // Asked through ProductIndexLink, which remembers both for the request: a page showing the
@@ -542,6 +549,36 @@ final readonly class StorefrontController
         $response = $this->listResponse($resolved, $locale, $path, ['page' => 1, 'after' => $list['after']], false, null, [], $extra, null);
 
         return $list['found'] ? $response : $response->setStatusCode(Response::HTTP_NOT_FOUND);
+    }
+
+    /**
+     * The document library's list (LibraryListPage), on the list page every category has. Its pages follow each
+     * other by cursor alone: an address that asks for one by number is a missing page. A search is
+     * `noindex,follow` with the plain list as canonical, and counts with the site search.
+     *
+     * @param  array<string, mixed>  $chrome  page chrome (menu, lang, hreflang)
+     */
+    private function renderLibrary(ResolvedCategory $resolved, string $locale, string $path, array $chrome): Response
+    {
+        $request = request();
+        $position = $this->lists->position($request);
+        abort_if($position['after'] === null && $position['page'] > 1, 404);
+        $search = SearchText::from($request->query('q'));
+        if ($search->searchable()) {
+            $wait = VisitorLimit::wait($request, 'site-search:'.$resolved->taxonomy->site_id.'|', SearchController::MAX_PER_MINUTE);
+            if ($wait > 0) {
+                return app(SearchBusyPage::class)->respond($chrome, $this->paths->publicUrl($path, $locale), $wait);
+            }
+        }
+
+        // asked for at the call: it reads the request's site
+        $list = app(LibraryListPage::class)->read($resolved->taxonomy, $search, $position['after'], $locale, $path);
+        $extra = $chrome;
+        $extra['documentLibrary'] = $list['view'] + ['lead' => trim((string) $resolved->translation->description)];
+        $extra['listSearch'] = ['on' => $search->text !== ''];
+        $extra['listLinks'] = ['prevUrl' => null, 'nextUrl' => $list['next']];
+
+        return $this->listResponse($resolved, $locale, $path, ['page' => 1, 'after' => $position['after']], false, null, [], $extra, null);
     }
 
     /**
@@ -697,7 +734,7 @@ final readonly class StorefrontController
             $extra['robots'] = 'noindex,follow';
         } elseif ($position['page'] > 1) {
             $canonical .= '?page='.$position['page'];
-        } elseif ($lastUlid === null && Cast::arr(Cast::arr($extra['legalDocuments'] ?? null)['rows'] ?? null) === []
+        } elseif ($lastUlid === null && Cast::arr(Cast::arr($extra['legalDocuments'] ?? $extra['documentLibrary'] ?? null)['rows'] ?? null) === []
             && ! app(CategoryContent::class)->has($resolved->taxonomy, $locale, $this->locale->default())) {
             // nothing to read yet: open to visitors, and in the index with its first item
             $extra['robots'] = 'noindex,follow';

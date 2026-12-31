@@ -398,6 +398,61 @@ it('refuses putting it live from the list, saying why', function (): void {
     });
 });
 
+it('asks for words of a picture in a column only where a visitor needs them, and finds its link to a place that is gone', function (): void {
+    $siteId = StorefrontCards::site();
+    $picture = app(Tenancy::class)->enter($siteId, fn (): int => StorefrontCards::media('anh-chua-mo-ta')->id);
+    $part = fn (array $more): array => $more + ['kind' => 'image', 'image' => $picture];
+    $post = pubCheckPost($siteId, [['type' => 'columns', 'props' => ['items' => [
+        $part([]), // only decorates
+        $part(['alt' => 'Máy phay', 'url' => '/']),
+        $part(['kind' => 'heading', 'text' => 'Xưởng An Phú', 'url_do' => ['k' => 'anchor', 'anchor' => 'khong-ve'], 'label' => 'Cũ']),
+        $part(['url_do' => ['k' => 'anchor', 'anchor' => 'da-xoa']]),
+    ]]]]);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post): void {
+        $texts = array_column(app(PublishChecklist::class)->check(PublishChecklist::bodiesOf($post->fresh())), 'text');
+        $name = __('entries.block.columns');
+
+        expect($texts)->toContain(__('entries.pf.alt_item', ['block' => $name, 'n' => 4]))
+            ->toContain(__('entries.pf.anchor_gone_bare', ['block' => $name, 'anchor' => 'da-xoa']))
+            ->and(implode("\n", $texts))->not->toContain('khong-ve')
+            ->and(array_filter(array_map(fn (int $n): bool => in_array(__('entries.pf.alt_item', ['block' => $name, 'n' => $n]), $texts, true), [1, 2, 3])))->toBe([]);
+    });
+});
+
+it('says nothing about what a part of a column keeps and does not draw', function (array $kept, array $drawn, string $words): void {
+    config(['cms.publish_check.enforce' => true]);
+    $siteId = StorefrontCards::site();
+    $texts = fn (array $part): array => app(Tenancy::class)->enter($siteId, fn (): array => array_column(app(PublishChecklist::class)->check([
+        'vi' => [pubCheckCta('Xưởng An Phú')],
+        'en' => [['type' => 'columns', 'props' => ['items' => [$part]]]],
+    ]), 'text'));
+
+    expect(implode("\n", $texts($drawn)))->toContain($words)
+        ->and(implode("\n", $texts($kept)))->not->toContain($words);
+})->with([
+    'a placeholder in the label of an older kind' => [
+        ['kind' => 'heading', 'text' => 'Our workshop', 'label' => PUBCHECK_SLOT],
+        ['kind' => 'button', 'text' => 'Our workshop', 'label' => PUBCHECK_SLOT, 'url' => '/'],
+        PUBCHECK_SLOT,
+    ],
+    'a dead address of an older kind' => [
+        ['kind' => 'heading', 'text' => 'Our workshop', 'label' => 'Go', 'url' => '/da-xoa'],
+        ['kind' => 'button', 'text' => 'Our workshop', 'label' => 'Go', 'url' => '/da-xoa'],
+        '/da-xoa',
+    ],
+    'words of an older kind in the first language' => [
+        ['kind' => 'heading', 'text' => 'Our own workshop', 'title' => 'Xưởng cơ khí chính xác của chúng tôi ở Hải Phòng'],
+        ['kind' => 'icon_box', 'text' => 'Our own workshop', 'title' => 'Xưởng cơ khí chính xác của chúng tôi ở Hải Phòng'],
+        'tiếng Việt',
+    ],
+    'the link of a picture part without a picture' => [
+        ['kind' => 'image', 'url_do' => ['k' => 'anchor', 'anchor' => 'da-xoa']],
+        ['kind' => 'image', 'image' => 1, 'url_do' => ['k' => 'anchor', 'anchor' => 'da-xoa']],
+        'da-xoa',
+    ],
+]);
+
 it('reminds about a button leading to a place no block of the page has, in each language on its own', function (): void {
     $siteId = StorefrontCards::site();
     $shared = app(Tenancy::class)->enter($siteId, function (): ContentBlock {

@@ -3,7 +3,16 @@
      (landmark + aria-current). Renders nothing when no menu is bound to the region, so an
      unconfigured site is never a dead-end. Values are Blade-escaped (URLs pre-sanitized).
      A site with the `storefront.header` setting gets the rich header (top bar, text size,
-     mobile menu panel) instead; $header is that setting, already normalized. --}}
+     mobile menu panel) instead; $header is that setting, already normalized.
+     Above it, outside <header>, the site's notice bar when $noticeBar holds this language's text: plain
+     text printed by the server, which scrolls away with the page. --}}
+@if (($noticeBar ?? null) !== null)
+    <div class="sf-notice">
+        <div class="sf-container">
+            <p>{{ $noticeBar }}</p>
+        </div>
+    </div>
+@endif
 @if (! empty($header))
 @include('theme::partials.header-bar')
 @elseif (! empty($menu) || ! empty($brand['logo']))

@@ -189,6 +189,7 @@ final class ReusableBlockExpander
             if (! BlockReference::is($block)) {
                 if ($marks) {
                     $block[BuilderPreview::INDEX] = $place;
+                    $block[BuilderPreview::OWN] = true;
                 }
                 $out[] = $block;
 
@@ -243,6 +244,7 @@ final class ReusableBlockExpander
                 }
                 if ($marks) {
                     $one[BuilderPreview::INDEX] = $place;
+                    unset($one[BuilderPreview::OWN]);
                 }
                 $out[] = $one;
                 $state['count']++;

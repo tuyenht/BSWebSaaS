@@ -34,7 +34,10 @@
     ];
     $dirtyNames = ['ft' => __('admin.pricing_dirty_ft'), 'pk' => __('admin.pricing_dirty_pk'), 'add' => __('admin.pricing_dirty_add'), 'tr' => __('admin.pricing_dirty_tr')];
 @endphp
-<div class="flex flex-col gap-4">
+{{-- gb-focus: a press the server answered took its control away, or turned it off for the wait, and the
+     browser dropped the focus on the page; the focus someone has moved since stays (bsFocusBack) --}}
+<div class="flex flex-col gap-4" x-data
+     x-on:gb-focus.window="if (document.activeElement?.disabled) document.activeElement.blur(); const none = document.createElement('i'); const was = window.bsOpener?.(none); window.bsFocusBack?.(none, () => ($event.detail.keep && was?.isConnected && was !== document.body && ! was.disabled ? was : document.getElementById($event.detail.id)), { preventScroll: true })">
     @if (! $canView)
         <x-bs-admin::state-card state="noperm" icon="ri-lock" :title="__('admin.pricing_noperm_title')">
             <p>{{ __('admin.pricing_noperm_text', ['role' => $group]) }}</p>
@@ -64,20 +67,20 @@
                 <div class="flex flex-col items-start gap-3 px-4 py-5 text-body text-text-muted">
                     <h2 class="{{ $h2 }}">{{ __('admin.pricing_failed_title') }}</h2>
                     <p class="m-0 max-w-[60ch]">{{ __('admin.pricing_failed_text') }}</p>
-                    <x-bs-admin::button color="primary" wire:click="retry">
+                    <x-bs-admin::button color="primary" wire:click="retry" x-on:click="document.getElementById('gb-tab-{{ $tab }}')?.focus()">
                         <x-bs-admin::icon name="ri-refresh" class="size-4" />{{ __('admin.pricing_retry') }}
                     </x-bs-admin::button>
                 </div>
             </x-bs-admin::card>
         @else
-            <div id="gb-panel" role="tabpanel" aria-labelledby="gb-tab-{{ $tab }}" class="flex flex-col gap-4" wire:loading.remove wire:target="setTab,retry">
+            <div id="gb-panel" role="tabpanel" tabindex="-1" aria-labelledby="gb-tab-{{ $tab }}" class="flex flex-col gap-4" wire:loading.remove wire:target="setTab,retry">
                 @include('admin::livewire.platform.pricing.partials.'.$tab)
             </div>
 
             @php($dirtyText = $dirty === [] ? '' : __('admin.pricing_dirty', ['list' => implode(', ', array_map(fn (string $k): string => $dirtyNames[$k], $dirty))]))
             @if ($dirty !== [])
                 {{-- board .gb-sb: a sticky bar at the foot of the page, the sentence first, the buttons at the end --}}
-                <div role="region" data-bulk-bar aria-label="{{ __('admin.pricing_savebar') }}"
+                <div role="region" data-bulk-bar data-toast-clear aria-label="{{ __('admin.pricing_savebar') }}"
                      class="sticky bottom-0 z-20 flex flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-md border border-border bg-surface px-4 py-3 shadow-[0_-2px_8px_rgb(15_23_41/0.08)]">
                     <span class="min-w-0 flex-[1_1_220px] text-body text-text [overflow-wrap:anywhere]">{{ $dirtyText }}</span>
                     <x-bs-admin::button variant="outline" color="neutral" wire:click="resetChanges">{{ __('admin.pricing_discard') }}</x-bs-admin::button>

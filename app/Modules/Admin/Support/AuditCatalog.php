@@ -24,7 +24,7 @@ final class AuditCatalog
             'auth.login.succeeded', 'auth.login.failed', 'auth.login.throttled', 'auth.login.captcha_failed',
             'auth.login.platform_denied', 'auth.otp.locked', 'auth.otp.send_failed', 'auth.otp.throttled',
             'auth.password.reset', 'auth.password.forgot_throttled', 'auth.password.reset_send_failed',
-            'auth.password.changed', 'auth.session.signed_out', 'auth.2fa.enabled', 'auth.2fa.disabled', 'auth.2fa.recovery_regenerated', 'auth.2fa.moved', 'auth.2fa.locked', 'auth.passkey.added', 'auth.passkey.renamed', 'auth.passkey.removed', 'auth.social.linked', 'auth.social.notice_failed', 'auth.social.unlinked', 'auth.social.facebook_deletion',
+            'auth.password.changed', 'auth.session.signed_out', 'auth.2fa.enabled', 'auth.2fa.disabled', 'auth.2fa.recovery_regenerated', 'auth.2fa.moved', 'auth.2fa.locked', 'auth.screen_lock.throttled', 'auth.passkey.added', 'auth.passkey.renamed', 'auth.passkey.removed', 'auth.social.linked', 'auth.social.notice_failed', 'auth.social.unlinked', 'auth.social.facebook_deletion',
             'identity.email.changed', 'identity.email.change_locked', 'identity.email.code_throttled', 'identity.email.code_send_failed',
             'identity.email.notice_failed', 'identity.email.reversed', 'identity.email.given_back', 'signup.code.send_failed', 'signup.account.returned',
         ],
@@ -78,10 +78,10 @@ final class AuditCatalog
         ],
         'new_site' => ['provisioning.site.provisioned', 'provisioning.site.limit_overridden', 'provisioning.site.look_copied', 'provisioning.site.owner_invite_failed'],
         'support' => ['support.session.issued', 'support.session.entered', 'support.session.ended', 'support.session.notice_failed'],
-        'settings' => ['settings.support_access.changed', 'settings.passkey_first.changed', 'settings.locales.changed', 'settings.locales.default_changed', 'settings.maintenance.on', 'settings.maintenance.off', 'settings.embed_code.on', 'settings.embed_code.off', 'settings.embed_code.changed', 'settings.admin_ip.on', 'settings.admin_ip.off', 'settings.admin_ip.changed', 'settings.integrations.changed', 'settings.integrations.help_requested', 'settings.integrations.webhook_key_shown', 'settings.integrations.webhook_key_copied', 'settings.integrations.webhook_key_renewed', 'settings.plan.upgrade_requested', 'settings.new_website.asked', 'settings.new_website.services_asked', 'settings.ai_topup.requested', 'settings.consent_policy_page.changed', 'settings.ai_voice.changed', 'settings.ai_voice.deleted', 'settings.ai_voice.learning_started', 'settings.ai_voice.learned', 'settings.ai_voice.learning_stopped', 'settings.ai_voice.learning_failed', 'platform.brand.info_changed', 'platform.brand.look_changed', 'platform.security.turnstile_login', 'platform.security.passkey_first', 'platform.oauth_social.status', 'platform.oauth_social.keys', 'platform.oauth_social.switch', 'platform.oauth_social.disconnected', 'audit.month_deleted', 'audit.months_pruned', 'audit.exported', 'audit.export_finished', 'activity.exported', 'activity.export_finished',
+        'settings' => ['settings.support_access.changed', 'settings.passkey_first.changed', 'settings.require_authenticator.changed', 'settings.locales.changed', 'settings.locales.default_changed', 'settings.maintenance.on', 'settings.maintenance.off', 'settings.embed_code.on', 'settings.embed_code.off', 'settings.embed_code.changed', 'settings.admin_ip.on', 'settings.admin_ip.off', 'settings.admin_ip.changed', 'settings.integrations.changed', 'settings.integrations.help_requested', 'settings.integrations.webhook_key_shown', 'settings.integrations.webhook_key_copied', 'settings.integrations.webhook_key_renewed', 'settings.plan.upgrade_requested', 'settings.new_website.asked', 'settings.new_website.services_asked', 'settings.ai_topup.requested', 'settings.consent_policy_page.changed', 'settings.notice_bar.changed', 'settings.website_refreshed', 'settings.ai_voice.changed', 'settings.ai_voice.deleted', 'settings.ai_voice.learning_started', 'settings.ai_voice.learned', 'settings.ai_voice.learning_stopped', 'settings.ai_voice.learning_failed', 'platform.brand.info_changed', 'platform.brand.look_changed', 'platform.security.turnstile_login', 'platform.security.passkey_first', 'platform.oauth_social.status', 'platform.oauth_social.keys', 'platform.oauth_social.switch', 'platform.oauth_social.disconnected', 'platform.ai_provider.updated', 'platform.ai_provider.status', 'platform.ai_provider.key', 'audit.month_deleted', 'audit.months_pruned', 'audit.exported', 'audit.export_finished', 'activity.exported', 'activity.export_finished',
             'cms.redirect.external_added', 'cms.redirect.external_changed', 'cms.redirect.external_trashed', 'cms.redirect.external_restored', 'cms.redirect.external_purged',
             'mcp.connection.allowed', 'mcp.connection.scopes_changed', 'mcp.connection.token_reused', 'mcp.connection.stopped',
-            'platform.ai.log_exported', 'platform.ai.log_export_finished'],
+            'platform.ai.log_exported', 'platform.ai.log_export_finished', 'platform.ai.unpaused'],
     ];
 
     /**
@@ -202,6 +202,7 @@ final class AuditCatalog
         'support.session.ended' => ['why'],
         'settings.support_access.changed' => [],
         'settings.passkey_first.changed' => [],
+        'settings.require_authenticator.changed' => [],
         'settings.locales.changed' => [],
         'settings.locales.default_changed' => [],
         'settings.maintenance.on' => [],
@@ -222,6 +223,8 @@ final class AuditCatalog
         'settings.new_website.services_asked' => ['services'],
         'settings.ai_topup.requested' => [],
         'settings.consent_policy_page.changed' => [],
+        'settings.notice_bar.changed' => [],
+        'settings.website_refreshed' => [],
         'settings.ai_voice.changed' => [],
         'settings.ai_voice.deleted' => [],
         'settings.ai_voice.learning_started' => [],
@@ -255,6 +258,7 @@ final class AuditCatalog
         'auth.login.captcha_failed',
         'auth.login.platform_denied',
         'auth.2fa.locked',
+        'auth.screen_lock.throttled',
         'auth.otp.locked',
         'auth.otp.send_failed',
         'auth.otp.throttled',
@@ -294,12 +298,15 @@ final class AuditCatalog
         'platform.oauth_social.keys',
         'platform.oauth_social.switch',
         'platform.oauth_social.disconnected',
+        'platform.ai_provider.updated',
+        'platform.ai_provider.status',
+        'platform.ai_provider.key',
         'audit.month_deleted',
         'audit.months_pruned',
         'audit.exported',
         'audit.export_finished',
         'platform.ai.log_exported',
-        'platform.ai.log_export_finished',
+        'platform.ai.log_export_finished', 'platform.ai.unpaused',
     ];
 
     /**

@@ -33,4 +33,4 @@ paths:
   - A test that travels in time and writes counters by day leaves them on that date: a test that sums a range of days clears every day of the range first, not only today.
   - A test that writes platform settings (the platform's mail server above all) truncates `platform_settings` in `afterEach`: with a mail server left there, later files send their platform mail another way.
   - Red in one lane only: run that lane's earlier files together with the failing one before calling it flaky; a rerun of the same shards gives the same order.
-- After merging main, recompute running counts (budgets) as main's value plus the branch's own raise, even on a clean merge. A new `RenderAdminPreviewTest` screen needs no list or count: the axe scan reads the folder.
+- After merging main, recompute running counts (budgets) as main's value plus the branch's own raise, even on a clean merge. A new admin preview screen goes in the file of its area under `tests/Tools/AdminPreview/` (`RenderAdminPreviewTest` runs them in order) and needs no list or count: the axe scan reads the folder.

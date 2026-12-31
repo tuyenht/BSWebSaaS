@@ -24,6 +24,8 @@ use stdClass;
  *    plan has 3–12 benefits — checked only on a field staff change (#1312): a longer text already
  *    stored (copied from the canvas) is kept as it is until someone edits it;
  *  - a field left out keeps its stored value;
+ *  - an AI translation (draft()) waits as «AI dịch · chờ duyệt», which customers do not see, and is stored
+ *    only where the language has no text yet: it never takes the place of one a person wrote;
  *  - a change to the source text sends the approved translations of the item back to «AI dịch · chờ
  *    duyệt» in the same transaction: they no longer say what the source says.
  */
@@ -53,6 +55,22 @@ final readonly class SaveItemText
         $this->access->authorize($actor);
 
         DB::transaction(fn () => $this->write($actor, $code, ['locale' => $locale] + $text, audit: true));
+    }
+
+    /**
+     * A translation the AI wrote and nobody approved yet, in a language that has none. A plan's 3–12
+     * benefits are asked for when it is approved.
+     *
+     * @param  array{name: string, fit: string, benefits: list<string>}  $text
+     *
+     * @throws AuthorizationException
+     * @throws CatalogChangeRejected as handle() · invalid (the source language, or one that has a text)
+     */
+    public function draft(User $actor, string $code, string $locale, array $text): void
+    {
+        $this->access->authorize($actor);
+
+        DB::transaction(fn () => $this->write($actor, $code, ['locale' => $locale] + $text, audit: true, draft: true));
     }
 
     /**
@@ -97,7 +115,7 @@ final readonly class SaveItemText
      *
      * @throws CatalogChangeRejected
      */
-    public function write(User $actor, string $code, array $text, bool $audit): void
+    public function write(User $actor, string $code, array $text, bool $audit, bool $draft = false): void
     {
         $locale = $text['locale'] ?? null;
         if (! is_string($locale) || preg_match('/^[a-z]{2,3}(-[a-z0-9]{2,8})?$/', $locale = mb_strtolower($locale)) !== 1) {
@@ -111,6 +129,9 @@ final readonly class SaveItemText
             ->first(['id', 'name', 'fit', DB::raw('to_jsonb(benefits)::text as benefits_json')]);
         $sourceLocale = Cast::string(DB::table('billing_item_translations')->where('item_id', $itemId)->where('status', 'source')->value('locale'), self::SOURCE_LOCALE);
         $isSource = $locale === $sourceLocale;
+        if ($draft && ($isSource || $stored !== null)) {
+            throw new CatalogChangeRejected('invalid', ['field' => 'locale']);
+        }
 
         $set = [];
         if (array_key_exists('name', $text)) {
@@ -158,7 +179,7 @@ final readonly class SaveItemText
             $literal = self::pgArray($lines);
             $was = $stored === null ? [] : json_decode(Cast::string($stored->benefits_json, '[]'), true, 4, JSON_THROW_ON_ERROR);
             if ($lines !== $was) {
-                $min = $item->kind === 'plan' ? 3 : 0;
+                $min = $item->kind === 'plan' && ! $draft ? 3 : 0;
                 if (count($lines) < $min || count($lines) > 12) {
                     throw new CatalogChangeRejected('benefits_count', ['min' => $min, 'max' => 12]);
                 }
@@ -170,9 +191,10 @@ final readonly class SaveItemText
             return;
         }
 
-        $status = $isSource ? 'source' : 'approved';
+        $status = $isSource ? 'source' : ($draft ? 'ai_draft' : 'approved');
+        $approved = $status === 'approved';
         $row = [...$set, 'status' => $status, 'updated_at' => now(),
-            'approved_by' => $isSource ? null : Cast::int($actor->getKey()), 'approved_at' => $isSource ? null : now()];
+            'approved_by' => $approved ? Cast::int($actor->getKey()) : null, 'approved_at' => $approved ? now() : null];
         if ($stored === null) {
             DB::table('billing_item_translations')->insert(['item_id' => $itemId, 'locale' => $locale, ...$row]);
         } else {
@@ -185,7 +207,7 @@ final readonly class SaveItemText
         }
 
         if ($audit) {
-            Catalog::audit($actor, 'billing.item.text_saved', ['item' => $item->code, 'locale' => $locale, 'fields' => array_keys($set)]);
+            Catalog::audit($actor, 'billing.item.text_saved', ['item' => $item->code, 'locale' => $locale, 'fields' => array_keys($set)] + ($draft ? ['ai' => true] : []));
         }
     }
 

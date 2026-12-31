@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai;
 
 use App\Modules\Shared\Contracts\AiUsageBook;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Str;
 use Throwable;
@@ -33,6 +34,8 @@ final class AiSlot
     private ?string $attempt = null;
 
     private ?int $started = null;
+
+    private ?CarbonImmutable $startedAt = null;
 
     /** The provider calls the part made and their tokens. */
     public readonly AiUsageMeter $usage;
@@ -66,6 +69,13 @@ final class AiSlot
     {
         $this->attempt = (string) Str::ulid();
         $this->started = hrtime(true);
+        $this->startedAt = CarbonImmutable::now();
+    }
+
+    /** When begin() was called, the time its calls are priced at; null when the attempt never began. */
+    public function startedAt(): ?CarbonImmutable
+    {
+        return $this->startedAt;
     }
 
     /** The ulid of the attempt begun (one made now when none was). */

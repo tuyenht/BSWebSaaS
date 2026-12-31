@@ -11,9 +11,11 @@ use App\Modules\Admin\Http\Controllers\LeadExportController;
 use App\Modules\Admin\Http\Controllers\LeadFileDownloadController;
 use App\Modules\Admin\Http\Controllers\LocaleSwitchController;
 use App\Modules\Admin\Http\Controllers\MediaFileDownloadController;
+use App\Modules\Admin\Http\Controllers\MemberWebsitesController;
 use App\Modules\Admin\Http\Controllers\OAuthController;
 use App\Modules\Admin\Http\Controllers\PricePageController;
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
+use App\Modules\Admin\Http\Controllers\ScreenLockController;
 use App\Modules\Admin\Http\Controllers\SessionController;
 use App\Modules\Admin\Http\Controllers\SupportBackController;
 use App\Modules\Admin\Http\Controllers\SupportSignInController;
@@ -25,6 +27,8 @@ use App\Modules\Admin\Http\Middleware\KeepFlashOnNavWarm;
 use App\Modules\Admin\Http\Middleware\OwnSpeculationRules;
 use App\Modules\Admin\Http\Middleware\RecordAdminVisit;
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
+use App\Modules\Admin\Http\Middleware\RequireUnlockedScreen;
+use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Http\Middleware\SecretLinkPage;
@@ -124,6 +128,7 @@ use App\Modules\Signup\Http\Middleware\ThrottleSignupPosts;
 use App\Modules\Storefront\Http\Controllers\ConsentNoticePreviewController;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
 use App\Modules\Storefront\Http\Controllers\IssueBotCheck;
+use App\Modules\Storefront\Http\Controllers\LegalDocumentFileController;
 use App\Modules\Storefront\Http\Controllers\LlmsTxtController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
 use App\Modules\Storefront\Http\Controllers\ProductPreviewController;
@@ -137,6 +142,7 @@ use App\Modules\Storefront\Http\Controllers\SearchSuggestController;
 use App\Modules\Storefront\Http\Controllers\SitemapController;
 use App\Modules\Storefront\Http\Controllers\StorefrontController;
 use App\Modules\Storefront\Http\Middleware\ConditionalGet;
+use App\Modules\Storefront\Http\Middleware\CountAiToolReads;
 use App\Modules\Storefront\Http\Middleware\EdgeCacheHeaders;
 use App\Modules\Storefront\Http\Middleware\PreloadHeadAssets;
 use App\Modules\Storefront\Http\Middleware\ServePageFormat;
@@ -426,24 +432,26 @@ Route::prefix(config('admin.prefix', 'admin'))
 
 // ── Tenant admin — login (guest, tenant context). A free trial paused as idle keeps its sign-in pages
 //    (site.active:paused): its owner or an admin signing in opens it again (ResumePausedSite, below).
-//    The invitation and support links stay closed on it (their own site.active). ──────────────
+//    The invitation and support links stay closed on it (their own site.active). A session whose screen is locked
+//    gets the lock box in place of a sign-in page (RequireUnlockedScreen); a guest is never locked. ──────────────
 Route::prefix(config('admin.prefix', 'admin'))
     ->middleware([OwnSpeculationRules::class, 'web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', SetLocale::class])
     ->group(function (): void {
-        Route::get('/login', Login::class)->name('admin.login');
-        Route::get('/forgot-password', ForgotPassword::class)->name('admin.password.request');
-        Route::get('/two-factor/challenge', TwoFactorChallenge::class)->name('admin.two-factor.challenge');
+        Route::get('/login', Login::class)->middleware(RequireUnlockedScreen::class)->name('admin.login');
+        Route::get('/forgot-password', ForgotPassword::class)->middleware(RequireUnlockedScreen::class)->name('admin.password.request');
+        Route::get('/two-factor/challenge', TwoFactorChallenge::class)->middleware(RequireUnlockedScreen::class)->name('admin.two-factor.challenge');
         // "Phiên làm việc đã hết" — where a request refused for an ended session lands.
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('admin.session.expired');
-        // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest).
+        // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest);
+        // «Khóa màn hình» asks for the form token when the page's own is an old one.
         Route::get('/session/state', [SessionController::class, 'state'])->middleware('throttle:60,1,session-state')->name('admin.session.state');
-        Route::get('/otp/challenge', EmailOtpChallenge::class)->name('admin.otp.challenge');
+        Route::get('/otp/challenge', EmailOtpChallenge::class)->middleware(RequireUnlockedScreen::class)->name('admin.otp.challenge');
 
         // Member invitation link (mailed). Open to guests AND signed-in users: the page itself
         // decides the road (join · sign in · create the account). The token is 64 random chars.
         Route::get('/invitations/{token}', AcceptInvitation::class)
             ->where('token', '[A-Za-z0-9]{64}')
-            ->middleware(['site.active', 'throttle:30,1'])
+            ->middleware(['site.active', 'throttle:30,1', RequireUnlockedScreen::class])
             ->name('admin.invitations.accept');
 
         // OAuth2 redirect endpoints (social login + email-sender connect). Guest-reachable
@@ -451,7 +459,7 @@ Route::prefix(config('admin.prefix', 'admin'))
         // OAuthController. A signed-in session passes the same checks as on the admin pages first
         // (password changed elsewhere, signed out from another device): both act on the account.
         Route::get('/oauth/{provider}/start', [OAuthController::class, 'start'])
-            ->middleware(['auth.session', TrackSignedInDevice::class])
+            ->middleware(['auth.session', TrackSignedInDevice::class, RequireUnlockedScreen::class])
             ->name('admin.oauth.start');
         // Social-login session completes here (origin host) via a single-use token from the
         // centralized callback — see the global oauth.callback route below.
@@ -461,7 +469,7 @@ Route::prefix(config('admin.prefix', 'admin'))
         // host, after the same checks of the signed-in session as its start: the controller stores the
         // provider's answer only for the member and the browser that began.
         Route::get('/oauth/return', [OAuthController::class, 'finishOnSite'])
-            ->middleware(['auth.session', TrackSignedInDevice::class, 'throttle:30,1,oauth-return'])
+            ->middleware(['auth.session', TrackSignedInDevice::class, RequireUnlockedScreen::class, 'throttle:30,1,oauth-return'])
             ->name('admin.oauth.return');
 
         // Support sign-in: the console's single-use link lands here (a GET — CSP form-action 'self'
@@ -508,9 +516,12 @@ Route::prefix(config('admin.prefix', 'admin'))
 
 // ── Tenant admin plane — protected (auth + tenant context + site membership). A free trial paused as
 //    idle is let through site.active:paused to ResumePausedSite, which opens it for its owner or an admin
-//    and refuses everyone else; RecordAdminVisit notes a member's visit (at most once a day). ─────
+//    and refuses everyone else; RecordAdminVisit notes a member's visit (at most once a day).
+//    While the website asks its members for the authenticator app, one without it reaches only the account
+//    page, what it uses and the list of their own websites (RequireWebsiteAuthenticator, also on /livewire/update).
+//    A session whose screen is locked gets only the lock box (RequireUnlockedScreen, there too). ─────
 Route::prefix(config('admin.prefix', 'admin'))
-    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', 'auth', 'auth.session', 'tenant.member', ResumePausedSite::class, RecordAdminVisit::class, SetLocale::class, TrackSignedInDevice::class])
+    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', 'auth', 'auth.session', 'tenant.member', ResumePausedSite::class, SetLocale::class, TrackSignedInDevice::class, RequireUnlockedScreen::class, RecordAdminVisit::class, RequireWebsiteAuthenticator::class])
     ->group(function (): void {
         Route::get('/', Dashboard::class)->name('admin.dashboard');
         // "Thông báo": the reader's own notifications on this site (the bell's "Xem tất cả thông báo").
@@ -539,6 +550,9 @@ Route::prefix(config('admin.prefix', 'admin'))
         // «Tạo website mới»: the account owner orders a further website on a paid plan. No `can:` here: the page asks
         // CustomerBillingPolicy and who the account owner is by itself, and tells anyone else whom to ask.
         Route::get('/websites/new', NewWebsite::class)->name('admin.websites.new');
+        // The website switcher's rows, asked for when its panel opens: any member, their own websites alone. The one
+        // read a paused website answers without being reopened (ResumePausedSite).
+        Route::get('/websites/mine', MemberWebsitesController::class)->middleware('throttle:60,1,member-websites')->name('admin.websites.mine');
         Route::get('/settings/appearance', WebsiteAppearanceSettings::class)->middleware('can:settings.manage')->name('admin.settings.appearance');
         Route::get('/settings/admin-ui', AdminUiSettings::class)->middleware('can:settings.manage')->name('admin.settings.admin-ui');
         Route::get('/settings/languages', LanguageSettings::class)->middleware('can:settings.manage')->name('admin.settings.languages');
@@ -580,6 +594,9 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::post('/hint-preference', [HintPreferenceController::class, 'store'])->name('admin.hint.dismiss');
         // "Tiếp tục làm việc" in the session-ending dialog: a signed-in request keeps the session.
         Route::post('/session/ping', [SessionController::class, 'ping'])->name('admin.session.ping');
+        // «Khóa màn hình» and «Mở khóa»: what a locked session may still ask for.
+        Route::post('/session/lock', [ScreenLockController::class, 'lock'])->name('admin.session.lock');
+        Route::post('/session/unlock', [ScreenLockController::class, 'unlock'])->name('admin.session.unlock');
         // The top-bar search's quick results (JSON): any member; each group asks its own right and module.
         Route::get('/search/quick', [QuickSearchController::class, 'quick'])->middleware('throttle:'.QuickSearchController::LIMITER)->name('admin.search.quick');
         // «Kết quả tìm kiếm», the full results of the same search: any member; each group asks its own right and module.
@@ -838,7 +855,7 @@ Route::post(RecordCspReport::PATH, RecordCspReport::class)
 $storefrontSessionless = [StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class];
 $storefrontPage = [
     StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, 'site.active',
-    ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
+    ConditionalGet::class, CountAiToolReads::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
 ];
 
 // ── Per-tenant sitemap + robots (same middleware as storefront; registered BEFORE the
@@ -894,7 +911,7 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/{any}', [SessionController::class, 'unknownOnPlatform'])->where('any', '.*')->fallback()->name('platform.unknown');
     });
 Route::prefix(config('admin.prefix', 'admin'))
-    ->middleware(['web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active', 'auth.session', SetLocale::class])
+    ->middleware(['web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active', 'auth.session', SetLocale::class, RequireUnlockedScreen::class])
     ->group(function (): void {
         Route::get('/{any}', [SessionController::class, 'unknownOnSite'])->where('any', '.*')->fallback()->name('admin.unknown');
     });
@@ -905,13 +922,23 @@ Route::prefix(config('admin.prefix', 'admin'))
 //    page here too; its slug is reserved, so no content can take the address (PathBuilder). ─────────
 $storefrontSearch = [
     StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
-    ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
+    ConditionalGet::class, CountAiToolReads::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
 ];
 Route::get(PathBuilder::SEARCH_PATH, SearchController::class)
     ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
 Route::get('/{locale}'.PathBuilder::SEARCH_PATH, SearchController::class)
     ->where('locale', '[A-Za-z]{2}(-[A-Za-z0-9]{2,8})?')
     ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
+
+// ── The files of an official document (LegalDocumentFileController): the default language unprefixed, every
+//    other public language under its prefix, then the document's own path. The storefront's own middleware,
+//    so a site that is not open shows its state page here too, and a file nobody may read answers like any
+//    address with no page. The answer is a redirect to a signed link: no cache keeps it. ─────────
+foreach (['', '/{locale}'] as $documentFilePrefix) {
+    Route::get($documentFilePrefix.PathBuilder::FILE_PREFIX.'/{file}/{path}', LegalDocumentFileController::class)
+        ->where(['locale' => '[A-Za-z]{2}(-[A-Za-z0-9]{2,8})?', 'file' => '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}', 'path' => '[^.]+'])
+        ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
+}
 
 // ── The suggestions under a search box while the visitor types (SearchSuggestController): JSON, in the
 //    same languages and addresses as the search page. A site that is not open is refused by
@@ -933,5 +960,5 @@ Route::fallback(StorefrontController::class)
     ->withoutMiddleware($storefrontSessionless)
     ->middleware([
         StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
-        ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
+        ConditionalGet::class, CountAiToolReads::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
     ]);

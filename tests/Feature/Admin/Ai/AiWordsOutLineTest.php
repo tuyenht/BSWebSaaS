@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
@@ -123,6 +124,25 @@ it('says under the language bar that the words are used up, with the way to buy 
     'may buy' => [['billing.manage', 'settings.manage'], AWO_BUY, true],
     'may buy, no way into the plan page' => [['billing.manage'], AWO_BUY, false],
     'may not buy' => [['settings.manage'], AWO_ASK, false],
+]);
+
+it('says in the product editor, while the platform invites to a higher plan, that the button is locked and whom to ask', function (string $kind, array $extra, string $sentence): void {
+    app(UpgradeInvitation::class)->set(true);
+    $member = awoMember(...$extra);
+
+    app(Tenancy::class)->enter(1, function () use ($kind, $member, $sentence): void {
+        awoLanguages();
+        aiWordsPlan(100);
+        awoWords(100);
+
+        $html = awoOpen($kind, $member)->html();
+        expect(awoLine($html, 'lb-ai-out')['text'] ?? null)->toBe($sentence)
+            ->and(awoButton($html, 'data-ai-translate'))->toContain('title="'.e($sentence).'"');
+    });
+})->with([
+    'product, may not buy' => ['product', ['settings.manage'], 'Đã hết từ AI trong tháng này — nút Dịch tạm khóa. Nhờ người quản lý thanh toán của website nâng gói hoặc mua thêm từ AI.'],
+    'product, may buy' => ['product', ['billing.manage', 'settings.manage'], AWO_BUY],
+    'post, may not buy' => ['post', ['settings.manage'], AWO_ASK],
 ]);
 
 it('draws no line while words are left, while AI is off, or while the plan locks the assistant', function (string $kind, int $plan, bool $on): void {

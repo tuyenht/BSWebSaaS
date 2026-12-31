@@ -312,8 +312,8 @@
                         <div id="entry-ai-plan" class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface-muted px-5 py-2.5 text-caption text-text-muted">
                             <x-bs-admin::icon name="ri-sparkling-2" class="size-(--icon-sm) shrink-0" />
                             <span class="min-w-0 flex-[1_1_12.5rem]">{{ __('entries.write_ai.plan_note') }}</span>
-                            @if ($aiWriter['plan']['url'] !== null)
-                                <x-bs-admin::button variant="outline" color="neutral" size="sm" :href="$aiWriter['plan']['url']">{{ __('entries.write_ai.plan_see') }}</x-bs-admin::button>
+                            @if (($aiWriter['plan']['way']['href'] ?? '') !== '')
+                                <x-bs-admin::button variant="outline" color="neutral" size="sm" :href="$aiWriter['plan']['way']['href']">{{ $aiWriter['plan']['way']['plans'] ? __('entries.write_ai.plan_see') : $aiWriter['plan']['way']['label'] }}</x-bs-admin::button>
                             @endif
                         </div>
                     @elseif (($aiWriter['button'] ?? false) && $aiWriter['why'] !== null)
@@ -544,6 +544,10 @@
                 </section>
 
                 <fieldset class="contents" @if ($closed !== null) disabled aria-describedby="entry-ro" @endif>
+                {{-- A post of the document library: its one file, above the group it is filed under. --}}
+                @if ($libraryCard !== null)
+                    @include('admin::livewire.entries.partials.document-files', ['docCard' => $libraryCard, 'one' => true])
+                @endif
                 {{-- A post filed under the «Văn bản» section draws neither «Chuyên mục» nor «Ảnh đại diện» (board 07): its
                      «Loại văn bản» is the main category; the other categories and a cover chosen before stay as stored. --}}
                 @if ($categoryCard !== null && $legalCard === null)
@@ -569,7 +573,7 @@
                                        async add() { if (this.name.trim() === '') { this.$refs.casIn?.focus(); return; } if (await $wire.addCategory(this.name)) { this.end(); } else { this.$nextTick(() => this.$refs.casIn?.focus()); } } }"
                              x-init="$nextTick(() => measure()); new MutationObserver(() => measure()).observe($refs.list, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] })"
                              x-effect="q; $nextTick(() => measure())" x-on:resize.window.debounce.150ms="measure()">
-                        <div class="{{ $cardHead }}"><h2 id="entry-cat-h" class="{{ $cardTitle }}">{{ __('entries.ed.card_category') }}</h2></div>
+                        <div class="{{ $cardHead }}"><h2 id="entry-cat-h" class="{{ $cardTitle }}">{{ \App\Modules\Admin\Support\SectionWords::text($sectionKey, 'entries.ed.card_category') }}</h2></div>
                         <div class="flex flex-col gap-2.5 p-4">
                             @if ($categoryCard['scopeNote'] !== null)
                                 <p class="m-0 flex items-start gap-1.5 text-caption text-text-muted [overflow-wrap:anywhere]">

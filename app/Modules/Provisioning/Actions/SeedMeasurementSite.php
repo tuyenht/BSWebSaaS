@@ -19,9 +19,11 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Media\Models\Media;
+use App\Modules\Media\Models\Mediable;
 use App\Modules\Media\Services\EnsureMediaFromKey;
 use App\Modules\Media\Support\MediaKeyPrefix;
 use App\Modules\Provisioning\Support\FirstOwner;
@@ -143,7 +145,7 @@ final readonly class SeedMeasurementSite
         $services = $this->seedServices($locale);
         $this->seedProducts($locale, $photos);
         $this->seedNews($locale, $photos);
-        $this->seedLegalDocuments($locale);
+        $this->seedLegalDocuments($locale, $photos['news-1']);
         $this->seedPage($locale, $photos);
 
         $ids = array_map(static fn (Media $media): int => (int) $media->id, $photos);
@@ -238,6 +240,15 @@ final readonly class SeedMeasurementSite
                 ['icon' => 'email', 'label' => 'Gửi email', 'url' => 'mailto:lienhe@example.test'],
                 ['icon' => 'map', 'label' => 'Bản đồ', 'url' => '/lien-he'],
                 ['icon' => 'document', 'label' => 'Tin tức', 'url' => self::NEWS_PATH],
+            ]]],
+            ['type' => 'columns', 'props' => ['cols' => '3', 'items' => [
+                ['kind' => 'heading', 'col' => '1', 'text' => 'Xưởng gia công', 'level' => 'h2'],
+                ['kind' => 'text', 'col' => '1', 'text' => 'Hai ca mỗi ngày, nhận hàng cả thứ bảy.'],
+                ['kind' => 'button', 'col' => '1', 'label' => 'Hẹn lịch thăm xưởng', 'url' => '/lien-he'],
+                ['kind' => 'image', 'col' => '2', 'image' => $pic(1), 'alt' => 'Khu vực máy phay'],
+                ['kind' => 'icon_box', 'col' => '3', 'icon' => 'check', 'title' => 'Kiểm tra từng lô', 'text' => 'Có biên bản đo kèm theo hàng.'],
+                ['kind' => 'divider', 'col' => '3'],
+                ['kind' => 'button', 'col' => '3', 'label' => 'Xem tin tức', 'url' => self::NEWS_PATH, 'style' => 'outline'],
             ]]],
             ['type' => 'latest_posts', 'props' => ['heading' => 'Bài viết mới', 'limit' => 3]],
             ['type' => 'entry_grid', 'props' => ['heading' => 'Tin công ty', 'taxonomy_slug' => 'ban-tin', 'limit' => 6, 'variant' => 'news-cards', 'tabs' => 'auto', 'layout' => 'auto', 'arrows' => 'always']],
@@ -571,7 +582,7 @@ final readonly class SeedMeasurementSite
      * The «Văn bản» section with two kinds and four documents: in force, not yet, partly and no longer in
      * force. Published before the news, so no list of the newest posts changes.
      */
-    private function seedLegalDocuments(string $locale): void
+    private function seedLegalDocuments(string $locale, Media $scan): void
     {
         SiteFeature::query()->updateOrCreate(['feature_key' => LegalDocumentSection::FEATURE], ['value' => true]);
         $all = $this->category($locale, 'Văn bản', ltrim(self::DOCUMENTS_PATH, '/'), 'post_cat', null, 5);
@@ -593,6 +604,13 @@ final readonly class SeedMeasurementSite
             $id = EntryTranslation::query()->where('locale', $locale)->where('slug', $slug)->value('entry_id');
             if (is_numeric($id) && ! LegalDocumentDetail::query()->whereKey((int) $id)->exists()) {
                 LegalDocumentDetail::query()->create(['entry_id' => (int) $id, 'doc_number' => $number, 'issued_on' => $issued, 'effective_on' => $effective, 'issuer' => 'Giám đốc công ty', 'validity' => $validity]);
+            }
+            // the measured document has its file: a picture, which the fixture media host serves (a PDF needs a storage that signs links)
+            if (is_numeric($id) && $n === 0) {
+                Mediable::query()->firstOrCreate(
+                    ['mediable_type' => 'entry', 'mediable_id' => (int) $id, 'collection' => LegalDocumentFiles::COLLECTION, 'media_id' => $scan->id],
+                    ['site_id' => $scan->site_id, 'sort_order' => 0],
+                );
             }
         }
     }

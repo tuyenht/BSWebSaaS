@@ -237,3 +237,9 @@ test('the drawer works without «Dịch»', () => {
     plain.init();
     assert.deepEqual([plain.dot('en'), plain.dot('ja'), plain.aiHeld('en')], ['full', 'empty', false]);
 });
+
+test('the locked button says why with the lock mark, until the message is closed', () => {
+    const { part } = drawer(source, gives, { locked: true, lockMark: '<i>lock</i>' });
+    part.aiLocked();
+    assert.deepEqual(toasts, [{ text: 'locked', icon: '<i>lock</i>', stay: true, close: 'close' }]);
+});

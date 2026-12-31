@@ -8,7 +8,9 @@ use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Plans\PlanAccess;
 use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Admin\Support\PlatformPlans;
+use App\Modules\Admin\Support\PricePage;
 use App\Modules\Admin\Support\Pricing\MoneyInput;
+use App\Modules\Admin\Support\Pricing\PlanTextsAiRun;
 use App\Modules\Admin\Support\Pricing\PricingBoard;
 use App\Modules\Billing\Actions\CancelScheduledPrice;
 use App\Modules\Billing\Actions\SaveItem;
@@ -31,6 +33,7 @@ use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Number;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
@@ -72,7 +75,7 @@ use Throwable;
  * @phpstan-import-type Item from PricingBoard
  *
  * @phpstan-type Pack array{name: string, fit: string, comps: array<string, int>, aiW: string, aiI: string, rec: bool, sold: bool, price: string}
- * @phpstan-type Cell array{name: string, fit: string, ben: string, approve: bool}
+ * @phpstan-type Cell array{name: string, fit: string, ben: string, approve: bool, ai?: bool}
  * @phpstan-type DialogCopy array{name?: string, price?: ?int, ym?: ?int}
  * @phpstan-type Tier array{from: int, vnd: int|null}
  * @phpstan-type TierCalc array{code: string, name: string, unit: string, price: int, rows: list<array{from: ?int, vnd: ?int, fromErr: string, vndErr: string}>, errs: int, example: array{0: string, 1: string}|null}
@@ -105,6 +108,15 @@ final class Index extends Component
     public const int ADDON_NAME_MAX = 30;
 
     public const int QTY_MAX = 20;
+
+    /**
+     * The most AI calls one member's «Dịch bằng AI» makes in an hour, so dropping the answers and asking again
+     * cannot go on without end. Translating the whole catalog once stays under it: a Vietnamese source text of
+     * full length (TYPED_MAX characters of benefits, the name, «Phù hợp với») is about 470 words, so a call of
+     * 4,000 words (`bs-ai.translate.max_words`) takes 8 such plans, and even PricingBoard::MAX_ITEMS of them in
+     * 3 languages are 189 calls. A cell at a time, it is 66 plans in 3 languages.
+     */
+    public const int AI_CALLS_AN_HOUR = 200;
 
     /** The longest text the browser may put in a field of the page (a benefits list of 12 lines included). */
     private const int TYPED_MAX = 2000;
@@ -149,6 +161,14 @@ final class Index extends Component
 
     #[Locked]
     public string $trLoc = 'en';
+
+    /** @var list<array{string, string}> the empty cells «Dịch bằng AI» has still to ask for: language, plan */
+    #[Locked]
+    public array $aiQueue = [];
+
+    /** How many cells the running «Dịch bằng AI» has filled. */
+    #[Locked]
+    public int $aiDone = 0;
 
     /** @var list<string> plan codes whose «Lịch sử» is open */
     #[Locked]
@@ -272,6 +292,16 @@ final class Index extends Component
     public function updatedFeatPrice(mixed $value, ?string $key = null): void
     {
         unset($this->ftFail[$key ?? '']);
+    }
+
+    /** A translation emptied by staff holds nothing of the AI any more: what is typed next is their own text. */
+    public function updatedTr(mixed $value, ?string $key = null): void
+    {
+        [$locale, $plan] = [...explode('.', $key ?? ''), '', ''];
+        $cell = $this->tr[$locale][$plan] ?? null;
+        if ($cell !== null && ($cell['ai'] ?? false) && trim($cell['name'].$cell['fit'].$cell['ben']) === '') {
+            $this->tr[$locale][$plan]['ai'] = false;
+        }
     }
 
     public function setTab(string $tab): void
@@ -405,6 +435,7 @@ final class Index extends Component
         unset($this->packs['new']);
         $this->pkSel = Cast::string(array_key_first($this->packs), '');
         $this->say(Cast::string(__('admin.pricing_toast_dropped')));
+        $this->focusOn($this->pkSel === '' ? 'gb-panel' : 'gb-pk-h', keep: false);
     }
 
     /** A feature's checkbox in «Dựng gói»: in the plan once, or out. */
@@ -428,6 +459,9 @@ final class Index extends Component
         $this->operator();
         if ($this->pkSel !== '' && isset($this->packs[$this->pkSel]) && in_array($flag, ['rec', 'sold'], true)) {
             $this->packs[$this->pkSel][$flag] = ! $this->packs[$this->pkSel][$flag];
+            if ($flag === 'sold' && ! $this->packs[$this->pkSel][$flag]) {
+                $this->focusOn('gb-pk-h'); // a plan that cannot be sold locks the switch once it is off
+            }
         }
     }
 
@@ -478,13 +512,41 @@ final class Index extends Component
             return;
         }
         $this->tr[$this->trLoc][$this->trPlan]['approve'] = true;
+        $this->focusOn("gb-tr-cell-{$this->trPlan}-{$this->trLoc}", keep: false);
+    }
+
+    /** «Dịch ô này bằng AI»: the open cell, while it is empty. */
+    public function translateCell(): void
+    {
+        $this->operator();
+        $this->aiDone = 0;
+        $this->aiQueue = array_values(array_filter($this->emptyCells(), fn (array $cell): bool => $cell === [$this->trLoc, $this->trPlan]));
+        $this->askAi(tell: false);
+    }
+
+    /** «Dịch bằng AI N ô còn trống»: a language per request, so none waits for all of them. */
+    public function translateMissing(): void
+    {
+        $this->operator();
+        $this->aiDone = 0;
+        $this->aiQueue = $this->emptyCells();
+        $this->askAi(tell: true);
+    }
+
+    /** The next language of «Dịch bằng AI N ô còn trống» (the page asks for it when one is done). */
+    public function translateNext(): void
+    {
+        $this->operator();
+        $this->askAi(tell: true);
     }
 
     public function resetChanges(): void
     {
         $this->viewer();
+        $this->aiQueue = [];
         $this->tried = false;
         $this->load();
+        $this->focusOn($this->savedPlace());
     }
 
     /** «Lưu»: every change of the page, all of it or none. */
@@ -497,6 +559,7 @@ final class Index extends Component
         if (array_filter($parts) === []) {
             return;
         }
+        $this->focusOn($this->savedPlace()); // refused: the button keeps it; saved: the bar is gone
         $board = $this->board();
         $errors = $this->batchErrors($board);
         if ($errors !== []) {
@@ -588,7 +651,7 @@ final class Index extends Component
         if (isset($this->packs[$keep])) {
             $this->pkSel = $keep;
         }
-        $this->say(Cast::string(__('admin.pricing_toast_saved')));
+        $this->say(Cast::string(__(PricePage::enabled() ? 'admin.pricing_toast_saved_public' : 'admin.pricing_toast_saved')));
     }
 
     // ------------------------------------------------------------------ «Lịch đổi giá»
@@ -615,6 +678,7 @@ final class Index extends Component
         $item = $this->board()[$code] ?? null;
         abort_if($item === null || $item['kind'] !== 'plan', 404);
 
+        $history = "gb-pr-hist-{$code}";
         try {
             $this->writing = $code;
             $done = DB::transaction(function () use ($actor, $code, $price, $from): bool {
@@ -628,14 +692,17 @@ final class Index extends Component
             });
         } catch (CatalogChangeRejected $e) {
             $this->say($this->refusal($e, $this->board()), 'error');
+            $this->focusOn($history);
 
             return;
         } catch (QueryException|DeadlockException $e) {
             $this->say(self::busy($e), 'error');
+            $this->focusOn($history);
 
             return;
         }
         $this->memo = null;
+        $this->focusOn($history, keep: ! $done);
         if (! $done) {
             $this->say(Cast::string(__('admin.pricing_err_conflict', ['list' => PricingBoard::name($item)])), 'error');
 
@@ -700,6 +767,7 @@ final class Index extends Component
         }
         if ($calc['errs'] !== [] || $calc['price'] === null) {
             $this->dlgTried = true;
+            $this->focusOn('gb-d-p');
 
             return;
         }
@@ -723,11 +791,13 @@ final class Index extends Component
         } catch (CatalogChangeRejected $e) {
             $this->dlgTried = true;
             $this->dlgFail = $this->refusal($e, $this->board());
+            $this->focusOn('gb-d-p');
 
             return;
         } catch (QueryException|DeadlockException $e) {
             $this->dlgTried = true;
             $this->dlgFail = self::busy($e);
+            $this->focusOn('gb-d-p');
 
             return;
         }
@@ -736,6 +806,7 @@ final class Index extends Component
             $this->dlgTried = true;
             $item = $this->board()[$this->dlgCode] ?? null;
             $this->dlgFail = Cast::string(__('admin.pricing_err_conflict', ['list' => $item === null ? $name : PricingBoard::name($item)]));
+            $this->focusOn('gb-d-p');
 
             return;
         }
@@ -812,6 +883,8 @@ final class Index extends Component
             'dirty' => $failed ? [] : array_keys(array_filter($this->dirtyParts())),
             'packErrors' => $failed ? [] : $this->batchErrors($board, $calcs),
             'dlg' => $this->dlgOpen && ! $failed ? $this->dialogCalc($board) : null,
+            'aiOn' => PlanTextsAiRun::available(),
+            'aiEmpty' => $this->tab === 'langs' && $canEdit && ! $failed ? $this->emptyCells() : [],
             'td' => $this->tdKey !== '' && ! $failed ? $this->tierCalc($board) : null,
             'today' => $this->today(),
             'noticeDays' => CatalogSettings::noticeDays(),
@@ -876,7 +949,7 @@ final class Index extends Component
                 ];
                 foreach (PricingBoard::LOCALES as $loc) {
                     $t = $item['texts'][$loc] ?? null;
-                    $tr[$loc][$key] = ['name' => $t['name'] ?? '', 'fit' => $t['fit'] ?? '', 'ben' => implode("\n", $t['benefits'] ?? []), 'approve' => false];
+                    $tr[$loc][$key] = ['name' => $t['name'] ?? '', 'fit' => $t['fit'] ?? '', 'ben' => implode("\n", $t['benefits'] ?? []), 'approve' => false, 'ai' => false];
                 }
             }
         }
@@ -963,8 +1036,8 @@ final class Index extends Component
                 [$name, $bName] = self::pick($cell['name'], $old['name'], $new['name']);
                 [$fit, $bFit] = self::pick($cell['fit'], $old['fit'], $new['fit']);
                 [$ben, $bBen] = self::pick($cell['ben'], $old['ben'], $new['ben']);
-                $shown['tr'][$locale][$key] = ['name' => $name, 'fit' => $fit, 'ben' => $ben, 'approve' => false];
-                $base['tr'][$locale][$key] = ['name' => $bName, 'fit' => $bFit, 'ben' => $bBen, 'approve' => false];
+                $shown['tr'][$locale][$key] = ['name' => $name, 'fit' => $fit, 'ben' => $ben, 'approve' => false, 'ai' => ($cell['ai'] ?? false) && $name === $cell['name']];
+                $base['tr'][$locale][$key] = ['name' => $bName, 'fit' => $bFit, 'ben' => $bBen, 'approve' => false, 'ai' => false];
             }
         }
 
@@ -1480,6 +1553,21 @@ final class Index extends Component
     }
 
     /**
+     * Where the focus goes once a press is answered, when the browser dropped it with a control that was turned
+     * off or taken off the page: back to that control while it is still usable and $keep, else to $id.
+     */
+    private function focusOn(string $id, bool $keep = true): void
+    {
+        $this->dispatch('gb-focus', id: $id, keep: $keep);
+    }
+
+    /** What stands for the save bar once «Lưu» or «Bỏ thay đổi» has taken it away. */
+    private function savedPlace(): string
+    {
+        return $this->tab === 'langs' && $this->trPlan !== '' ? "gb-tr-cell-{$this->trPlan}-{$this->trLoc}" : 'gb-panel';
+    }
+
+    /**
      * The names of the rows changed here that someone else saved since this page read them: for each
      * field changed on the page, the catalog must still hold what the page read. A feature's price
      * and its tiers are one price row: with either changed here, neither may have changed there.
@@ -1697,13 +1785,106 @@ final class Index extends Component
                 if ($text['ben'] !== ($was['ben'] ?? null)) {
                     $set['benefits'] = self::lines($text['ben']);
                 }
-                if ($set !== []) {
+                if (($text['ai'] ?? false) && ! $text['approve']) { // no `ai`: a page opened before the mark was part of a cell
+                    app(SaveItemText::class)->draft($actor, $code, $locale, [
+                        'name' => $text['name'], 'fit' => $text['fit'], 'benefits' => self::lines($text['ben']),
+                    ]);
+                } elseif ($set !== []) {
                     // a text staff write in another language is stored approved (SaveItemText)
                     app(SaveItemText::class)->handle($actor, $code, $locale, $set);
                 } elseif ($text['approve']) {
                     app(SaveItemText::class)->approve($actor, $code, $locale);
                 }
             }
+        }
+    }
+
+    /**
+     * The cells the AI may fill: nothing stored in that language, nothing typed on the page, and a source
+     * text to translate.
+     *
+     * @return list<array{string, string}> language, plan
+     */
+    private function emptyCells(): array
+    {
+        $board = $this->board();
+        $cells = [];
+        foreach ($this->tr as $locale => $plans) {
+            foreach ($locale === 'vi' ? [] : $plans as $key => $cell) {
+                $texts = $board[self::c($key)]['texts'] ?? [];
+                if (trim($cell['name'].$cell['fit'].$cell['ben']) === '' && ! isset($texts[$locale]) && trim($texts['vi']['name'] ?? '') !== '') {
+                    $cells[] = [$locale, $key];
+                }
+            }
+        }
+
+        return $cells;
+    }
+
+    /** Where a member's AI calls of the hour are counted. */
+    public static function aiCallsKey(User $user): string
+    {
+        return 'plan-names-ai:'.Cast::int($user->getAuthIdentifier());
+    }
+
+    /**
+     * One AI call for the first language of the queue, its answers put in the cells as «AI dịch · chờ
+     * duyệt»: «Lưu» stores them, and they reach customers once approved. A refused or failed call changes no
+     * cell and ends the queue; so does one past AI_CALLS_AN_HOUR, counted before the AI is asked.
+     */
+    private function askAi(bool $tell): void
+    {
+        $actor = $this->operator();
+        // a cell filled since the queue was made is left as it is
+        $open = $this->emptyCells();
+        $queue = array_values(array_filter($this->aiQueue, fn (array $cell): bool => in_array($cell, $open, true)));
+        $this->aiQueue = [];
+        if ($queue === []) {
+            return;
+        }
+        // «Dịch ô này» lands on the field it fills, «Dịch … ô còn trống» on the table's heading
+        $filled = $tell ? 'gb-tr-h' : 'gb-tr-n';
+        $limit = self::aiCallsKey($actor);
+        if (RateLimiter::hit($limit, 3600) > self::AI_CALLS_AN_HOUR) {
+            $this->say(Cast::string(__('admin.domains_https_err_ratelimit', ['minutes' => (int) ceil(max(1, RateLimiter::availableIn($limit)) / 60)])), 'error');
+            $this->focusOn($filled);
+
+            return;
+        }
+        $locale = $queue[0][0];
+        $board = $this->board();
+        $sources = [];
+        foreach ($queue as [$loc, $key]) {
+            $text = $board[self::c($key)]['texts']['vi'] ?? null;
+            if ($loc === $locale && $text !== null) {
+                $sources[$key] = ['name' => $text['name'], 'fit' => trim((string) $text['fit']), 'benefits' => $text['benefits']];
+            }
+        }
+        $sources = array_slice($sources, 0, PlanTextsAiRun::fits(array_values($sources)), true);
+        $result = app(PlanTextsAiRun::class)->run($actor, $sources, $locale);
+        if ($result['why'] !== 'done') {
+            $this->say(Cast::string(__(match ($result['why']) {
+                'busy' => 'entries.ai.err_busy',
+                'paused' => 'admin.voice.err_paused',
+                default => 'entries.ai.err_failed',
+            })), 'error');
+            $this->focusOn($filled);
+
+            return;
+        }
+        foreach ($result['texts'] as $key => $text) {
+            $this->tr[$locale][$key] = ['name' => $text['name'], 'fit' => $text['fit'], 'ben' => implode("\n", $text['benefits']), 'approve' => false, 'ai' => true];
+        }
+        $this->aiDone += count($result['texts']);
+        $this->aiQueue = array_values(array_filter($queue, fn (array $cell): bool => $cell[0] !== $locale || ! isset($sources[$cell[1]])));
+        if ($this->aiQueue !== []) {
+            $this->js('$wire.translateNext()');
+
+            return;
+        }
+        $this->focusOn($filled, keep: false);
+        if ($tell) {
+            $this->say(Cast::string(__('admin.pricing_tr_ai_done', ['n' => $this->aiDone])));
         }
     }
 

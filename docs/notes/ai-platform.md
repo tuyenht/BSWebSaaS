@@ -20,7 +20,7 @@
 
 | Tính năng (canvas) | Backend |
 |---|---|
-| Dịch trang «Dịch sang N ngôn ngữ» | ✅ `EntryAiTranslation` + `AiWordQuota` (bảng `ai_word_usage`), Anthropic haiku qua `Shared\Contracts\TextTranslator`; khoá và model đọc từ `.env` |
+| Dịch trang «Dịch sang N ngôn ngữ» | ✅ `EntryAiTranslation` + `AiWordQuota` (bảng `ai_word_usage`), Anthropic haiku qua `Shared\Contracts\TextTranslator`; model đọc từ cấu hình máy chủ, khoá theo mục «Khoá của một lần gọi» (§2.3) |
 | «Gợi ý tiêu đề & mô tả» (thẻ Google của màn soạn) | ✅ `AiSeoRun` + `AiGateway::suggestSeo()`, Anthropic haiku qua `Shared\Contracts\SeoSuggester`; xem trước, bấm «Dùng gợi ý này» mới điền; giữ 45 từ, trừ đúng số từ của cặp nhận được |
 | Gợi ý tiêu đề & mô tả Google · Tạo ảnh AI · Trợ lý viết v2 · Gói & mức dùng (2 sổ, mua thêm) | ❌ |
 | Console nền tảng: quản lý nhà cung cấp / model / tuyến / giá vốn (board `c-dieu-phoi-ai`) | ❌ |
@@ -49,8 +49,8 @@ Lớp 4  GÓI & SỔ       FeatureRegistry + ai_credit_ledgers/lots  (từ AI, l
 
 Thêm việc mới = thêm một case + contract + test (cần code). Thêm **nhà cung cấp / model / đổi tuyến** = thao tác
 trong console (không cần code), miễn là nhà cung cấp thuộc các driver `laravel/ai` hỗ trợ (Anthropic, OpenAI,
-Gemini, xAI, Groq, OpenAI-compatible…). SDK cho phép dựng provider **lúc chạy** từ cấu hình (on-demand provider),
-dùng được cả trong danh sách dự phòng và cho tạo ảnh — nên khoá lưu trong DB vẫn dùng chung đường gọi.
+Gemini, xAI, Groq, OpenAI-compatible…). Khoá lưu trong DB **không** đi qua provider dựng lúc chạy của SDK (`AiManager::build()`): `AiManager` là singleton,
+giữ lại mọi provider đã dựng. `Shared\Ai\AiProviderCall` tạo provider cho đúng một lần gọi rồi bỏ (§2.3).
 
 ### 2.2 Dữ liệu (COUNCIL — trình migration riêng trước khi code)
 
@@ -89,6 +89,11 @@ Bảng website (`site_id` + RLS FORCE, fail-closed):
   Console đọc lần gọi của mọi website chỉ qua bốn hàm `ai_usage_log_page / _costs / _counts / _waits`
   (migration `2173_01_01_000000`: chủ `ai_owner`, tối đa 31 ngày và 1.000 dòng mỗi lần; giá vốn ở hàm riêng), do
   `AiCallLog` hỏi quyền trước mỗi lần gọi; index `(created_at, id)` ở `2173_01_01_000100` (tăng dần vì nhật ký chỉ ghi thêm; danh sách đọc ngược).
+  Bảng còn giữ **lần gọi của chính nền tảng** (dịch tên gói, `2204_01_01_000000`): `site_id` và `tenant_id` cùng NULL,
+  không gói, không sổ, 0 đơn vị (CHECK). Policy của website không bao giờ khớp dòng này nên không website nào đọc hay
+  ghi được. Chỉ hàm `ai_usage_settle_platform` ghi (`AiUsageLedger::settlePlatform`); hàm từ chối (`AIPLT`) khi đang ở
+  ngữ cảnh website. Giá vốn cộng vào dòng tháng không có khách của `ai_usage_monthly` và vào `ai_usage_daily`. Lỗi 5 lần
+  trong một giờ thì tạm dừng như website; người vận hành gỡ bằng `ai:unpause --platform --reason="…"`.
 - `ai_credit_ledgers` (site × tháng × sổ → `used`) + `ai_credit_lots` (mua thêm: `amount`, `remaining`,
   `expires_at`) thay `ai_word_usage` theo expand-contract.
 
@@ -121,8 +126,26 @@ Mỗi lần gọi đi đúng một đường:
    (khoá purpose=batch, Batch API); phần xong đẩy về trình sửa ngay (tiến độ «2/4 ngôn ngữ», board 07). Giữ/trừ hạn
    mức **theo phần** (giữ cả lần, chốt từng phần xong, hoàn phần chưa chạy) — khách hủy giữa chừng giữ bản đã xong và chỉ
    trừ phần đó; hiện `EntryAiTranslation` giữ/hoàn theo cả lần nên cần sửa ở P0. Gửi kép cho việc ngắn
-   tắt mặc định, khi bật thì tính +5% giá vốn vào kiểm lãi. Chọn khoá: khoá `active` đúng purpose, ít lượt đang chạy
-   nhất.
+   tắt mặc định, khi bật thì tính +5% giá vốn vào kiểm lãi.
+
+**Khoá của một lần gọi** (`Shared\Contracts\AiKeySource`, bản của console: `Admin\Support\Ai\StoredAiKeys`), theo dòng
+`ai_providers` có `driver` trùng tên nhà cung cấp trong `bs-ai.<việc>.provider`:
+
+| Trạng thái | Khoá dùng |
+|---|---|
+| Chưa có dòng nhà cung cấp | Cấu hình máy chủ (`config/ai.php`) |
+| Tạm dừng hoặc đã bỏ | Không gọi, kể cả khi máy chủ có khoá |
+| Đang chạy, chưa từng đưa khoá nào vào dùng | Cấu hình máy chủ |
+| Đang chạy, có khoá lưu | Khoá đang bật, chưa thu hồi, chưa hết hạn; **cũ nhất** trong loại `any`/`interactive`, hết mới tới `batch` |
+| Có khoá lưu nhưng không khoá nào dùng được | Không gọi, không quay về cấu hình máy chủ |
+| Nhiều dòng cùng `driver` | Các dòng đang chạy dùng chung khoá; cấu hình máy chủ chỉ dùng khi mọi dòng đang chạy và chưa dòng nào có khoá lưu |
+| Khoá không giải mã được | Báo lỗi hệ thống (không kèm khoá), việc hỏng như một lỗi tạm thời |
+
+- Chọn khoá cũ nhất để thêm một khoá không đổi gì tới khi tắt khoá cũ. Khoá chờ lưu (vừa thêm, chưa bấm «Lưu») là `off`
+  với `revoked_at = created_at`: database không trả bản mã của nó, và nó không được tính là khoá đã lưu.
+- Khoá được đọc và giải mã cho từng lần gọi, gửi tới `base_url` của nhà cung cấp (trống: địa chỉ gốc của hãng), rồi bỏ.
+- «AI có bật không» (`AiGateway::enabled()`) hỏi nhiều lần nên đọc trạng thái (không có khoá) trong cache tối đa 60 giây;
+  ai ghi `ai_providers`/`ai_provider_keys` phải gọi `StoredAiKeys::changed()`, cache bị bỏ sau khi commit.
 
 ### 2.4 Chọn model: chất lượng trước, rồi chi phí
 - Mỗi việc có **bộ đối chiếu** (`tests/Fixtures/ai-eval/<task>/`, mẫu thật An Vinh vi→en/ja/zh, cặp SEO,
@@ -345,5 +368,5 @@ gói và hạn mức ảnh của hai gói này. Console có cột «Một websit
 
 | 12 | Một phần dịch mà các đoạn AI trả về chứa **chưa tới 50%** số chữ đã giữ chỗ vẫn được ghi và chỉ trừ số chữ đã dịch, nhưng **tính là một lần lỗi** vào bộ đếm tạm dừng (`ai-translate-fail:{site}`, 5 lần/giờ; không lượt thành công nào xoá được) (phòng Design theo uỷ quyền owner, 07/12/2026, PR #1266) | Không thu tiền phần khách không nhận; lượt gọi gần như trống không còn «miễn phí» với bộ đếm. Đếm sau khi request commit (rollback đã tự tính một lần) |
 | 13 | Hạn mức `ai.words_monthly` theo gói (owner 08/12/2026 08:03: «Xử lý theo khuyến nghị cho tôi»): Miễn phí 5.000 · **Cơ bản 60.000** · Chuyên nghiệp 200.000 · Doanh nghiệp 450.000 từ/tháng | Bốn gói này đã được đặt một lần khi phát hành; nay mỗi gói mang số từ AI của mình trong danh mục bán hàng (`billing_items.ai_words_monthly`), không còn lệnh riêng để đặt; chưa chuyển phần dịch sang Haiku 5.5 — sau khi lên prod chạy `ai:eval` so với model hiện tại rồi owner quyết |
-| 14 | Mọi lượt gọi nhà cung cấp của một phần (lượt đầu, thử lại, tự sửa) đều được cộng token và ghi giá vốn (`ai_usage_events`, `ai_usage_daily`, giá niêm yết `bs-ai.prices`) dù phần đó trừ chữ, lỗi hay bị bỏ qua. Số chữ trừ của khách **không** phụ thuộc số lượt gọi (lượt tự sửa không trừ thêm chữ) | Lượt tự sửa có trừ chữ của khách hay không: **chờ owner** (khuyến nghị: không trừ — đang làm theo khuyến nghị) |
+| 14 | Mọi lượt gọi nhà cung cấp của một phần (lượt đầu, thử lại, tự sửa) đều được cộng token và ghi giá vốn (`ai_usage_events`, `ai_usage_daily`, giá niêm yết có hiệu lực lúc gọi: `ai_model_prices`, bảng không có thì `bs-ai.prices`) dù phần đó trừ chữ, lỗi hay bị bỏ qua. Số chữ trừ của khách **không** phụ thuộc số lượt gọi (lượt tự sửa không trừ thêm chữ) | Lượt tự sửa có trừ chữ của khách hay không: **chờ owner** (khuyến nghị: không trừ — đang làm theo khuyến nghị) |
 | 15 | Ghi sổ không qua giữ chỗ mà vượt hạn mức: trừ đúng phần còn lại (không âm), gắn `over_limit`, vẫn ghi đủ token và giá vốn (rà soát Opus + Fable bản 16) | Trước đây hàm từ chối và không ghi gì, nên giá vốn tháng thiếu lượt đó |

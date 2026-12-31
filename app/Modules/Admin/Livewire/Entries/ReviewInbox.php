@@ -24,6 +24,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\JobFacts;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Cms\Validation\EntryContentRules;
@@ -513,7 +514,8 @@ final class ReviewInbox extends Component
      * «Duyệt đăng N bài» (asked first in the browser): each ticked post this person may publish from
      * where it stands goes through ITS OWN engine transition — authorized, locked and logged on its
      * own — so one post refused or moved on meanwhile never takes the others down, and never goes
-     * unreported: every post that did not move is listed with why, until dismissed. A ticked post
+     * unreported: every post that did not move is listed with why, until dismissed. When one of them has a
+     * stored document, they are all locked together before the first (LegalDocumentFiles::holdRun). A ticked post
      * that is not at a step this person publishes from stays as it is (the bar said so before).
      */
     public function approvePicked(): void
@@ -539,6 +541,7 @@ final class ReviewInbox extends Component
         }
 
         $done = [];
+        LegalDocumentFiles::holdRun(array_column($targets, 'entry'));
         foreach ($targets as ['entry' => $entry, 'transition' => $transition]) {
             $why = $this->move($entry, $transition->key, null, null);
             if ($why === null) {
@@ -748,7 +751,7 @@ final class ReviewInbox extends Component
             $this->addError('inbox', __('admin.inbox.err_stale'));
 
             return null;
-        } catch (PublishBlockedException $blocked) {
+        } catch (IncompleteLegalDocumentException|PublishBlockedException $blocked) {
             $this->addError('inbox', $blocked->getMessage());
 
             return null;

@@ -505,9 +505,30 @@ describe('the files', function (): void {
             expect(ldeFilesOf($entry))->toBe([$c->ulid, $a->ulid, $d->ulid])
                 ->and(ldeStored($entry)[0])->toBe('15/QĐ');
 
+            // a draft that saved by itself still offers the file back, in its place
+            $editor->call('dropLegalFile', $c->ulid)->assertSee('Đã bỏ tệp «tep-c.pdf» (chưa bỏ hẳn cho tới khi lưu).')
+                ->call('autosave')->assertHasNoErrors()->assertSeeHtml('id="entry-legal-undo"')
+                ->assertSee('Đã bỏ tệp «tep-c.pdf». Muốn đưa tệp trở lại, hãy bấm «Hoàn tác».')->assertDontSee('chưa bỏ hẳn cho tới khi lưu');
+            expect(ldeFilesOf($entry))->toBe([$a->ulid, $d->ulid]);
+            $editor->call('undoLegalFile')->call('autosave')->assertHasNoErrors();
+            expect(ldeFilesOf($entry))->toBe([$c->ulid, $a->ulid, $d->ulid]);
+
             $editor->call('dropLegalFile', $c->ulid)->call('save')->assertHasNoErrors();
             expect(ldeFilesOf($entry))->toBe([$a->ulid, $d->ulid])
                 ->and(Media::query()->whereKey($c->id)->exists())->toBeTrue();   // it stays in the library
+        });
+    });
+
+    it('offers no file back once the live document is updated without it', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldeLive($user);
+            ldeAttach($entry, [$main = ldeFile('tep-chinh'), $annex = ldeFile('phu-luc')], $user);
+
+            $editor = ldeOpen($user, $entry)->call('dropLegalFile', $annex->ulid)->assertSee('Đã bỏ tệp «phu-luc.pdf» (chưa bỏ hẳn cho tới khi lưu).');
+            expect(ldeFilesOf($entry))->toBe([$main->ulid, $annex->ulid]);
+            $editor->call('publish')->assertHasNoErrors()->assertSet('legalUndo', null)->assertDontSee('chưa bỏ hẳn cho tới khi lưu');
+            expect(ldeFilesOf($entry))->toBe([$main->ulid])->and($entry->fresh()->status)->toBe('published');
         });
     });
 
@@ -557,6 +578,21 @@ describe('the files', function (): void {
             // a member who may not see the library has no such button
             $writer = ldeOpen(ldeMember('writer', ['media.view', 'media.upload']), $entry)->call('makeMainLegalFile', $files[4]->ulid);
             expect(ldeScript($writer))->toContain('entry-legal-files-h')->not->toContain('entry-legal-add');
+        });
+    });
+
+    it('moves the caret to the name of the card while the edits of a live document wait for approval', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldeLive($user);
+            ldeAttach($entry, [$file = ldeFile('chinh')], $user);
+
+            $held = ldeOpen(ldeMember('writer', ['entries.publish']), $entry->fresh())->assertViewHas('legalCard', fn (array $card): bool => $card['read'])
+                ->call('dropLegalFile', $file->ulid)->call('undoLegalFile');
+            expect(ldeScript($held))->toContain('entry-legal-files-h')->not->toContain('entry-legal-add');
+
+            $own = ldeOpen($user, $entry->fresh())->call('dropLegalFile', $file->ulid)->call('undoLegalFile');
+            expect(ldeScript($own))->toContain('entry-legal-add');
         });
     });
 
@@ -1105,6 +1141,20 @@ describe('a move between sections', function (): void {
 
             ldeOpen($user, $entry)->call('moveToSection', LegalDocumentSection::KEY, ldeKind()->ulid)->assertHasNoErrors();
             ldeOpen($user, $entry->fresh())->assertSeeHtml('data-legal-facts')->assertSet('legalNumber', '');
+        });
+    });
+
+    it('tells which facts a live post lacks, and leaves it where it is', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldePost(ldeNews(), 'Khai trương');
+            app(PublishEntry::class)->handle($entry->fresh(), 'vi', $user);
+            $home = $entry->fresh()->primaryCategory()?->id;
+
+            $editor = ldeOpen($user, $entry->fresh())->call('moveToSection', LegalDocumentSection::KEY, ldeKind()->ulid)->assertHasErrors('move');
+
+            expect($editor->errors()->first('move'))->toContain(__('legal_documents.part_number'))->not->toBe(__('entries.move.err_no_file'))
+                ->and($entry->fresh()->primaryCategory()?->id)->toBe($home);
         });
     });
 

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { builder, markHint } from '../../resources/js/admin-builder.js';
-import { panelParts, reachable } from '../../resources/js/admin-builder-panel.js';
+import { frameEmpty, panelParts, reachable } from '../../resources/js/admin-builder-panel.js';
 
 const row = (n, last) => `<div class="prop-list__item" data-pb-item="0.items.${n}"><div class="pb-it">
     <button data-pb-itb="open"></button><button data-pb-itb="up"${n === 0 ? ' disabled' : ''}></button>
@@ -484,4 +484,230 @@ test('a phone number and an email are told apart from what is not one', () => {
     for (const v of ['ten@congty', 'ten', '@congty.vn', 'ten cua toi@congty.vn', '0901234567']) {
         assert.ok(!reachable('email', v), v);
     }
+});
+
+// «Bố cục cột»: the parts are one list, each naming its column; the fake editor answers as EditsColumnsBlock
+function columns(t, places, cols = 2) {
+    const dom = new JSDOM('<div id="pb-right"></div>', { pretendToBeVisual: true });
+    const w = dom.window;
+    const names = { window: w, document: w.document, requestAnimationFrame: (fn) => setTimeout(fn, 0) };
+    const saved = Object.fromEntries(Object.keys(names).map((k) => [k, globalThis[k]]));
+    Object.assign(globalThis, names);
+    t.after(() => {
+        Object.assign(globalThis, saved);
+        w.close();
+    });
+    const props = { cols: String(cols), items: places.map(([col, text]) => ({ col: String(col), text })) };
+    const calls = [];
+    const inCol = (col) => props.items.map((x, n) => (x.col === String(col) ? n : -1)).filter((n) => n >= 0);
+    const draw = () => {
+        const columnsNow = Array.from({ length: Number(props.cols) }, (_, k) => k + 1);
+        w.document.getElementById('pb-right').innerHTML = `<div data-pb-cols="0">${[2, 3, 4].map((n) => `<input type="radio" name="n" value="${n}"${String(n) === props.cols ? ' checked' : ''}>`).join('')}</div>` + columnsNow.map((c) => `<section data-pb-col="0.${c}">${inCol(c).map((n) => `<button data-pb-colpart="0.${n}"></button>`).join('')}<button data-pb-coladd="0.${c}"></button></section>`).join('')
+            + props.items.map((x, n) => {
+                const at = inCol(x.col);
+                const off = { up: at[0] === n, down: at.at(-1) === n, left: x.col === '1', right: x.col === props.cols };
+
+                return `<div data-pb-item="0.items.${n}"><button data-pb-colback></button>${x.text === 'line' ? '' : '<input>'}${Object.entries(off).map(([way, no]) => `<button data-pb-colmove="${way}"${no ? ' disabled' : ''}></button>`).join('')}</div>`;
+            }).join('');
+    };
+    const answer = (name, change) => async (...a) => {
+        calls.push([name, ...a.slice(1)].join(' '));
+        await beat(10);
+        const out = change(...a.slice(1));
+        draw();
+
+        return out;
+    };
+    const p = panelParts();
+    p.$nextTick = () => Promise.resolve();
+    p.$wire = {
+        blocks: [{ props }],
+        addColumnPart: answer('add', (kind, col) => (inCol(col).length >= 3 ? null : props.items.push({ col: String(col), text: kind }) - 1)),
+        moveColumnPart: answer('move', (n, way) => {
+            const [part] = props.items.slice(n, n + 1);
+            if (way === 'left' || way === 'right') {
+                props.items.splice(n, 1);
+
+                return props.items.push({ ...part, col: String(Number(part.col) + (way === 'left' ? -1 : 1)) }) - 1;
+            }
+            const at = inCol(part.col);
+            const to = at[at.indexOf(n) + (way === 'up' ? -1 : 1)];
+            if (to === undefined) {
+                return null;
+            }
+            [props.items[n], props.items[to]] = [props.items[to], props.items[n]];
+
+            return to;
+        }),
+        removeItem: answer('drop', (list, n) => { props.items.splice(n, 1); }),
+        setColumnCount: answer('cols', (cols) => { props.cols = cols; }),
+        $set: async (path, value) => {
+            calls.push(`set ${path} ${value}`);
+            await beat(10);
+            const [n, field] = path.split('.').slice(-2);
+            props.items[n][field] = value;
+        },
+    };
+    draw();
+    const at = () => {
+        const el = w.document.activeElement;
+        const [name, value] = Object.entries({ ...el?.dataset })[0] ?? [];
+
+        return [el?.closest('[data-pb-item]')?.dataset.pbItem ?? null, name ? `${name} ${value}`.trim() : el?.tagName];
+    };
+
+    return { p, calls, at, radios: () => [...w.document.querySelectorAll('[data-pb-cols] input')], words: () => props.items.map((x) => x.col + x.text).join(' ') };
+}
+
+test('a part is opened with the focus on the way back, which gives it back to the part', async (t) => {
+    const { p, at } = columns(t, [[1, 'a'], [1, 'b']]);
+    p.colToggle(0, 1);
+    await p.colChoose(0, 1);
+    assert.deepEqual([p.itemAt(0, 'items'), p.colOpen, at()], [1, null, ['0.items.1', 'pbColback']]);
+    await p.colBack(0);
+    assert.deepEqual([p.itemAt(0, 'items'), at()], [-1, [null, 'pbColpart 0.1']]);
+});
+
+test('a double press adds one part, opened with the focus in its first field', async (t) => {
+    const { p, calls, at, words } = columns(t, [[1, 'a'], [2, 'b']]);
+    p.colToggle(0, 1);
+    await Promise.all([p.colAdd(0, 1, 'text'), p.colAdd(0, 1, 'text')]);
+    assert.deepEqual([calls, words(), p.itemAt(0, 'items'), p.colOpen, at()], [['add text 1'], '1a 2b 1text', 2, null, ['0.items.2', 'INPUT']]);
+    // a kind without fields: the way back
+    await p.colAdd(0, 2, 'line');
+    assert.deepEqual(at(), ['0.items.3', 'pbColback']);
+});
+
+test('a refused part leaves the list of kinds open and nothing chosen', async (t) => {
+    const { p, words } = columns(t, [[1, 'a'], [1, 'b'], [1, 'c']]);
+    p.colToggle(0, 1);
+    await p.colAdd(0, 1, 'text');
+    assert.deepEqual([words(), p.itemAt(0, 'items'), p.colOpen], ['1a 1b 1c', -1, { i: 0, col: 1 }]);
+});
+
+test('a moved part stays the one open, and quick presses all move that same part', async (t) => {
+    const { p, at, words } = columns(t, [[1, 'a'], [2, 'x'], [1, 'b'], [1, 'c']]);
+    await p.colChoose(0, 3);
+    await Promise.all([p.colMove(0, 3, 'up'), p.colMove(0, 3, 'up')]);
+    assert.deepEqual([words(), p.itemAt(0, 'items')], ['1c 2x 1a 1b', 0]);
+    assert.deepEqual(at(), ['0.items.0', 'pbColmove down'], 'at the top the focus takes the first move left');
+    // beside: last of the list, and the ones after it close up
+    await Promise.all([p.colMove(0, 0, 'right'), p.colMove(0, 0, 'up')]);
+    assert.deepEqual([words(), p.itemAt(0, 'items')], ['2c 1a 1b 2x', 0]);
+});
+
+test('a removed part closes, the focus on the one that took its place in the column, or on «Thêm phần tử»', async (t) => {
+    const { p, at, words } = columns(t, [[1, 'a'], [2, 'x'], [1, 'b']]);
+    await p.colChoose(0, 0);
+    await p.colDrop(0, 0);
+    assert.deepEqual([words(), p.itemAt(0, 'items'), at()], ['2x 1b', -1, [null, 'pbColpart 0.1']]);
+    await p.colDrop(0, 1);
+    assert.deepEqual([words(), at()], ['2x', [null, 'pbColadd 0.1']]);
+});
+
+test('another number of columns waits for the presses before it and drops the ones after it', async (t) => {
+    const { p, calls } = columns(t, [[1, 'a'], [2, 'b'], [1, 'c']]);
+    await Promise.all([p.colAdd(0, 1, 'text'), p.colsSet(0, '3'), p.colDrop(0, 0)]);
+    assert.deepEqual([calls, p.itemAt(0, 'items')], [['add text 1', 'cols 3'], -1]);
+});
+
+test('of several numbers of columns pressed quickly the last one counts, and a list of another block keeps its presses', async (t) => {
+    const { p, calls, radios } = columns(t, [[1, 'a']]);
+    await Promise.all([p.colsSet(0, '3'), p.colsSet(0, '4')]);
+    assert.deepEqual([calls, radios().map((el) => el.checked)], [['cols 4'], [false, false, true]]);
+    // the first one is on its way already: once it lands, the newer one stays marked
+    const first = p.colsSet(0, '3').then(() => assert.deepEqual(radios().map((el) => el.checked), [true, false, false]));
+    await beat(5);
+    await Promise.all([first, p.colsSet(0, '2'), p.colDrop(0, 0), p.itemDrop(1, 'items', 0)]);
+    assert.deepEqual(calls, ['cols 4', 'cols 3', 'cols 2', 'drop items 0']);
+    // three: the last one pressed is marked, not the one in between
+    const one = p.colsSet(0, '3').then(() => assert.deepEqual(radios().map((el) => el.checked), [true, false, false]));
+    await beat(5);
+    await Promise.all([one, p.colsSet(0, '4'), p.colsSet(0, '2')]);
+    assert.deepEqual(calls.slice(4), ['cols 3', 'cols 2']);
+});
+
+test('a number of columns that did not arrive leaves the block’s own number marked', async (t) => {
+    const { p, radios } = columns(t, [[1, 'a']]);
+    p.$wire.setColumnCount = async () => { throw new Error('lost'); };
+    radios()[1].checked = true;
+    await p.colsSet(0, '3');
+    assert.deepEqual(radios().map((el) => el.checked), [true, false, false]);
+});
+
+test('a press still waiting is sent when the redraw before it took its button away', async (t) => {
+    const { p, calls, words } = columns(t, [[1, 'a'], [1, 'b']], 3);
+    p.itemsOf();
+    // as Alpine runs a press: `$wire` is looked up from the button, which has none once it left the page
+    let drawn = true;
+    const press = new Proxy(p, { get: (o, k) => (k === '$wire' && !drawn ? undefined : o[k]) });
+    const first = press.colMove(0, 0, 'right').then(() => { drawn = false; });
+    await Promise.all([first, press.colMove(0, 0, 'right'), press.colPick(0, 0, 'level', 'h2'), press.itemDrop(0, 'items', 1)]);
+    assert.deepEqual([calls, words()], [['move 0 right', 'move 1 right', 'set blocks.0.props.items.1.level h2', 'drop items 0'], '3a']);
+});
+
+test('so are a number of columns and a move in any list, and the number the block has is marked', async (t) => {
+    const { p, calls, radios } = columns(t, [[1, 'a'], [1, 'b']], 3);
+    p.itemsOf();
+    let tracked = 0;
+    p.track = function () { tracked += this.$wire ? 1 : 0; };
+    p.$wire.moveItemDown = async (i, list, n) => { calls.push(`down ${n}`); };
+    const press = new Proxy(p, { get: (o, k) => (k === '$wire' ? undefined : o[k]) });
+    await press.itemMove(0, 'items', 0, 1);
+    p.$wire.setColumnCount = async () => { throw new Error('lost'); };
+    radios()[2].checked = true;
+    await press.colsSet(0, '4');
+    assert.deepEqual([calls, tracked, radios().map((el) => el.checked)], [['down 0'], 2, [false, true, false]]);
+});
+
+test('a size chosen while a part moves is written to that part', async (t) => {
+    const { p, calls } = columns(t, [[1, 'a'], [1, 'b']]);
+    await Promise.all([p.colMove(0, 1, 'up'), p.colPick(0, 1, 'level', 'h2')]);
+    assert.deepEqual([calls, p.$wire.blocks[0].props.items.map((x) => x.level)], [['move 1 up', 'set blocks.0.props.items.0.level h2'], ['h2', undefined]]);
+});
+
+test('a frame is empty only when its page could be asked and holds no focus while this window has it', () => {
+    const inner = { held: true, hasFocus: () => inner.held };
+    const frame = { contentDocument: inner };
+    const doc = { activeElement: frame, hasFocus: () => true };
+    assert.equal(frameEmpty(doc), false, 'its page has the focus');
+    inner.held = false;
+    assert.equal(frameEmpty(doc), true);
+    doc.hasFocus = () => false;
+    assert.equal(frameEmpty(doc), false, 'the member is in another window');
+    doc.hasFocus = () => true;
+    frame.contentDocument = null;
+    assert.equal(frameEmpty(doc), false, 'the page of another site');
+    for (const at of [{}, null]) {
+        doc.activeElement = at;
+        assert.equal(frameEmpty(doc), false, 'on a control, or nowhere');
+    }
+});
+
+test('a change of a list that landed leaves the focus where the member put it meanwhile; presses in a row keep theirs', async (t) => {
+    const { p, w, focused } = panel(t, 4);
+    const other = w.document.body.appendChild(w.document.createElement('input'));
+    const btn = (n, b) => w.document.querySelector(`[data-pb-item="0.items.${n}"] [data-pb-itb="${b}"]`);
+    for (const act of [() => p.itemMove(0, 'items', 2, -1), () => p.itemDrop(0, 'items', 1), () => p.itemAdd(0, 'items')]) {
+        btn(2, 'up').focus();
+        const done = act();
+        other.focus();
+        await done;
+        assert.equal(w.document.activeElement, other);
+        other.blur();
+    }
+    btn(2, 'up').focus();
+    p.itemMove(0, 'items', 2, -1);
+    await p.itemMove(0, 'items', 2, -1);
+    assert.deepEqual(focused(), ['0.items.0', 'down']);
+});
+
+test('the slide the page shows stays the same one when the list of slides changes', async (t) => {
+    const { p } = panel(t, 4);
+    p.ids = ['aaaaaa'];
+    p.slideAt = { aaaaaa: 2, bbbbbb: 1 };
+    const shift = (to, list = 'slides') => p.itemShift({ i: 0, list }, to) ?? p.slideAt;
+    assert.deepEqual(shift((k) => (k === 0 ? null : k - 1)), { aaaaaa: 1, bbbbbb: 1 });
+    assert.deepEqual(shift((k) => k + 1, 'items'), { aaaaaa: 1, bbbbbb: 1 });
+    assert.deepEqual(shift((k) => (k === 1 ? null : k)), { bbbbbb: 1 });
 });

@@ -41,9 +41,12 @@
 
 /* The top bar's bell: the unread badge and the "Thông báo" panel (a full screen on a phone). */
 @import './admin-bell.css';
+@import './admin-site-switcher.css';
 
 /* «Đang mở trang…» while a wire:navigate page is on its way (<x-bs-admin::nav-loading>): bar, layer, ring. */
 @import './admin-nav-loading.css';
+/* «Khóa màn hình»: the cover over a locked page. */
+@import './admin-screen-lock.css';
 
 /* Scan module Blade + bundled theme Blade + framework/runtime views so utility classes aren't purged. */
 @source '../../app/Modules/**/*.blade.php';

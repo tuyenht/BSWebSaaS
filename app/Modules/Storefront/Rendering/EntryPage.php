@@ -19,6 +19,7 @@ use App\Modules\Cms\Taxonomy\CategoryTemplates;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\Legal\LegalDocumentPost;
+use App\Modules\Storefront\Library\LibraryPost;
 use App\Modules\Storefront\Support\ArticleData;
 use App\Modules\Storefront\Support\Breadcrumbs;
 use App\Modules\Storefront\Support\JobPosting;
@@ -68,7 +69,7 @@ final readonly class EntryPage
         }
 
         $categoryTemplate = null;
-        $legal = null;
+        $legal = $document = null;
         $extra = $chrome;
         // The shared blocks the body (and, for a post, its slots) place are put in before anything
         // reads the blocks (ReusableBlockExpander: one query for the page). Resolved per request: it
@@ -119,19 +120,27 @@ final readonly class EntryPage
             $categoryTemplate = $category !== null ? $this->categoryTemplates->detail($category) : null;
             // An official document of the «Văn bản» section has a page of its own, with no script and none of
             // the news look's neighbours. Resolved per request: it reads the current site.
-            $legal = app(LegalDocumentPost::class)->read($entry, $content->translation, $category, $locale, $preview);
+            $legal = app(LegalDocumentPost::class)->read($entry, $content->translation, $category, $locale, $path, $preview);
             if ($legal !== null) {
                 $extra['legalDocument'] = $legal['view'];
                 $extra['tocScript'] = $extra['postScript'] = false;
                 $categoryTemplate = null;
             }
+            // So has a document of the library, with its one file.
+            $library = $legal === null ? app(LibraryPost::class)->read($entry, $content->translation, $category, $locale, $path, $preview) : null;
+            if ($library !== null) {
+                $extra['libraryDocument'] = $library['view'];
+                $extra['tocScript'] = $extra['postScript'] = false;
+                $categoryTemplate = null;
+            }
+            $document = $legal ?? $library;
             $extra['post'] = $this->posts->band($entry, $content->translation, $locale);
             // its tags named in this language, each linking to the tag's page
             // resolved per request: it reads the current site, which a controller kept between requests must not hold
             $extra['tags'] = app(EntryTags::class)->links($entry, $locale);
 
             // A post on a job layout carries its deadline state and the JobPosting data for the head.
-            $own = $legal === null ? $entry->template_override : null;
+            $own = $document === null ? $entry->template_override : null;
             $postTemplate = $own !== null && TemplateCatalog::fits($own, TemplateCatalog::ROLE_POST) ? $own : $categoryTemplate;
             $brand = data_get($chrome, 'brand');
             $job = $this->jobs->forPost($entry, $content->translation, $postTemplate, $canonical, is_array($brand) ? $brand : null);
@@ -141,8 +150,8 @@ final readonly class EntryPage
                 if ($job['ld'] !== null) {
                     $extra['jobLd'] = $job['ld'];
                 }
-            } elseif ($legal === null) {
-                // An official document is no news article and its dates are its own: its page keeps WebPage and the breadcrumb.
+            } elseif ($document === null) {
+                // A document of either section is no news article: its page keeps WebPage and the breadcrumb.
                 $extra['articleLd'] = ArticleData::ld(
                     $entry, $content->translation, $canonical, url($this->paths->publicUrl('/', $locale)), $locale,
                     is_string($extra['ogImage'] ?? null) ? $extra['ogImage'] : null, is_array($brand) ? $brand : null,
@@ -175,7 +184,7 @@ final readonly class EntryPage
                 ];
                 $extra['crumbsShown'] = $this->crumbs->visible($extra['breadcrumb'], true);
                 // The capability layout draws neither neighbours nor related cards: read them only when a block needs the recent posts.
-                if (($postTemplate !== 'capability' && $legal === null) || $withRecent) {
+                if (($postTemplate !== 'capability' && $document === null) || $withRecent) {
                     $extra += $this->posts->siblings($entry, $category, $locale, true, $withRecent);
                 }
             }
@@ -192,7 +201,7 @@ final readonly class EntryPage
         // A page's layout follows its kind («Loại trang»), never a freely picked one: a legal text draws
         // the layout with a table of contents, every other page the plain one. A post keeps its own
         // layout or variant (template_override) over its category's.
-        $template = $entry->type === 'page' ? PageKind::layoutOf($entry->page_kind) : ($legal === null ? $entry->template_override : null);
+        $template = $entry->type === 'page' ? PageKind::layoutOf($entry->page_kind) : ($document === null ? $entry->template_override : null);
 
         // A page on the layout with a table of contents shows the day it took effect (and the day it
         // last changed) in its title band.
@@ -226,9 +235,9 @@ final readonly class EntryPage
         $html = $this->renderer->render(
             $entry->type,
             $template,
-            $legal['heading'] ?? $content->translation->title,
+            $document['heading'] ?? $content->translation->title,
             $body,
-            self::entrySeo($content->translation) + ($legal === null ? [] : ['pageTitle' => $legal['name']]) + ['home' => $path === '/'] + $this->pageTitleSeo($entry, $content->translation, $locale, $extra),
+            self::entrySeo($content->translation) + ($document === null ? [] : ['pageTitle' => $document['name']]) + ['home' => $path === '/'] + $this->pageTitleSeo($entry, $content->translation, $locale, $extra),
             $categoryTemplate,
             $extra,
         );

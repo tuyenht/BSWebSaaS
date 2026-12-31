@@ -22,7 +22,8 @@ use Illuminate\Http\Request;
  *  - on a website that is not open (paused, suspended…): their routes have no `site.active`;
  *  - whatever sign-in the browser still holds: one whose password was changed elsewhere
  *    (AuthenticateUpdateSession), one ended from another device (TrackSignedInDevice), staff without the
- *    authenticator app on the console (RequireConsoleAuthenticator). Those checks would refuse the very
+ *    authenticator app on the console (RequireConsoleAuthenticator), a member without it on a website that
+ *    asks for it (RequireWebsiteAuthenticator). Those checks would refuse the very
  *    press that brings the account back, and the pages use nothing of the sign-in.
  *
  * One action asks for no token: «Gửi liên kết mới» under a dead reset link, which only needs the address

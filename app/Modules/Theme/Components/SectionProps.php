@@ -183,6 +183,48 @@ final class SectionProps
     /** Where a form block's map comes from: its own address (`embed`) or the site's branches (`branches`). Append-only. */
     public const array MAP_SOURCES = ['embed', 'branches'];
 
+    /** How many columns a `columns` block has; a part set in a higher column is drawn in the last one. */
+    public const array COLUMNS_COUNTS = ['2', '3', '4'];
+
+    /** The column a part of a `columns` block stands in. */
+    public const array COLUMNS_PLACES = ['1', '2', '3', '4'];
+
+    /** What a part of a `columns` block is. Append-only; `text` is the default. */
+    public const array COLUMNS_KINDS = ['heading', 'text', 'button', 'image', 'icon_box', 'divider', 'spacer'];
+
+    /**
+     * The fields each kind of part is drawn from (ItemFields).
+     *
+     * @var array<string, list<string>>
+     */
+    public const array COLUMNS_FIELDS = [
+        'heading' => ['text', 'level'],
+        'text' => ['text'],
+        'button' => ['label', 'url', 'style'],
+        'image' => ['image', 'alt', 'url'],
+        'icon_box' => ['icon', 'title', 'text'],
+        'divider' => [],
+        'spacer' => ['size'],
+    ];
+
+    /** The heading level of a heading part (never h1: the page has its own). Default h3. */
+    public const array COLUMNS_LEVELS = ['h2', 'h3', 'h4'];
+
+    /** The height of a spacer part. Default m. */
+    public const array COLUMNS_SIZES = ['s', 'm', 'l'];
+
+    /** The looks of a button part: filled in the brand colour, or an outline. Append-only. */
+    public const array COLUMNS_STYLES = ['solid', 'outline'];
+
+    /** How two columns share the width: evenly, or one twice the other; three and four always share evenly. */
+    public const array COLUMNS_RATIOS = ['equal', '1-2', '2-1'];
+
+    /** The most parts one column of a `columns` block holds. */
+    public const int COLUMNS_MAX_PARTS = 12;
+
+    /** The most parts a `columns` block holds, over all its columns. */
+    public const int COLUMNS_MAX_ITEMS = 48;
+
     /** The most items a list of a static block holds (the block's own list may set a lower `max`). */
     public const int MAX_ITEMS = 12;
 
@@ -288,18 +330,19 @@ final class SectionProps
      * A unit that starts with a letter (m², tấn) gets a no-break space before it, in place of any space
      * typed before it; `+`, `%` and other signs stay against the number. `length` is how wide the number and its unit print, in digits
      * (a unit character counts 0.6, 5 at the least): the view shrinks a long number to fit its cell.
+     * `at` is the item's place in the list, for the page builder.
      * This year is read (a settings query on a first use) only when an item is a year kind, so a block
      * of plain numbers costs nothing extra. An item with an unknown kind is a number; a year outside
      * 1900…this year, or an item with neither a number nor a label, is left out.
      *
      * @param  array<array-key, mixed>  $props
-     * @return list<array{value: int|null, number: string, suffix: string, label: string, count: bool, length: int}>
+     * @return list<array{value: int|null, number: string, suffix: string, label: string, count: bool, length: int, at: int}>
      */
     public static function statEntries(array $props, string $key, int $max): array
     {
         $stats = [];
         $year = null;
-        foreach (self::items($props, $key, $max) as $item) {
+        foreach (self::items($props, $key, $max) as $at => $item) {
             $kind = self::choice($item, 'kind', self::STAT_KINDS);
             $value = self::statNumber($item['value'] ?? null);
             $label = self::text($item, 'label');
@@ -311,7 +354,7 @@ final class SectionProps
                 }
                 $number = (string) ($kind === 'years' ? $year - $value : $value);
                 $suffix = $kind === 'years' ? self::YEARS_SUFFIX : '';
-                $stats[] = ['value' => $value, 'number' => $number, 'suffix' => $suffix, 'label' => $label, 'count' => false, 'length' => self::statLength($number, $suffix)];
+                $stats[] = ['value' => $value, 'number' => $number, 'suffix' => $suffix, 'label' => $label, 'count' => false, 'length' => self::statLength($number, $suffix), 'at' => $at];
 
                 continue;
             }
@@ -330,6 +373,7 @@ final class SectionProps
                 'label' => $label,
                 'count' => $value !== null,
                 'length' => self::statLength($number, $suffix),
+                'at' => $at,
             ];
         }
 

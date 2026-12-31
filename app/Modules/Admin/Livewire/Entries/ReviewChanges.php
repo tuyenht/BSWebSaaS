@@ -640,7 +640,7 @@ final class ReviewChanges extends Component
                 $said = SubPageTakenText::say($path, $refused->locale, $this->languageOf($change), Locales::label(...));
             }
         } catch (IncompleteLegalDocumentException $refused) {
-            $error = 'legal_documents.incomplete';
+            $error = $refused->lacksFile() ? 'document_library.no_file' : 'legal_documents.incomplete';
             $said = $refused->getMessage();   // names what the document still lacks
         } catch (InvalidTransitionException) {
             $error = 'admin.wfb.err_stale';

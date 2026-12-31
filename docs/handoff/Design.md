@@ -176,6 +176,7 @@ Port 1:1 hai trạng thái mới của khung «Chụp ảnh» ở bảng 13-chon
 - **Issue:** #1381 (báo cáo bằng comment vào đây). Chuyển từ phòng TT3 (Việc 8, PR 3) vì TT3 đang tồn nhiều PR; phần máy và màn quản trị (PR 2) vẫn của TT3.
 - **Bản vẽ:** canvas `c-van-ban-tai-lieu-ung-tuyen` mục 5a–5h (5h: phân trang chỉ «← Trang trước / Trang sau →», #1810; 5g-2: «hết hiệu lực một phần» khi bài không có nội dung). Port theo bản canvas mới nhất (`chung.md`).
 - **Điều kiện bắt đầu:** Bước 1 — ngay (`LegalDocumentList`, `LegalDocumentDetail`, `LegalDocumentValidity` đã có trên main từ #1729). Bước 2 — khi `git grep -n "document_file" origin/main -- app/Modules/Cms` có kết quả (phần máy tệp văn bản của TT3), hoặc TT3 đã comment điều đó vào #1381.
+- **Bước 2 chuyển sang TT3 ngày 30/12/2026** (tệp văn bản trên trang website: xem, tải về, phụ lục).
 - **Xong khi:** hai PR đã merge, guardrails + CI xanh, số Lighthouse/axe các trang Văn bản dán vào #1381 (§6; thêm trang danh sách và một trang chi tiết vào `.lighthouserc.cjs`).
 
 ```

@@ -223,6 +223,15 @@
             </div>
         @endif
 
+        {{-- the chosen files that stayed out of the Trash, one line for each reason --}}
+        @if (is_string(session('media-notice')))
+            <div role="status" class="flex flex-col gap-1 px-3 py-2 text-small text-text">
+                @foreach (explode("\n", session('media-notice')) as $line)
+                    <x-bs-admin::confirm-line>{{ $line }}</x-bs-admin::confirm-line>
+                @endforeach
+            </div>
+        @endif
+
         {{-- Items --}}
         <div class="min-h-0 flex-1 overflow-auto p-4">
             @if ($mp['page']->isEmpty())

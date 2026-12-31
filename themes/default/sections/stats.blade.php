@@ -13,7 +13,7 @@
 @component('theme::partials.sf-band', ['bg' => \App\Modules\Theme\Components\SectionProps::choice($props, 'bg', \App\Modules\Theme\Components\SectionProps::BG), 'class' => $floating ? 'sf-stats sf-stats--floating' : 'sf-stats'])
 @include('theme::partials.sf-section-head', ['heading' => $heading])
 <ul class="sf-stats__list sf-stats__list--{{ min(count($stats), 4) }}">
-@include('theme::partials.sf-stat-items', ['stats' => $stats])
+@include('theme::partials.sf-stat-items', ['stats' => $stats, 'field' => 'items'])
 </ul>
 @endcomponent
 @endif

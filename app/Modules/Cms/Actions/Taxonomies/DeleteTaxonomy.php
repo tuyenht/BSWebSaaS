@@ -22,7 +22,9 @@ use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentKinds;
 use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
@@ -50,7 +52,8 @@ use Illuminate\Support\Facades\DB;
  * workflow never leave it this way, confirmed or not (workflow_governed): the editor refuses the same
  * re-filing post by post, and a category change must not be the way around it.
  * Published posts (in the Trash too) that the delete would leave as official documents without what one
- * must have stop it, confirmed or not (documents_incomplete, LegalDocumentPublication). So does any
+ * must have stop it, confirmed or not (documents_incomplete, LegalDocumentPublication); a file of theirs on
+ * its way to the Trash is waited for when they may come into the document library. So does any
  * document, a draft or one in the Trash too, that would be left without a type (document_kind_required,
  * LegalDocumentKinds).
  *
@@ -151,6 +154,10 @@ final readonly class DeleteTaxonomy
                 throw new TaxonomyChangeRejectedException('section_changed');
             }
 
+            if ($this->mayEnterLibrary($deleted, $targetId)) {
+                // the posts refile() locks, in its order, then their files: before lift() writes a category row
+                LegalDocumentFiles::holdFiled($deleted);
+            }
             $unfinished = $this->documents->unfinishedOnline();
             // asked once, while the section of a category is still remembered: lifting forgets it
             $isKind = $this->kinds->isKind($taxonomy);
@@ -216,8 +223,8 @@ final readonly class DeleteTaxonomy
 
             // A draft filed under a document type since its posts were re-filed would lose its type to the
             // cascade, unseen: hold the rows the delete takes, and ask what is filed there now. Locks, in
-            // order: the tree (lockTree), the posts refile() moves, by id, the invitations and members
-            // above, and the category rows last, by id: the lock the DELETE below takes anyway, so it adds
+            // order: the tree (lockTree), the posts refile() moves, by id, their files when they may come into
+            // the document library, the invitations and members above, and the category rows last, by id: the lock the DELETE below takes anyway, so it adds
             // no wait of its own. A save goes the same way: its post's row, then its category's FOR KEY
             // SHARE (the pivot row's foreign key), so it commits first and is seen here, or waits and finds
             // the category gone. (Its totals, should refile() have written the same category's, are the
@@ -231,8 +238,9 @@ final readonly class DeleteTaxonomy
             // (its pivot row holds the category), and no later one can. What was published since this began counts too.
             $left = $this->documents->newlyUnfinished($unfinished);
             if ($left > 0) {
+                $reason = $this->documents->onlyFilesLack($unfinished) ? 'documents_no_file' : 'documents_incomplete';
                 $this->sections->flush();   // what it remembers now is the tree that rolls back
-                throw new TaxonomyChangeRejectedException('documents_incomplete', count: $left);
+                throw new TaxonomyChangeRejectedException($reason, count: $left);
             }
             if ($untyped) {
                 $this->sections->flush();   // as above
@@ -478,6 +486,19 @@ final readonly class DeleteTaxonomy
                 return $before !== null && ($target === null || $before !== $after);
             })
             ->all());
+    }
+
+    /**
+     * Whether posts of these categories, outside the document library, can be in it once they are gone: with the
+     * target, or, without one, by a group of the library that moves up to be their main category.
+     *
+     * @param  list<int>  $deleted  all of one section, as handle() says
+     */
+    private function mayEnterLibrary(array $deleted, ?int $targetId): bool
+    {
+        $library = $this->sections->categoriesOf(DocumentLibrary::KEY);
+
+        return $library !== [] && ! in_array($deleted[0], $library, true) && ($targetId === null || in_array($targetId, $library, true));
     }
 
     /**

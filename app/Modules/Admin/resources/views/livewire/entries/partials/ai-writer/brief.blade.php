@@ -39,7 +39,7 @@
         @php($now = collect($options)->firstWhere(0, $chosen[$field]) ?? $options[0])
         <x-bs-admin::dropdown wire:key="aw-chip-{{ $field }}" x-on:keydown.escape.capture="if (open) { open = false; $event.stopPropagation(); $el.querySelector('button').focus() }">
             <x-slot:trigger>
-                <x-bs-admin::button variant="outline" color="neutral" size="sm" data-aw-chip="{{ $field }}" :title="__('entries.write_ai.chip_'.$field.'_tip')">
+                <x-bs-admin::button variant="outline" color="neutral" size="sm" data-aw-chip="{{ $field }}" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'" :title="__('entries.write_ai.chip_'.$field.'_tip')">
                     <x-bs-admin::icon :name="$icon" :class="$sm.' text-text-muted'" /><span><span class="text-text-muted">{{ $label }}</span> <b class="font-semibold text-text-strong">{{ $now[1] }}</b></span><x-bs-admin::icon name="ri-arrow-down-s" :class="$sm.' text-text-muted'" />
                 </x-bs-admin::button>
             </x-slot:trigger>

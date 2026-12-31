@@ -19,6 +19,7 @@ use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Js;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Spatie\Permission\PermissionRegistrar;
@@ -814,8 +815,17 @@ it('draws the board\'s lock while the plan gives no AI words, and refuses, calli
             ->not->toContain('data-ai-lock-plan')
             ->toContain('data-plan-lock-ask', e(__('admin.pu.ask_billing')));
         expect(faiOpen($admin, $form)->html())->toContain('data-plan-lock-ask', e(__('admin.pu.ask_billing')))
-            ->not->toContain('data-ai-lock-plan')->not->toContain('Xem gói nâng cấp');
-        expect(faiOpen($owner, $form)->html())->toContain('data-ai-lock-plan')->not->toContain('data-plan-lock-ask');
+            ->not->toContain('data-ai-lock-plan')->not->toContain('Xem gói nâng cấp')
+            ->toContain(trim((string) Js::from(__('form_builder.ai.lock_toast_ask')), "'"));
+        // pressed, the locked «Dịch» shows its message: the button's script is whole, the mark inside it
+        expect(faiOpen($member, $form)->html())->toMatch('~x-on:click="\\$dispatch\\(\'bs-toast\', \\{ text: \'[^"\']*\', icon: \'[^"\']*u003Csvg[^"\']*\', stay: true, close: \'[^"\']*\' \\}\\)"~');
+        // the payments without the settings: the support desk, in the button and in the message alike
+        expect(faiOpen($owner, $form)->html())->toContain('data-ai-lock-plan', 'Liên hệ hỗ trợ', (string) Js::from('Gói hiện tại chưa có tính năng Dịch — bấm "Liên hệ hỗ trợ" ở ngay cạnh.'))
+            ->not->toContain('data-plan-lock-ask')->not->toContain('Xem gói nâng cấp');
+        // no way to reach the support desk: no button is drawn, and the message points at none
+        config(['support.mailbox' => '', 'mail.from.address' => '']);
+        expect(faiOpen($owner, $form)->html())->toContain('data-ai-locked', (string) Js::from(__('form_builder.ai.lock_note')))
+            ->not->toContain('data-ai-lock-plan')->not->toContain('data-plan-lock-ask')->not->toContain(trim((string) Js::from('ở ngay cạnh'), "'"));
 
         expect(faiReturned($c->call('aiTranslate', 'en'))['message'])->toBe(__('catalog.ai.locked'))
             ->and(faiReturned(faiOpen($member, $form)->call('aiTranslatePlan', ['en']))['message'])->toBe(__('catalog.ai.locked'))

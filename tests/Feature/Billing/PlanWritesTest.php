@@ -602,14 +602,20 @@ describe('products in a plan without them', function (): void {
 
         // the way to a higher plan is shown only while the platform invites to one, and only to who handles the payments; anyone else reads whom to ask
         app(UpgradeInvitation::class)->set(true);
-        plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class)->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee(__('catalog.ro_text_up'))->assertSee(__('admin.plan_lock.ask')));
+        plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class)->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee(__('admin.pu.contact'))->assertDontSee(__('catalog.ro_text_up'))
+            ->assertSeeText(__('catalog.ro_text').' Nhờ người quản lý thanh toán của website nâng gói để thêm hoặc sửa sản phẩm.'));
         $keeper = User::factory()->create();
         plwIn(1, fn () => grantRole($keeper, 'plw-keeper', ['catalog.view', 'catalog.manage', 'billing.manage', 'settings.manage']));
         app(TeamContext::class)->forget();
         $keeper = $keeper->fresh();
-        plwIn(1, fn () => Livewire::actingAs($keeper)->test(ProductEditor::class)->assertSee(__('admin.pu.contact'))->assertSee(__('catalog.ro_text_up')));
+        plwIn(1, fn () => Livewire::actingAs($keeper)->test(ProductEditor::class)->assertSee(__('admin.pu.contact'))->assertSee(__('catalog.ro_text_up'))->assertDontSeeHtml('data-plan-lock-ask'));
         plwIn(1, fn () => Livewire::actingAs($keeper)->test(ProductIndex::class)->assertSee(__('admin.ro_strip.cta'))->assertSee(__('catalog.ro_text_up'))->assertSee(__('catalog.ro_empty_text_up')));
         plwIn(1, fn () => Livewire::actingAs($member)->test(ProductIndex::class)->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee(__('catalog.ro_text_up'))->assertSee(__('admin.plan_lock.ask')));
+        // the strip over a stored product says the same
+        $product = plwProduct();
+        plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid])
+            ->assertSeeHtml('data-read-only-strip')->assertSee(__('catalog.ro_text'))->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee(__('catalog.ro_text_up'))
+            ->assertSeeHtml('<span data-plan-lock-ask>'.__('catalog.ro_ask').'</span>'));
     });
 
     it('shows the list to read: the strip, no control that writes, the move to the Trash kept', function (): void {

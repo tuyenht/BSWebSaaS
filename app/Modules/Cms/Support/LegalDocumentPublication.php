@@ -18,21 +18,31 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * What an official document must have to be on the website: its type (the post's main category), its
- * number, the day it was issued, who issued it and its summary (the post's title). A draft may lack any
- * of them. The one place that rule is written; every road that puts a post on the website, or changes
+ * number, the day it was issued, who issued it and its summary (the post's title). A post of the document
+ * library (DocumentLibrary) must have one thing, its file (FILE): one in the Trash is none. A draft may
+ * lack any of them. The one place that rule is written; every road that puts a post on the website, or changes
  * one that is there, asks it under the post's row lock:
  *
  *  - guard(), before a post goes live: PublishEntry, PublishScheduledEntry and
  *    ApplyEntryWorkflowTransition (so an approval for later too, when its time comes);
- *  - guardLive(), after a change to a published post: its facts (SaveLegalDocument), its categories
+ *  - guardTime(), before a time to go live is set (the library's file alone): TransitionEntryStatus and
+ *    ApproveEntryForLater;
+ *  - guardLive(), after a change to a published post: its facts (SaveLegalDocument), the library's file
+ *    (LegalDocumentFiles::attachOne), its categories
  *    (EntryCategoryWriter) and a content pack's load;
  *  - unfinishedOnline() before and newlyUnfinished() after a change to the categories or the sections
  *    themselves, in its own transaction: DeleteTaxonomy, MoveTaxonomy and a content pack's load. They ask
  *    the rule about the result, so no road has to predict what it does to the posts it moves.
  *
  * What holds at all times: a post of the section stored as published is complete, in the Trash too. A
- * post keeps its status there and a restore puts it straight back on the website, asking nothing, so
- * guardLive() and the two counts take the posts in the Trash like the others.
+ * post keeps its status there and a restore puts it straight back on the website, so
+ * guardLive() and the two counts take the posts in the Trash like the others. A library file is the
+ * exception: it stays out of the media Trash while its published post is on the website
+ * (PublishedLibraryFiles), but may go once that post is in the Trash itself, so a restore asks
+ * lacksFileOnline() and brings such a post back as a draft (TransitionEntryStatus::restore()).
+ *
+ * The library's file is read under a shared lock (LegalDocumentFiles::holdAny), so guard(), guardLive(),
+ * guardTime(), lacksFileOnline() and missing() are for a write in a transaction, never for a page being drawn.
  *
  * A post belongs to the section through its main category (SectionResolver). One with no main category
  * is a document when it carries a document's facts: its type is what is missing. So a document re-filed
@@ -49,6 +59,9 @@ final readonly class LegalDocumentPublication
 {
     /** What is asked, in the order a person is told. */
     public const array PARTS = ['type', 'number', 'issued_on', 'issuer', 'summary'];
+
+    /** What a post of the document library must have. */
+    public const string FILE = 'file';
 
     public function __construct(private SectionResolver $sections, private ContentSections $own, private CurrentSite $site) {}
 
@@ -80,7 +93,27 @@ final readonly class LegalDocumentPublication
     }
 
     /**
-     * The parts of PARTS that $entry lacks; empty when it has them all or is not a document.
+     * Refuse a publishing time for a post of the document library without its file, as guard() refuses the
+     * publish itself. An official document is not asked here: what it lacks is named when it goes live.
+     *
+     * @throws IncompleteLegalDocumentException
+     */
+    public function guardTime(Entry $entry): void
+    {
+        if ($this->missing($entry) === [self::FILE]) {
+            throw IncompleteLegalDocumentException::for([self::FILE]);
+        }
+    }
+
+    /** Whether $entry is a post of the document library stored as published while its file is gone. */
+    public function lacksFileOnline(Entry $entry): bool
+    {
+        return $entry->status === 'published' && $this->missing($entry) === [self::FILE];
+    }
+
+    /**
+     * The parts of PARTS that $entry lacks, or FILE alone for a post of the document library; empty when it
+     * has them all or is neither.
      *
      * @return list<string>
      */
@@ -90,8 +123,14 @@ final readonly class LegalDocumentPublication
             return [];
         }
         $type = $entry->primaryCategory();
-        if ($type instanceof Taxonomy && ($this->sections->forCategory($type)['key'] ?? null) !== LegalDocumentSection::KEY) {
-            return [];
+        if ($type instanceof Taxonomy) {
+            $section = $this->sections->forCategory($type)['key'] ?? null;
+            if (DocumentLibrary::is($section)) {
+                return LegalDocumentFiles::holdAny($entry) ? [] : [self::FILE];
+            }
+            if ($section !== LegalDocumentSection::KEY) {
+                return [];
+            }
         }
         $facts = LegalDocumentDetail::query()->find($entry->id);
         if (! $type instanceof Taxonomy && ! $facts instanceof LegalDocumentDetail) {
@@ -144,18 +183,35 @@ final readonly class LegalDocumentPublication
     }
 
     /**
-     * Rows (id) of the published posts that break the rule: missing() for many posts at once, but for the
+     * After newlyUnfinished() refused a change: whether every post it spoils is one of the document library
+     * without a file, for the refusal to say so.
+     *
+     * @param  list<int>  $before
+     */
+    public function onlyFilesLack(array $before): bool
+    {
+        return $this->unfinished()
+            ?->when($before !== [], static fn (Builder $posts) => $posts->whereRaw('id <> ALL (CAST(? AS bigint[]))', ['{'.implode(',', $before).'}']))
+            ->where('lacks_file', false)
+            ->doesntExist() ?? false;
+    }
+
+    /**
+     * Rows (id, lacks_file) of the published posts that break the rule: missing() for many posts at once, but for the
      * title, which no category or section changes. They are the posts filed first under a category of the
      * section that lack a fact or stand in the section's own category, and the posts with a document's
-     * facts and no main category. So it reads the section's posts and the website's facts, never the
-     * other posts. Null, after one query, on a website without the section (or whose section covers no
-     * category yet).
+     * facts and no main category; and the posts filed first under a category of the document library that
+     * have no file outside the Trash. So it reads the posts of the two sections and the website's facts,
+     * never the other posts. Null, after one query, on a website without either section (or whose sections
+     * cover no category yet).
      */
     private function unfinished(): ?Builder
     {
-        $categories = $this->sections->categoriesOf(LegalDocumentSection::KEY);
+        $covered = $this->sections->categoriesIn([LegalDocumentSection::KEY, DocumentLibrary::KEY]);
+        $categories = array_keys($covered, LegalDocumentSection::KEY, true);
+        $groups = array_keys($covered, DocumentLibrary::KEY, true);
         if ($categories === []) {
-            return null;
+            return $groups === [] ? null : DB::query()->fromSub($this->withoutFile($groups), 'unfinished');
         }
         $site = $this->site->id();
         $own = $this->own->taxonomyIdOf(LegalDocumentSection::KEY);
@@ -170,7 +226,7 @@ final readonly class LegalDocumentPublication
             ->where('e.status', 'published')
             ->where(static fn (Builder $lacking) => $lacking->where('et.taxonomy_id', $own)
                 ->orWhereNull('d.doc_number')->orWhereNull('d.issued_on')->orWhereNull('d.issuer'))
-            ->select('e.id');
+            ->selectRaw('e.id, false as lacks_file');
         $untyped = DB::table('legal_document_details as d')
             ->join('entries as e', static fn (JoinClause $join) => $join->on('e.id', '=', 'd.entry_id')->on('e.site_id', '=', 'd.site_id'))
             ->where('d.site_id', $site)
@@ -178,9 +234,38 @@ final readonly class LegalDocumentPublication
             ->where('e.status', 'published')
             // a scalar look-up, not NOT EXISTS: that becomes an anti join the planner may run over every post
             ->whereRaw('(select et.id from entry_taxonomies as et where et.site_id = ? and et.entry_id = d.entry_id and et.position = 0 limit 1) is null', [$site])
-            ->select('e.id');
+            ->selectRaw('e.id, false as lacks_file');
+        $all = $filed->unionAll($untyped);
+        if ($groups !== []) {
+            $all->unionAll($this->withoutFile($groups));
+        }
 
-        return DB::query()->fromSub($filed->unionAll($untyped), 'unfinished');
+        return DB::query()->fromSub($all, 'unfinished');
+    }
+
+    /**
+     * The published posts filed first under one of these categories of the document library that have no file
+     * outside the Trash, as unfinished() rows.
+     *
+     * @param  non-empty-list<int>  $groups
+     */
+    private function withoutFile(array $groups): Builder
+    {
+        return DB::table('entry_taxonomies as et')
+            ->join('entries as e', static fn (JoinClause $join) => $join->on('e.id', '=', 'et.entry_id')->on('e.site_id', '=', 'et.site_id'))
+            ->where('et.site_id', $this->site->id())
+            ->whereIntegerInRaw('et.taxonomy_id', $groups)
+            ->where('et.position', 0)
+            ->where('e.type', 'post')
+            ->where('e.status', 'published')
+            ->whereNotExists(static fn (Builder $file) => $file->selectRaw('1')->from('mediables as mb')
+                ->join('media as m', static fn (JoinClause $join) => $join->on('m.id', '=', 'mb.media_id')->on('m.site_id', '=', 'mb.site_id'))
+                ->whereColumn('mb.site_id', 'e.site_id')
+                ->where('mb.mediable_type', 'entry')
+                ->whereColumn('mb.mediable_id', 'e.id')
+                ->where('mb.collection', LegalDocumentFiles::COLLECTION)
+                ->whereNull('m.deleted_at'))
+            ->selectRaw('e.id, true as lacks_file');
     }
 
     /** Whether each language that is, or goes, live with the post has a title. */

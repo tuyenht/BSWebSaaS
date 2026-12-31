@@ -227,6 +227,29 @@ test('a click on words of the chosen block asks about them; elsewhere it stays t
     assert.equal(p.doc.querySelector('[contenteditable]'), null, 'nothing opens before the editor says so');
 });
 
+test('a card with nothing but its title is typed in: of boxes of one size the inner one holds the words', async (t) => {
+    const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400"><ul data-r="0,0,1000,90">
+<li data-r="0,0,300,90"><div data-r="0,20,300,40"><h3 data-r="0,20,300,40">Một${mark('items.0.title')}</h3></div></li>
+<li data-r="400,0,300,90"><h3 data-r="400,0,300,90">Hai${mark('items.1.title')}</h3></li></ul>
+<div data-r="0,200,300,40"><p data-r="0,200,300,40">Trước</p><p data-r="0,200,300,40">Sau</p></div></section></main>`);
+    const one = p.click(10, 30);
+    assert.deepEqual([one.type, one.text, one.path], ['text', 'Một', 'items.0.title']);
+    const two = p.click(410, 30);
+    assert.deepEqual([two.type, two.text, two.path], ['text', 'Hai', 'items.1.title']);
+    const edge = p.click(10, 80);
+    assert.deepEqual([edge.type, edge.text, edge.card], ['text', '', true], 'the card beside its title is still the card');
+    assert.equal(p.click(10, 210).text, 'Trước', 'of two that lie over each other, neither in the other, the first');
+    assert.equal(p.open(10, 30).tagName, 'H3');
+});
+
+test('of the slides that lie over each other a press reaches the one shown', async (t) => {
+    const slide = (n, on, w, img) => `<div class="sf-slide${on ? ' is-active' : ''}" data-pb-slide="${n}" data-r="0,0,1000,400">${img ? `<img src="/m/photo${n}.jpg" data-r="0,0,1000,400">` : ''}<h2 data-r="0,100,${w},50">Trang ${n}${mark(`slides.${n}.title`)}</h2></div>`;
+    const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400">${slide(0, false, 200, true)}${slide(1, true, 300, true)}${slide(2, false, 100, false)}</section></main>`);
+    const words = p.click(10, 110);
+    assert.deepEqual([words.text, words.path], ['Trang 1', 'slides.1.title'], 'not the shorter words of a hidden slide');
+    assert.equal(p.click(900, 390).hint.img, 'photo1.jpg');
+});
+
 test('typing says the whole text each time; Enter ends and the page is as it was, with the new words', async (t) => {
     const p = await page(t, HTML);
     const before = p.doc.querySelector('main').outerHTML;
@@ -781,12 +804,20 @@ function editor(t, { bound = {} } = {}) {
     const marked = [];
     const told = [];
     const win = { postMessage: (m) => told.push(m) };
-    const b = builder({ preview: '/p', say: { ie_kept: 'KEPT', ie_lost: 'LOST', ie_off: 'OFF' }, lib: {}, texts: { cta: ['heading', 'text', 'items.*.title', 'locked'] } });
+    const b = builder({ preview: '/p', say: { ie_kept: 'KEPT', ie_lost: 'LOST', ie_off: 'OFF' }, lib: {}, texts: { cta: ['heading', 'text', 'items.*.title', 'locked'] }, figures: { cta: { 'items.*.value': 'num', phone: 'phone', email: 'email', price: 'price' } } });
     const field = (path) => w.document.querySelector(`[wire\\:model="blocks.0.props.${path}"]`);
     const props = { heading: 'Cũ', text: 'Một\nHai', cta_url: '/a', items: [{ title: 'Xem' }, { title: 'Xem' }], locked: 'Khoá' };
     const server = { v: 0 };
     b.$wire = {
         $id: 'ed', locale: 'vi', title: 'T', prose: false, layoutVersion: 0, layoutEpoch: 1, blocks: [{ type: 'cta', props }, { type: 'cta', props: {} }],
+        $set_: [],
+        set: (path, value, live) => {
+            assert.equal(live, false);
+            b.$wire.$set_.push([path, value]);
+            const keys = path.replace('blocks.0.props.', '').split('.');
+            const last = keys.pop();
+            keys.reduce((o, k) => o[k], props)[last] = value;
+        },
         // the panel's inputs hold the values until they are sent, as Livewire keeps them
         $commit: async () => {
             const cb = {};
@@ -1085,6 +1116,130 @@ test('right after typing the page still takes clicks; after any other update it 
     assert.equal(await e.click('Mới'), null);
 });
 
+test('a press made while the draft is being saved is acted on once it is saved', async (t) => {
+    const e = editor(t);
+    e.b.frames.a.print = e.b.printNow(); // the page shows the blocks as they are
+    const edits = () => e.told.filter((m) => m.type === 'edit').map((m) => m.value);
+    let saving = e.b.$wire.$commit();
+    e.click('Cũ');
+    assert.deepEqual(edits(), [], 'not while the save is on its way');
+    await saving;
+    await wait(40);
+    assert.deepEqual(edits(), ['Cũ']);
+    e.from({ type: 'done', ask: e.told.at(-1).ask, text: 'Cũ', back: true });
+
+    // Escape, or another part of the editor used meanwhile: the press is given up
+    for (const elsewhere of [() => e.from({ type: 'key', key: 'Escape' }), () => e.w.document.querySelector('textarea').focus()]) {
+        e.b.sel = 0;
+        saving = e.b.$wire.$commit();
+        e.click('Cũ');
+        elsewhere();
+        await saving;
+        await wait(40);
+        assert.deepEqual(edits(), ['Cũ']);
+        e.w.document.activeElement.blur();
+    }
+});
+
+test('words pressed on a page that waits for its next version are pressed again on that one, once, while the block stays chosen', async (t) => {
+    for (const [meanwhile, again] of [
+        [() => {}, [{ i: 0, path: 'heading', text: 'Cũ' }]],
+        [(e) => e.w.document.querySelector('textarea').focus(), []],
+        [(e) => e.from({ type: 'key', key: 'Tab' }), []],
+        [(e) => (e.b.sel = 1), []],
+    ]) {
+        const e = editor(t);
+        const id = (k) => 'abcdef'.replace('f', k);
+        e.b.$wire.blocks.forEach((b, k) => (b.id = id(k)));
+        e.b.$refs.frame_a.dataset.old = '1';
+        e.w.document.body.append(e.b.$refs.frame_a);
+        e.b.$refs.frame_a.focus();
+        Object.assign(e.b.frames.a, { rev: -1, print: null, ids: [id(0), id(1)] });
+        assert.equal(await e.click('Cũ'), null, 'the page shows the blocks as they were: nothing opens on it');
+        meanwhile(e);
+        const told = nextPage(e);
+        assert.deepEqual(told.filter((m) => m.type === 'again').map(({ i, path, text }) => ({ i, path, text })), again);
+        assert.equal(e.b.later, null);
+    }
+});
+
+test('words of another block than the one chosen, pressed on a page that waits, choose their block', async (t) => {
+    const e = editor(t);
+    e.b.$wire.blocks.forEach((b, k) => (b.id = 'block-' + k));
+    Object.assign(e.b.frames.a, { rev: -1, print: null, ids: ['block-1', 'block-0'] });
+    await e.click('Cũ');
+    assert.deepEqual([e.b.sel, e.b.later], [1, null], 'the page shows it first, it is the second one now');
+});
+
+test('the page makes a press again on the words of the field it was made on, or on the same words where no field is known', async (t) => {
+    const p = await page(t, HTML);
+    const again = async (m) => {
+        p.sent.length = 0;
+        p.tell({ type: 'again', i: 0, ...m });
+        await wait(5);
+
+        return p.last('text');
+    };
+    assert.deepEqual([(await again({ path: 'heading', text: 'Chữ cũ' }))?.text, p.last('text').path], ['Xin chào', 'heading'], 'by its field, whatever it says by now');
+    assert.equal((await again({ path: '', text: 'Gọi ngay' }))?.text, 'Gọi ngay');
+    assert.equal(await again({ path: '', text: 'Không có' }), undefined);
+    assert.equal(await again({ i: 1, path: '', text: 'Khác' }), undefined, 'only in the chosen block');
+    p.sent.length = 0;
+    p.tell({ type: 'again', i: 0, path: 'heading', text: 'Xin chào' });
+    p.w.dispatchEvent(new p.w.Event('pointerdown'));
+    await wait(5);
+    assert.equal(p.last('text'), undefined, 'nor once the member has pressed something else on this page');
+    assert.equal(await again({ path: 5, text: 'Gọi ngay' }), undefined);
+});
+
+test('words pressed by the pointer just after the page changed open nothing; the ones pressed on the page before do', async (t) => {
+    const p = await page(t, HTML.replace('>Khác<', '><p class="about__text" data-r="0,410,500,50">Lời</p><').replace('data-pb-i="1"', 'data-pb-i="1" class="about"'));
+    let soon = true;
+    p.w.parent.pbJustShown = () => soon;
+    const press = (x, y, i) => {
+        p.w.dispatchEvent(new p.w.Event('pointerdown'));
+
+        return p.click(x, y, i);
+    };
+    assert.equal(press(10, 10), undefined, 'words of the chosen block');
+    // the press carried over is made by the page itself, after one of the pointer that did nothing
+    p.tell({ type: 'again', i: 0, path: 'heading', text: 'Xin chào' });
+    await wait(5);
+    assert.equal(p.last('text')?.text, 'Xin chào');
+    const other = press(10, 420, 1);
+    assert.deepEqual([other.type, other.i, other.area], ['select', 1, undefined], 'its block is chosen, its text not opened for writing');
+    soon = false;
+    assert.equal(press(10, 420, 1).area, true);
+    assert.equal(press(10, 10).text, 'Xin chào');
+});
+
+test('a press held back just after the page changed does not take the place of the one carried over, and is soon forgotten', async (t) => {
+    const p = await page(t, HTML);
+    p.w.parent.pbJustShown = () => true;
+    p.tell({ type: 'again', i: 0, path: 'heading', text: 'Xin chào' });
+    p.w.dispatchEvent(new p.w.Event('pointerdown'));
+    p.click(10, 10);
+    await wait(5);
+    assert.equal(p.last('text')?.text, 'Xin chào');
+    // a click some browser sends with no press before it
+    await wait(1010);
+    assert.equal(p.click(10, 10)?.text, 'Xin chào');
+});
+
+test('words a failed send left behind are no longer held as unsent once another send took them', async (t) => {
+    const e = editor(t);
+    const commit = e.b.$wire.$commit;
+    e.b.$wire.$commit = async () => {
+        throw new Error('offline');
+    };
+    e.b.dirty = true;
+    await e.b.flush();
+    assert.ok(e.b.unsentFor, 'lost on its way');
+    e.b.$wire.$commit = commit;
+    await e.b.$wire.$commit(); // the draft saves itself, not through flush()
+    assert.equal(e.b.unsentFor, null);
+});
+
 test('a card the website fills says where it comes from; the block’s own heading is still typed in', async (t) => {
     const from = { src: 'SRC', edit: 'EDIT', note: 'NOTE', url: '/admin/content?section=posts' };
     const e = editor(t, { bound: { 0: from } });
@@ -1094,6 +1249,19 @@ test('a card the website fills says where it comes from; the block’s own headi
     assert.equal(e.b.pop, null);
     assert.equal(e.b.sel, 0, 'Escape closes it and keeps the block chosen');
     assert.notEqual(await e.click('Cũ'), null);
+});
+
+test('the box a press on a card opens takes the focus from the page’s frame', async (t) => {
+    const e = editor(t, { bound: { 0: { src: 'S', edit: 'E', note: 'N', url: null } } });
+    const taken = [];
+    // the first call is lost
+    Object.defineProperty(e.w.document, 'activeElement', { value: { contentDocument: { hasFocus: () => taken.length !== 1 } }, configurable: true });
+    e.w.document.hasFocus = () => true;
+    e.b.$refs.pop = e.w.document.createElement('div');
+    e.b.$refs.pop.innerHTML = '<button data-pb-pop-x></button>';
+    e.b.$refs.pop.firstChild.focus = (options) => taken.push(options);
+    await e.click('Cũ', { card: true });
+    assert.deepEqual(taken, [{ preventScroll: true }, { preventScroll: true }]);
 });
 
 test('only an input the member may type in counts as the field', () => {
@@ -1717,7 +1885,8 @@ test('the icon dialog writes a choice once and closes, a place once and stays, a
     const box = new Function(`return (${script})`)();
     box.$wire = { setButtonIcon: (...a) => calls.push(['button', ...a]), setBlockIcon: (...a) => calls.push(['block', ...a]) };
     let watch = null;
-    new Function('$watch', 'window', 'CustomEvent', data[2])((name, f) => (watch = f), { dispatchEvent: (e) => shut.push([e.type, e.detail.i]) }, CustomEvent);
+    // Alpine reads the dialog's own fields by their names there
+    new Function('box', '$watch', 'window', 'CustomEvent', `with (box) { ${data[2]} }`)(box, (name, f) => (watch = f), { dispatchEvent: (e) => shut.push([e.type, e.detail.i, e.detail.done]) }, CustomEvent);
     const at = { set: 'buttons', button: '0.props.slides.1.cta_url', i: 0, current: 'phone', pos: 'after' };
     box.pick = { ...at };
     assert.equal(box.now(), 'Điện thoại');
@@ -1737,10 +1906,14 @@ test('the icon dialog writes a choice once and closes, a place once and stays, a
     box.place('before');
     box.choose('truck');
     assert.deepEqual(calls, [['block', 2, 'items', 1, 'truck']], 'a list’s icon has no place');
+    // $watch hands over a copy of the pick made before the choice: that one was made is said by the dialog itself
     watch(null, at);
     watch(null, { set: 'features', i: 2 });
     watch(at, null);
-    assert.deepEqual(shut, [['bs-icon-shut', 0]]);
+    box.done = false;
+    watch(null, { set: 'features', i: 2, page: true });
+    assert.deepEqual(shut, [['bs-icon-shut', 0, true], ['bs-icon-shut', 2, false]]);
+    assert.match(view, /x-on:bs-icon-pick\.window="q = ''; done = false; pick = \$event\.detail;/, 'each opening starts with none chosen');
 });
 
 test('the page draws the same fields only when it draws as many, each list in its order', () => {
@@ -1749,4 +1922,196 @@ test('the page draws the same fields only when it draws as many, each list in it
     assert.equal(sameFields(items, items.toReversed()), false);
     assert.equal(sameFields(items, items.slice(0, 1)), false, 'one is not drawn');
     assert.equal(sameFields(items, [...items, 'heading']), false, 'one more than the block holds');
+});
+
+test('a figure and its unit are one text box, read out while it is typed in, and the page is put back', async (t) => {
+    const p = await page(t, '<section data-pb-i="0" data-r="0,0,1000,400"><ul><li><span class="v" aria-hidden="true" data-pb-f="items.0.value" data-r="0,0,200,50"><span data-r="0,0,100,50">25</span><span data-r="100,0,50,50">+</span></span><span class="sr-only">25+</span></li></ul></section><section data-pb-i="1" data-r="0,400,1000,100">Khác</section>');
+    const el = p.open(120, 10);
+    assert.equal(el, p.doc.querySelector('.v'));
+    assert.deepEqual([el.textContent, el.getAttribute('role'), el.getAttribute('aria-hidden')], ['25+', 'textbox', 'false']);
+    p.type(el, '2.000 m²');
+    assert.equal(p.last('typed').text, '2.000 m²');
+    p.key(el, 'Enter');
+    assert.equal(p.last('done').text, '2.000 m²');
+    assert.deepEqual([el.textContent, el.children.length, el.getAttribute('aria-hidden'), el.hasAttribute('contenteditable')], ['2.000 m²', 2, 'true', false]);
+    const ask = p.click(10, 10);
+    assert.deepEqual([ask.type, ask.path, ask.of], ['text', 'items.0.value', 1]);
+});
+
+const figure = async (e, path, text) => {
+    e.b.typeProps(0).props.items[0].value = 25;
+    e.b.typeProps(0).props.items[0].suffix = '+';
+    Object.assign(e.b.typeProps(0).props, { phone: 'tel:0901234567', email: 'a@b.vn', price: 500000 });
+    const label = e.w?.document ?? document;
+    if (!label.querySelector('[data-fig]')) {
+        for (const p of ['items.0.value', 'phone', 'email', 'price']) {
+            const input = label.createElement('input');
+            input.setAttribute('wire:model', `blocks.0.props.${p}`);
+            input.dataset.fig = '';
+            label.getElementById('pb-right').append(input);
+        }
+    }
+    e.b.typing = null;
+    await e.b.typeAsk({ i: 0, ask: 900, text, path, of: 1, card: false, y: 0 });
+
+    return e.b.typing;
+};
+
+test('a figure typed on the page is written once, as a whole number and its unit', async (t) => {
+    const e = editor(t);
+    assert.equal((await figure(e, 'items.0.value', '25+')).kind, 'num');
+    let commits = 0;
+    const commit = e.b.$wire.$commit;
+    e.b.$wire.$commit = () => {
+        commits++;
+
+        return commit();
+    };
+    e.b.typeSay({ type: 'typed', ask: 900, text: '2.0' });
+    assert.deepEqual([e.b.$wire.$set_, e.b.dirty], [[], true], 'nothing is written while it is typed');
+    e.b.typeSay({ type: 'done', ask: 900, text: '2.000 m²', back: false });
+    await wait(5);
+    assert.deepEqual(e.b.$wire.$set_, [['blocks.0.props.items.0.value', 2000], ['blocks.0.props.items.0.suffix', 'm²']]);
+    assert.equal(commits, 1);
+});
+
+test('a save ends the typing of a figure and carries what was typed', async (t) => {
+    const e = editor(t);
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeSay({ type: 'typed', ask: 900, text: '30+' });
+    await e.b.flush(); // the page does not answer
+    assert.deepEqual(e.b.$wire.$set_[0], ['blocks.0.props.items.0.value', 30]);
+    assert.deepEqual([e.b.typing, e.b.dirty], [null, false]);
+});
+
+test('what is no figure is not kept, and said; Escape says nothing', async (t) => {
+    const e = editor(t);
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeSay({ type: 'done', ask: 900, text: 'nhiều', back: false });
+    assert.deepEqual([e.b.$wire.$set_, e.b.unkept.size, e.b.dirty], [[], 1, false]);
+    assert.ok(e.drawn.length > 0, 'the page shows the old one again');
+    e.b.unkept.clear();
+    await figure(e, 'phone', '0901234567');
+    e.b.typeSay({ type: 'done', ask: 900, text: '0901234567', back: true });
+    assert.deepEqual([e.b.$wire.$set_, e.b.unkept.size], [[], 0]);
+});
+
+test('a figure of another block as it is now, of a year, or not offered opens nothing', async (t) => {
+    const e = editor(t);
+    assert.equal(await figure(e, 'items.0.value', '26+'), null, 'the page shows another number');
+    assert.equal(await figure(e, 'items.0.suffix', '25+'), null);
+    e.b.typeProps(0).props.items[0].kind = 'years';
+    assert.equal(await figure(e, 'items.0.value', '25+'), null);
+    delete e.b.typeProps(0).props.items[0].kind;
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeProps(0).props.items[0].value = 40; // «Hoàn tác» meanwhile
+    e.b.typeSay({ type: 'done', ask: 900, text: '30+', back: false });
+    assert.deepEqual([e.b.$wire.$set_, e.b.toast.text], [[], 'LOST']);
+});
+
+test('another part of the block changed while a figure is typed: the figure is kept', async (t) => {
+    const e = editor(t);
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeProps(0).props.heading = 'Mới';
+    e.b.typeSay({ type: 'done', ask: 900, text: '30+', back: false });
+    await wait(5);
+    assert.deepEqual(e.b.$wire.$set_, [['blocks.0.props.items.0.value', 30]]);
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeProps(0).props.items.pop(); // an item taken away: it may be this one
+    e.b.typeSay({ type: 'done', ask: 900, text: '31+', back: false });
+    assert.equal(e.b.toast.text, 'LOST');
+});
+
+test('a price and an address go the same way, and the page is asked for once they have landed', async (t) => {
+    const e = editor(t);
+    let loads = 0;
+    const load = e.b.load;
+    e.b.load = function () {
+        loads++;
+
+        return load.call(this);
+    };
+    e.b.say = (key) => key;
+    assert.equal((await figure(e, 'price', '500.000 ₫')).kind, 'price');
+    assert.deepEqual([e.told.at(-1).type, e.told.at(-1).tip], ['edit', 'fig_price'], 'how to write a price');
+    e.b.typeSay({ type: 'done', ask: 900, text: '4.200.000', back: false });
+    assert.equal(loads, 0, 'not before the figure is sent: the next click would meet another page');
+    await wait(60);
+    assert.ok(loads > 0);
+    await figure(e, 'email', 'a@b.vn');
+    e.b.typeSay({ type: 'done', ask: 900, text: 'c@d.vn', back: false });
+    await wait(5);
+    assert.deepEqual(e.b.$wire.$set_, [['blocks.0.props.price', 4200000], ['blocks.0.props.email', 'c@d.vn']]);
+});
+
+test('an icon chosen from the page: the page drawn next has the focus on it, a dialog only closed does not ask for that', async (t) => {
+    const e = editor(t);
+    e.b.iconShut(0, 'items.0.icon', false);
+    await wait(40);
+    assert.deepEqual([e.told.filter((m) => m.type === 'focus').at(-1), e.b.refocus], [{ ...e.told.filter((m) => m.type === 'focus').at(-1), i: 0, ins: false, path: 'items.0.icon' }, null]);
+    e.b.iconShut(0, 'items.0.icon', true);
+    assert.deepEqual(e.b.refocus, { i: 0, ins: false, path: 'items.0.icon' });
+});
+
+// the next page, ready while words are typed on the one on screen
+const nextPage = (e) => {
+    const nonce = 'c'.repeat(32);
+    const told = [];
+    const win = { postMessage: (m) => told.push(m) };
+    e.b.frames.b = { win, nonce, rev: e.b.rev, print: null };
+    e.b.loading = 'b';
+    e.b.$refs.frame_b ??= e.w.document.createElement('iframe');
+    e.b.message({ origin: ORIGIN, source: win, data: { type: 'ready', n: 2, height: 10, nonce } });
+
+    return told;
+};
+
+test('three fields typed in one after another: the page of the first does not come in between and drop the click on the third', async (t) => {
+    for (const [text, path, typed] of [['500.000 ₫', 'price', '600.000'], ['Cũ', 'heading', 'Mới']]) {
+        const e = editor(t);
+        await figure(e, 'items.0.value', '25+');
+        e.b.typeSay({ type: 'done', ask: 900, text: '25+', back: true });
+        await e.click(text, { path, ask: 901 });
+        nextPage(e);
+        assert.ok(e.b.typing?.held, path);
+        e.from({ type: 'done', ask: 901, text: typed, back: false });
+        e.from({ ...ASK, i: 0, ask: 902, text: '0901234567', path: 'phone' });
+        await wait(60);
+        assert.deepEqual([e.b.shown, e.b.loading, e.b.typing?.ask], ['a', null, 902], path);
+    }
+});
+
+test('nothing written: the page that waited takes its place', async (t) => {
+    const e = editor(t);
+    await figure(e, 'price', '500.000 ₫');
+    e.b.hello = () => {};
+    nextPage(e);
+    e.b.typeSay({ type: 'done', ask: 900, text: '500.000 ₫', back: false });
+    assert.equal(e.b.shown, 'b');
+});
+
+test('the focus kept for an icon is not given to a block that was left meanwhile', async (t) => {
+    const e = editor(t);
+    e.w.document.body.append(e.b.$refs.frame_a);
+    e.b.iconShut(0, 'items.0.icon', true);
+    await wait(40);
+    e.b.sel = 1;
+    e.b.$refs.frame_a.focus();
+    const told = nextPage(e);
+    await wait(40);
+    assert.deepEqual([told.filter((m) => m.type === 'focus' && m.i === 0), e.b.refocus], [[], null]);
+});
+
+test('words pressed while a change typed in the panel is still sent do not open once the member is in a field', async (t) => {
+    for (const away of [false, true]) {
+        const e = editor(t);
+        const flush = e.b.flush;
+        e.b.flush = async function () {
+            await flush.call(this);
+            if (away) {
+                e.w.document.querySelector('textarea').focus();
+            }
+        };
+        assert.equal((await e.click('Cũ')) === null, away);
+    }
 });

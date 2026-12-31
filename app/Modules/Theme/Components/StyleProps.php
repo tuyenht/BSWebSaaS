@@ -195,8 +195,8 @@ final class StyleProps
 
     /**
      * The colour set a block shows today, for the editor's "Bộ màu" cards: the chosen set when the
-     * band paints one; otherwise what the block paints itself — hero and cta their dark band
-     * (storefront.css falls back to --color-dark), the older `surface` / `tint` a soft band, `dark`
+     * band paints one; otherwise what the block paints itself — hero, cta, the image slider and the
+     * page title band a dark band (their styles fall back to --color-dark), the older `surface` / `tint` a soft band, `dark`
      * a dark one, anything else the page (light).
      *
      * @param  array<array-key, mixed>  $props
@@ -207,7 +207,7 @@ final class StyleProps
 
         return match (true) {
             $bg === 'scheme' => SectionProps::choice($props, 'scheme', self::SCHEMES),
-            $bg === 'none' && in_array($type, ['hero', 'cta'], true) => 'dark',
+            $bg === 'none' && in_array($type, ['hero', 'cta', 'hero_slider', 'page_header'], true) => 'dark',
             $bg === 'surface', $bg === 'tint' => 'soft',
             $bg === 'dark' => 'dark',
             default => 'light',

@@ -280,8 +280,10 @@
                                         </div>
                                     </template>
                                     <span class="flex items-start gap-1.5 text-caption leading-normal" :class="m.use.length ? 'text-success-text' : 'text-warning-text'">
-                                        <span class="mt-0.5 shrink-0"><x-bs-admin::icon name="ri-checkbox-circle" class="size-3.5" /></span>
-                                        <span x-text="m.use.length ? @js($u('used_in')).replace(':where', m.use.join(' · ')) : @js($u('unused'))"></span>
+                                        <span class="mt-0.5 shrink-0" x-show="m.use.length"><x-bs-admin::icon name="ri-checkbox-circle" class="size-3.5" /></span>
+                                        <span class="mt-0.5 shrink-0" x-show="! m.use.length"><x-bs-admin::icon name="ri-error-warning" class="size-3.5" /></span>
+                                        {{-- the warning ink falls under 4.5:1 on the chosen row's tint: there the icon alone keeps it --}}
+                                        <span :class="m.on && ! m.use.length && 'text-text'" x-text="m.use.length ? @js($u('used_in')).replace(':where', m.use.join(' · ')) : @js($u('unused'))"></span>
                                     </span>
                                 </div>
                             </template>
@@ -857,7 +859,8 @@
                                         x-bind:aria-label="{{ \Illuminate\Support\Js::from(['page' => $u('find_page'), 'category' => $u('find_category'), 'product' => $u('find_product'), 'special' => $u('find_special')])->toHtml() }}[tab]"
                                         x-bind:placeholder="{{ \Illuminate\Support\Js::from(['page' => $u('find_page'), 'category' => $u('find_category'), 'product' => $u('find_product'), 'special' => $u('find_special')])->toHtml() }}[tab]" />
                                 </div>
-                                <div class="max-h-[300px] overflow-auto border-t border-border" :aria-busy="searching">
+                                {{-- the first list is asked for when the card comes into view, not with every opening of the screen --}}
+                                <div class="max-h-[300px] overflow-auto border-t border-border" :aria-busy="searching" x-intersect.once="listed || find()">
                                     <template x-for="s in srcRows()" :key="s.key">
                                         <button type="button" class="hit-area flex min-h-menu-row w-full items-center gap-2.5 border-t border-border-soft px-3 py-2 text-left first:border-t-0 hover:bg-surface-muted disabled:cursor-not-allowed"
                                                 x-bind:disabled="s.used" :aria-pressed="!!picked[s.key]" x-on:click="togglePick(s)" :title="s.used ? @js($u('already_tip')) : ''">
@@ -870,7 +873,7 @@
                                             <x-bs-admin::badge soft pill color="warning" x-show="s.draft">{{ $u('unpublished') }}</x-bs-admin::badge>
                                         </button>
                                     </template>
-                                    <p x-show="!srcRows().length && !searching" class="px-3.5 py-5 text-center text-caption leading-relaxed text-text-muted">{{ $u('no_match') }}</p>
+                                    <p x-show="listed && !srcRows().length && !searching" class="px-3.5 py-5 text-center text-caption leading-relaxed text-text-muted" x-text="search.trim() ? @js($u('no_match')) : @js($u('none_yet'))"></p>
                                     <p x-show="searching && !srcRows().length" role="status" class="px-3.5 py-5 text-center text-caption text-text-muted">{{ $u('searching') }}</p>
                                 </div>
                                 <div class="border-t border-border px-3 py-2.5">
@@ -889,7 +892,7 @@
     </div>
 
     {{-- Unsaved changes bar --}}
-    <div x-cloak x-show="screen === 'data' && dirty().n" class="sticky bottom-0 z-[5] -mx-4 mt-4 flex flex-wrap items-center gap-3 border-t border-border bg-surface px-6 py-3 shadow-[0_-1px_2px_rgba(56,65,74,.08)] sm:-mx-6">
+    <div data-toast-clear x-cloak x-show="screen === 'data' && dirty().n" class="sticky bottom-0 z-[5] -mx-4 mt-4 flex flex-wrap items-center gap-3 border-t border-border bg-surface px-6 py-3 shadow-[0_-1px_2px_rgba(56,65,74,.08)] sm:-mx-6">
         <span class="shrink-0 text-warning-text"><x-bs-admin::icon name="ri-error-warning" class="size-4" /></span>
         <span class="text-small leading-relaxed text-text" x-text="@js($u('unsaved_bar')).replace(':what', dirty().text)"></span>
         <span class="flex-auto"></span>

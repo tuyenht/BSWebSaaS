@@ -22,12 +22,10 @@ final readonly class AnthropicVoiceLearner implements VoiceLearner
     /** @param  bool  $on  whether learn() may call the provider */
     public function __construct(private bool $on) {}
 
-    /** Whether the job is switched on and the provider it calls has a key. */
+    /** Whether the job is switched on and the provider it calls may be called. */
     public static function configured(): bool
     {
-        $provider = Cast::string(config('bs-ai.learn_voice.provider'), 'anthropic');
-
-        return config('bs-ai.learn_voice.enabled') === true && trim(Cast::string(config("ai.providers.{$provider}.key"))) !== '';
+        return config('bs-ai.learn_voice.enabled') === true && AiProviderCall::possible('learn_voice');
     }
 
     public function learn(array $texts, string $language, ?AiUsageMeter $meter = null): array
@@ -39,9 +37,10 @@ final readonly class AnthropicVoiceLearner implements VoiceLearner
             throw new PostWriterException(PostWriterFailure::Refused);
         }
         try {
-            $response = new VoiceLearnAgent($language)->prompt(
+            $response = AiProviderCall::send(
+                new VoiceLearnAgent($language),
                 json_encode(['voice_samples' => $texts], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR),
-                provider: Cast::string(config('bs-ai.learn_voice.provider'), 'anthropic'),
+                task: 'learn_voice',
                 model: Cast::string(config('bs-ai.learn_voice.model')),
                 timeout: max(1, Cast::int(config('bs-ai.learn_voice.timeout'), 40)),
             );

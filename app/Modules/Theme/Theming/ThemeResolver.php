@@ -23,6 +23,9 @@ final readonly class ThemeResolver
      */
     public const float PAGE_SURFACE_SHARE = 0.97;
 
+    /** The brand colour of a site that has chosen none. */
+    public const string DEFAULT_PRIMARY = '#3b82f6';
+
     /** The tinted band: the surface with this share, the rest ink (storefront.css `.sf-band--tint`). */
     public const float TINT_SURFACE_SHARE = 0.94;
 
@@ -32,8 +35,14 @@ final readonly class ThemeResolver
     /** Every spacing step is a multiple of this many px, whatever the density. */
     public const int SPACE_GRID = 4;
 
+    /** White text goes on a brand fill from this contrast on the chosen colour; the fill is deepened under it to 4.5:1. */
+    private const float WHITE_TEXT_FROM = 3.0;
+
     /** WCAG 2.2 non-text contrast: a button fill against the band it sits on. */
     private const float FILL_CONTRAST = 3.0;
+
+    /** White with a trace of black: what a white button turns into on hover when its text leaves room. */
+    private const string FAINT_WHITE = '#f7f7f7';
 
     /** Body text on the dark set: the surface colour, this share of it, the rest the ink. */
     private const float ON_DARK_SHARE = 0.78;
@@ -48,23 +57,42 @@ final readonly class ThemeResolver
     private const array SPACE_STEPS = ['s' => 8, 'm' => 16, 'l' => 32, 'xl' => 64];
 
     /** Density seed values and the factor each applies to SPACE_STEPS. */
-    private const array DENSITY = ['compact' => 0.85, 'normal' => 1.0, 'airy' => 1.2];
+    public const array DENSITY = ['airy' => 1.2, 'normal' => 1.0, 'compact' => 0.85];
+
+    /** The corners of a site that has chosen none ("Bo nhẹ"): no role is printed for it. */
+    public const string DEFAULT_CORNERS = 'soft';
+
+    /**
+     * The corner roles each other choice (the `corners` token) prints into :root: `rc` controls (buttons,
+     * chips, tags, pagination links), `rb` boxes (cards, panels, form fields, dialogs, images of up to
+     * 14px) and `rl` large boxes (more than 14px). The stylesheets read `var(--role, <today's value>)`,
+     * so a role that is not printed leaves the corner as it is: all three for the default, `rl` for round.
+     */
+    public const array CORNERS = [
+        'square' => ['rc' => '0px', 'rb' => '0px', 'rl' => '0px'],
+        'round' => ['rc' => '999px', 'rb' => '14px'],
+    ];
+
+    /** The font pair of a site that has chosen none ("Inter"): no heading face is printed for it. */
+    public const string DEFAULT_FONTS = 'inter';
+
+    /** The heading face of each other pair (the `fonts` token): its storefront.css family and its file in public/fonts. */
+    public const array FONT_PAIRS = [
+        'bvp' => ['family' => 'Website Heading Sans', 'file' => 'heading-bvp.woff2'],
+        'lora' => ['family' => 'Website Heading Serif', 'file' => 'heading-serif.woff2'],
+    ];
 
     /** @var array<string, string> */
     private const array DEFAULTS = [
-        // #3b82f6, not the more obvious #0a66c2: storefront.css puts `ink` as TEXT on
-        // top of `primary` (buttons, CTAs) as well as using it for headings — a site
-        // that never configures a theme gets this pairing for free, and #0a66c2 only
-        // clears ~3.3:1 against #111111 (WCAG2AA needs 4.5:1 for normal text; axe
-        // caught it live in the `cwv` CI job, 23/09). #3b82f6 clears ~5.1:1.
-        'primary' => '#3b82f6',
+        // What is drawn on a brand fill takes `color-on-primary`, derived with the fill (brandFill()):
+        // no default has to read well under the ink.
+        'primary' => self::DEFAULT_PRIMARY,
         'surface' => '#ffffff',
-        'font' => 'system-ui, sans-serif',
+        'font' => 'Inter, Inter-Fallback, system-ui, sans-serif',
         // Storefront seeds (docs/notes/section-style-system.md §1 — persisted per site, so
         // renaming one means migrating every tenant's data; CSS roles derive from these): `ink` is the
-        // near-black used for headings, dark-surface fills (header/footer), and text
-        // on top of `primary` — one brand decision, reused across those three
-        // contexts. `body` is long-form copy, deliberately softer than `ink` for
+        // near-black used for headings and dark-surface fills (header/footer): one
+        // brand decision, reused across both. `body` is long-form copy, deliberately softer than `ink` for
         // readability over a full article.
         'ink' => '#111111',
         'body' => '#333333',
@@ -94,7 +122,10 @@ final readonly class ThemeResolver
      * What the storefront prints into :root — the seeds plus the roles CSS cannot derive by itself
      * (docs/notes/section-style-system.md §1). `primary-text` is the brand color made readable
      * (WCAG AA) on `surface`, on the page background AND on the tinted band, for brand-colored TEXT on light surfaces;
-     * fills and borders keep `primary` exactly as the site chose it. The page background is the
+     * `primary`, the brand palette and brand-colored text stay derived from the colour the site chose.
+     * `color-primary` is the colour brand fills (and the accents beside them) are PAINTED with: the
+     * chosen one, or, where white reads 3:1 but not 4.5:1 on it, that colour deepened until it does
+     * (brandFill()). Whatever is drawn under `color-on-primary` uses `color-primary`. The page background is the
      * site's `page` token when it sets one, else the surface/ink mix storefront.css paints by
      * default. Always derived, never read from settings; a seed that is not a hex color (a name,
      * rgb()) cannot be measured, so the role falls back to the ink color. `brand-50` … `brand-900` are the brand palette (BrandPalette).
@@ -103,18 +134,46 @@ final readonly class ThemeResolver
      * storefront.css still reads, with the same values: `color-primary`, `color-primary-text`,
      * `color-primary-on-dark`, `color-surface`, `color-text`, `color-text-strong`, `color-dark`,
      * `font-body`, `color-brand-*`, the scales (`space-*`, `radius-*`, `shadow-*`, `gradient-*`, `motion-*`), plus
-     * `color-on-primary` — white on the brand fill when it reads 4.5:1, otherwise a deep same-hue
-     * shade that does (the ink when none can be derived), and `color-primary-hover` — the fill a hovered brand button
+     * `color-on-primary` — white on the brand fill when white reads 3:1 on the chosen colour, otherwise
+     * a deep same-hue shade that reads 4.5:1 (the ink when none can be derived), and `color-primary-hover` — the fill a hovered brand button
      * takes, moved away from that text so it reads at least as well. A new
      * name never points back at an old one, so a fallback is the color itself, not `var(--ink)`.
+     * The corner roles `rc`, `rb` and `rl` (CORNERS) are printed only for a site that chose square or
+     * round corners, and `font-heading` (the pair's family, then the body stack) only for a site that
+     * chose a pair in FONT_PAIRS.
      *
      * @return array<string, string>
      */
     public function cssVariables(): array
     {
+        return $this->variablesFrom($this->tokens());
+    }
+
+    /** The website's motion is switched off (the `motion` token): the storefront marks <html> with it. */
+    public function motionOff(): bool
+    {
+        return ($this->tokens()['motion'] ?? null) === 'off';
+    }
+
+    /**
+     * cssVariables() as it would be with another brand colour, everything else as the site has it.
+     * Nothing is stored: a settings screen uses it to show a colour before it is saved.
+     *
+     * @return array<string, string>
+     */
+    public function cssVariablesFor(string $primary): array
+    {
+        return $this->variablesFrom(array_merge($this->tokens(), ['primary' => $primary]));
+    }
+
+    /**
+     * @param  array<string, string>  $variables  the seeds the roles are derived from
+     * @return array<string, string>
+     */
+    private function variablesFrom(array $variables): array
+    {
         // HeadingDecor is registered scoped: this puts the instance the tokens just used in its place, so the headings drawn next share its settings read and are dropped with the request.
         app()->instance(HeadingDecor::class, $this->headingDecor);
-        $variables = $this->tokens();
         $page = $variables['page'] ?? ReadableColor::mix($variables['surface'], $variables['ink'], self::PAGE_SURFACE_SHARE);
         $backgrounds = $page === null ? [$variables['surface']] : [$variables['surface'], $page];
         // Brand text also sits on the tinted band (a side box's current category, a card's link): it
@@ -127,12 +186,25 @@ final readonly class ThemeResolver
         // footer links + hover, factory card area and map hover, sub-menu, secondary hero
         // CTA. Lightened (hue kept) until >=4.5 on each — a light brand (amber) is unchanged, a dark brand
         // is lifted. Companion to --primary-text (light bg).
-        $primaryOnDark = ReadableColor::onAll($variables['primary'], $this->darkSurfaces($variables));
+        // A site's own line colour (`color-dark-line`) is the ground of the open sub-menu line and the factory
+        // icon and chip: it counts too, unless no shade of the brand reads on it and on the dark fills alike.
+        $dark = $this->darkSurfaces($variables);
+        $line = $variables['color-dark-line'] ?? null;
+        $onLine = $line === null ? null : ReadableColor::onAll($variables['primary'], [...$dark, $line]);
+        $readsOnLine = $onLine !== null && ReadableColor::ratio($onLine, $line) >= ReadableColor::AA_NORMAL_TEXT;
+        $primaryOnDark = $readsOnLine ? $onLine : ReadableColor::onAll($variables['primary'], $dark);
         $variables['primary-on-ink'] = $primaryOnDark ?? 'var(--surface)';
+        // `motion` is a switch, not a value the stylesheet can use (motionOff()).
+        unset($variables['motion']);
+        // `corners` names a choice; the corner roles come from it alone, never from a stored key.
+        $corners = self::CORNERS[$variables['corners'] ?? ''] ?? [];
+        unset($variables['corners'], $variables['rc'], $variables['rb'], $variables['rl']);
+        // Likewise `fonts`: the heading face comes from it alone.
+        $pair = self::FONT_PAIRS[$variables['fonts'] ?? ''] ?? null;
+        unset($variables['fonts'], $variables['font-heading']);
 
-        $variables['color-primary'] = $variables['primary'];
-        $variables['color-on-primary'] = $this->textOnBrand($variables['primary'], $variables['ink']);
-        $variables['color-primary-hover'] = $this->hoverFill($variables['primary'], $variables['color-on-primary']);
+        [$variables['color-primary'], $variables['color-on-primary']] = $this->brandFill($variables['primary'], $variables['ink']);
+        $variables['color-primary-hover'] = $this->hoverFill($variables['color-primary'], $variables['color-on-primary']);
         $variables['color-primary-text'] = $primaryText ?? $variables['ink'];
         $variables['color-primary-on-dark'] = $primaryOnDark ?? $variables['surface'];
         $variables['color-surface'] = $variables['surface'];
@@ -144,6 +216,10 @@ final readonly class ThemeResolver
         $variables['color-text-strong'] = $variables['ink'];
         $variables['color-dark'] = $variables['ink'];
         $variables['font-body'] = $variables['font'];
+        if ($pair !== null) {
+            // Unquoted: the head prints the value inside <style>, where an escaped quote stays escaped.
+            $variables['font-heading'] = $pair['family'].', '.$variables['font'];
+        }
 
         // Tints, fills and dark accents of the brand (--brand-50 … --brand-900), derived — like the
         // roles above, a same-named key in settings never wins. A non-hex brand yields no palette.
@@ -159,7 +235,7 @@ final readonly class ThemeResolver
         }
 
         // The heading decoration's own variables (colour, mask picture) come from its setting, never from a token.
-        return array_merge($variables, $this->scales($variables['density'] ?? 'normal'), $this->schemes($variables), $this->headingDecor->variables());
+        return array_merge($variables, $corners, $this->scales($variables['density'] ?? 'normal'), $this->schemes($variables), $this->headingDecor->variables());
     }
 
     /**
@@ -252,10 +328,10 @@ final readonly class ThemeResolver
      * The colour sets a section can pick (StyleProps::SCHEMES; "Bộ màu" in the editor), as roles
      * `sch-{set}-{role}`: bg, head, body, link, pri-bg / pri-fg / pri-hover (the main button), sec-fg (the
      * outlined button). Text is fitted to 4.5:1 on its background (ReadableColor), so any brand
-     * reads well. The main button on `soft` keeps the exact brand colour whenever white or the ink reaches
-     * 4.5:1 on it (a labelled button needs no 3:1 against the band, WCAG 1.4.3); on `dark` its fill is
-     * still held to 3:1 against the band. A fill no text reaches 4.5:1 on (a mid-tone brand on the brand
-     * set or a button) is shifted until it does. `light` is the page itself and uses the roles
+     * reads well. Brand fills (the brand set's band, the main buttons) follow the page button's rule
+     * (fillWithText): white from 3:1 up, the fill deepened under it. The main button on `soft` needs no
+     * 3:1 against the band (a labelled button, WCAG 1.4.3); on `dark` its fill is still held to 3:1
+     * against the band. `light` is the page itself and uses the roles
      * above, so it prints nothing. A seed that is not hex cannot be measured and is used as it is.
      *
      * @param  array<string, string>  $variables
@@ -287,7 +363,8 @@ final readonly class ThemeResolver
                 'body' => $onBrand,
                 'link' => $onBrand,
                 'pri-bg' => $brandButton,
-                'pri-fg' => $brandButton === $white ? $fit($brand, $white) : $this->textOnFill($ink, $ink),
+                // A band may read barely 4.5:1 on white: its button's text is fitted on the hover tint, so the hover still shows.
+                'pri-fg' => $brandButton === $white ? $fit($brand, self::FAINT_WHITE) : $this->textOnFill($ink, $ink),
             ],
             'dark' => [
                 'bg' => $ink,
@@ -314,8 +391,33 @@ final readonly class ThemeResolver
     }
 
     /**
-     * A fill and the text on it (textOnFill) at 4.5:1: when neither white nor the ink reaches it,
-     * the fill is moved away from the text (darker under white, lighter under the ink), hue kept.
+     * The fill and the text of a brand button on the page: white on the brand colour, deepened when
+     * it has to be (whiteOnBrand); where white reads under 3:1, the chosen colour with a dark text.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function brandFill(string $primary, string $ink): array
+    {
+        return $this->whiteOnBrand($primary) ?? [$primary, $this->textOnBrand($primary, $ink)];
+    }
+
+    /**
+     * White on $fill when it reads 3:1 there: the fill, deepened in its own hue until white reads
+     * 4.5:1, and white. Null when white reads less, or the fill is not hex.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private function whiteOnBrand(string $fill): ?array
+    {
+        return (ReadableColor::ratio('#ffffff', $fill) ?? 0.0) >= self::WHITE_TEXT_FROM
+            ? [ReadableColor::underWhite($fill), '#ffffff']
+            : null;
+    }
+
+    /**
+     * A fill and the text on it at 4.5:1. White on the brand, as on the page button (whiteOnBrand);
+     * else the text textOnFill picks, and when it does not reach 4.5:1 the fill is moved away from it
+     * (darker under white, lighter under the ink), hue kept.
      * A button fill also keeps 3:1 on its $band: when moving it one way loses that, the other text
      * (and so the other way) is used.
      *
@@ -323,6 +425,11 @@ final readonly class ThemeResolver
      */
     private function fillWithText(string $fill, string $ink, ?string $band = null): array
     {
+        $white = $this->whiteOnBrand($fill);
+        if ($white !== null && ($band === null || (ReadableColor::ratio($white[0], $band) ?? self::FILL_CONTRAST) >= self::FILL_CONTRAST)) {
+            return $white;
+        }
+
         $text = $this->textOnFill($fill, $ink);
         $first = [ReadableColor::on($fill, $text) ?? $fill, $text];
         if ($band === null || (ReadableColor::ratio($first[0], $band) ?? self::FILL_CONTRAST) >= self::FILL_CONTRAST) {
@@ -336,16 +443,12 @@ final readonly class ThemeResolver
     }
 
     /**
-     * Text on the brand fill as the site chose it (the fill is never moved): white when it reads
-     * 4.5:1, otherwise a deep same-hue shade that does (an amber fill gets a deep brown), and
-     * the ink (moved toward black when needed) only when no shade can be measured or reaches it.
+     * Text on a brand fill too light for white (under 3:1): a deep same-hue shade that reads 4.5:1
+     * on the colour as chosen (an amber fill gets a deep brown), and the ink (moved toward black when
+     * needed) only when no shade can be measured or reaches it.
      */
     private function textOnBrand(string $fill, string $ink): string
     {
-        if ((ReadableColor::ratio('#ffffff', $fill) ?? 0.0) >= ReadableColor::AA_NORMAL_TEXT) {
-            return '#ffffff';
-        }
-
         $shade = ReadableColor::darkShade($fill);
         if ($shade !== null) {
             return $shade;

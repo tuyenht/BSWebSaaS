@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Errors\AdminErrorPages;
+use App\Modules\Admin\Http\Middleware\RequireUnlockedScreen;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Identity\Models\User;
@@ -22,7 +23,8 @@ use Illuminate\Support\Facades\Auth;
  * language they chose. This is a plain GET address, which another website can make a browser open, so
  * the account is written only for the admin's own wire:navigate link: its X-Livewire-Navigate header
  * cannot be sent from another website, nor by an image or a typed address. During a support session
- * the account belongs to the customer: only the session changes.
+ * the account belongs to the customer, and while the screen is locked nothing of the account is written: only the
+ * session changes.
  *
  * The console's consent screen for an outside application is the page it was on by what the link carries
  * (`consent`, that screen's own query string), not by the page before: another tab may have been opened
@@ -30,7 +32,7 @@ use Illuminate\Support\Facades\Auth;
  */
 final class LocaleSwitchController
 {
-    public function __invoke(Request $request, SupportSession $support): RedirectResponse
+    public function __invoke(Request $request, SupportSession $support, RequireUnlockedScreen $lock): RedirectResponse
     {
         $code = $request->query('set');
 
@@ -39,7 +41,7 @@ final class LocaleSwitchController
 
             $member = Auth::user();
             if ($member instanceof User && $request->headers->has('X-Livewire-Navigate') && ! $support->active()
-                && ($member->preferences['locale'] ?? null) !== $code) {
+                && ($member->preferences['locale'] ?? null) !== $code && ! $lock->holds($request)) {
                 UserPreferences::set($member, ['locale'], $code);
             }
         }

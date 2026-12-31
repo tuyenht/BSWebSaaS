@@ -164,7 +164,8 @@ it('lets support read the board and refuses every write, changing nothing', func
 
     foreach ([
         ['toggleFeatSold', [$c['feature']]], ['newPack', []], ['toggleComponent', [$c['feature']]], ['togglePackFlag', ['sold']],
-        ['toggleAddon', [$c['pack'], 'sold']], ['approveCell', []], ['save', []], ['cancelSchedule', [$c['plan'], 39000, '2026-01-01 00:00:00+00']],
+        ['toggleAddon', [$c['pack'], 'sold']], ['approveCell', []], ['save', []],
+        ['translateCell', []], ['translateMissing', []], ['translateNext', []], ['cancelSchedule', [$c['plan'], 39000, '2026-01-01 00:00:00+00']],
         ['openPlanPrice', [$c['plan']]], ['openAddon', [$c['pack']]], ['saveDialog', []],
     ] as [$method, $args]) {
         Livewire::actingAs($support)->test(Index::class)->call($method, ...$args)->assertForbidden();
@@ -283,13 +284,15 @@ it('shows the catalog\'s refusal in words when a plan already has a price change
         ->call('saveDialog')
         ->assertSet('dlgOpen', true)
         ->assertSet('dlgFail', __('admin.pricing_err_schedule_pending'))
-        ->assertSee(__('admin.pricing_err_schedule_pending'));
+        ->assertSee(__('admin.pricing_err_schedule_pending'))
+        ->assertDispatched('gb-focus', id: 'gb-d-p', keep: true);
     expect(prPrices($c['plan']))->toBe([39000, 42000]);
 
     $shown = (string) DB::table('billing_item_prices')->where('item_id', prItemId($c['plan']))->where('price_vnd', 42000)->value('effective_from');
     $page->set('dlgOpen', false)
         ->call('cancelSchedule', $c['plan'], 42000, $shown)
-        ->assertSet('toast', __('admin.pricing_toast_cancelled', ['name' => 'Cơ bản']));
+        ->assertSet('toast', __('admin.pricing_toast_cancelled', ['name' => 'Cơ bản']))
+        ->assertDispatched('gb-focus', id: 'gb-pr-hist-'.$c['plan'], keep: false);
     expect(prPrices($c['plan']))->toBe([39000]);
 });
 

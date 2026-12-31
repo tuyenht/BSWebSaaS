@@ -4,7 +4,8 @@
     and the optional header scripts. Included inside each layout's <head>; inherits layout view
     data. Adds no DB queries.
     Inter's one Latin + Vietnamese file is preloaded only when the site's font is Inter (the
-    Latin-extended subset loads on demand for other scripts; a site on another font downloads no font). The
+    Latin-extended subset loads on demand for other scripts; a site on another font downloads no body font);
+    so is the heading face of the site's font pair. The
     visitor's text size is applied before the first paint by a tiny inline script that the
     storefront CSP allows by its hash (no request, nothing else inline runs). The header script (submenus, menu panel, text size)
     loads only where there is something for it to do, the slider script only on a page with a
@@ -175,6 +176,7 @@
         'cards' => $cards ?? null,
         'websiteLd' => $websiteLd ?? null,
         'articleLd' => $articleLd ?? null,
+        'files' => ($legalDocument ?? $libraryDocument ?? [])['filesLd'] ?? null,
         'productLd' => $productLd ?? null,
         'jobLd' => $jobLd ?? null,
         'faqLd' => $faqLd ?? null,
@@ -193,6 +195,11 @@
 @if (str_starts_with((string) ($tokens['font'] ?? ''), 'Inter'))
 <link rel="preload" href="/fonts/inter-latin-vi.woff2" as="font" type="font/woff2" crossorigin>
 @endif
+@foreach (\App\Modules\Theme\Theming\ThemeResolver::FONT_PAIRS as ['family' => $sfFace, 'file' => $sfFaceFile])
+@if (str_starts_with((string) ($tokens['font-heading'] ?? ''), $sfFace.','))
+<link rel="preload" href="/fonts/{{ $sfFaceFile }}" as="font" type="font/woff2" crossorigin>
+@endif
+@endforeach
 @if (! empty($mediaOrigin))
 <link rel="preconnect" href="{{ $mediaOrigin }}">
 @endif
@@ -201,6 +208,10 @@
 @endif
 {{-- Storefront stylesheet (Vite-managed; faked in tests via withoutVite()), then the block stylesheets: all of them here, narrowed to the ones the page uses once it is drawn (BlockStyles). --}}
 @vite(['resources/css/storefront.css'])@php echo \App\Modules\Theme\Rendering\BlockStyles::all(); @endphp
+@if (! empty($motionOff))
+{{-- Motion off: no fade between two pages. After storefront.css, whose own rule it takes back; a fade needs both pages' consent, so leaving this page for one that cannot know the setting (the plain 404) stands still too. --}}
+<style>@@view-transition{navigation:none}</style>
+@endif
 @if (! empty($header) || \App\Modules\Theme\Chrome\StorefrontChrome::hasSubmenus($menu ?? []) || ! empty($floatingContact))
 @vite(['resources/js/storefront.js'])
 @endif

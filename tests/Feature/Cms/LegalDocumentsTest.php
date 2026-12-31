@@ -694,6 +694,12 @@ function ldRows(Entry $entry): array
         ->map(static fn (Mediable $row): array => ['media_id' => $row->media_id, 'sort_order' => $row->sort_order])->all();
 }
 
+/** When the file was put on its one post. */
+function ldAttachedAt(Media $file): int
+{
+    return (int) Mediable::query()->where('media_id', $file->id)->sole()->created_at?->getTimestamp();
+}
+
 it('writes a document\'s whole ordered file list: add, reorder, remove, and nothing when unchanged', function (): void {
     ldSwitch(1, true);
     app(Tenancy::class)->enter(1, function (): void {
@@ -703,8 +709,8 @@ it('writes a document\'s whole ordered file list: add, reorder, remove, and noth
 
         ldAttach($post, [$main, $annex], $editor);
         expect(app(LegalDocumentFiles::class)->of([$post->id])[$post->id])->toBe([
-            ['ulid' => $main->ulid, 'name' => 'chinh.pdf', 'mime' => 'application/pdf', 'size' => 1024, 'key' => $main->storage_key],
-            ['ulid' => $annex->ulid, 'name' => 'phu-luc.pdf', 'mime' => 'image/png', 'size' => 1024, 'key' => $annex->storage_key],
+            ['ulid' => $main->ulid, 'name' => 'chinh.pdf', 'mime' => 'application/pdf', 'size' => 1024, 'key' => $main->storage_key, 'hash' => $main->hash, 'changed' => ldAttachedAt($main), 'width' => $main->width, 'height' => $main->height, 'alt' => []],
+            ['ulid' => $annex->ulid, 'name' => 'phu-luc.pdf', 'mime' => 'image/png', 'size' => 1024, 'key' => $annex->storage_key, 'hash' => $annex->hash, 'changed' => ldAttachedAt($annex), 'width' => $annex->width, 'height' => $annex->height, 'alt' => []],
         ])->and(Mediable::query()->where('collection', LegalDocumentFiles::COLLECTION)->pluck('site_id')->all())->toBe([1, 1]);
 
         ldAttach($post, [$annex, $scan, $main], $editor);   // the annex made the main file, one added

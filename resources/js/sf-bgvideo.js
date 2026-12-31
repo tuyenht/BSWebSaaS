@@ -1,11 +1,11 @@
 // Background video of the hero, loaded only on a page whose hero has one. The server prints the video
 // with no source (so nothing is fetched) and its pause/play control hidden. After the page has loaded
-// (the poster stays the page's main image), and only when the visitor has not asked for reduced motion
-// or data saving, this adds the source and starts it muted: once it plays it replaces the poster and
+// (the poster stays the page's main image), and only when the website's motion is on and the visitor has not
+// asked for reduced motion or data saving, this adds the source and starts it muted: once it plays it replaces the poster and
 // the control shows "Pause video". Autoplay refused: the poster stays and the control offers "Play
 // video". The video fails to load: the poster stays and the control goes. Nothing is remembered.
 const start = () => {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches || navigator.connection?.saveData) {
+    if (document.documentElement.dataset.motion === 'off' || matchMedia('(prefers-reduced-motion: reduce)').matches || navigator.connection?.saveData) {
         return;
     }
 

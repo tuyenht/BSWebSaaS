@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Errors;
 
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
+use App\Modules\Admin\Http\Middleware\RequireUnlockedScreen;
+use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Support\AccessRequests;
 use App\Modules\Admin\Support\AdminPlane;
@@ -128,6 +130,7 @@ final class AdminErrorPages
                 $e instanceof SiteNotActive && ! $livewire && PausedRefusal::of($request) !== null => $this->sitePaused(PausedRefusal::of($request)),
                 $e instanceof SiteNotActive => $this->siteClosed($e->siteStatus),
                 $e instanceof AdminAddressNotAllowed => $this->addressNotAllowed(),
+                $e instanceof MemberAuthenticatorNeeded => $this->authenticatorNeeded(),
                 $e instanceof ModuleNotEnabled => $this->locked($e->module),
                 $status === 419 => $this->expired($request),
                 $status === 429 => $this->rate($e),
@@ -262,16 +265,17 @@ final class AdminErrorPages
      * A paused free-trial website that stayed paused for this member (design board 02 «Tổng quan», the
      * «Tạm dừng» states), as a card in the admin frame: what holds it, what to do next, and the support
      * desk. That nobody opened its admin for so many days is said only when its pause on record says so.
-     * «Xem gói nâng cấp» as on the trial card: only while the platform invites upgrades, to the customer's
-     * owner or a member who may take one (UpgradeInvitation::mayTake()), and with a mailbox to ask; any other
-     * admin reads whom to ask.
+     * «Liên hệ hỗ trợ» asks for a paid plan by mail, as the plans' own screen does not open while the website is
+     * paused: only while the platform invites upgrades, to the customer's owner or a member who may take one
+     * (UpgradeInvitation::mayTake()), and with a mailbox to ask; any other admin reads what a paid plan does and,
+     * in place of the button, whom to ask.
      * With no invitation the line names the support desk, never a plan nobody offers.
      *
      * @return array<string, mixed>
      */
     private function sitePaused(PausedRefusal $refusal): array
     {
-        $card = ['next' => '', 'upgrade' => null, 'call' => self::supportLink()];
+        $card = ['next' => '', 'upgrade' => null, 'ask' => null, 'call' => self::supportLink()];
         if ($refusal === PausedRefusal::NotReopened) {
             return self::page('paused-failed', __('errors.paused.failed_title'), __('errors.paused.failed'), [
                 'icon' => 'ri-error-warning', 'inShell' => true,
@@ -300,15 +304,11 @@ final class AdminErrorPages
         $mailto = SupportChannels::all()['mailto'];
         $invited = self::invitedToUpgrade($refusal !== PausedRefusal::Admin);
         $upgrade = $mailto !== '' && $invited === true ? $mailto : null;
-        $next = match (true) {
-            $upgrade !== null => 'errors.paused.plan',
-            $invited === false => 'errors.paused.plan_ask_billing',
-            default => 'errors.paused.plan_ask',
-        };
+        $ask = $invited === false ? __('errors.paused.plan_ask_billing') : null;
 
         return self::page('paused-trial', __('errors.paused.title'), $line, [
             'icon' => 'ri-zzz', 'inShell' => true,
-            'card' => ['next' => __($next), 'upgrade' => $upgrade] + $card,
+            'card' => ['next' => __($upgrade !== null || $ask !== null ? 'errors.paused.plan' : 'errors.paused.plan_ask'), 'upgrade' => $upgrade, 'ask' => $ask] + $card,
         ]);
     }
 
@@ -333,7 +333,7 @@ final class AdminErrorPages
      * The upgrade offer of a section outside the plan, read in a savepoint: when it cannot be read, no
      * plan is offered.
      *
-     * @return array{title: string, benefit: string, href: string|null, ask: string|null}|null
+     * @return array{title: string, benefit: string, href: string|null, label: string, icon: string|null, ask: string|null}|null
      */
     private static function planOffer(string $module, string $name): ?array
     {
@@ -408,7 +408,7 @@ final class AdminErrorPages
         if ($offer !== null) {
             return self::page('lock', $offer['title'], $offer['benefit'], [
                 'icon' => 'ri-lock-2', 'inShell' => true, 'why' => $offer['ask'],
-                'primary' => $offer['href'] === null ? null : self::action(__('admin.plan_lock.cta'), 'ri-vip-crown-2', $offer['href']),
+                'primary' => $offer['href'] === null ? null : self::action($offer['label'], $offer['icon'] ?? 'ri-vip-crown-2', $offer['href']),
             ]);
         }
 
@@ -571,6 +571,24 @@ final class AdminErrorPages
         }
 
         return false;
+    }
+
+    /**
+     * The website asks its members for the authenticator app and this one has none yet: no role is missing,
+     * so nobody is asked for one; the button leads to where the app is turned on.
+     *
+     * @return array<string, mixed>
+     */
+    private function authenticatorNeeded(): array
+    {
+        $user = Auth::user();
+        $noPassword = $user instanceof User && $user->getAuthPassword() === '';
+
+        return self::page('authenticator', __('admin.account.tfa_site_need_title'),
+            __($noPassword ? 'errors.authenticator.line_no_password' : 'errors.authenticator.line'), [
+                'icon' => 'ri-shield-keyhole', 'inShell' => true,
+                'primary' => self::action(__('admin.adv.app.open'), 'ri-arrow-right', RequireWebsiteAuthenticator::accountUrl()),
+            ]);
     }
 
     /** @return array<string, mixed> */
@@ -768,6 +786,19 @@ final class AdminErrorPages
             && $request->attributes->get('admin.member') === true;
         if ($inShell) {
             try {
+                // a locked session, or one whose lock cannot be read (that fault may be this very page): no frame around it
+                $inShell = ! app(RequireUnlockedScreen::class)->holds($request);
+            } catch (Throwable $lockUnread) {
+                report($lockUnread);
+                $inShell = false;
+            }
+        }
+        if ($inShell) {
+            try {
+                // whichever check refused the request, before the website's own rule was reached or after
+                if (app(RequireWebsiteAuthenticator::class)->holds($request)) {
+                    $request->attributes->set(RequireWebsiteAuthenticator::HELD, true);
+                }
                 $layout = AdminPlane::isPlatform() ? 'admin::layouts.platform' : 'admin::layouts.app';
 
                 return response()->view('admin::errors.shell', ['page' => $page, 'layout' => $layout], $status, $headers);

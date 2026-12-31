@@ -37,6 +37,9 @@ import './admin-list-state.js';
 // Where the focus goes back to after a row's ⋮ pick or status change (window.bsListFocus).
 import './admin-list-focus.js';
 
+// Text typed while the server answers stays in the field: the answer does not replace it.
+import './admin-typed-text.js';
+
 // A long list's row menus, sent once per list and built on their first opening (window.bsListMenu).
 import './admin-list-menu.js';
 
@@ -74,6 +77,9 @@ import './admin-floating-contact.js';
 // The admin's error pages (wait countdown, copy the reference) + the session-ending dialog and the
 // offline strip of the frame (Alpine.data 'bsSession'); a Livewire 419 opens "Phiên đã hết hạn".
 import './admin-session.js';
+
+// «Khóa màn hình»: the cover over every open tab while the session is locked (Alpine.data 'bsScreenLock').
+import './admin-screen-lock.js';
 
 // The topbar search box: the placeholder that fits, the phone-width magnifier (Alpine.data 'bsTopSearch').
 import './admin-top-search.js';

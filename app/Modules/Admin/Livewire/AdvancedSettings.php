@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Errors\OwnAuthenticatorNeeded;
+use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
 use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\MemberAuthenticatorSwitch;
+use App\Modules\Admin\Support\Members\MemberDirectory;
 use App\Modules\Admin\Support\PasskeyFirstSwitch;
+use App\Modules\Admin\Support\Settings\RefreshWebsite;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Admin\Support\Settings\SettingsStamp;
 use App\Modules\Admin\Support\Settings\SettingsWrite;
@@ -47,6 +52,10 @@ use Livewire\Component;
  * the website's time zone and stored in UTC. The website never opens by itself at that time; it only
  * tells visitors when to come back.
  *
+ * Then «Làm mới website» (RefreshWebsite): one button that has the website's pages refreshed. It is
+ * no part of the draft: it saves nothing, asks nothing first and leaves unsaved edits as they are,
+ * and works once in a few minutes for each website.
+ *
  * And the extra embed code (SiteEmbedCode): one switch and four boxes of code pasted from a provider,
  * printed raw in the website's pages for visitors without a session. The first save that turns code
  * on asks first (a dialog with «Tôi hiểu…» ticked, then «Bật và lưu»); that acknowledgement is kept
@@ -61,6 +70,12 @@ use Livewire\Component;
  * lock him out (a member in a support session is let in by support itself and is not checked).
  * Switched off, the valid addresses are kept for later. Saving it purges nothing on the edge: the
  * admin is never cached there.
+ *
+ * And whether its members must have the authenticator app on before they work in its admin
+ * (MemberAuthenticatorSwitch): one switch, off by default. Only an owner whose own app is on may turn it
+ * on; when other members have no app, a question says how many first («Bắt buộc bật» moves the drafted
+ * switch, nothing is saved yet). Turning it off asks nothing and needs no app. It is saved through
+ * MemberAuthenticatorSwitch::set() and locked like support's.
  *
  * And whether platform support staff may sign in as a member (SupportAccess): one switch, on by
  * default, saved through SupportAccess::set() (the owner only, recorded only when it changes). Inside
@@ -152,6 +167,21 @@ final class AdvancedSettings extends Component
     #[Locked]
     public bool $ipTried = false;
 
+    /** The authenticator-app switch as drafted; changed only through toggleAuthenticator() and requireAuthenticator(). */
+    #[Locked]
+    public bool $authenticatorOn = false;
+
+    /** The authenticator-app switch as saved: its chip follows it. */
+    #[Locked]
+    public bool $authenticatorSavedOn = false;
+
+    /** The «Bắt buộc thành viên bật xác thực 2 lớp?» dialog is open (entangled: closing it sets it back). */
+    public bool $askAuthenticator = false;
+
+    /** How many other members had no authenticator app when the switch was pressed: the dialog says it. */
+    #[Locked]
+    public int $authenticatorMissing = 0;
+
     /** The support sign-in switch as drafted; changed only through toggleSupport(). */
     #[Locked]
     public bool $supportOn = true;
@@ -230,6 +260,52 @@ final class AdvancedSettings extends Component
         $this->checkIps();
     }
 
+    /**
+     * Off at once, with or without the owner's own app. On needs that app, and asks first when other members
+     * have none. Never inside a support session.
+     */
+    #[Authorize('settings.manage')]
+    public function toggleAuthenticator(MemberDirectory $members): void
+    {
+        abort_unless(self::mayChange(), 403);
+        app(SupportSession::class)->forbid();
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+
+        $this->askAuthenticator = false;
+        if ($this->authenticatorOn) {
+            $this->authenticatorOn = false;
+        } elseif ($this->ownAppFirst()) {
+            $this->notify(__('admin.adv.app.lock'), 'error');
+        } else {
+            $this->authenticatorMissing = $members->othersWithoutAuthenticator($user);
+            $this->askAuthenticator = $this->authenticatorMissing > 0;
+            $this->authenticatorOn = ! $this->askAuthenticator;
+        }
+    }
+
+    /** The dialog's «Bắt buộc bật»: the drafted switch goes on, for the save bar to save. */
+    #[Authorize('settings.manage')]
+    public function requireAuthenticator(): void
+    {
+        abort_unless(self::mayChange(), 403);
+        app(SupportSession::class)->forbid();
+
+        $this->askAuthenticator = false;
+        if ($this->ownAppFirst()) {
+            $this->notify(__('admin.adv.app.lock'), 'error');
+
+            return;
+        }
+        $this->authenticatorOn = true;
+    }
+
+    /** Only the owner opens or closes the authenticator dialog (opening it changes nothing by itself). */
+    public function updatedAskAuthenticator(): void
+    {
+        abort_unless(self::mayChange(), 403);
+    }
+
     /** Never inside a support session: staff would be switching their own access. */
     #[Authorize('settings.manage')]
     public function toggleSupport(): void
@@ -260,6 +336,25 @@ final class AdvancedSettings extends Component
 
         $this->passkeyOn = true;
         $this->askPasskey = false;
+    }
+
+    /** «Làm mới ngay»: acts at once; the draft and the save bar stay as they are. */
+    #[Authorize('settings.manage')]
+    public function refreshWebsite(RefreshWebsite $refresh): void
+    {
+        abort_unless(self::mayChange(), 403);
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+
+        $minutes = $refresh->handle($user);
+        if ($minutes === null) {
+            // read again: maintenance may have been switched since this page was opened
+            $closed = SiteMaintenance::shape(self::rows()->where('group_name', SiteMaintenance::GROUP)
+                ->where('key', SiteMaintenance::KEY)->first(['value'])?->value)['on'];
+            $this->notify(__($closed ? 'admin.adv.rf.sent_closed' : 'admin.adv.rf.sent'));
+        } else {
+            $this->notify(__('admin.adv.rf.wait', ['n' => $minutes]), 'info');
+        }
     }
 
     /** Only the owner opens or closes the passkey dialog (opening it changes nothing by itself). */
@@ -463,7 +558,8 @@ final class AdvancedSettings extends Component
         $ipPart = array_filter($changed, static fn (string $f): bool => str_starts_with($f, 'ip.')) !== [];
         $supportPart = array_filter($changed, static fn (string $f): bool => str_starts_with($f, 'support.')) !== [];
         $passkeyPart = in_array('passkey.on', $changed, true);
-        $mtTouched = array_filter($changed, static fn (string $f): bool => ! str_starts_with($f, 'code.') && ! str_starts_with($f, 'ip.') && ! str_starts_with($f, 'support.') && ! str_starts_with($f, 'passkey.')) !== [];
+        $authenticatorPart = in_array('authenticator.on', $changed, true);
+        $mtTouched = array_filter($changed, static fn (string $f): bool => ! str_starts_with($f, 'code.') && ! str_starts_with($f, 'ip.') && ! str_starts_with($f, 'support.') && ! str_starts_with($f, 'passkey.') && ! str_starts_with($f, 'authenticator.')) !== [];
 
         $confirmed = $confirmed && $this->codeAsked;
         // asked before the confirm dialog, and again under the lock below
@@ -485,11 +581,21 @@ final class AdvancedSettings extends Component
         try {
             // read what is saved under the lock: another tab's save is neither lost (the words of a
             // language not shown here) nor miscounted (each switch's audit compares with its row)
-            $written = SettingsWrite::run('advanced', function () use ($confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart, $passkeyPart): array {
+            $written = SettingsWrite::run('advanced', function () use ($confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart, $passkeyPart, $authenticatorPart): array {
                 $repository = app(SettingsRepository::class);
                 // before any part is written: a refused code part saves nothing
                 if ($codeTouched && $this->codeRefused(SiteEmbedCode::shape($repository->get(SiteEmbedCode::GROUP, SiteEmbedCode::KEY)))) {
                     throw new SettingsChangeRejected('plan', 'code');
+                }
+                // the first part written, as it is refused when the owner's own app was turned off since: nothing is saved then
+                if ($authenticatorPart) {
+                    $user = Auth::user();
+                    abort_unless($user instanceof User, 403);
+                    try {
+                        app(MemberAuthenticatorSwitch::class)->set($user, $this->authenticatorOn);
+                    } catch (OwnAuthenticatorNeeded) {
+                        throw new SettingsChangeRejected('own_app', 'authenticator');
+                    }
                 }
 
                 // a touched part is written only when it differs from its row (a part never saved
@@ -551,10 +657,10 @@ final class AdvancedSettings extends Component
                 ];
             });
         } catch (SettingsChangeRejected $e) {
-            if ($e->reason === 'plan') {
+            if ($e->reason === 'plan' || $e->reason === 'own_app') {
                 $this->askCode = false;
                 $this->codeAsked = false;
-                $this->notify(__('admin.int.tools_locked'), 'error');
+                $this->notify(__($e->reason === 'plan' ? 'admin.int.tools_locked' : 'admin.adv.app.lock'), 'error');
 
                 return false;
             }
@@ -639,6 +745,8 @@ final class AdvancedSettings extends Component
             'inSupport' => self::inSupport(),
             'ipRows' => $this->ipRows(),
             'ipMax' => AdminAddressLimit::MAX_ENTRIES,
+            'ownAppFirst' => ! $this->readOnly && $this->ownAppFirst(),
+            'appUrl' => RequireWebsiteAuthenticator::accountUrl(),
             'platform' => app(PlatformBrand::class)->name(),
             // the setting every address of the outside connections asks: off, they answer "not found"
             'appsConnect' => config('mcp.connections.enabled') === true,
@@ -652,6 +760,17 @@ final class AdvancedSettings extends Component
     private static function mayChange(): bool
     {
         return SiteOwner::is(Auth::user());
+    }
+
+    /**
+     * The reader must turn on their own authenticator app before they can ask it of the members. Not while the
+     * website asks already: that switch only goes off, and going back to the saved value asks nothing new.
+     */
+    private function ownAppFirst(): bool
+    {
+        $user = Auth::user();
+
+        return ! $this->authenticatorSavedOn && ! ($user instanceof User && $user->hasAuthenticatorApp());
     }
 
     /** The address this request comes from, in the form the list keeps (never a header's say). */
@@ -1058,6 +1177,10 @@ final class AdvancedSettings extends Component
         $this->ipTouched = [];
         $this->ipTried = false;
 
+        $this->authenticatorOn = MemberAuthenticatorSwitch::enabledIn($rows->first(static fn (SiteSetting $row): bool => $row->group_name === MemberAuthenticatorSwitch::GROUP && $row->key === MemberAuthenticatorSwitch::KEY)?->value);
+        $this->authenticatorSavedOn = $this->authenticatorOn;
+        $this->askAuthenticator = false;
+
         $this->supportOn = SupportAccess::enabledIn($rows->first(static fn (SiteSetting $row): bool => $row->group_name === SupportAccess::GROUP && $row->key === SupportAccess::KEY)?->value);
         $this->supportSavedOn = $this->supportOn;
 
@@ -1070,8 +1193,8 @@ final class AdvancedSettings extends Component
     }
 
     /**
-     * The rows this page edits: maintenance, the embed code, the address limit, support sign-in and the
-     * passkey switch (kept in the address limit's group).
+     * The rows this page edits: maintenance, the embed code, the address limit, support sign-in, and the
+     * authenticator and passkey switches (kept in the address limit's group).
      *
      * @return Builder<SiteSetting>
      */
@@ -1079,7 +1202,7 @@ final class AdvancedSettings extends Component
     {
         return SiteSetting::query()->where(static fn (Builder $q): Builder => $q
             ->where(static fn (Builder $m): Builder => $m->where('group_name', SiteMaintenance::GROUP)->whereIn('key', [SiteMaintenance::KEY, SiteEmbedCode::KEY]))
-            ->orWhere(static fn (Builder $a): Builder => $a->where('group_name', AdminAddressLimit::GROUP)->whereIn('key', [AdminAddressLimit::KEY, PasskeyFirstSwitch::KEY]))
+            ->orWhere(static fn (Builder $a): Builder => $a->where('group_name', AdminAddressLimit::GROUP)->whereIn('key', [AdminAddressLimit::KEY, MemberAuthenticatorSwitch::KEY, PasskeyFirstSwitch::KEY]))
             ->orWhere(static fn (Builder $s): Builder => $s->where('group_name', SupportAccess::GROUP)->where('key', SupportAccess::KEY)));
     }
 
@@ -1134,6 +1257,7 @@ final class AdvancedSettings extends Component
         }
         $state['ip.on'] = $this->ipOn;
         $state['ip.rows'] = array_map(static fn (array $row): array => [trim($row['address']), trim($row['note'])], $this->ips);
+        $state['authenticator.on'] = $this->authenticatorOn;
         $state['support.on'] = $this->supportOn;
         $state['passkey.on'] = $this->passkeyOn;
 

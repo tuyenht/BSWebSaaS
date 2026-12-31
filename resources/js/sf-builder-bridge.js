@@ -5,7 +5,7 @@
 // (<meta name="bs-pb-error">, with the seconds to wait for a 429): this passes it on as `error`.
 //
 // A drawn page first goes back to where the previous one was (`#pb=<block>.<pixels>` on the address
-// the editor posted to: that many pixels below the top of that block, data-pb-i), then says `ready`
+// the editor posted to: that many pixels below the top of that block, data-pb-i, or short of the first one), then says `ready`
 // with how many of the editor's blocks it drew (distinct data-pb-i: every block a shared block brings
 // carries its reference's place, so one reference of three blocks is one) and its height; after that
 // it reports where it is scrolled to (`scroll`, at most once a frame) so the next version opens at the
@@ -82,11 +82,16 @@ if (nonce && window.parent !== window && error) {
     const top = (el) => el.getBoundingClientRect().top + window.scrollY;
     const round = (v) => Math.max(0, Math.round(v));
 
-    const restore = () => {
-        const at = /^#pb=(\d{1,4})\.(\d{1,8})$/.exec(window.location.hash);
-        const el = at ? document.querySelector(`[data-pb-i="${at[1]}"]`) : null;
+    const goTo = (i, off) => {
+        const el = document.querySelector(`[data-pb-i="${i}"]`);
         if (el) {
-            window.scrollTo({ top: Math.max(0, Math.round(top(el) + Number(at[2]))), behavior: 'instant' });
+            window.scrollTo({ top: round(top(el) + off), behavior: 'instant' });
+        }
+    };
+    const restore = () => {
+        const at = /^#pb=(\d{1,4})\.(-?\d{1,8})$/.exec(window.location.hash);
+        if (at) {
+            goTo(at[1], Number(at[2]));
         }
     };
 
@@ -355,16 +360,12 @@ if (nonce && window.parent !== window && error) {
         b.type = 'button';
         b.className = 'pbx-' + kind;
         b.dataset.i = String(i);
+        const label = document.createElement('span');
+        label.className = kind === 'pick' ? 'pbx-tag' : 'pbx-pill';
+        b.append(label);
         if (kind === 'pick') {
-            const tag = document.createElement('span');
-            tag.className = 'pbx-tag';
-            tag.setAttribute('aria-hidden', 'true');
-            b.append(tag);
+            label.setAttribute('aria-hidden', 'true');
             b.setAttribute('aria-pressed', 'false');
-        } else {
-            const pill = document.createElement('span');
-            pill.className = 'pbx-pill';
-            b.append(pill);
         }
 
         return b;
@@ -711,32 +712,36 @@ if (nonce && window.parent !== window && error) {
     const scrolled = () => {
         const y = window.scrollY;
         let i = -1;
-        let off = 0;
+        let off;
+        // (above the first block, where the page's own header is: that many pixels short of it)
         for (const el of blocks()) {
             const t = top(el);
-            if (t > y + 1) {
+            if (i >= 0 && t > y + 0.5) {
                 break;
             }
-            i = Number.parseInt(el.dataset.pbI, 10);
-            off = Math.max(0, Math.round(y - t));
+            i = Number(el.dataset.pbI);
+            off = Math.round(y - t);
         }
-        if (Number.isInteger(i) && i >= 0) {
-            send({ type: 'scroll', i, off });
-        }
+        send({ type: 'scroll', i, off }); // (the editor drops the -1 of a page without blocks)
     };
 
     // what lies under the pointer in block i, for the editor to find the field that holds it (board
     // 27): the smallest element of the block there with words or a picture, read from its box (the
     // page is inert under the layer, so nothing is hit-tested): its words (at most 300 characters)
-    // or the picture's file name
+    // or the picture's file name. Of boxes of one size, one within the other (a card with nothing but
+    // its title), the inner one: it is what holds the words. The slides of a slider lie over each other: only the
+    // one shown counts
     const at = (i, x, y) => {
         let best = null;
         let area = Infinity;
         for (const root of document.querySelectorAll(`[data-pb-i="${i}"]`)) {
             for (const el of [root, ...root.querySelectorAll('*')]) {
+                if (el.closest('[data-pb-slide]:not(.is-active)')) {
+                    continue;
+                }
                 const r = el.getBoundingClientRect();
                 const a = r.width * r.height;
-                if (a > 0 && a < area && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+                if (a > 0 && (a < area || (a === area && best.contains(el))) && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
                     && (el.tagName === 'IMG' || el.textContent.trim() !== '')) {
                     best = el;
                     area = a;
@@ -759,14 +764,21 @@ if (nonce && window.parent !== window && error) {
 
     // a pointer's click on block i says what was under it as well; on words or a card of the block already
     // chosen it asks to type there (`text`) instead of choosing it again
+    // Just after this page took the place of another one (`soon`) a press may be aimed at what stood there before: it
+    // only chooses a block, never opens anything. One carried over from the page before (`own`) knew its aim
     let presses = 0;
-    const press = (i, x, y, el = at(i, x, y)) => {
+    let soon = false;
+    const press = (i, x, y, el = at(i, x, y), own = false) => {
+        const held = soon && !own;
+        if (held && i === chosen) {
+            return;
+        }
         const n = ++presses;
         if (i === chosen && el && !type && !typeGone) {
             // the part that types is still on its way: the last press goes on once it is here
             typeLoad().then(() => {
                 if (n === presses && i === chosen) {
-                    press(i, x, y, el);
+                    press(i, x, y, el, own);
                 }
             });
 
@@ -780,9 +792,9 @@ if (nonce && window.parent !== window && error) {
             return;
         }
         // the block's formatted text (themes' about, richtext and richtext_html views): written in the panel's area
-        const area = !!el?.closest?.('.about__text, .about__signature, .richtext > :not(h2), .sf-prose:not(.sf-prose--article)');
-        const say = i === chosen && el ? type?.about(i, el, x, y) ?? null : null;
-        send({ type: say && (say.text !== '' || say.card) ? 'text' : 'select', i, ...(say && (say.text !== '' || say.card) ? say : { kb: false }), ...(hint ? { hint } : {}), ...(area ? { area } : {}) });
+        const area = !held && !!el?.closest?.('.about__text, .about__signature, .richtext > :not(h2), .sf-prose:not(.sf-prose--article)');
+        const say = i === chosen && el ? type?.about(i, el, x, y) : null;
+        send({ ...(say?.text || say?.card ? { type: 'text', i, ...say } : { type: 'select', i, kb: false }), ...(hint && { hint }), ...(area && { area }) });
     };
     // the part that types on the page, loaded once: `type` when it is here; where it cannot be loaded a click
     // on words chooses the block, or keeps it chosen, and marks its field; the editor is told once
@@ -792,7 +804,7 @@ if (nonce && window.parent !== window && error) {
     let texts = null;
     const typeLoad = () => {
         typeWait ??= import('./sf-builder-type.js').then(({ typing }) => {
-            type = typing({ layer, send, press, field: (n) => fields.get(n) ?? '' });
+            type = typing({ layer, send, press, at, field: (n) => fields.get(n) ?? '' });
             if (texts) {
                 type.texts(texts);
             }
@@ -803,20 +815,6 @@ if (nonce && window.parent !== window && error) {
 
         return typeWait;
     };
-    let moved = null;
-    layer.addEventListener('pointermove', (e) => {
-        const first = moved === null;
-        moved = e;
-        if (first) {
-            requestAnimationFrame(() => {
-                const m = moved;
-                moved = null;
-                const pick = m.pointerType === 'mouse' && m.target instanceof Element ? m.target.closest('.pbx-pick') : null;
-                type?.hover(pick, pick && Number(pick.dataset.i) === chosen ? at(chosen, m.clientX, m.clientY) : null);
-            });
-        }
-    }, { passive: true });
-
     layer.addEventListener('click', (e) => {
         const b = e.target.closest('button');
         // a slider's own arrows and dots answer by themselves (sliderControls)
@@ -861,11 +859,16 @@ if (nonce && window.parent !== window && error) {
         } else if (d.type === 'look' && whole(d.i) && (d.set === null || SETS.includes(d.set))) {
             look(d.i, d.set);
         } else if (d.type === 'focus' && Number.isInteger(d.i) && d.i >= 0 && d.i <= count) {
-            // back to a block's own button, or to «Chèn khối vào đây» at that place (`ins`)
-            const to = layer.querySelector(`.${d.ins === true ? 'pbx-ins' : 'pbx-pick'}[data-i="${d.i}"]`);
-            if (to && !to.hidden) {
-                to.focus();
-            }
+            // back to a block's own button, to one put on its page (`path`), or to «Chèn khối vào đây» at that place (`ins`)
+            const go = () => {
+                const own = Array.from(layer.querySelectorAll('.pbx-add')).find((b) => b.dataset.path === d.path && b.dataset.i === String(d.i) && !b.hidden);
+                const to = own ?? layer.querySelector(`.${d.ins === true ? 'pbx-ins' : 'pbx-pick'}[data-i="${d.i}"]`);
+                if (to && !to.hidden) {
+                    to.focus();
+                }
+            };
+            // the buttons put on the page may still be on their way there
+            typeof d.path === 'string' && addWait ? addWait.then(go) : go();
         } else if (d.type === 'slide' && whole(d.i) && Number.isInteger(d.n) && d.n >= 0) {
             // the editor chose slide n of block i's list: shown here, if the page draws it
             const s = sliderOf(d.i);
@@ -881,8 +884,13 @@ if (nonce && window.parent !== window && error) {
             later();
         } else if (d.type === 'edit') {
             type?.edit(d);
-        } else if (d.type === 'start' && whole(d.i) && typeof d.path === 'string') {
-            typeLoad().then(() => type?.start(d.i, d.path));
+        } else if ((d.type === 'start' || d.type === 'again') && whole(d.i)) {
+            // words the editor put on the page, or ones pressed on the page before this one: pressed here
+            const n = presses; // (unless another press came first)
+            typeLoad().then(() => n === presses && type?.[d.type](d.i, d.path, d.text));
+        } else if (d.type === 'scroll' && (d.off >= 0 || d.i === 0)) {
+            // the page before this one was scrolled while this one was drawn
+            goTo(d.i, d.off);
         } else if (d.type === 'adds' && Number.isInteger(d.i) && Array.isArray(d.list)) {
             adds = d;
             if (d.list.length > 0) {
@@ -901,9 +909,30 @@ if (nonce && window.parent !== window && error) {
     });
 
     // the page is never used: no link followed, no form sent (inert already keeps the pointer off it)
+    // It is on screen a moment before the editor's `init` builds its buttons: a press begun by then is made on the
+    // button that has come under it, once the page is where the editor told it to go (`scroll`, right after)
+    let early = false;
+    window.addEventListener('pointerdown', (e) => {
+        early = !named;
+        soon = !!window.parent.pbJustShown?.(e);
+        if (soon) {
+            setTimeout(() => (soon = false), 1000); // this press is over by then: a later click may come without one
+        } else {
+            presses++; // one held back does not take the place of the one carried over
+        }
+        send({ type: 'down' }); // the editor puts no other page under a press that has begun
+    }, true);
     document.addEventListener('click', (e) => {
-        if (!layer.contains(e.target) && e.target instanceof Element && e.target.closest('a[href], area[href]')) {
-            e.preventDefault();
+        if (!layer.contains(e.target)) {
+            if (e.target.closest?.('a[href], area[href]')) {
+                e.preventDefault();
+            }
+            if (early) {
+                early = false;
+                setTimeout(() => document.elementFromPoint(e.clientX, e.clientY)?.closest('.pbx button')?.dispatchEvent(new MouseEvent('click', e)), 50);
+            }
+        } else if (soon && e.detail > 0 && !e.target.closest('.pbx-pick')) {
+            e.stopPropagation(); // what adds, inserts or shows a slide: not that soon (press)
         }
     }, true);
     document.addEventListener('submit', (e) => e.preventDefault(), true);
@@ -914,33 +943,59 @@ if (nonce && window.parent !== window && error) {
         ready();
     }
 
+    // Who presses a block once and goes on typing means words, not the builder: from a letter on a block's button
+    // until RUN ms after the last key, Space and Enter press nothing there, and Backspace and Delete remove nothing.
+    // Space presses a button as it comes up, in one browser even when its way down was stopped.
+    // The end of the run is kept on the editor's window: the page that takes the place of this one in the middle of
+    // it goes on with it (each page counts its own time from its own start)
+    const RUN = 1000;
+    let held = false;
+    const typed = (e) => performance.timeOrigin + e.timeStamp;
+    const running = (e) => e.target.closest?.('.pbx-pick') && typed(e) < window.parent.pbRun;
+    window.addEventListener('keyup', (e) => {
+        if (e.key === ' ' && (held || running(e))) {
+            held = false;
+            e.preventDefault();
+        }
+    });
+
     // the builder's keys work with the focus on the page too: Ctrl/⌘ + Z, Y and D go up as they are;
     // Delete or Backspace only on a block's own button, naming it (the page itself takes no typing)
     window.addEventListener('keydown', (e) => {
         if (e.defaultPrevented) {
             return;
         }
-        if (e.key === 'Escape' && !e.target?.closest?.('dialog[open],[role="dialog"]:not([hidden])')) {
-            send({ type: 'key', key: 'Escape' });
+        // Tab: the focus moves on in the page, a press waiting in the editor is given up
+        if (e.key === 'Tab' || (e.key === 'Escape' && !e.target.closest?.('dialog[open],[role="dialog"]:not([hidden])'))) {
+            send({ type: 'key', key: e.key });
 
             return;
         }
-        const k = typeof e.key === 'string' && e.key.length === 1 ? e.key.toLowerCase() : e.key;
+        const k = e.key?.length === 1 ? e.key.toLowerCase() : e.key;
         // a field of the page keeps its own Ctrl+Z
-        const typing = e.target instanceof Element && (e.target.closest('input,textarea,select') || e.target.isContentEditable);
+        const typing = e.target.closest?.('input,textarea,select') || e.target.isContentEditable;
         // a key held down repeats: a copy or a delete goes once, not onto every block that takes the place
-        if (!typing && (e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'y', 'd'].includes(k)) {
+        const mod = e.ctrlKey || e.metaKey;
+        if (!typing && mod && !e.altKey && ['z', 'y', 'd'].includes(k)) {
             e.preventDefault();
             if (!(k === 'd' && e.repeat)) {
-                send({ type: 'key', key: k, shift: e.shiftKey, repeat: e.repeat === true });
+                send({ type: 'key', key: k, shift: e.shiftKey, repeat: e.repeat });
             }
-        } else if ((k === 'Delete' || k === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
-            && e.target instanceof Element && e.target.classList.contains('pbx-pick')) {
-            const i = Number(e.target.dataset.i);
-            if (Number.isInteger(i)) {
+        } else if (!mod && !e.altKey && e.target.closest?.('.pbx-pick')) {
+            const drop = k === 'Delete' || k === 'Backspace';
+            const mine = drop || k === ' ' || k === 'Enter';
+            const run = running(e); // words are being typed
+            // (229: a letter an input method is putting together)
+            if (mine ? run : k.length === 1 || e.keyCode === 229) {
+                window.parent.pbRun = typed(e) + RUN;
+            }
+            if (k === ' ') {
+                held = run;
+            }
+            if (run ? mine : drop && !e.shiftKey) {
                 e.preventDefault();
-                if (!e.repeat) {
-                    send({ type: 'key', key: k, i });
+                if (!run && !e.repeat) {
+                    send({ type: 'key', key: k, i: Number(e.target.dataset.i) });
                 }
             }
         }

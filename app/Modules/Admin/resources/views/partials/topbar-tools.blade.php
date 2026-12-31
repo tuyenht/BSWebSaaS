@@ -76,9 +76,12 @@
      address, and that page never repeats the code it could not find). On the console the
      bell is for whoever has its search ($consoleSearch: an operator with the authenticator app on);
      anyone else has every other request refused there (staff without the app have only their account
-     page), and gets the same bell as a still frame with the empty state, no badge, no request. --}}
+     page), and gets the same bell as a still frame with the empty state, no badge, no request. So does a
+     member of a website that asks for the app first (RequireWebsiteAuthenticator). --}}
 @if (\App\Modules\Admin\Support\AdminPlane::isPlatform() ? ! ($consoleSearch ?? false) : ! auth()->user() instanceof \App\Modules\Identity\Models\User)
 @include('admin::partials.bell-frame', ['still' => true, 'platform' => true])
+@elseif (empty($errorFrame) && request()->attributes->has(\App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator::HELD))
+@include('admin::partials.bell-frame', ['still' => true, 'platform' => false])
 @elseif (empty($errorFrame))
 @if (\App\Modules\Admin\Support\AdminPlane::isPlatform())
 <livewire:admin.platform.notification-bell />

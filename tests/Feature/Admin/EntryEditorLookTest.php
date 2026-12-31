@@ -9,6 +9,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\StyleProps;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
@@ -82,8 +83,10 @@ it('keeps only listed choices and paints the band when a colour set is picked', 
 });
 
 it('marks the set a block paints today, older backgrounds and hero bands included', function (): void {
-    // A hero or cta with no band set paints the dark colour (storefront.css), so that is the one marked.
+    // These paint a dark band of their own while no set is chosen, so that is the one marked.
     expect(StyleProps::schemeOf([], 'hero'))->toBe('dark')
+        ->and(StyleProps::schemeOf([], 'hero_slider'))->toBe('dark')
+        ->and(StyleProps::schemeOf([], 'page_header'))->toBe('dark')
         ->and(StyleProps::schemeOf([], 'cta'))->toBe('dark')
         ->and(StyleProps::schemeOf([], 'richtext'))->toBe('light')
         ->and(StyleProps::schemeOf(['bg' => 'tint'], 'features'))->toBe('soft')
@@ -100,6 +103,52 @@ it('warns when two strong bands of the same set sit side by side', function (): 
         $test->assertSee(__('entries.look_scheme_clash', ['scheme' => __('entries.look_scheme_dark')]))
             ->call('setLook', 1, 'scheme', 'light')
             ->assertDontSee(__('entries.look_scheme_clash', ['scheme' => __('entries.look_scheme_dark')]));
+    });
+});
+
+it('does not count a block under its own photo as a dark band beside another', function (): void {
+    $clash = __('entries.look_scheme_clash', ['scheme' => __('entries.look_scheme_dark')]);
+
+    lookEditor([['type' => 'page_header', 'props' => ['title' => 'Một']], ['type' => 'cta', 'props' => ['heading' => 'Hai']]], function (Testable $test) use ($clash): void {
+        $test->assertSee($clash)
+            ->set('blocks.0.props.image_url', '1')
+            ->assertDontSee($clash)
+            ->set('blocks.0', ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'A', 'image_url' => '1'], ['heading' => 'B', 'image_url' => '2']]]])
+            ->assertDontSee($clash)
+            // one slide without a photo shows the ground again
+            ->set('blocks.0.props.slides.1.image_url', '')
+            ->assertSee($clash);
+    });
+});
+
+it('offers the widths only where they change something, and marks an alignment only once the page follows it', function (): void {
+    lookEditor([
+        ['type' => 'cta', 'props' => ['heading' => 'Một']],
+        ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Hai']]]],
+        ['type' => 'entry_grid', 'props' => ['heading' => 'Ba']],
+    ], function (Testable $test): void {
+        $test->assertDontSeeHtml("setLook(0, 'width'")
+            // these two align their own words
+            ->assertDontSeeHtml("setLook(0, 'align'")
+            ->assertDontSeeHtml("setLook(1, 'align'")
+            ->assertSeeHtml("setLook(2, 'align', 'center')")
+            ->assertSeeHtml("setLook(1, 'width', 'narrow')")
+            ->assertDontSeeHtml("setLook(1, 'width', 'full')")
+            ->assertSeeHtml("setLook(2, 'width', 'full')")
+            // its own heading: neither alignment is marked until one of the two is chosen
+            ->assertSeeHtml("setLook(2, 'heading_align', 'left')\" aria-pressed=\"false\"")
+            ->assertSeeHtml("setLook(2, 'heading_align', 'center')\" aria-pressed=\"false\"")
+            ->call('setLook', 2, 'heading_decor', 'none')
+            ->assertSeeHtml("setLook(2, 'heading_align', 'left')\" aria-pressed=\"true\"")
+            // a width kept from before can still be taken back
+            ->set('blocks.0.props.width', 'full')
+            ->assertSeeHtml("setLook(0, 'width', 'contained')")
+            ->assertDontSeeHtml("setLook(0, 'width', 'narrow')")
+            ->call('setLook', 0, 'width', 'contained')
+            ->assertSeeHtml("setLook(0, 'width', 'contained')\" aria-pressed=\"true\"")
+            ->assertDontSeeHtml("setLook(0, 'width', 'full')")
+            ->call('setLook', 2, 'heading_align', 'center')
+            ->assertSeeHtml("setLook(2, 'heading_align', 'center')\" aria-pressed=\"true\"");
     });
 });
 
@@ -192,6 +241,30 @@ it('adds a block with no look props and saves a chosen look through the page val
 
         $props = Entry::query()->where('type', 'page')->firstOrFail()->translationFor('vi')->body['blocks'][0]['props'];
         expect($props)->toMatchArray(['scheme' => 'brand', 'bg' => 'scheme', 'motion' => 'fade', 'anchor_id' => 'gioi-thieu']);
+    });
+});
+
+it('says that a set looks the same on a block whose own photos lie behind its words', function (): void {
+    $slides = ['slides' => [['heading' => 'Một'], ['heading' => 'Hai']]];
+    lookEditor([
+        ['type' => 'page_header', 'props' => ['title' => 'Một']],
+        ['type' => 'hero_slider', 'props' => $slides],
+        ['type' => 'page_header', 'props' => ['title' => 'Hai']],
+        ['type' => 'hero_slider', 'props' => $slides],
+        ['type' => 'hero_slider', 'props' => ['slides' => []]],
+    ], function (Testable $test): void {
+        $photo = Media::query()->create([
+            'collection' => 'library', 'slug' => 'anh-nen', 'hash' => str_repeat('c', 64),
+            'storage_key' => 'a/library/z-cccccccccccc.png', 'disk' => 'r2', 'mime' => 'image/png', 'size' => 1024,
+        ])->id;
+        // the last three keep words on the block's own ground: no photo, one slide without, no slide
+        foreach (['0.props.image_url', '1.props.slides.0.image_url', '1.props.slides.1.image_url', '3.props.slides.0.image_url'] as $at) {
+            $test->set('blocks.'.$at, $photo);
+        }
+        $panels = explode('wire:key="look-', $test->html());
+        $says = array_map(static fn (string $panel): bool => str_contains($panel, 'block-look__hint">'.__('entries.look_photo_on_note')), array_slice($panels, 1));
+
+        expect($says)->toBe([true, true, false, false, false]);
     });
 });
 
@@ -311,3 +384,32 @@ it('says what a colour set is like in words under its name in a shared block\'s 
         }
     });
 });
+
+it('says when soft corners show best, until the block is given a colour or a shadow', function (): void {
+    lookEditor([['type' => 'richtext', 'props' => ['heading' => 'Một']], ['type' => 'richtext', 'props' => ['heading' => 'Hai']]], function (Testable $test): void {
+        $note = __('entries.look_corner_note');
+        $test->assertDontSee($note)->assertDontSeeHtml('look-corner-note')
+            // read out with the switch it belongs to
+            ->call('setLook', 1, 'corner', 'soft')->assertSee($note)
+            ->assertSeeHtml('aria-describedby="pb-look-corner-note-1"')->assertSeeHtml('id="pb-look-corner-note-1"')
+            ->assertDontSeeHtml('look-corner-note-0')
+            ->call('setLook', 1, 'shadow', 'soft')->assertDontSee($note)->assertDontSeeHtml('look-corner-note')
+            ->call('setLook', 1, 'shadow', 'none')->assertSee($note)
+            ->call('setLook', 1, 'scheme', 'soft')->assertDontSee($note);
+    });
+});
+
+it('says that the website\'s motion is switched off beside the effect of a block', function (string $motion, bool $said): void {
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'theme', 'key' => 'tokens'], ['value' => ['motion' => $motion]]));
+
+    // one block with an effect chosen, one left on the automatic choice, which has a line of its own
+    $blocks = [['type' => 'richtext', 'props' => ['heading' => 'Một']], ['type' => 'richtext', 'props' => ['heading' => 'Hai', 'motion' => 'rise']], ['type' => 'richtext', 'props' => ['heading' => 'Ba']]];
+    lookEditor($blocks, function (Testable $test) use ($said): void {
+        $html = $test->html();
+        $times = static fn (string $text): int => substr_count($html, e($text));
+        // the first block keeps its own reason
+        expect($times(__('entries.look_motion_first')))->toBe(1)
+            ->and($times(__('entries.look_motion_site_off')))->toBe($said ? 2 : 0)
+            ->and($times(strstr(__('entries.look_motion_auto_hint'), ':effect', true) ?: '?'))->toBe($said ? 0 : 1);
+    });
+})->with(['switched off' => ['off', true], 'left on' => ['on', false]]);

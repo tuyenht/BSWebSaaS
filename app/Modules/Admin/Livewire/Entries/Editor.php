@@ -60,6 +60,7 @@ use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\HomePageLockedException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
@@ -83,6 +84,7 @@ use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\DisplayDate;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCategoryWriter;
@@ -2521,7 +2523,8 @@ final class Editor extends Component
      * "Lưu nháp" / "Lưu" / "Cập nhật" on content that is not live: save, then move the entry to the status
      * picked in «Khi lưu, bài sẽ là» (none picked: the status kept). «Công khai» and «Gửi duyệt» are the
      * publish button's own move (PublishEntry); a draft, a schedule and «Gỡ khỏi website» go through
-     * TransitionEntryStatus. A picked «Hẹn giờ đăng» with an empty or past time stops the save first.
+     * TransitionEntryStatus. A picked «Hẹn giờ đăng» with an empty or past time stops the save first, and so does
+     * a new time for a document of the library without its file.
      */
     public function save(): void
     {
@@ -2550,6 +2553,9 @@ final class Editor extends Component
             return;
         }
         if ($to === EntryStatus::Scheduled->value && $this->legalUnready()) {
+            return;
+        }
+        if ($to === null && $schedulable && $this->refuseTimeWithoutFile()) {
             return;
         }
         $entry = $this->persist('save');
@@ -3286,7 +3292,7 @@ final class Editor extends Component
     protected function singlePickWords(): ?array
     {
         if ($this->blockImagePickerPath === '' && $this->legalPicking()) {
-            return ['insert' => Cast::string(__('legal_documents.ed.pick')), 'note' => Cast::string(__('legal_documents.ed.pick_note'))];
+            return ['insert' => $this->docWords('ed.pick'), 'note' => $this->docWords('ed.pick_note')];
         }
 
         return $this->blockImagePickerPath !== '' ? null : [
@@ -3743,10 +3749,7 @@ final class Editor extends Component
         // the saved row, read once for the workflow panel and the schedule band (a governed entry only)
         $row = $workflow !== null && $this->ulid !== null ? $this->resolveOrFail($this->ulid) : null;
         // the same row for the pending change's band and buttons; none once it went to the Trash in another tab.
-        // A member who may publish a post no workflow governs, with no change open when the form was read,
-        // writes live: nothing to read (a change opened since in another tab refuses the save as stale).
-        $heldBack = $workflow !== null || ! $this->mayPublish || $this->changeSeen !== null;
-        $liveRow = $this->ulid !== null && $this->status === 'published' && $heldBack ? ($row ?? Entry::query()->where('ulid', $this->ulid)->first()) : null;
+        $liveRow = $this->editsHeldBack() ? ($row ?? Entry::query()->where('ulid', $this->ulid)->first()) : null;
         // a scheduled entry locked for this member (approved for later: for everyone) stays so until its schedule
         // is cancelled: the band says why, and neither the bar, the leave dialog nor the builder offers a save
         $scheduled = $this->ulid !== null && $this->status === EntryStatus::Scheduled->value
@@ -3847,6 +3850,7 @@ final class Editor extends Component
             'jobCard' => $this->jobCard(),
             'titleLabel' => $this->titleLabel(),
             'legalCard' => $this->legalCard($locked, $liveRow !== null),
+            'libraryCard' => $this->libraryCard($locked, $liveRow !== null),
             'urls' => $urls,
             'cover' => $cover = $this->coverCard($urls),
             'share' => $this->shareCard($urls, $cover),
@@ -5242,6 +5246,26 @@ final class Editor extends Component
         return Cast::string(__($this->type === 'page' ? 'entries.ed.doc_page' : 'entries.ed.doc_post'));
     }
 
+    /**
+     * Whether what is edited here of a live post goes into a pending change. A member who may publish a post no
+     * workflow governs, with no change open when the form was read, writes live (a change opened since in
+     * another tab refuses the save as stale).
+     */
+    private function editsHeldBack(): bool
+    {
+        return $this->ulid !== null && $this->status === EntryStatus::Published->value
+            && ($this->governingWorkflow() !== null || ! $this->mayPublish || $this->changeSeen !== null);
+    }
+
+    /** Whether the schedule locks this post for this member (approved for later: for everyone). */
+    private function scheduleLocked(): bool
+    {
+        $scheduled = $this->ulid !== null && $this->status === EntryStatus::Scheduled->value
+            ? Entry::query()->where('ulid', $this->ulid)->first() : null;
+
+        return $scheduled !== null && app(SaveEntryDraft::class)->scheduleLock($scheduled, $this->user()) !== null;
+    }
+
     /** One value for every language (cover, look, shown day): set in the website's default language only. */
     private function sharedLocked(): bool
     {
@@ -5254,10 +5278,17 @@ final class Editor extends Component
         return $this->type === 'page' ? Cast::string(__('entries.ed.title_page')) : SectionWords::text($this->sectionKey, 'entries.ed.title_post');
     }
 
-    /** What is being edited, in the sentence: "trang", or the post section's name ("tin tức"). */
+    /** What is being edited, in the sentence: "trang", the section's own word for one item, or the section's name ("tin tức"). */
     private function unit(): string
     {
-        return $this->type === 'page' ? (string) __('entries.noun_page') : mb_strtolower($this->listLabel);
+        $own = 'sections.'.$this->sectionKey.'.entries.noun_post';
+
+        return match (true) {
+            $this->type === 'page' => (string) __('entries.noun_page'),
+            // a section whose name is not the name of one of its items («tài liệu» in «Thư viện tài liệu»)
+            Lang::has($own) => (string) __($own),
+            default => mb_strtolower($this->listLabel),
+        };
     }
 
     /** Whether visitors can open the website in the open language, as the language bar read it (no bar: a one-language site). */
@@ -6427,6 +6458,24 @@ final class Editor extends Component
     }
 
     /**
+     * Before a save: another time for a scheduled document of the library without its file stops it. Nothing of that save is stored, so a file taken off in this form can still be put
+     * back; a file a colleague took off since is told by moveSchedule().
+     */
+    private function refuseTimeWithoutFile(): bool
+    {
+        if ($this->scheduleLoaded === '' || $this->scheduleAt === $this->scheduleLoaded || ! $this->libraryShown() // no stored time to keep: moveSchedule() answers
+            || app(SectionWrites::class)->closed(DocumentLibrary::KEY) || $this->legalMissing() === []) { // closed by the plan: the save says so
+            return false;
+        }
+        $this->authorizeEditing();
+        $this->saveFailed = true;
+        $this->addError('scheduleAt', $this->noFileWords(unsaved: true));
+        $this->js("document.getElementById('entry-sched-at')?.focus()");
+
+        return true;
+    }
+
+    /**
      * After the save: a changed time is set through TransitionEntryStatus (the publish right on the locked
      * row, a time after now). False, the reason under the field, when it refuses.
      */
@@ -6455,6 +6504,9 @@ final class Editor extends Component
             $why = Cast::string(__('entries.workflow_governed'));
         } catch (HomePageLockedException|ExpiredContentException|PublishBlockedException $refused) {
             $why = $refused->getMessage();
+        } catch (IncompleteLegalDocumentException) {
+            // a library document without its file: the time it has stands, when it has one
+            $why = $this->scheduleLoaded === '' ? Cast::string(__('document_library.no_file')) : $this->noFileWords();
         } catch (AuthorizationException $refused) {
             $why = SectionReadOnlyException::said($refused) ?? EntryRefusal::for($this->user(), $entry, 'status');
         }
@@ -6658,6 +6710,8 @@ final class Editor extends Component
             $why = Cast::string(__('entries.workflow_governed'));
         } catch (HomePageLockedException|ExpiredContentException|PublishBlockedException $refused) {
             $why = $refused->getMessage();
+        } catch (IncompleteLegalDocumentException) {
+            $why = $this->noFileWords();   // a time for a library document without its file: as «Đăng» says it
         } catch (EntryDraftRejectedException $refused) {
             $why = $refused->userMessage();   // a schedule while a pending change is open
         } catch (AuthorizationException $refused) {

@@ -26,16 +26,17 @@ use Livewire\Attributes\Url;
 use Livewire\Component;
 
 /**
- * «Điều phối AI» (console, read only): what the AI costs this month and what needs attention, the
- * providers, their models and prices, each job's route, the log of the calls of every website, and customers'
+ * «Điều phối AI» (console): what the AI costs this month and what needs attention, the
+ * providers (EditsAiProviders changes them), their models and prices, each job's route, the log of the calls of every website, and customers'
  * requests for more (Requests, a screen of its own that this one only counts).
  * AiConsoleAccess decides the tabs on every request, actions included; staff with none read why, and those
- * who may not see costs are never sent one. A key is only ever counted here.
+ * who may not see costs are never sent one.
  */
 #[Layout('admin::layouts.platform')]
 final class Index extends Component
 {
     use ConsoleOnly;
+    use EditsAiProviders;
 
     #[Url(except: AiConsoleAccess::OVERVIEW)]
     public string $tab = AiConsoleAccess::OVERVIEW;

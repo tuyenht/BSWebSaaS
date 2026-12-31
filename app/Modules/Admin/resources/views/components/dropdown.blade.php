@@ -3,11 +3,12 @@
 ])
 @php
     // Mirrors the topbar user-menu (per-instance Alpine x-data + @click.outside). $trigger is
-    // the toggle; the default slot is the menu panel (consumer writes role="menuitem" links).
+    // the toggle: its button says whether the panel is open (aria-expanded bound to `open`, which only the
+    // button can carry); the default slot is the panel. Escape closes it and gives the button the focus back.
     $menuAlign = $align === 'end' ? 'end-0' : 'start-0';
 @endphp
-<div x-data="{ open: false }" @keydown.escape="open = false" {{ $attributes->merge(['class' => 'relative inline-block']) }}>
-    <div @click="open = ! open" aria-haspopup="true" :aria-expanded="open ? 'true' : 'false'" class="inline-flex cursor-pointer">
+<div x-data="{ open: false }" @keydown.escape="if (open) { open = false; $el.querySelector('button')?.focus() }" {{ $attributes->merge(['class' => 'relative inline-block']) }}>
+    <div @click="open = ! open" class="inline-flex cursor-pointer">
         {{ $trigger }}
     </div>
     {{-- A disclosure popover of links, not an ARIA menu (which would owe roving arrow-key nav).

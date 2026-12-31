@@ -346,11 +346,11 @@ it('says nothing about routes while none is entered, and that every job has one 
 it('lists the providers with their keys counted, never shown', function (): void {
     $this->seed(AiCatalogSeeder::class);
     $provider = AiProvider::query()->where('driver', 'anthropic')->sole();
-    // «z-9»: with a sign no random id of the page can hold
+    // «q#9»: with a sign no random id or class of the page can hold
     foreach (['active', 'off'] as $i => $status) {
         DB::connection('pgsql_admin')->table('ai_provider_keys')->insert([
             'ulid' => str_pad((string) $i, 26, '0', STR_PAD_LEFT), 'provider_id' => $provider->id, 'label' => 'Khoá '.$i, 'scope' => 'workspace', 'purpose' => 'any',
-            'secret_encrypted' => 'cipher-text-'.$i, 'cipher_version' => 1, 'fingerprint' => str_repeat((string) $i, 64), 'last4' => 'z-9'.$i, 'status' => $status,
+            'secret_encrypted' => 'cipher-text-'.$i, 'cipher_version' => 1, 'fingerprint' => str_repeat((string) $i, 64), 'last4' => 'q#9'.$i, 'status' => $status,
             'created_at' => now(), 'updated_at' => now(),
         ]);
     }
@@ -358,7 +358,7 @@ it('lists the providers with their keys counted, never shown', function (): void
     aicScreen($this->admin, 'providers')
         ->assertSee(__('admin.aic.models_keys', ['models' => 3, 'keys' => 1]))
         ->assertSee(__('admin.aic.paused'))->assertSee(__('admin.aic.data_missing'))
-        ->assertDontSee('z-9')->assertDontSee('cipher-text');
+        ->assertDontSee('q#9')->assertDontSee('cipher-text');
 });
 
 it('lists the models with the price in force and the next dated one', function (): void {

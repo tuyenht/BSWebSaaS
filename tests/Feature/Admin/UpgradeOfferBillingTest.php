@@ -19,7 +19,9 @@ use Livewire\Livewire;
 /*
  * A higher plan is offered only to who handles the website's payments (`billing.manage`, UpgradeInvitation::
  * mayTake()). The website's admin runs the settings and does not hold it: every lock that invites to a plan
- * shows them no button and no link, and says whom to ask. The owner sees the button. With the platform's
+ * shows them no button and no link, and says whom to ask. The owner sees the button, which opens the plans on
+ * «Gói & mức dùng»; who handles the payments but may not open that screen (`settings.manage`) gets «Liên hệ hỗ
+ * trợ» to the support mailbox in its place (UpgradeInvitation::way()). With the platform's
  * invitation off nobody is offered a plan, and nobody is told to ask for one.
  */
 
@@ -72,6 +74,18 @@ function uobFeature(string $key, mixed $value): void
     app()->forgetInstance(Entitlement::class);
 }
 
+/** A member of site 1 who handles the payments and may not open «Gói & mức dùng». */
+function uobPayer(string ...$also): User
+{
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'uob-payer', ['entries.view', 'billing.manage', ...$also]));
+    app(TeamContext::class)->forget();
+
+    return $user->fresh() ?? $user;
+}
+
+const UOB_PLANS = 'href="http://a.test/admin/settings/plan-usage#pu-plans"';
+
 dataset('uob screens', [
     'Members outside the plan' => ['/admin/users', fn () => uobModules()],
     'own roles outside the plan' => ['/admin/roles', function (): void {
@@ -89,7 +103,9 @@ it('offers a higher plan to the owner, and tells the admin whom to ask', functio
     $lock();
 
     $owner = (string) $this->actingAs(uobMember('owner'))->withSession(['locale' => 'vi'])->get('http://a.test'.$path)->assertOk()->getContent();
-    expect($owner)->toContain('data-plan-lock-cta')->not->toContain('data-plan-lock-ask');
+    expect($owner)->toContain('data-plan-lock-cta')->not->toContain('data-plan-lock-ask')
+        // the languages are sold by the support desk: that button says so already
+        ->and(str_contains($owner, UOB_PLANS))->toBe($path !== '/admin/settings/languages');
 
     $admin = uobMember('admin');
     $html = (string) $this->actingAs($admin)->withSession(['locale' => 'vi'])->get('http://a.test'.$path)->assertOk()->getContent();
@@ -102,12 +118,52 @@ it('offers a higher plan to the owner, and tells the admin whom to ask', functio
     expect($off)->not->toContain('data-plan-lock-ask')->not->toContain(e(__('admin.plan_lock.cta')));
 })->with('uob screens');
 
+it('leads a lock to the plans, to the support desk or nowhere, by what the member may do', function (): void {
+    $lock = fn (User $member, string $more = ''): string => app(Tenancy::class)->enter(1, function () use ($member, $more): string {
+        test()->actingAs($member);
+
+        return Blade::render('<x-bs-admin::plan-lock icon="ri-vip-crown" '.$more.' />');
+    });
+    [$owner, $payer, $admin] = [uobMember('owner'), uobPayer(), uobMember('admin')];
+
+    expect($lock($owner))->toContain('/admin/settings/plan-usage#pu-plans"', 'wire:navigate', e(__('admin.plan_lock.cta')))->not->toContain('mailto:')
+        // the button names where it goes, whatever words the screen gave it
+        ->and($lock($payer, 'label="Xem gói"'))->toContain('href="mailto:hotro@example.test"', e(__('admin.pu.contact')))
+        ->not->toContain('Xem gói')->not->toContain('#pu-plans')->not->toContain('wire:navigate')
+        ->and($lock($admin))->toContain('data-plan-lock-ask')->not->toContain('<a ')
+        // an address of the screen's own keeps the screen's words
+        ->and($lock($payer, 'href="mailto:x@example.test" label="Gọi"'))->toContain('href="mailto:x@example.test"', 'Gọi');
+
+    // a plan is asked for by writing or calling: with no way to do either, nothing leads there
+    config(['support.mailbox' => '', 'mail.from.address' => '']);
+    expect($lock($owner))->not->toContain('<a ')->and($lock($payer))->not->toContain('<a ');
+});
+
+it('offers the support desk on the screens open to who handles the payments but not the settings', function (string $path, Closure $lock): void {
+    $lock();
+    $payer = uobPayer('forms.view', 'catalog.view', 'users.manage');
+
+    expect((string) $this->actingAs($payer)->withSession(['locale' => 'vi'])->get('http://a.test'.$path)->assertOk()->getContent())
+        ->toContain('data-plan-lock-cta', 'href="mailto:hotro@example.test"', e(__('admin.pu.contact')))
+        ->not->toContain(e(__('admin.plan_lock.cta')))->not->toContain('#pu-plans')->not->toContain('data-plan-lock-ask');
+})->with([
+    'Members outside the plan' => ['/admin/users', fn () => uobModules()],
+    'Leads outside the plan' => ['/admin/forms', fn () => uobModules()],
+    'Forms outside the plan' => ['/admin/form-builder', fn () => uobModules()],
+    'dashboard cards locked' => ['/admin', fn () => uobModules()],
+]);
+
 it('offers more room in a full library to the owner alone', function (): void {
     uobFeature(MediaStorage::FEATURE, 100);
     app(Tenancy::class)->enter(1, fn () => app(SiteCounters::class)->add(MediaStorage::BYTES, 100 * 1048576));
 
     expect((string) $this->actingAs(uobMember('owner'))->withSession(['locale' => 'vi'])->get('http://a.test/admin/media')->assertOk()->getContent())
-        ->toContain('id="tv-full"', e(__('media.lib.st_see_plans')))->not->toContain('data-plan-lock-ask');
+        ->toContain('id="tv-full"', e(__('media.lib.st_see_plans')), UOB_PLANS)->not->toContain('data-plan-lock-ask');
+
+    // the payments without the settings: the support desk
+    expect((string) $this->actingAs(uobPayer('media.view', 'media.upload'))->withSession(['locale' => 'vi'])->get('http://a.test/admin/media')->assertOk()->getContent())
+        ->toContain('id="tv-full"', 'data-plan-lock-cta', 'href="mailto:hotro@example.test"', e(__('media.lib.st_support')))
+        ->not->toContain(e(__('media.lib.st_see_plans')))->not->toContain('#pu-plans');
 
     $admin = uobMember('admin');
     expect((string) $this->actingAs($admin)->withSession(['locale' => 'vi'])->get('http://a.test/admin/media')->assertOk()->getContent())
@@ -164,10 +220,7 @@ it('draws the read-only strip with the way to the plans for the owner, and with 
 });
 
 it('sends who handles the payments but not the settings to the support mailbox, not to a screen closed to them', function (): void {
-    $user = User::factory()->create();
-    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'uob-payer', ['entries.view', 'billing.manage']));
-    app(TeamContext::class)->forget();
-    $payer = $user->fresh() ?? $user;
+    $payer = uobPayer();
     $this->actingAs($payer)->get('http://a.test/admin/settings/plan-usage')->assertForbidden();
     $strip = fn (): string => app(Tenancy::class)->enter(1, function () use ($payer): string {
         test()->actingAs($payer);
@@ -183,7 +236,8 @@ it('names who can upgrade in every sentence that says so to whoever reads it', f
     foreach (['entries.err_cap_full', 'catalog.err_cap_full', 'entries.write_ai.err_room', 'entries.ai_check.err_room', 'entries.list.held_why_plan',
         'sections.legal_documents.entries.list.held_why_plan', 'notifications.workflow.scheduled.failed_plan',
         'notifications.workflow.scheduled.failed_plan_draft', 'notifications.workflow.scheduled.failed_plan_review',
-        'rbac.invitation.error_user_limit', 'admin.int.tools_locked', 'rbac.role_change.custom_roles_disabled'] as $key) {
+        'rbac.invitation.error_user_limit', 'admin.int.tools_locked', 'rbac.role_change.custom_roles_disabled',
+        'admin.plan_lock.ask', 'errors.paused.plan_ask_billing', 'admin.int.server_ask', 'admin.int.paused_ask', 'leads.trial_ask', 'entries.write_ai.card_plan_ask', 'catalog.ro_ask', 'catalog.ai.lock_toast_ask', 'catalog.ai.short_ask'] as $key) {
         expect(__($key, [], $locale))->toContain($who);
     }
 })->with([

@@ -2,6 +2,7 @@
     use App\Modules\Admin\Livewire\Platform\Pricing\Index;
     use App\Modules\Admin\Support\Pricing\MoneyInput;
     use App\Modules\Admin\Support\Pricing\PricingBoard;
+    use App\Modules\Billing\Support\IncludedFeatureStates;
 
     $comma = fn (float $x): string => str_replace('.', ',', (string) $x);
     $usedIn = [];
@@ -86,7 +87,7 @@
                         } else {
                             [$k, $l, $s] = ['ok', __('admin.pricing_ft_above_cost'), __('admin.pricing_ft_margin', ['m' => Index::money($price - (int) $cost)])];
                         }
-                        $runs = $f['everywhere'] ? PricingBoard::runs($code) : null;
+                        $runs = $f['everywhere'] ? IncludedFeatureStates::runs($code) : null;
                         $off = ! $f['soon'] && ! $f['everywhere'] && ! ($featSold[$key] ?? false);
                     @endphp
                     <tr wire:key="ft-{{ $code }}" @class(['text-text-muted' => $off])>
@@ -157,7 +158,7 @@
 <section class="{{ $card }} flex flex-col gap-2 p-4" aria-labelledby="gb-ft-svc-h">
     <h2 id="gb-ft-svc-h" class="{{ $h2 }}">{{ __('admin.pricing_tab_svcs') }}</h2>
     <p class="{{ $sub }}">{{ __('admin.pricing_ft_svc_count', ['n' => count(array_filter($board, fn (array $i): bool => $i['kind'] === 'service' && $i['parent'] === null))]) }}
-        <button type="button" class="font-medium text-primary-text underline" wire:click="setTab('svcs')">{{ __('admin.pricing_tab_svcs') }}</button>.</p>
+        <button type="button" class="font-medium text-primary-text underline" wire:click="setTab('svcs')" x-on:click="document.getElementById('gb-tab-svcs')?.focus()">{{ __('admin.pricing_tab_svcs') }}</button>.</p>
     <p class="{{ $sub }}">{{ __('admin.pricing_ft_addons') }}
-        <button type="button" class="font-medium text-primary-text underline" wire:click="setTab('addons')">{{ __('admin.pricing_tab_addons') }}</button>.@if ($aiAddMin !== null) {{ __('admin.pricing_ft_addons_min', ['x' => str_replace('.', ',', number_format($aiAddMin, 1))]) }}@endif</p>
+        <button type="button" class="font-medium text-primary-text underline" wire:click="setTab('addons')" x-on:click="document.getElementById('gb-tab-addons')?.focus()">{{ __('admin.pricing_tab_addons') }}</button>.@if ($aiAddMin !== null) {{ __('admin.pricing_ft_addons_min', ['x' => str_replace('.', ',', number_format($aiAddMin, 1))]) }}@endif</p>
 </section>

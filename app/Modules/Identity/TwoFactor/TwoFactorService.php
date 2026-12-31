@@ -15,7 +15,8 @@ use PragmaRX\Google2FA\Google2FA;
 
 /**
  * TOTP two-factor (design.md §29 / C1). Secret + recovery codes are encrypted at
- * rest (model casts). Mandatory for platform operators; optional for tenants.
+ * rest (model casts). Mandatory for platform operators; optional for a website's
+ * members, unless that website asks for it.
  *
  * A code from the app is accepted once (RFC 6238 §5.2): wherever a member types it (sign-in, a
  * re-check before a sensitive step, turning the app on), the 30-second step it matched is taken

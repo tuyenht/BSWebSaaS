@@ -18,6 +18,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
 use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
 use Closure;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -45,6 +46,12 @@ use Throwable;
  * An open editor's «I am here» (EditPresenceController), sent by a timer, is refused for the same reason.
  * A menu warm-up (KeepFlashOnNavWarm) neither opens nor judges a paused website: it is refused at once, an
  * answer the browser never uses.
+ * The website switcher's list (admin.websites.mine) is the one read that goes on without it: the member leaves
+ * for another website of theirs, also from the page that refuses them here. It opens nothing, and the request
+ * stays marked PAUSED, so that it counts as no visit either (RecordAdminVisit).
+ * A locked screen (RequireUnlockedScreen) neither opens nor is refused here: whoever it is goes on to that check,
+ * later in the same group, which answers with the lock box; so do «Khóa màn hình» and «Mở khóa» themselves, which
+ * are no visit. The page loaded after the unlock opens the website or refuses, as above.
  * On an open website it reads nothing: only a request EnsureSiteActive marked paused is looked at.
  */
 final readonly class ResumePausedSite
@@ -59,6 +66,7 @@ final readonly class ResumePausedSite
         private ResumeIdleSite $resume,
         private PauseReason $pauses,
         private EnsureTenantMember $members,
+        private RequireUnlockedScreen $screen,
     ) {}
 
     /**
@@ -67,6 +75,11 @@ final readonly class ResumePausedSite
     public function handle(Request $request, Closure $next): Response
     {
         if ($request->attributes->get(EnsureSiteActive::PAUSED) !== true) {
+            return $next($request);
+        }
+
+        // a locked session's update was refused by the update route before Livewire ran this check
+        if (! LivewireUpdate::beingServed() && ($request->routeIs(...RequireUnlockedScreen::OPEN_ROUTES) || $this->screen->holds($request))) {
             return $next($request);
         }
 
@@ -79,6 +92,11 @@ final readonly class ResumePausedSite
         $user = $request->user();
         if (! $user instanceof User || ! $this->current->hasId() || $this->support->active()) {
             throw new SiteNotActive('paused');
+        }
+
+        // platform staff without a role here pass too: their list holds only websites they are a member of
+        if ($request->routeIs('admin.websites.mine')) {
+            return $next($request);
         }
 
         $siteId = $this->current->id();
@@ -183,6 +201,8 @@ final readonly class ResumePausedSite
             ->where('r.is_system', true)
             ->whereIn('r.name', self::ROLES)
             ->where('m.site_id', $siteId)
+            // the website's own role, or one that belongs to no website, as when the member check reads their roles
+            ->where(static fn (Builder $own): Builder => $own->whereNull('r.site_id')->orWhere('r.site_id', $siteId))
             ->where('m.model_type', User::class)
             ->where('m.model_id', $user->getKey())
             ->exists();

@@ -964,3 +964,15 @@ test('a page that stays takes the form token its redrawn component carries, for 
     document.head.innerHTML = head;
     document.body.innerHTML = body;
 });
+
+test('the dialog takes the focus with the builder’s own call where there is one: the page in its frame may hold it', () => {
+    const { bsTake } = globalThis;
+    const taken = [];
+    globalThis.bsTake = (el) => taken.push(el.id);
+    try {
+        guard();
+        assert.ok(taken.length > 0 && taken.every((id) => id === 'first'));
+    } finally {
+        globalThis.bsTake = bsTake;
+    }
+});

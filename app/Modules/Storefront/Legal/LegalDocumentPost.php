@@ -22,21 +22,20 @@ final readonly class LegalDocumentPost
         private LegalDocumentPages $pages,
         private LegalDocumentReader $reader,
         private LegalDocumentPresenter $presenter,
+        private LegalDocumentFileViews $files,
     ) {}
 
     /**
      * `heading`: the page's h1; `name`: its name for search results; `view`: what the layout prints.
      *
+     * @param  string  $path  the document's own address in $locale, unprefixed
      * @param  bool  $preview  the admin's preview, which the edge never keeps
      * @return array{heading: string, name: string, view: array<string, mixed>}|null
      */
-    public function read(Entry $entry, EntryTranslation $translation, ?Taxonomy $category, string $locale, bool $preview): ?array
+    public function read(Entry $entry, EntryTranslation $translation, ?Taxonomy $category, string $locale, string $path, bool $preview): ?array
     {
-        if ($category === null || ! $this->pages->holdsEntry($entry, $category)) {
-            return null;
-        }
-        $facts = $entry->legalDocument()->first(['entry_id', 'site_id', 'doc_number', 'issued_on', 'effective_on', 'issuer', 'validity']);
-        if (! $facts instanceof LegalDocumentDetail) {
+        $facts = $this->factsOf($entry, $category);
+        if ($category === null || $facts === null) {
             return null;
         }
         if (! $preview) {
@@ -56,10 +55,23 @@ final readonly class LegalDocumentPost
         $words = ['kind' => $kind, 'number' => $view['number'], 'summary' => $translation->title];
         $whole = $kind !== '' && $view['number'] !== '';
 
+        $heading = $whole ? __('storefront.legal_documents.heading', $words) : $translation->title;
+        $view += $this->files->of($entry->id, $path, $locale, $heading, $preview);
+
         return [
-            'heading' => $whole ? __('storefront.legal_documents.heading', $words) : $translation->title,
+            'heading' => $heading,
             'name' => $whole ? __('storefront.legal_documents.page_title', $words) : $translation->title,
             'view' => $view,
         ];
+    }
+
+    /** The facts of $entry when it is an official document of the section, else null: the one rule of its page and its files. */
+    public function factsOf(Entry $entry, ?Taxonomy $category): ?LegalDocumentDetail
+    {
+        if ($category === null || ! $this->pages->holdsEntry($entry, $category)) {
+            return null;
+        }
+
+        return $entry->legalDocument()->first(['entry_id', 'site_id', 'doc_number', 'issued_on', 'effective_on', 'issuer', 'validity']);
     }
 }

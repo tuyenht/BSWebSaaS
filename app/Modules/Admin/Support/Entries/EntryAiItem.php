@@ -63,6 +63,7 @@ final readonly class EntryAiItem implements AiTranslatable
         'long' => 'entries.ai.err_long',
         'size' => 'entries.ai.err_size',
         'cut' => 'entries.ai.r_cut',
+        'short' => '',
     ];
 
     public function __construct(
