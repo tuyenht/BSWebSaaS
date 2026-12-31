@@ -1066,8 +1066,9 @@ final class AdvancedSettings extends Component
     }
 
     /**
-     * The limit as it is stored now, whatever this page was opened with. Asked only for a list with an
-     * address of Cloudflare's.
+     * The limit as it is stored now, whatever this page was opened with. Asked once a request, and only for
+     * a list with an address of Cloudflare's, for a list checked from a domain that hides the visitor's own
+     * address, or after a refused save.
      *
      * @return array{on: bool, entries: list<array{address: string, note: string}>}
      */
