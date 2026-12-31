@@ -12,6 +12,7 @@ use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
+use App\Modules\Cms\Exceptions\SectionChangedMeanwhileException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -93,7 +94,7 @@ final readonly class ApproveEntryForLater
      *
      * @throws SchedulePastException the time is missing or not after now (judged on the locked row)
      * @throws EntryNotGovernedException no workflow governs the post (the caller should use tier-1)
-     * @throws InvalidTransitionException not a publishing move from where the post stands, or it is already live or scheduled
+     * @throws InvalidTransitionException not a publishing move from where the post stands, it is already live or scheduled, or its section changed meanwhile
      * @throws IncompleteLegalDocumentException a post of the document library without its file
      * @throws AuthorizationException the actor may not make that move on this post, or it is in the Trash
      */
@@ -111,13 +112,18 @@ final readonly class ApproveEntryForLater
                 throw new SchedulePastException;
             }
             ExpiredContentException::guard($entry->expires_at, $publishAt);
-            $this->documents->guardTime($entry);
+            $workflow = $this->workflows->forEntry($entry);
+            try {
+                $this->documents->guardTime($entry);
+            } catch (SectionChangedMeanwhileException) {
+                throw InvalidTransitionException::wrongOrigin($transitionKey, $entry->status);   // this flow is not its section's any more
+            }
             PublishBlockedException::guard($entry, going: [$locale]);
             if (! $entry->translationFor($locale) instanceof EntryTranslation) {
                 throw InvalidTransitionException::notDefined($transitionKey);
             }
 
-            $workflow = $this->workflows->forEntry($entry) ?? throw EntryNotGovernedException::for($entry->id);
+            $workflow ??= throw EntryNotGovernedException::for($entry->id);
             // Only a first publication is scheduled (board 17: a live post, or one already approved for later, is not).
             // A scheduled post with no approver on record (their account was deleted before its time) is back in
             // the review inbox, waiting: another approver may approve it for later again.

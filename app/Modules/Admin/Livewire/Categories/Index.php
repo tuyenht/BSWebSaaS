@@ -43,6 +43,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -58,6 +59,7 @@ use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
 use Livewire\Component;
+use Throwable;
 
 /**
  * The Chuyên mục screen (design 10) for one section (`?section=`, CategorySections): the post
@@ -640,7 +642,8 @@ final class Index extends Component
 
     /**
      * Resolve the section the person may see, run $run — for a change ($write), inside one
-     * transaction that takes the tree lock first — and turn a refusal into its reason.
+     * transaction that takes the tree lock first — and turn a refusal into its reason. A change that met another
+     * one on the way (a lock conflict) is taken back whole, and the person is told to try again.
      *
      * @param  Closure(array{key: string, label: string, vocabulary: string, root: int|null, prefix: string}): array<string, mixed>  $run
      * @return array<string, mixed>
@@ -668,6 +671,13 @@ final class Index extends Component
             });
         } catch (TaxonomyChangeRejectedException $refusal) {
             return $this->refused($refusal->reason, $refusal->count, $found['key']);
+        } catch (Throwable $e) {
+            if (! $write || ! ConcurrencyError::is($e)) {
+                throw $e;
+            }
+            app(SectionResolver::class)->flush();   // what it remembers may be the tree that was taken back
+
+            return ['ok' => false, 'reason' => 'conflict', 'message' => Cast::string(__('categories.band_err_generic'))];
         }
     }
 

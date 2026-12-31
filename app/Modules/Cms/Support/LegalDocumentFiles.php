@@ -181,13 +181,43 @@ final readonly class LegalDocumentFiles
      *
      * @param  list<int>|null  $categories  only the posts filed first under one of these; null: every one
      * @param  list<string>  $also  storage keys of other files the change goes on to hold: locked together with these, in one order
+     * @param  bool  $everyPost  lock the posts without a stored document too: for a change that goes on to write them
      */
-    public static function holdPublished(?array $categories = null, array $also = []): void
+    public static function holdPublished(?array $categories = null, array $also = [], bool $everyPost = false): void
     {
-        self::holdPosts(Entry::query()->withTrashed()->where('type', 'post')->where('status', 'published')
-            ->whereIn('id', self::rows()->select('mediable_id'))
+        if ($everyPost) {
+            // locked inside the count: they can be many, and their ids are not needed here
+            DB::query()->fromSub(self::published($categories, everyPost: true)->select('id')->orderBy('id')->lockForUpdate(), 'held')->count();
+        }
+        self::holdPosts(self::published($categories), $also);
+    }
+
+    /**
+     * The files of holdPublished() alone, for the time after LegalDocumentPublication::changeSections(): those of a
+     * post that went live while the change waited there are held too. No post is locked, since a post's write holds
+     * its row while it waits for that lock; none has to be: a write that takes the file off a live post asks the rule
+     * under that lock before it is done, and is refused if the post is in the library by then.
+     *
+     * @param  list<int>|null  $categories  as holdPublished()
+     * @param  list<string>  $also  as holdPublished()
+     */
+    public static function holdPublishedFiles(?array $categories = null, array $also = []): void
+    {
+        self::holdFiles(self::rows()->whereIn('mediable_id', self::published($categories)->select('id')), $also, trashAlone: true);
+    }
+
+    /**
+     * The published posts, in the Trash too: those with a stored document, or every one.
+     *
+     * @param  list<int>|null  $categories
+     * @return Builder<Entry>
+     */
+    private static function published(?array $categories, bool $everyPost = false): Builder
+    {
+        return Entry::query()->withTrashed()->where('type', 'post')->where('status', 'published')
+            ->when(! $everyPost, static fn (Builder $posts) => $posts->whereIn('id', self::rows()->select('mediable_id')))
             ->when($categories !== null, static fn (Builder $posts) => $posts
-                ->whereIn('id', self::filed($categories ?? [])->where('position', 0))), $also);
+                ->whereIn('id', self::filed($categories ?? [])->where('position', 0)));
     }
 
     /**

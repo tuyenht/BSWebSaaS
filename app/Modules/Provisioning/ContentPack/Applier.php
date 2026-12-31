@@ -103,12 +103,13 @@ final class Applier
      * files the plan names. Then the load waits for the posts being published or re-filed at that moment, and keeps
      * the next ones waiting (LegalDocumentPublication::changeSections), for the official documents too. Called with
      * the dry run's plan, before the plan is read again: that read locks every category, and a save holds its post
-     * first, then its categories. Called once more after that read, for a post whose publishing was under way the
-     * first time: the load waited for it, so it is on the website now.
+     * first, then its categories. The files are asked for once more when the wait is over, and after that read
+     * ($again: the lock is held since the first call), for a post whose publishing was under way: it is on the
+     * website now. No post is locked then, as a post's write holds its row while it waits for the load.
      *
      * Nothing is locked for a section that neither the website has nor the plan writes: no post can come into it.
      */
-    public function hold(Plan $plan, Planner $planner): void
+    public function hold(Plan $plan, Planner $planner, bool $again = false): void
     {
         $writes = array_filter($plan->items, static fn (PlanItem $planned): bool => $planned->writes() && in_array($planned->item->kind, ['taxonomy', 'section', 'post'], true));
         if ($writes === []) {
@@ -124,11 +125,15 @@ final class Applier
             $official = $official || in_array(LegalDocumentSection::KEY, $stored, true);
         }
 
-        if ($library) {
-            LegalDocumentFiles::holdPublished(also: $this->mediaKeys($plan, $planner));
+        $also = $library ? $this->mediaKeys($plan, $planner) : [];
+        if ($library && ! $again) {
+            LegalDocumentFiles::holdPublished(also: $also);
         }
-        if ($library || $official) {
+        if (($library || $official) && ! $again) {
             LegalDocumentPublication::changeSections();
+        }
+        if ($library) {
+            LegalDocumentFiles::holdPublishedFiles(also: $also);
         }
     }
 

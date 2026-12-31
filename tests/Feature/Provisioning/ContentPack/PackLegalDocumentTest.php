@@ -7,6 +7,7 @@ use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Support\DocumentLibrary;
+use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
@@ -329,7 +330,7 @@ it('makes no document library while a post without a file is being put on the we
     ContentPacks::in($this->siteId, fn () => app(PublishEntry::class)->handle(Entry::query()->findOrFail($post), 'vi', $user));
 
     expect($load[0] ?? null)->not->toBe(0)
-        ->and($load[1] ?? '')->toContain('lock timeout')
+        ->and($load[1] ?? '')->toContain('lock timeout')->toContain('pg_advisory_xact_lock(')
         ->and(pldSections($this->siteId))->not->toContain(DocumentLibrary::KEY);
 
     [$exit, $output] = ContentPacks::load();
@@ -356,5 +357,53 @@ it('holds no document for a load on a website without the library, when the pack
     // the library itself, on a category of its own: from now on every load that writes a category holds them
     pldPack($this->folder, ['items' => [pldSection('noi_quy', PLD_CATEGORY), pldSection(DocumentLibrary::KEY, PLD_OUTSIDE)]]);
     [$exit, $output] = ContentPacks::load();
-    expect($exit)->toBe(0, $output)->and($held)->toHaveCount(2);
+    expect($exit)->toBe(0, $output)->and($held)->toHaveCount(1);   // before it waits for the sections, never after
 });
+
+it('makes no official document of a post being published or re-filed, on a website with that section alone', function (string $road, bool $stored): void {
+    // the website has the section, on another category, or the load makes it on the post's
+    $section = pldSection(LegalDocumentSection::KEY, $stored ? PLD_OUTSIDE : PLD_CATEGORY);
+    pldPack($this->folder, $stored ? ['items' => [$section]] : []);
+    ContentPacks::load();
+    expect(in_array(LegalDocumentSection::KEY, pldSections($this->siteId), true))->toBe($stored);
+    ContentPacks::in($this->siteId, static function (): void {
+        $own = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 9]);
+        $own->translations()->create(['locale' => 'vi', 'name' => 'Tin riêng', 'slug' => 'tin-rieng']);
+    });
+    $post = $road === 'published' ? pldStaffPost($this->siteId, 'thong-bao', 'draft') : pldStaffPost($this->siteId, 'tin-rieng');
+    pldPack($this->folder, ['items' => [$section, ...$stored ? [pldSection('noi_quy', PLD_CATEGORY)] : []]]);
+    $user = User::factory()->create();
+    Gate::before(static fn (): bool => true);
+    $load = null;
+    $asked = false;
+    // the post's section has been read under the lock, and nothing is stored yet
+    DB::listen(function (QueryExecuted $query) use (&$load, &$asked): void {
+        if ($load !== null || $query->connectionName === 'pgsql_beside') {
+            return;
+        }
+        $asked = $asked || str_contains($query->sql, 'pg_advisory_xact_lock_shared');
+        if ($asked && str_contains($query->sql, 'content_section_categories')) {
+            $load = [];
+            $load = pldLoadBeside($this->siteId);
+        }
+    });
+
+    ContentPacks::in($this->siteId, static function () use ($road, $post, $user): void {
+        $entry = Entry::query()->findOrFail($post);
+        $road === 'published'
+            ? app(PublishEntry::class)->handle($entry, 'vi', $user)
+            : app(EntryCategoryWriter::class)->assign($entry, [(int) TaxonomyTranslation::query()->where('slug', 'thong-bao')->value('taxonomy_id')], $user);
+    });
+
+    expect($load[0] ?? null)->not->toBe(0)
+        ->and($load[1] ?? '')->toContain('lock timeout')->toContain('pg_advisory_xact_lock(');
+
+    [$exit, $output] = ContentPacks::load();
+    expect(pldSections($this->siteId))->not->toContain(DocumentLibrary::KEY);
+    if ($stored) {
+        expect($exit)->toBe(0, $output)->and(pldSections($this->siteId))->toContain('noi_quy');
+
+        return;
+    }
+    expect($exit)->not->toBe(0)->and($output)->toContain('official documents without their type, number, issued_on or issuer: 1 (');
+})->with(['published', 're-filed'])->with(['made by the load' => false, 'there already' => true]);

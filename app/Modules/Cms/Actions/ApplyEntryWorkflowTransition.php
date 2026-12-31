@@ -7,6 +7,7 @@ use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
+use App\Modules\Cms\Exceptions\SectionChangedMeanwhileException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
@@ -64,7 +65,8 @@ final readonly class ApplyEntryWorkflowTransition
      * Move an entry along its workflow; returns the destination state key.
      *
      * @throws EntryNotGovernedException no workflow governs this entry (the caller should use tier-1)
-     * @throws InvalidTransitionException not a move of this flow from where the entry stands, or a missing required note
+     * @throws InvalidTransitionException not a move of this flow from where the entry stands, a missing required note, or its section changed meanwhile
+     * @throws SectionChangedMeanwhileException the same change of section, met by the sweep: it tries again on its next run
      * @throws AuthorizationException the actor lacks the move's permission, or sends an entry they may not edit
      * @throws SectionReadOnlyException a move a section outside the website's plan does not take (SectionWrites::allowsMove())
      * @throws IncompleteLegalDocumentException a move that publishes an official document lacking something it needs on the website
@@ -128,8 +130,13 @@ final readonly class ApplyEntryWorkflowTransition
             // not live past its end time (the move and its trail row roll back with the refusal)
             if ($destination->is_published) {
                 ExpiredContentException::guard($entry->expires_at);
-                foreach ($going as $language) {
-                    $this->documents->guard($entry, $language);   // nor an official document before its facts are complete
+                try {
+                    foreach ($going as $language) {
+                        $this->documents->guard($entry, $language);   // nor an official document before its facts are complete
+                    }
+                } catch (SectionChangedMeanwhileException $changed) {
+                    // the flow that let this move through is not its section's any more; the sweep tries again by itself
+                    throw $onTime ? $changed : InvalidTransitionException::wrongOrigin($transitionKey, $fromState);
                 }
             }
             // live, or sent for review from the start: never with a template's sample text, a placeholder

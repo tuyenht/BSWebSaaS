@@ -113,6 +113,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Ai\SeoSource;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\Slugger;
 use App\Modules\Tenancy\Context\ContentSections;
@@ -2743,6 +2744,8 @@ final class Editor extends Component
             // A tab that still shows the tier-1 button after the flow was switched on: the
             // draft is saved, and the next render swaps in the approval block.
             $this->addError('workflow', __('entries.workflow_governed'));
+        } catch (Throwable $e) {
+            $this->addError('workflow', $this->conflict($e));   // saved as it was, not put live
         }
     }
 
@@ -2907,6 +2910,10 @@ final class Editor extends Component
             // NOT a broad RuntimeException: QueryException is one too, and reporting a deadlock
             // as "no workflow here any more" would push the editor toward publishing directly.
             $this->addError('workflow', __('admin.wfb.err_not_governed'));
+
+            return;
+        } catch (Throwable $e) {
+            $this->addError('workflow', $this->conflict($e));
 
             return;
         }
@@ -5815,11 +5822,32 @@ final class Editor extends Component
      * Save the form. `$action` is the button that asked (save · publish · transition, with the
      * transition's key): when someone else saved this entry since the form was loaded, nothing is
      * written, the question opens, and its «Giữ bản của tôi» runs that same action again. Returns
-     * null then. A save refused by any of its parts stores nothing (savedWhole).
+     * null then. A save refused by any of its parts stores nothing (savedWhole), and so does one that met another
+     * write on the way (a lock conflict): the person is told to try again, a save by itself just runs again later.
+     *
+     * @throws ValidationException
      */
     private function persist(string $action = 'save', ?string $transition = null): ?Entry
     {
-        return $this->savingLegal(fn (): ?Entry => $this->savedWhole(fn (): ?Entry => $this->persistForm($action, $transition)), $action === 'autosave');
+        try {
+            return $this->savingLegal(fn (): ?Entry => $this->savedWhole(fn (): ?Entry => $this->persistForm($action, $transition)), $action === 'autosave');
+        } catch (Throwable $e) {
+            throw ValidationException::withMessages(['workflow' => $this->conflict($e)]);
+        }
+    }
+
+    /**
+     * What a person is told when their write met another one and was taken back (ConcurrencyError); anything else
+     * is thrown on.
+     */
+    private function conflict(Throwable $e): string
+    {
+        if (! ConcurrencyError::is($e)) {
+            throw $e;
+        }
+        app(SectionResolver::class)->flush();   // the next try reads the sections anew
+
+        return Cast::string(__('entries.bulk_conflict'));
     }
 
     /**
@@ -6509,6 +6537,8 @@ final class Editor extends Component
             $why = $this->scheduleLoaded === '' ? Cast::string(__('document_library.no_file')) : $this->noFileWords();
         } catch (AuthorizationException $refused) {
             $why = SectionReadOnlyException::said($refused) ?? EntryRefusal::for($this->user(), $entry, 'status');
+        } catch (Throwable $e) {
+            $why = $this->conflict($e);
         }
         if ($why !== null) {
             $this->saved['scheduleAt'] = $this->scheduleLoaded;
@@ -6716,6 +6746,8 @@ final class Editor extends Component
             $why = $refused->userMessage();   // a schedule while a pending change is open
         } catch (AuthorizationException $refused) {
             $why = SectionReadOnlyException::said($refused) ?? EntryRefusal::for($this->user(), $entry, 'status');
+        } catch (Throwable $e) {
+            $why = $this->conflict($e);
         }
         if ($why !== null) {
             $this->addError($field, $why);

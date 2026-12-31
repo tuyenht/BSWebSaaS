@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Admin\Livewire\Catalog\Editor;
+use App\Modules\Admin\Livewire\Categories\Index as Categories;
+use App\Modules\Admin\Livewire\Entries\Editor as EntryEditor;
 use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
 use App\Modules\Admin\Livewire\Entries\ReviewInbox;
@@ -12,6 +14,7 @@ use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\MoveEntryToSection;
 use App\Modules\Cms\Actions\PublishEntry;
+use App\Modules\Cms\Actions\PublishScheduledEntry;
 use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Actions\Taxonomies\DeleteTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\MergeTaxonomy;
@@ -21,6 +24,7 @@ use App\Modules\Cms\Enums\CategoryItemsOnDelete;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\LegalDocumentRejectedException;
+use App\Modules\Cms\Exceptions\SectionChangedMeanwhileException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Exceptions\TaxonomyChangeRejectedException;
 use App\Modules\Cms\Models\Entry;
@@ -45,10 +49,13 @@ use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Contracts\PublishedFiles;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
+use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\WorkflowState;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
@@ -818,6 +825,10 @@ it('keeps in the Trash the only file of a post that comes into the library, unti
     // the file as somebody who takes it back out of the Trash would find it: held, or free
     $free = static fn (): array => $admin->table('media')->where('id', $made['file']->id)->lock('for update skip locked')->pluck('id')->all();
     expect($free())->toBe([$made['file']->id]);
+    if ($change === 'its category moves') {
+        // the addresses follow the category: such a move is counted when it is done, not refused before it starts
+        app(Tenancy::class)->enter(1, dlbAddressesFollow(...));
+    }
     $found = null;
     DB::listen(function (QueryExecuted $query) use (&$found, $free): void {
         if ($found === null && $query->connectionName !== 'pgsql_admin' && preg_match('/^\s*(update|insert into|delete from) "?(entry_)?taxonomies/i', $query->sql) === 1) {
@@ -1009,6 +1020,9 @@ function dlbBare(): array
 it('lets no category into the library while a post without a file is being put on the website in it', function (string $road): void {
     $made = app(Tenancy::class)->enter(1, dlbBare(...));
     $this->actingAs($made['user']);
+    if ($road === 'published at its time') {
+        app(Tenancy::class)->enter(1, static fn () => $made['draft']->update(['status' => 'scheduled', 'published_at' => now()->subMinute()]));
+    }
     $move = static fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true);
     $filed = false;
     $stopped = null;
@@ -1023,7 +1037,7 @@ it('lets no category into the library while a post without a file is being put o
         if ($filed && str_contains($query->sql, 'content_section_categories')) {
             $reads += str_contains($query->sql, 'recursive') ? 2 : 1;
         }
-        if ($road === 'published' ? str_starts_with($query->sql, 'update "entries"') && in_array('published', $query->bindings, true) : $reads >= 2) {
+        if ($road !== 're-filed' ? str_starts_with($query->sql, 'update "entries"') && in_array('published', $query->bindings, true) : $reads >= 2) {
             $stopped = '';
             $stopped = dlbStopped($move);
         }
@@ -1031,16 +1045,17 @@ it('lets no category into the library while a post without a file is being put o
 
     app(Tenancy::class)->enter(1, static fn () => match ($road) {
         'published' => app(PublishEntry::class)->handle($made['draft']->fresh(), 'vi', $made['user']),
+        'published at its time' => app(PublishScheduledEntry::class)->handle($made['draft']->fresh()),
         're-filed' => app(EntryCategoryWriter::class)->assign($made['live']->fresh(), [$made['news']->id], $made['user']),
     });
 
-    expect($stopped)->toContain('lock timeout');
+    expect($stopped)->toContain('lock timeout')->toContain('pg_advisory_xact_lock(');
     app(Tenancy::class)->enter(1, function () use ($move, $made): void {
         expect(dlbReason($move))->toBe('documents_no_file')
             ->and($made['news']->fresh()->parent_id)->toBe($made['news']->parent_id)
             ->and(app(LegalDocumentPublication::class)->unfinishedOnline())->toBe([]);
     });
-})->with(['published', 're-filed']);
+})->with(['published', 'published at its time', 're-filed']);
 
 it('puts no post on the website while its category comes into the library, and none without a file after', function (): void {
     $made = app(Tenancy::class)->enter(1, dlbBare(...));
@@ -1058,7 +1073,7 @@ it('puts no post on the website while its category comes into the library, and n
 
     app(Tenancy::class)->enter(1, static fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true));
 
-    expect($stopped)->toContain('lock timeout');
+    expect($stopped)->toContain('lock timeout')->toContain('pg_advisory_xact_lock_shared(');
     app(Tenancy::class)->enter(1, function () use ($publish, $made): void {
         expect($made['news']->fresh()->parent_id)->toBe($made['group']->id)
             ->and(dlbRefused($publish))->toBeTrue()
@@ -1110,9 +1125,12 @@ it('names the posts of a change to its files by their category, not one by one',
         DB::disableQueryLog();
         $files = array_values(array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $query): bool => str_contains($query, 'from "media"') && str_contains($query, 'for key share')));
 
-        expect($files)->toHaveCount(2)
+        // before the lock of the sections, and once more after it
+        expect($files)->toHaveCount(4)
             ->and($files[0])->toContain('from "entries"')
-            ->and($files[1])->toContain('from "entries"')->toEndWith('for key share skip locked');
+            ->and($files[1])->toContain('from "entries"')->toEndWith('for key share skip locked')
+            ->and($files[2])->toBe($files[0])
+            ->and($files[3])->toBe($files[1]);
     });
 });
 
@@ -1324,3 +1342,245 @@ it('reads a stored time of a replacement outside a sensible range as none', func
         expect(app(LegalDocumentFiles::class)->of([$post->id])[$post->id][0]['changed'])->toBe($put);
     });
 })->with(['past every date' => ['1e40'], 'in milliseconds' => ['1764000000000']]);
+
+/** From now on the address of a post holds its category's, so a move of the category changes it. */
+function dlbAddressesFollow(): void
+{
+    SiteSetting::query()->create(['group_name' => 'permalinks', 'key' => 'posts', 'value' => ['pattern' => 'category']]);
+    app(PermalinkConfig::class)->flush();
+}
+
+/** Run $work once, the first time a query like $like has run on this request's own connection. */
+function dlbOnce(string $like, Closure $work): void
+{
+    $done = false;
+    DB::listen(static function (QueryExecuted $query) use ($like, $work, &$done): void {
+        if (! $done && $query->connectionName !== 'pgsql_beside' && str_contains($query->sql, $like)) {
+            $done = true;
+            $work();
+        }
+    });
+}
+
+/** Give $post its document, as staff did before the test. */
+function dlbGive(Entry $post, Media $file): void
+{
+    Mediable::query()->create(['media_id' => $file->id, 'mediable_type' => 'entry', 'mediable_id' => $post->id, 'site_id' => 1, 'collection' => LegalDocumentFiles::COLLECTION, 'sort_order' => 0]);
+}
+
+it('puts no post live in the section its category left while the write waited, and does so at the next try', function (string $road): void {
+    $made = app(Tenancy::class)->enter(1, function (): array {
+        $made = dlbBare();
+        dlbGive($made['draft'], dlbFile('nhap'));
+        dlbGive($made['live'], dlbFile('dang-hien'));
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    if ($road === 'published at its time') {
+        app(Tenancy::class)->enter(1, static fn () => $made['draft']->update(['status' => 'scheduled', 'published_at' => now()->subMinute()]));
+    }
+    $write = static fn () => match ($road) {
+        'published' => app(PublishEntry::class)->handle($made['draft']->fresh(), 'vi', $made['user']),
+        'published at its time' => app(PublishScheduledEntry::class)->handle($made['draft']->fresh()),
+        'given a time' => app(TransitionEntryStatus::class)->handle($made['draft']->fresh(), EntryStatus::Scheduled, $made['user'], now()->addHour()),
+        're-filed' => app(EntryCategoryWriter::class)->assign($made['live']->fresh(), [$made['news']->id], $made['user']),
+    };
+
+    app(Tenancy::class)->enter(1, function () use ($made, $road, $write): void {
+        $sections = app(SectionResolver::class);
+        expect($sections->forCategory($made['news']->fresh())['key'] ?? null)->toBe('posts');
+        dlbBeside(static fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true));
+
+        $before = $made['draft']->fresh()->status;
+        expect(static fn () => DB::transaction($write))->toThrow(SectionChangedMeanwhileException::class);
+        expect($made['draft']->fresh()->status)->toBe($before)
+            ->and($made['live']->fresh()->primaryCategory()?->id)->not->toBe($made['news']->id)
+            // forgotten: the next try judges the section the category is in now
+            ->and($sections->forCategory($made['news']->fresh())['key'] ?? null)->toBe(DocumentLibrary::KEY);
+
+        DB::transaction($write);
+        expect($road === 're-filed' ? $made['live']->fresh()->primaryCategory()?->id : $made['draft']->fresh()->status)
+            ->toBe(match ($road) {
+                're-filed' => $made['news']->id,
+                'given a time' => 'scheduled',
+                default => 'published',
+            });
+    });
+})->with(['published', 'published at its time', 'given a time', 're-filed']);
+
+it('leaves a post due for the next run when its category changed section while the run waited', function (): void {
+    $made = app(Tenancy::class)->enter(1, function (): array {
+        $made = dlbBare();
+        dlbGive($made['draft'], dlbFile('nhap'));
+        $made['draft']->update(['status' => 'scheduled', 'published_at' => now()->subMinute()]);
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    // the run has read the post's section, and not yet asked for the lock
+    dlbOnce('from "workflows"', static fn () => dlbBeside(static fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true)));
+    $status = static fn (): string => app(Tenancy::class)->enter(1, static fn (): string => Entry::query()->findOrFail($made['draft']->id)->status);
+
+    $this->artisan('entries:publish-due');
+    expect($status())->toBe('scheduled');
+
+    $this->artisan('entries:publish-due')->assertSuccessful();
+    expect($status())->toBe('published');
+});
+
+it('lets no approval of the old section count when the category changed section meanwhile', function (string $road): void {
+    app(Tenancy::class)->enter(1, function () use ($road): void {
+        $made = dlbBare();
+        dlbGive($made['draft'], dlbFile('nhap'));
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        $made['draft']->update(['status' => 'pending', 'workflow_state' => 'pending']);
+        // the change of the sections the write waited for is done when the lock is given
+        dlbOnce('pg_advisory_xact_lock_shared', static fn () => DB::update('update taxonomies set parent_id = ?, path = (select path from taxonomies where id = ?) || id::text::ltree where id = ?', [$made['group']->id, $made['group']->id, $made['news']->id]));
+
+        expect(static fn () => DB::transaction(static fn () => $road === 'now'
+            ? app(ApplyEntryWorkflowTransition::class)->handle($made['draft']->fresh(), 'vi', $made['user'], 'approve')
+            : app(ApproveEntryForLater::class)->approve($made['draft']->fresh(), 'vi', $made['user'], 'approve', now()->addHour())))
+            ->toThrow(InvalidTransitionException::class);
+        expect($made['draft']->fresh()->status)->toBe('pending');
+    });
+})->with(['now', 'later']);
+
+it('takes the lock of the sections for another main category alone', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $made = dlbBare();
+        $locks = static function (Closure $write): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $write();
+            DB::disableQueryLog();
+
+            return count(array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $sql): bool => str_contains($sql, 'pg_advisory_xact_lock_shared')));
+        };
+        $assign = static fn (array $categories) => app(EntryCategoryWriter::class)->assign($made['draft']->fresh(), $categories, $made['user']);
+
+        expect($locks(static fn () => $assign([$made['news']->id])))->toBe(0)
+            ->and($locks(static fn () => $assign([$made['news']->id, $made['group']->id])))->toBe(0)
+            ->and($locks(static fn () => $assign([$made['group']->id])))->toBe(1);
+
+        // and a draft that saves itself
+        $made['user']->givePermissionTo('entries.view');
+        $editor = Livewire::actingAs($made['user'])->test(EntryEditor::class, ['ulid' => $made['draft']->ulid])->set('title', 'Tên mới');
+        expect($locks(static fn () => $editor->call('autosave')->assertHasNoErrors()))->toBe(0)
+            ->and($made['draft']->fresh()->translationFor('vi')?->title)->toBe('Tên mới');
+    });
+});
+
+it('refuses a category whose posts lack a file before it locks any of them', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $made = dlbComing();
+        $this->actingAs($made['user']);
+        dlbPost($made['news'], ['status' => 'published', 'published_at' => now()->subDay()]);
+        dlbPost($made['news'], ['status' => 'published', 'published_at' => now()->subDay()])->delete();
+        // a section of its own inside the branch keeps its posts: they are not counted
+        $nested = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0, 'parent_id' => $made['news']->id]);
+        $nested->translations()->create(['locale' => 'vi', 'name' => 'Riêng', 'slug' => 'rieng']);
+        ContentSection::query()->create(['key' => 'rieng', 'label' => 'rieng', 'entry_type' => 'post', 'taxonomy_id' => $nested->id, 'permission_prefix' => 'entries', 'sort_order' => 3]);
+        dlbPost($nested->fresh(), ['status' => 'published', 'published_at' => now()->subDay()]);
+        $root = Taxonomy::query()->findOrFail($made['group']->parent_id);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $refused = null;
+        try {
+            DB::transaction(static fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $root, 0, true));
+        } catch (TaxonomyChangeRejectedException $refusal) {
+            $refused = [$refusal->reason, $refusal->count];
+        }
+        DB::disableQueryLog();
+        $locks = array_filter(DB::getQueryLog(), static fn (array $query): bool => $query['bindings'] === ['document_sections:1'] || str_contains($query['query'], 'for key share')
+            || (str_contains($query['query'], 'from "entries"') && str_contains($query['query'], 'for update')));
+
+        expect($refused)->toBe(['documents_no_file', 2])->and(array_values($locks))->toBe([]);
+
+        // without them it moves, the nested section's own post and all
+        Entry::withTrashed()->where('status', 'published')->whereDoesntHave('taxonomies', static fn ($q) => $q->whereKey($nested->id))->whereKeyNot($made['post']->id)->update(['status' => 'draft']);
+        app(MoveTaxonomy::class)->handle($made['news']->fresh(), $root, 0, true);
+        expect($made['news']->fresh()->parent_id)->toBe($root->id);
+    });
+});
+
+it('locks every post whose address may follow the category before the lock of the sections', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $made = dlbComing();
+        $this->actingAs($made['user']);
+        dlbAddressesFollow();
+        dlbPost($made['news'], ['status' => 'published', 'published_at' => now()->subDay()]);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $reason = dlbReason(static fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true));
+        DB::disableQueryLog();
+        $sql = array_column(DB::getQueryLog(), 'query');
+        $every = array_key_first(array_filter($sql, static fn (string $query): bool => str_contains($query, 'from "entries"') && str_contains($query, 'for update) as "held"') && ! str_contains($query, 'mediables')));
+        $lock = array_key_first(array_filter(DB::getQueryLog(), static fn (array $query): bool => $query['bindings'] === ['document_sections:1']));
+
+        expect($reason)->toBe('documents_no_file')
+            ->and($every)->not->toBeNull()
+            ->and($lock)->toBeGreaterThan($every);
+        // no post is locked by the change once it holds the sections
+        expect(array_filter(array_slice($sql, (int) $lock), static fn (string $query): bool => str_contains($query, 'from "entries"') && str_contains($query, 'for update')))->toBe([]);
+    });
+});
+
+it('keeps the file of a post that went live while the category waited to come in', function (): void {
+    $made = app(Tenancy::class)->enter(1, function (): array {
+        $made = dlbComing();
+        $made['draft'] = dlbPost($made['news']);
+        $made['its'] = dlbFile('moi-dang');
+        dlbGive($made['draft'], $made['its']);
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    // the posts and their files are held, the lock of the sections is not asked for yet
+    dlbOnce('for key share skip locked', static fn () => dlbBeside(static fn () => app(PublishEntry::class)->handle(Entry::query()->findOrFail($made['draft']->id), 'vi', $made['user'])));
+    $stopped = null;
+    dlbOnce('as "unfinished"', static function () use ($made, &$stopped): void {
+        $stopped = dlbStopped(static fn () => app(TrashMedia::class)->trash(Media::query()->whereKey($made['its']->id)->get()));
+    });
+
+    app(Tenancy::class)->enter(1, static fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true));
+
+    expect($stopped)->toContain('lock timeout')->toContain('"media"');
+    app(Tenancy::class)->enter(1, function () use ($made): void {
+        expect($made['draft']->fresh()->status)->toBe('published')
+            ->and($made['news']->fresh()->parent_id)->toBe($made['group']->id)
+            ->and(app(TrashMedia::class)->trash(Media::query()->whereKey($made['its']->id)->get()))->toBeEmpty()
+            ->and($made['its']->fresh()->deleted_at)->toBeNull();
+    });
+});
+
+it('tells the person to try again when their change met another one, and the page goes on', function (string $screen): void {
+    app(Tenancy::class)->enter(1, function () use ($screen): void {
+        $made = dlbBare();
+        $made['user']->givePermissionTo('entries.view');
+        $clash = static fn () => DB::statement("do $$ begin raise exception 'met another change' using errcode = '40P01'; end $$");
+        if ($screen === 'categories') {
+            $page = Livewire::actingAs($made['user'])->test(Categories::class);
+            dlbOnce('update "taxonomies"', $clash);
+            $sub = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 1, 'parent_id' => $made['news']->parent_id]);
+            $sub->translations()->create(['locale' => 'vi', 'name' => 'Khác', 'slug' => 'khac']);
+            $answer = $page->call('move', 'posts', $sub->ulid, $made['news']->ulid, 0, true)->effects['returns'][0] ?? null;
+            expect($answer)->toBe(['ok' => false, 'reason' => 'conflict', 'message' => __('categories.band_err_generic')])
+                ->and($sub->fresh()->parent_id)->toBe($made['news']->parent_id);
+
+            return;
+        }
+        $page = Livewire::actingAs($made['user'])->test(EntryEditor::class, ['ulid' => $made['draft']->ulid])->set('title', 'Tên mới');
+        dlbOnce($screen === 'publish' ? 'pg_advisory_xact_lock_shared' : 'update "entry_translations"', $clash);
+        $page->call($screen === 'autosave' ? 'autosave' : 'publish');
+        $screen === 'autosave' ? $page->assertHasNoErrors() : $page->assertHasErrors('workflow')->assertSee(__('entries.bulk_conflict'));
+        // the draft is not on the website; what was saved before the clash stays, the rest is taken back
+        expect($made['draft']->fresh()->status)->toBe('draft')
+            ->and($made['draft']->fresh()->translationFor('vi')?->title)->toBe($screen === 'publish' ? 'Tên mới' : 'Catalogue');
+
+        $page->call('publish')->assertHasNoErrors();
+        expect($made['draft']->fresh()->status)->toBe('published')
+            ->and($made['draft']->fresh()->translationFor('vi')?->title)->toBe('Tên mới');
+    });
+})->with(['categories', 'publish', 'save before publish', 'autosave']);
