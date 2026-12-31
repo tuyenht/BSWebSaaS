@@ -363,6 +363,20 @@ it('goes on past a website that fails, and runs for one website when asked', fun
         ->and(odlRows(1))->toBe(ODL_ONE);
 });
 
+it('counts a section that was kept though a step after its commit failed, and ends with a failure', function (): void {
+    odlPlan();
+    ContentSection::created(function (ContentSection $section): void {
+        if ($section->site_id === 1) {
+            DB::afterCommit(static fn () => throw new RuntimeException('a step after the commit'));
+        }
+    });
+
+    expect(Artisan::call('cms:open-document-library'))->toBe(1)
+        ->and(Artisan::output())->toContain('Checked 2 website(s); created the section on 2; failed on 1.')
+        ->and(odlRows(1))->toBe(ODL_ONE)
+        ->and(odlRows(2))->toBe(ODL_ONE);
+});
+
 it('creates nothing for a website without the feature, whether or not plans decide what is written', function (bool $enforced): void {
     config(['tenancy.writes_by_plan' => $enforced]);
 
