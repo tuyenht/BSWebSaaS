@@ -72,3 +72,15 @@ it('replaces the whole number and keeps a label that holds a time', function (st
     'dotted hours only' => ['Hỗ trợ 08.00 - 17.30', 'Hỗ trợ 08.00 - 17.30'],
     'short code' => ['Tổng đài 1022', '0988 888 888'],
 ]);
+
+it('gives the footer the main menu’s links in one column when its own area has no menu', function (): void {
+    $main = [
+        ['label' => 'Giới thiệu', 'url' => '/gioi-thieu', 'children' => [['label' => 'Con', 'url' => '/con']]],
+        ['label' => 'Nhóm', 'url' => '#', 'children' => []],
+    ];
+    $own = [['label' => 'Cột', 'url' => '#', 'children' => []]];
+
+    expect(StorefrontChrome::footerColumns([], $main, 'Điều hướng'))->toEqual([['label' => 'Điều hướng', 'url' => '#', 'active' => false, 'children' => [['label' => 'Giới thiệu', 'url' => '/gioi-thieu', 'children' => []]]]])
+        ->and(StorefrontChrome::footerColumns($own, $main, 'Điều hướng'))->toBe($own)
+        ->and(StorefrontChrome::footerColumns([], [], 'Điều hướng'))->toBe([]);
+});

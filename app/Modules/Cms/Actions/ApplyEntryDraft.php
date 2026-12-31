@@ -59,8 +59,7 @@ final readonly class ApplyEntryDraft
         }
 
         try {
-            /** @var array{0: EntryDraft, 1: list<string>} $done */
-            $done = DB::transaction(function () use ($entry, $actor, $seenVersion): array {
+            return DB::transaction(function () use ($entry, $actor, $seenVersion): array {
                 Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
                 $entry->refresh();
 
@@ -112,18 +111,15 @@ final readonly class ApplyEntryDraft
                     'dropped_media' => $applied['dropped_media'],
                 ]);
 
-                return [$change, $applied['locales']];
+                // part of the same change as the text: a clash here takes both back
+                if ($applied['locales'] !== []) {
+                    $this->notifier->published($entry, $applied['locales'][0], $actor, $change);
+                }
+
+                return $applied['locales'];
             });
         } catch (RouteConflictException $e) {
             throw EntryDraftRejectedException::fromRouteConflict($e, $entry->id);
         }
-
-        [$change, $locales] = $done;
-
-        if ($locales !== []) {
-            $this->notifier->published($entry, $locales[0], $actor, $change);
-        }
-
-        return $locales;
     }
 }

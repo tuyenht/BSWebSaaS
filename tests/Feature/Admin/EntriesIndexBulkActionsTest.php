@@ -341,11 +341,13 @@ it('abandons the whole run on a deadlock and leaves the request usable', functio
             }
         });
 
+        Exceptions::fake();
         Livewire::actingAs($editor->fresh())->test(Index::class)
             ->set('selected', [$third->ulid, $first->ulid, $second->ulid])
             ->call('bulkDraft')
             ->assertDispatched('bs-toast', text: __('entries.bulk_conflict'))
             ->assertCount('selected', 3);   // kept, so "try again" is one click
+        Exceptions::assertReportedCount(1);   // told to the person, and still in the log
 
         // The first row's change went with the run, the third was never reached, and the request
         // transaction still answers queries.

@@ -236,10 +236,12 @@ final class AdminAddressLimit
             report($e);
         }
 
-        // the switch beside it (MemberAuthenticatorSwitch) is asked for on the same requests: one read for both
-        $rows = SiteSetting::query()->where('group_name', self::GROUP)->whereIn('key', [self::KEY, MemberAuthenticatorSwitch::KEY])->get(['key', 'value'])->pluck('value', 'key');
+        // the two beside it (MemberAuthenticatorSwitch, IdleLock) are asked for on the same requests: one read for all
+        $rows = SiteSetting::query()->where('group_name', self::GROUP)->whereIn('key', [self::KEY, MemberAuthenticatorSwitch::KEY, IdleLock::KEY])->get(['key', 'value'])->pluck('value', 'key');
         $switch = $rows->get(MemberAuthenticatorSwitch::KEY);
         MemberAuthenticatorSwitch::keep($this->cache, $siteId, is_array($switch) ? $switch : null);
+        $idle = $rows->get(IdleLock::KEY);
+        IdleLock::keep($this->cache, $siteId, is_array($idle) ? $idle : null);
 
         $shape = self::shape($rows->get(self::KEY));
         $addresses = array_column($shape['entries'], 'address');

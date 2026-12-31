@@ -233,6 +233,9 @@ Schedule::command('presence:purge')->dailyAt('18:33')->timezone('UTC')->withoutO
 // other daily job has.
 Schedule::command('cms:open-legal-documents')->dailyAt('19:07')->timezone('UTC')->withoutOverlapping(720);
 
+// The same for the «Thư viện tài liệu» section: 02:22 in Vietnam, a minute no other daily job has.
+Schedule::command('cms:open-document-library')->dailyAt('19:22')->timezone('UTC')->withoutOverlapping(720);
+
 // Posts AI wrote that nobody changed for seven days, with the texts they were written from,
 // and the runs over a text nobody changed for as long
 // (PurgeAiPostDrafts): 01:48 in Vietnam, beside no other daily job.

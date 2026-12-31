@@ -440,6 +440,8 @@ final class Account extends Component
      * when something else replaced it meanwhile (a reset, or an email change taken back), the one typed
      * here is no longer the account's, and it is refused as any wrong one.
      *
+     * An account that has no password is told how to get one, whatever was typed, and no try is counted.
+     *
      * No passkey of the member replaces the new password until it has passed step two under it.
      */
     public function changePassword(): void
@@ -449,6 +451,9 @@ final class Account extends Component
         $this->passwordOthers = 0;
         $this->resetErrorBag(['current_password', 'password', 'password_confirmation']);
         $user = $this->member();
+        if ($this->refusedWithoutPassword($user, 'current_password')) {
+            return;
+        }
 
         $errors = $this->passwordErrors();
         if ($errors !== []) {
@@ -2481,9 +2486,9 @@ final class Account extends Component
     }
 
     /**
-     * A change to two-step sign-in asks for the password again, so an account that has none (it signs
-     * in by a provider only) is refused with the sentence the page shows by the buttons: on $field
-     * where a dialog or step is open, in the toast where one was asked to open.
+     * A new password and a change to two-step sign-in ask for the password again, so an account that has
+     * none (it signs in by a provider only) is refused with the sentence the page shows by the buttons:
+     * on $field where a dialog or step is open, in the toast where one was asked to open.
      */
     private function refusedWithoutPassword(User $user, ?string $field = null): bool
     {

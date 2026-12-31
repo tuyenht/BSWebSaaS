@@ -211,6 +211,10 @@ final readonly class TransitionEntryStatus
 
     private function handleLocked(Entry $entry, EntryStatus $target, User $actor, ?DateTimeInterface $publishAt): void
     {
+        if ($target === EntryStatus::Scheduled) {
+            // the member's right and the post's section are judged by its category once locked, not by one loaded before
+            $entry->unsetRelation('taxonomies');
+        }
         $this->lockAndAuthorize($entry, $actor);
 
         // Every target here takes a live entry off the website (none is `published`): the live Home

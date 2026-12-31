@@ -692,6 +692,7 @@ export function noteAction(event) {
 // The page builder's preview is another document: what the person does in it is told by the builder.
 window.bsPersonActed = () => {
     actedAt = Date.now();
+    window.bsScreenUsed?.(); // and counts as use (admin-screen-lock.js)
 };
 
 export function askedByPerson(messages) {

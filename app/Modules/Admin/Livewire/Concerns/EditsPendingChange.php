@@ -47,6 +47,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
+use Throwable;
 
 /**
  * The pending change of a live entry, in the editor (design.md §8, board 07). While an approval
@@ -470,6 +471,10 @@ trait EditsPendingChange
                 $this->addError('workflow', SectionReadOnlyException::said($refused) ?? Cast::string(__('admin.wfb.err_forbidden')));
 
                 return;
+            } catch (Throwable $e) {
+                $this->addError('workflow', $this->conflict($e));
+
+                return;
             }
             $this->changeSettled(Cast::string(__('entries.chg.t_applied', ['langs' => $langs])));
 
@@ -623,6 +628,10 @@ trait EditsPendingChange
             return false;
         } catch (EntryNotGovernedException) {
             $this->addError('workflow', Cast::string(__('admin.wfb.err_not_governed')));
+
+            return false;
+        } catch (Throwable $e) {
+            $this->addError('workflow', $this->conflict($e));
 
             return false;
         }

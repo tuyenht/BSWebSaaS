@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Support;
 
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\SectionChangedMeanwhileException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Taxonomy;
@@ -42,15 +43,30 @@ use Illuminate\Support\Facades\DB;
  * lacksFileOnline() and brings such a post back as a draft (TransitionEntryStatus::restore()).
  *
  * The library's file is read under a shared lock (LegalDocumentFiles::holdAny), so guard(), guardLive(),
- * guardTime(), lacksFileOnline() and missing() are for a write in a transaction, never for a page being drawn.
+ * guardTime() and lacksFileOnline() are for a write in a transaction, never for a page being drawn.
+ *
+ * The section of a post must stay what the rule read until the write is done: a category that comes into a section
+ * meanwhile would bring the post along unasked. So the rule is asked under a lock of the website's sections shared
+ * by all who ask it (holdSections()), and a change that brings categories into one takes the same lock alone
+ * (changeSections()): it waits for the writes under way and then counts what they left, and a write that comes
+ * later waits for the change. The order of the locks: the posts, their files, this lock, the files again (those of
+ * a post that went live while the change waited), the rows of the categories. A load of a content pack then still
+ * locks the posts it writes itself: someone publishing one of those at that very moment may meet it, and one of
+ * the two is taken back whole and tried again.
+ * A category deleted takes no such lock: the posts it moves are locked one by one.
+ *
+ * The section is read once the lock is held, from the database: what the request remembers may be older. When it
+ * is, the request forgets it, and a post about to go live, to get a time to go live or to be re-filed while live is
+ * refused (SectionChangedMeanwhileException): its address and its approval flow were taken from the section it is
+ * no longer in. The next try judges the new one.
  *
  * A post belongs to the section through its main category (SectionResolver). One with no main category
  * is a document when it carries a document's facts: its type is what is missing. So a document re-filed
  * to another section keeps its facts and is an ordinary post there, but cannot lose its last category
  * while it is published: it would be a document again, without a type (a facet or a tag is no category).
- * Any other post is never refused. A post with a main category in another section costs guard() no read
- * of the facts, and none of its categories when they are loaded (its roads load them once, under the
- * lock); one with no main category costs the one read of the facts. The section's own category is not a
+ * Any other post lacks nothing. A post with a main category in another section costs guard() the lock and one
+ * read of its section, no read of the facts, and none of its categories when they are loaded (its roads load
+ * them once, under the post's lock); one with no main category costs the one read of the facts. The section's own category is not a
  * type: the editor files a post there while no type is picked. The rule does not ask whether the
  * website's plan includes the section: a post scheduled before the plan changed must not go up
  * unfinished either.
@@ -66,29 +82,59 @@ final readonly class LegalDocumentPublication
     public function __construct(private SectionResolver $sections, private ContentSections $own, private CurrentSite $site) {}
 
     /**
-     * Refuse to put $entry on the website while something is missing. $locale: the language going live
-     * (its title is the summary); null when every language goes live with the post.
+     * Until the transaction ends, no category comes into a section by a change that takes changeSections(). Taken
+     * after the post's row, and before the first write to a category: a change holds the lock while it waits for
+     * those. Many hold it together, so posts never wait for each other here.
+     */
+    public static function holdSections(): void
+    {
+        DB::select('select pg_advisory_xact_lock_shared(hashtextextended(?, 0))', [self::sectionsLock()]);
+    }
+
+    /**
+     * For a change that brings categories into one of the two sections: wait for every write that holds
+     * holdSections(), and keep the next ones waiting until the transaction ends. Taken after the posts and files
+     * the change locks, and before it writes a category. From then on it locks no post of its own accord: a post's
+     * write holds its row while it waits here. The files of the posts are held once more
+     * (LegalDocumentFiles::holdPublishedFiles()).
+     */
+    public static function changeSections(): void
+    {
+        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [self::sectionsLock()]);
+    }
+
+    private static function sectionsLock(): string
+    {
+        return 'document_sections:'.app(CurrentSite::class)->id();
+    }
+
+    /**
+     * Refuse to put $entry on the website while something is missing, or in a section its road has not judged it
+     * by. $locale: the language going live (its title is the summary); null when every language goes live with
+     * the post.
      *
      * @throws IncompleteLegalDocumentException
+     * @throws SectionChangedMeanwhileException its category came into another section while this waited: nothing is missing, try again
      */
     public function guard(Entry $entry, ?string $locale = null): void
     {
-        $missing = $this->missing($entry, $locale);
-        if ($missing !== []) {
-            throw IncompleteLegalDocumentException::for($missing);
-        }
+        $this->accept($this->judge($entry, $locale));
     }
 
     /**
      * Refuse a change that would leave a published post without what it needs, one in the Trash too (a
      * restore puts it back on the website as it is). A draft or a scheduled post is never refused here.
      *
+     * @param  bool  $refiled  the change gives the post another main category: its address follows that one's section, which must be the one remembered
+     *
      * @throws IncompleteLegalDocumentException
+     * @throws SectionChangedMeanwhileException as guard(), for a post that was re-filed
      */
-    public function guardLive(Entry $entry): void
+    public function guardLive(Entry $entry, bool $refiled = false): void
     {
         if ($entry->status === 'published') {
-            $this->guard($entry);
+            $judged = $this->judge($entry, null);
+            $this->accept(['lacks' => $judged['lacks'], 'moved' => $refiled && $judged['moved']]);
         }
     }
 
@@ -97,41 +143,81 @@ final readonly class LegalDocumentPublication
      * publish itself. An official document is not asked here: what it lacks is named when it goes live.
      *
      * @throws IncompleteLegalDocumentException
+     * @throws SectionChangedMeanwhileException as guard()
      */
     public function guardTime(Entry $entry): void
     {
-        if ($this->missing($entry) === [self::FILE]) {
-            throw IncompleteLegalDocumentException::for([self::FILE]);
-        }
+        $judged = $this->judge($entry, null);
+        $this->accept(['lacks' => $judged['lacks'] === [self::FILE] ? [self::FILE] : [], 'moved' => $judged['moved']]);
     }
 
     /** Whether $entry is a post of the document library stored as published while its file is gone. */
     public function lacksFileOnline(Entry $entry): bool
     {
-        return $entry->status === 'published' && $this->missing($entry) === [self::FILE];
+        return $entry->status === 'published' && $this->judge($entry, null)['lacks'] === [self::FILE];
     }
 
     /**
-     * The parts of PARTS that $entry lacks, or FILE alone for a post of the document library; empty when it
-     * has them all or is neither.
+     * How many published posts (in the Trash too) filed first under one of these categories have no file outside
+     * the Trash: what newlyUnfinished() would count once they are categories of the document library. Holds nothing.
      *
-     * @return list<string>
+     * @param  list<int>  $categories
      */
-    public function missing(Entry $entry, ?string $locale = null): array
+    public function withoutFileUnder(array $categories): int
+    {
+        return $categories === [] ? 0 : $this->withoutFile($categories)->count();
+    }
+
+    /**
+     * @param  array{lacks: list<string>, moved: bool}  $judged
+     *
+     * @throws IncompleteLegalDocumentException
+     * @throws SectionChangedMeanwhileException
+     */
+    private function accept(array $judged): void
+    {
+        if ($judged['lacks'] !== []) {
+            throw IncompleteLegalDocumentException::for($judged['lacks']);
+        }
+        if ($judged['moved']) {
+            throw new SectionChangedMeanwhileException;
+        }
+    }
+
+    /**
+     * lacks: the parts of PARTS that $entry lacks, or FILE alone for a post of the document library; empty when
+     * it has them all or is neither. moved: the section of its main category is not the one the request
+     * remembered, which is forgotten then.
+     *
+     * The section is read once holdSections() is held, from the database, so it stays so until the write is done.
+     *
+     * @return array{lacks: list<string>, moved: bool}
+     */
+    private function judge(Entry $entry, ?string $locale): array
     {
         if ($entry->type !== 'post') {
-            return [];
+            return ['lacks' => [], 'moved' => false];
         }
         $type = $entry->primaryCategory();
-        if ($type instanceof Taxonomy) {
-            $section = $this->sections->forCategory($type)['key'] ?? null;
-            if (DocumentLibrary::is($section)) {
-                return LegalDocumentFiles::holdAny($entry) ? [] : [self::FILE];
-            }
-            if ($section !== LegalDocumentSection::KEY) {
-                return [];
-            }
+        if (! $type instanceof Taxonomy) {
+            return ['lacks' => $this->factsLacking($entry, null, $locale), 'moved' => false];
         }
+        self::holdSections();
+        $section = $this->sections->storedKeyOf($type->id);
+
+        return [
+            'lacks' => match (true) {
+                DocumentLibrary::is($section) => LegalDocumentFiles::holdAny($entry) ? [] : [self::FILE],
+                $section === LegalDocumentSection::KEY => $this->factsLacking($entry, $type, $locale),
+                default => [],
+            },
+            'moved' => $this->sections->forgetIfChanged($type->id, $section),
+        ];
+    }
+
+    /** @return list<string> the parts an official document of $type (null: none picked) lacks; none for a post with neither a type nor facts */
+    private function factsLacking(Entry $entry, ?Taxonomy $type, ?string $locale): array
+    {
         $facts = LegalDocumentDetail::query()->find($entry->id);
         if (! $type instanceof Taxonomy && ! $facts instanceof LegalDocumentDetail) {
             return [];
@@ -197,7 +283,7 @@ final readonly class LegalDocumentPublication
     }
 
     /**
-     * Rows (id, lacks_file) of the published posts that break the rule: missing() for many posts at once, but for the
+     * Rows (id, lacks_file) of the published posts that break the rule: guard() for many posts at once, but for the
      * title, which no category or section changes. They are the posts filed first under a category of the
      * section that lack a fact or stand in the section's own category, and the posts with a document's
      * facts and no main category; and the posts filed first under a category of the document library that
