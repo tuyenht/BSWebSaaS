@@ -73,7 +73,7 @@
             @include('signup::partials.icon', ['name' => 'eye'])<span data-su-label>{{ __('signup.page.field.show') }}</span>
         </button>
     </div>
-    <p class="su-hint" id="su-password-hint">{{ __('signup.page.field.password_hint') }}</p>
+    <p class="su-hint" id="su-password-hint">{{ __('signup.page.field.password_hint', ['min' => $passwordMin]) }}</p>
     @error('password')<p class="su-err" id="su-password-err">@include('signup::partials.icon', ['name' => 'alert'])<span>{{ $message }}</span></p>@enderror
 
     @include('signup::partials.ticks', ['first' => $first])
