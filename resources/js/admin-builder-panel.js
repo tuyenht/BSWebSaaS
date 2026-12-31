@@ -382,6 +382,19 @@ export function panelParts() {
             globalThis.document?.querySelector(`#pb-right [data-pb-col="${i}.${col}"]`)?.scrollIntoView?.({ block: 'nearest' });
         },
 
+        // the place of a picture's part with none chosen yet, pressed on the page: that part's fields, the
+        // focus on «Chọn ảnh»; at 1023px and below in the panel's drawer
+        async colPicture(i, n) {
+            this.sub = null;
+            this.colOpen = null;
+            this.inspTab = 'content';
+            this.item = { i, list: 'items', n };
+            if (this.drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
+                this.openDrawer('right', this.$refs.h1fo);
+            }
+            await this.colFocus(`[data-pb-item="${i}.items.${n}"] [data-picker-home] button`);
+        },
+
         // another number of columns: the places of the parts may change, so none stays chosen and no press on
         // a part or a column of this block made after it, on what is still drawn, is sent. Of several numbers
         // pressed one after another only the last is sent: one on the way may be smaller and move parts

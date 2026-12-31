@@ -76,7 +76,9 @@ it('gives the page the words of an empty column’s place, its number left to th
     app(Tenancy::class)->enter(1, function (): void {
         $html = str_replace('\u0022', '"', html_entity_decode(addOnPageEditor(['entries.view', 'entries.create', 'entries.edit.any'])->html()));
 
-        expect($html)->toMatch('/"add_col":"[^"]*:n /');
+        expect($html)->toMatch('/"add_col":"[^"]*:n /')
+            // whose empty picture it is, for a screen reader
+            ->toMatch('/"add_part":"[^":]*:n [^":]*"/');
     });
 });
 
