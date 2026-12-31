@@ -583,6 +583,22 @@ it('records the channel and the key a call used, each only when known for certai
     }],
 ]);
 
+it('names no channel for a call with the server\'s key while the driver had two organisations, one retired before the call was recorded', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    alpOthers();
+    alpChannel();
+    $second = alpProvider();
+    alpAnswers();
+    $slot = alpBegun();
+    alpAsk($slot);
+    $second->update(['status' => 'retired']);
+
+    expect(alpEnd($slot))->toBe(10)
+        ->and(alpWhose())->toBe([0, null])
+        ->and(alpCharged()['input_tokens'])->toBe(1_000);
+});
+
 it('names the key of an attempt of several calls only when all used the same one, and the channel only within one organisation', function (Closure $catalog): void {
     seedTenancy();
     resetAiLedger();
@@ -622,6 +638,14 @@ it('names the key of an attempt of several calls only when all used the same one
         return [[0, null], function () use ($provider): void {
             alpProvider();
             alpKey($provider);
+        }];
+    }],
+    'the server\'s key, then a stored one of an organisation entered after the catalog was read' => [function (): array {
+        alpChannel();
+
+        return [[0, null], function (): void {
+            alpInput();
+            alpKey(alpProvider());
         }];
     }],
     'the server\'s key, then a stored one of another organisation' => [function (): array {

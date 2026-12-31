@@ -40,7 +40,7 @@ final class StoredModelPrices implements ModelPrices
     /** 1,000 USD per million tokens: a price above it is a slip, and the cost of a large call would pass an integer. */
     private const int MOST = 1_000_000_000;
 
-    /** @var array<string, array<string, list<array{id: int, owner: int, owners: int, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}>>> provider → model → each channel, its provider's row, how many providers the driver has, and its prices, newest first */
+    /** @var array<string, array<string, list<array{id: int, owner: int, owners: int, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}>>> provider → model → each channel, its provider's row, how many providers the driver has (retired ones too: a call may have been made before), and its prices, newest first */
     private array $channels = [];
 
     /** @var array<string, true> */
@@ -105,7 +105,7 @@ final class StoredModelPrices implements ModelPrices
             ->where('m.model_key', $model)->where('p.driver', $provider)
             ->where('c.status', '<>', 'retired')->where('p.status', '<>', 'retired')
             ->orderBy('c.id')->orderByDesc('r.effective_from')
-            ->selectSub(DB::table('ai_providers as o')->whereColumn('o.driver', 'p.driver')->where('o.status', '<>', 'retired')->selectRaw('count(*)'), 'owners')
+            ->selectSub(DB::table('ai_providers as o')->whereColumn('o.driver', 'p.driver')->selectRaw('count(*)'), 'owners')
             ->addSelect(['c.id as channel', 'c.provider_id as owner', 'r.effective_from', 'r.input_micro_usd_per_mtok', 'r.output_micro_usd_per_mtok', 'r.cache_write_micro_usd_per_mtok', 'r.cache_read_micro_usd_per_mtok'])
             ->get();
         try {
