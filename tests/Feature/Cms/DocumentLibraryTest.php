@@ -2458,13 +2458,15 @@ it('keeps a live post where it is when an approval came to govern its category a
     });
 });
 
-it('leaves the Trash as it is when the post went there, or was deleted for good, while the list waited for it', function (bool $purged): void {
-    $made = app(Tenancy::class)->enter(1, static fn (): array => dlbEdited(false));
-    $this->actingAs($made['user']);
-    app(Tenancy::class)->enter(1, function () use ($made, $purged): void {
+it('leaves the Trash as it is when the post went there, or was deleted for good, while the list waited for it', function (bool $purged, bool $limited): void {
+    $made = app(Tenancy::class)->enter(1, static fn (): array => $limited ? dlbInLimits(false) : dlbEdited(false));
+    $member = $made[$limited ? 'limited' : 'user'];
+    $this->actingAs($member);
+    app(Tenancy::class)->enter(1, function () use ($made, $member, $purged): void {
         $id = $made['post']->id;
         $since = now()->subDays(3)->startOfSecond();
-        $page = Livewire::actingAs($made['user'])->test(Index::class, ['section' => 'posts']);
+        app(CategoryScopes::class)->forget();
+        $page = Livewire::actingAs($member)->test(Index::class, ['section' => 'posts']);
         // the list has read the post, and not yet asked for its row
         dlbOnce('select * from "entries" where "entries"."id" = ?', static fn () => dlbBeside(static function () use ($id, $purged, $since): void {
             $post = Entry::query()->findOrFail($id);
@@ -2477,7 +2479,93 @@ it('leaves the Trash as it is when the post went there, or was deleted for good,
         $post = Entry::withTrashed()->find($id);
         expect($purged ? $post === null : $post?->deleted_at?->equalTo($since))->toBeTrue();
     });
-})->with(['in the Trash' => [false], 'for good' => [true]]);
+})->with(['in the Trash' => [false], 'for good' => [true]])->with(['a member without limits' => [false], 'a member with limits' => [true]]);
+
+it('moves only the sub-pages that are still there when a page goes to the Trash, and brings back only those', function (bool $purged): void {
+    $made = app(Tenancy::class)->enter(1, static function (): array {
+        $made = ['user' => dlbUser()];
+        foreach (['parent' => null, 'went' => 'parent', 'stays' => 'parent'] as $name => $under) {
+            $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'parent_id' => $under === null ? null : $made[$under]->id]);
+            $page->translations()->create(['locale' => 'vi', 'title' => 'Trang '.$name, 'slug' => 'trang-'.$name, 'status' => 'draft', 'body' => ['blocks' => []]]);
+            $made[$name] = $page->fresh();
+        }
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    app(Tenancy::class)->enter(1, function () use ($made, $purged): void {
+        $since = now()->subDays(3)->startOfSecond();
+        $live = static fn (): array => Entry::query()->whereKey([$made['parent']->id, $made['went']->id, $made['stays']->id])->orderBy('id')->pluck('id')->all();
+        $page = Livewire::actingAs($made['user'])->test(Index::class, ['type' => 'page']);
+        // the Home page question comes once the sub-pages have been read, before any row is asked for
+        $met = false;
+        $goes = static function () use ($made, $purged, $since, &$met): void {
+            $met = true;
+            dlbBeside(static fn () => $purged
+                ? DB::table('entries')->where('id', $made['went']->id)->delete()
+                : DB::table('entries')->where('id', $made['went']->id)->update(['deleted_at' => $since]));
+        };
+        dlbOnce('pg_advisory_xact_lock', static fn () => dlbOnce('select distinct "entry_id" from "entry_translations"', $goes));
+        $page->call('trash', $made['parent']->ulid, true)->assertOk();
+
+        $went = Entry::withTrashed()->find($made['went']->id);
+        expect($met)->toBeTrue()
+            ->and($live())->toBe([])
+            ->and($purged ? $went === null : $went?->deleted_at?->equalTo($since))->toBeTrue()
+            ->and($page->get('trashUndo'))->toBe([$made['parent']->ulid, $made['stays']->ulid]);
+
+        $page->call('undoTrash')->assertOk();
+        expect($live())->toBe([$made['parent']->id, $made['stays']->id]);
+    });
+})->with(['one in the Trash' => [false], 'one deleted for good' => [true]]);
+
+it('names the categories a member may write in when a post of the review inbox was filed elsewhere meanwhile', function (string $act): void {
+    $made = app(Tenancy::class)->enter(1, static function (): array {
+        $made = dlbInLimits(false);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        app(ApplyEntryWorkflowTransition::class)->handle($made['post']->fresh(), 'vi', $made['user'], 'submit');
+
+        return $made;
+    });
+    $this->actingAs($made['limited']);
+    app(Tenancy::class)->enter(1, function () use ($made, $act): void {
+        [$id, $to] = [$made['post']->id, $made['beside']->id];
+        $page = Livewire::actingAs($made['limited'])->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $made['post']->ulid)->set('seoTitle', 'Tiêu đề Google');
+        app(CategoryScopes::class)->forget();
+        // the inbox has loaded the post with its categories, and not yet asked for its row
+        dlbOnce('from "taxonomy_translations"', static fn () => dlbBeside(static fn () => DB::table('entry_taxonomies')->where('entry_id', $id)->where('position', 0)->update(['taxonomy_id' => $to])));
+        $act === 'seo' ? $page->call('saveSeo') : $page->call('apply', 'approve');
+
+        $post = $made['post']->fresh();
+        expect($post->primaryCategory()?->id)->toBe($to)
+            ->and($page->errors()->first($act))->toBe(__('entries.category_scope_only', ['categories' => 'Nhóm posts']))
+            ->and([$post->status, $post->translationFor('vi')?->seo_title])->toBe(['pending', null]);
+    });
+})->with(['Google texts' => ['seo'], 'approve' => ['inbox']]);
+
+it('names the categories a member may write in when the pending change files the post outside them', function (string $screen): void {
+    $governed = $screen !== 'the editor without an approval';
+    $made = app(Tenancy::class)->enter(1, static function () use ($governed): array {
+        $made = dlbInLimits();
+        $governed && app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        app(SaveEntryDraft::class)->handle($made['post']->fresh(), $made['user'], 'vi', ['title' => 'Tên mới'], ['primary_category_id' => $made['beside']->id]);
+        $governed && app(ApplyEntryDraftTransition::class)->handle($made['post']->fresh(), 'vi', $made['user'], 'submit', EntryDraft::query()->sole()->version());
+        app(CategoryScopes::class)->forget();
+
+        return $made;
+    });
+    $this->actingAs($made['limited']);
+    app(Tenancy::class)->enter(1, function () use ($made, $screen): void {
+        $stored = dlbStored($made);
+        $list = $screen === 'the list of changes';
+        $page = $list
+            ? Livewire::actingAs($made['limited'])->test(ReviewChanges::class)->call('openChange', $made['post']->ulid, 'approve')->call('confirmChange')
+            : Livewire::actingAs($made['limited'])->test(EntryEditor::class, ['ulid' => $made['post']->ulid])->call('askApplyChange')->call('applyChange');
+
+        expect($page->errors()->first($list ? 'changes' : 'workflow'))->toBe(__('entries.category_scope_only', ['categories' => 'Nhóm posts']))
+            ->and(dlbStored($made))->toEqual($stored);
+    });
+})->with(['the list of changes', 'the editor with an approval', 'the editor without an approval']);
 
 it('names the categories a member may write in, not their role, when the review inbox refuses for them', function (string $act): void {
     $made = app(Tenancy::class)->enter(1, static function (): array {

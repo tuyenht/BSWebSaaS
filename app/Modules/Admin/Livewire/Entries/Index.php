@@ -1346,14 +1346,16 @@ final class Index extends Component
                 // rows locked in id order, as every bulk path locks them: written in tree order, a sub-page with a lower
                 // id than its parent would wait on a bulk publish that holds it while that one waits on the parent
                 $locked = Entry::query()->whereKey(array_map(static fn (Entry $row): int => $row->id, $rows))->orderBy('id')->lockForUpdate()->get(ScheduledSubPages::COLUMNS);
+                // what went into the Trash meanwhile keeps the day it went; what was deleted for good is not said to be there,
+                // and neither has a category left to ask the member's limits about
+                $there = $locked->getDictionary();
+                $rows = array_values(array_filter($rows, static fn (Entry $row): bool => isset($there[$row->id])));
+                if (($rows[0]->id ?? null) !== $live->id) {
+                    return ['gone'];
+                }
                 app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the first question read them
                 if (! $user->can('delete', $live)) {
                     return ['refused'];
-                }
-                // what went into the Trash meanwhile keeps the day it went; what was deleted for good is not said to be there
-                $rows = array_values(array_filter($rows, static fn (Entry $row): bool => $locked->contains('id', $row->id)));
-                if (($rows[0]->id ?? null) !== $live->id) {
-                    return ['gone'];
                 }
                 $held = app(ScheduledSubPages::class)->heldOutOfTrash($locked, $user);
                 if ($held !== []) {

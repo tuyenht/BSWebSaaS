@@ -42,15 +42,22 @@ final class EntryRefusal
 
     /**
      * What a step of an approval that was refused says: the section the plan does not give, the categories
-     * the member may write in when the post is outside them, or that their role may not take the step.
+     * the member may write in when the post is outside them, or is to go outside them with its pending
+     * change, or that their role may not take the step. The post's category is read again: the screen may
+     * have loaded it before somebody filed the post elsewhere.
      */
     public static function ofStep(User $user, Entry $entry, AuthorizationException $refused): string
     {
+        $said = SectionReadOnlyException::said($refused);
+        if ($said !== null) {
+            return $said;
+        }
         $scopes = app(CategoryScopes::class);
+        $limits = $scopes->refusal($user);
 
-        return SectionReadOnlyException::said($refused) ?? ($scopes->coversEntry($user, $entry)
-            ? Cast::string(__('admin.wfb.err_forbidden'))
-            : self::scopeWhy($entry->type, $scopes->refusal($user)));
+        return $refused->getMessage() === $limits || ! $scopes->coversEntry($user, $entry->withoutRelations())
+            ? self::scopeWhy($entry->type, $limits)
+            : Cast::string(__('admin.wfb.err_forbidden'));
     }
 
     /**
