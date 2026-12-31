@@ -314,6 +314,8 @@ test('another tab covers and uncovers this one', () => {
     assert.equal(sent.length, 0);
     fromOtherTab({ key: 'k2', by: 'm2', locked: false }); // a later sign-in on this device
     assert.equal(covered(), true);
+    fromOtherTab({ key: 'k2', by: 'm1', locked: false }); // also of the same member
+    assert.equal(covered(), true);
     fromOtherTab({ key: 'k1', by: 'm1', locked: false });
     assert.equal(covered(), false);
 });

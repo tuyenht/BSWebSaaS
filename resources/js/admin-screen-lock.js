@@ -402,7 +402,7 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
         answered(status, body) {
             if (status === 200 && body?.result === 'confirmed') {
                 window.bsSessionTouch?.({ status });
-                writeMark(coveredFor, false, member);
+                writeMark(coveredFor, false, coveredBy);
                 uncover();
             } else if (ended(status)) {
                 window.location.assign(expiredUrl(document.querySelector('meta[name="bs-session-expired"]')?.content ?? ''));
