@@ -809,3 +809,19 @@ it('draws the expired badge, hidden parent, deep place and last menu states with
         ->assertSeeHtml(['badgeExpired(r.it)', 'r.underHidden', 'setArea(a, l', 'm.delWhy']);
     msIn(1, fn () => Livewire::actingAs($this->editor->fresh())->test(MenusIndex::class)->assertViewHas('zone', 'Asia/Ho_Chi_Minh'));
 });
+
+it('does not call the footer empty where it lists the main menu’s links', function (?array $footer, bool $empty): void {
+    $menu = msIn(1, fn () => app(SaveMenu::class)->handle(null, 'Menu chính'));
+    msCall($this->editor, 'assign', 'primary', 'vi', $menu->ulid);
+    if ($footer !== null) {
+        msIn(1, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'footer', 'value' => $footer]));
+    }
+
+    $areas = collect(msCall($this->editor, 'selfCheck', $menu->ulid)['issues'])->where('code', 'area_empty')->pluck('area')->all();
+
+    expect(in_array('footer', $areas, true))->toBe($empty);
+})->with([
+    'the classic footer' => [null, false],
+    'a rich footer that falls back' => [['columns_fallback' => 'primary'], false],
+    'a rich footer that does not' => [['about' => 'Cũ'], true],
+]);

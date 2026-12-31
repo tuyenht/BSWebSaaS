@@ -1,6 +1,8 @@
 <?php
 
+use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\WebAnalytics;
 
@@ -15,6 +17,7 @@ const WA_TOKEN = '0123456789abcdef0123456789abcdef';
 
 beforeEach(function (): void {
     seedTenancy();
+    enableTrackingIntegrations(1, 2); // tracking tools run on a plan that has them
     seedHomepage(1, 'Trang chủ');
 });
 
@@ -45,6 +48,15 @@ it('closes every storefront page with the beacon’s token as data, once, just b
     'the home page' => ['http://a.test/', 200],
     'the site’s own 404 page' => ['http://a.test/khong-co-trang-nay', 404],
 ]);
+
+it('prints nothing on a plan without the tracking tools, and keeps the token', function (): void {
+    waSetting(['cloudflare_token' => WA_TOKEN]);
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->updateOrCreate(['feature_key' => SiteIntegrations::FEATURE_INTEGRATIONS], ['value' => false]));
+    app()->forgetScopedInstances();
+
+    expect((string) $this->get('http://a.test/')->assertOk()->getContent())->not->toContain('data-sf-beacon')->not->toContain(WA_TOKEN)
+        ->and(app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('key', 'web_analytics')->first()?->value))->toBe(['cloudflare_token' => WA_TOKEN]);
+});
 
 it('prints nothing without a well-formed token', function (mixed $value): void {
     if ($value !== null) {

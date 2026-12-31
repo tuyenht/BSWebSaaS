@@ -246,8 +246,8 @@ it('draws every on/off switch of the admin with the one shared switch', function
     // page 1 (the Bộ Công Thương notice), the search settings page 1 (in its field loop: Google, sitemap),
     // the menus screen 3 (auto-add, the large panel, one per display option in a loop), the
     // the product settings page 3 (the reference price, the number in stock, the phone menu's products tab), the
-    // integrations page 4 (one per verification provider and one per tool, each in a loop; the server-side row
-    // in the advanced tools group and its twin in the «Nâng cao» panel, board «Tích hợp & Theo dõi»), a block button's "open in a new tab" 1, the
+    // integrations page 5 (one per verification provider and one per tool, each in a loop; the server-side row
+    // in the advanced tools group and its twin in the «Nâng cao» panel, the Cloudflare Web Analytics row, board «Tích hợp & Theo dõi»), a block button's "open in a new tab" 1, the
     // plans list 2 (the upgrade invitation, one per plan row in a loop), the plan editor 1 (on sale),
     // my account 2 (one per notification kind and channel, in a loop; high contrast), the website look 2 (Có tìm kiếm, the notice bar),
     // the product editor 1 (one per label, in a loop: Nổi bật, Bán chạy), the forms list 2 (one per
@@ -258,7 +258,7 @@ it('draws every on/off switch of the admin with the one shared switch', function
     // row in a loop; Gợi ý chọn and Đang bán of the plan being built; Đang bán, one per add-on row in a loop),
     // the rich editor's «Chèn video» 1 (one per player option in a loop), a list block's filters 1 (one partial for every filter),
     // the console's «Thương hiệu trắng» 1 (the footer's «Phát triển bởi» line), «Văn phong thương hiệu» 1 (whether the AI follows it)
-    expect($found)->toBe(54);
+    expect($found)->toBe(55);
 });
 
 it('sizes the image picker and theme panel buttons by the shared control tokens', function (string $view, string $marker, string $size): void {

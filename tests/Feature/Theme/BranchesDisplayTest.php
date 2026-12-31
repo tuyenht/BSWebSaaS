@@ -114,7 +114,29 @@ it('opens map links safely and calls the site hotline', function (): void {
     $html = branchesPage([branchFormBlock()]);
 
     expect($html)->toContain('target="_blank" rel="noopener"')
-        ->and($html)->toMatch('~<a class="sf-bmap__btn sf-bmap__btn--dark" href="tel:0915668383">Gọi điện</a>~');
+        ->and($html)->toMatch('~<a class="sf-bmap__btn sf-bmap__btn--dark" data-sf-bmap-call href="tel:0915668383">Gọi điện</a>~');
+});
+
+it('dials a branch’s own number, the company’s for a branch with none', function (): void {
+    $footer = ['factories' => [
+        ['title' => 'Nhà máy 1', 'map_query' => 'Xuân Sơn', 'phone' => '0243 111 222'],
+        ['title' => 'Nhà máy 2', 'map_query' => 'Sơn Tây'],
+        ['title' => 'Nhà máy 3', 'map_query' => 'Bắc Ninh', 'phone' => 'gọi văn phòng'],
+    ]];
+
+    $html = branchesPage([branchFormBlock()], footer: $footer);
+    preg_match_all('~data-tel="([^"]*)"~', $html, $tels);
+    expect($html)->toMatch('~data-sf-bmap-call href="tel:0243111222">Gọi điện</a>~')
+        ->and($tels[1])->toBe(['tel:0243111222', 'tel:0915668383', 'tel:0915668383']);
+});
+
+it('keeps the call button for the branches that have a number when the company has none', function (): void {
+    $html = branchesPage([branchFormBlock()], profile: false, footer: ['factories' => [
+        ['title' => 'Nhà máy 1', 'map_query' => 'Xuân Sơn'],
+        ['title' => 'Nhà máy 2', 'map_query' => 'Sơn Tây', 'phone' => '0243 111 222'],
+    ]]);
+
+    expect($html)->toMatch('~data-sf-bmap-call href=""\s+hidden\s*>Gọi điện</a>~')->toContain('data-tel="tel:0243111222"')->toContain('data-tel=""');
 });
 
 it('leaves the call button out when the site has no phone number', function (): void {
