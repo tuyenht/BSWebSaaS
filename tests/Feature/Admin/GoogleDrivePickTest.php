@@ -411,6 +411,7 @@ it('sends no browser on to Google\'s answer twice, nor after twenty minutes', fu
     // another request that found the state before the first one forgot it gets nothing either
     $kept = Cache::get('oauth-state:'.($twice = gdpAsked(gdpStart($this, $member, gdpPickCode()))['state']));
     gdpCallback($this, $twice)->assertRedirectContains('/admin/media/sources/return?token=');
+    gdpCallback($this, $twice.':used');
     Cache::put('oauth-state:'.$twice, $kept, 600);
     gdpCallback($this, $twice)->assertRedirect('http://a.test/admin/login?oauth_error=state_mismatch');
 
@@ -590,6 +591,18 @@ it('exchanges nothing for a pick that is already over', function (string $ended)
     Http::assertNothingSent();
     expect(gdpTicket($member, $code)?->state->value)->toBe($ended);
 })->with(['cancelled', 'failed', 'ready']);
+
+it('exchanges nothing for a ticket of another source', function (): void {
+    $member = gdpMember();
+    [$return, $nonce] = gdpThroughGoogle($this, $member, PickTickets::mint());
+    $other = PickTickets::mint();
+    gdpIn($member, fn (PickTickets $tickets, Request $request): bool => $tickets->open($request, $other, 'another-source', null));
+    $data = (array) OAuthRoundTrip::take(substr($return, -48));
+    gdpGoogle();
+    gdpBack($this, $member, 'http://a.test/admin/media/sources/return?token='.OAuthRoundTrip::hold([...$data, 'ticket' => PickTickets::keyOf($other)]), $nonce)->assertRedirect(GDP_LIBRARY);
+
+    gdpAssertNotExchanged($member, $other);
+});
 
 it('exchanges nothing once the member signs in another way', function (array $change): void {
     $member = gdpMember();

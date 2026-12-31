@@ -216,13 +216,13 @@ it('writes nothing for a token it does not know', function (): void {
     [$return, $nonce] = alThroughProvider($this, alMember(), 'connect');
     alAssertFailedScreen($this->withCookie('oauth_login_nonce', $nonce)->get(substr($return, 0, -48).str_repeat('A', 48)), 'connect');
 
-    expect(Cache::has('oauth-return:'.hash('sha256', str_repeat('A', 48)).':used'))->toBeFalse();
+    expect(Cache::has('oauth-used:'.hash('sha256', 'oauth-return:'.hash('sha256', str_repeat('A', 48)))))->toBeFalse();
 });
 
 it('gives a token only to the first request that claims it', function (): void {
     [$return, $nonce] = alThroughProvider($this, alMember(), 'connect');
     // claimed by another request, which has not taken the answer yet
-    Cache::add('oauth-return:'.hash('sha256', substr($return, -48)).':used', 1, 240);
+    Cache::add('oauth-used:'.hash('sha256', 'oauth-return:'.hash('sha256', substr($return, -48))), 1, 240);
 
     alAssertFailedScreen($this->withCookie('oauth_login_nonce', $nonce)->get($return), 'connect');
     alNothingStored();
