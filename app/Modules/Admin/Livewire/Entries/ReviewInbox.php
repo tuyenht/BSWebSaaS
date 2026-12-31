@@ -54,6 +54,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Js;
+use Illuminate\Support\MessageBag;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -994,7 +995,9 @@ final class ReviewInbox extends Component
                 // A reason being typed was for the post that left, never for the one that takes its place.
                 if ($this->noteOpen) {
                     $this->closeNote();
-                    if ($this->getErrorBag()->isEmpty()) {
+                    /** @var MessageBag $said */
+                    $said = $this->getErrorBag();
+                    if ($said->isEmpty()) {
                         $this->addError('inbox', __('admin.inbox.err_gone'));
                     }
                 }
