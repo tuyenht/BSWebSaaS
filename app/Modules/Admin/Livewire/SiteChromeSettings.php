@@ -22,6 +22,7 @@ use App\Modules\Theme\Chrome\StorefrontChrome;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\MessageBag;
 use Illuminate\View\View;
 use Livewire\Attributes\Authorize;
 use Livewire\Attributes\Layout;
@@ -180,7 +181,7 @@ final class SiteChromeSettings extends Component
     public function remove(string $list, string $id): void
     {
         $i = $this->place($list, $id);
-        if ($i === null) {
+        if ($i === null || ! in_array($list, ['top', 'branches'], true)) {
             return;
         }
         $this->clean();
@@ -192,9 +193,9 @@ final class SiteChromeSettings extends Component
         } else {
             unset($this->branches[$id]);
         }
-        foreach (array_keys($this->getErrorBag()->getMessages()) as $key) {
-            if (str_starts_with((string) $key, "{$list}.{$id}")) {
-                $this->resetErrorBag((string) $key);
+        foreach ($this->errorKeys() as $key) {
+            if (str_starts_with($key, "{$list}.{$id}")) {
+                $this->resetErrorBag($key);
             }
         }
         $this->notify(__('admin.chrome.removed', ['name' => $label]));
@@ -221,7 +222,7 @@ final class SiteChromeSettings extends Component
         }
         $ids = $this->order[$list];
         array_splice($ids, max(0, Cast::int($undo['at'] ?? null)), 0, [$id]);
-        $this->order[$list] = array_values($ids);
+        $this->order[$list] = $ids;
     }
 
     #[Authorize('settings.manage')]
@@ -599,13 +600,21 @@ final class SiteChromeSettings extends Component
         return $out;
     }
 
+    /** @return list<string> the fields that show an error */
+    private function errorKeys(): array
+    {
+        $bag = $this->getErrorBag();
+
+        return $bag instanceof MessageBag ? array_map(strval(...), array_keys($bag->getMessages())) : [];
+    }
+
     /** After a field is left: its own error shows, and errors that are fixed go away. */
     private function recheck(string $name): void
     {
         $changes = $this->changes();
         $problems = $this->problems($changes);
         $field = preg_replace('/\A((?:top|branches)\.[^.]+\.text|(?:top|branches)\.[^.]+\.[^.]+|footer\.[^.]+).*\z/', '$1', $name) ?? $name;
-        $shown = array_keys($this->getErrorBag()->getMessages());
+        $shown = $this->errorKeys();
         $this->resetErrorBag();
         foreach ($problems as $key => $message) {
             if ($key === $field || in_array($key, $shown, true)) {

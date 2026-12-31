@@ -92,7 +92,7 @@ final class SetSiteChrome
                 if (self::save($row, $value, $next)) {
                     $parts[] = 'footer';
                     if ($factories !== null) {
-                        BranchList::syncUsage(Cast::int($row->getKey()), $next['factories'] ?? null);
+                        BranchList::syncUsage(Cast::int($row->getKey()), $next['factories']);
                     }
                 }
             }
@@ -131,7 +131,9 @@ final class SetSiteChrome
      */
     private static function put(array $value, string $path, mixed $new): array
     {
-        [$head, $rest] = array_pad(explode('.', $path, 2), 2, null);
+        $parts = explode('.', $path, 2);
+        $head = $parts[0];
+        $rest = $parts[1] ?? null;
         if ($rest !== null) {
             $new = self::put(Cast::arr($value[$head] ?? null), $rest, $new);
             $new = $new === [] ? null : $new;

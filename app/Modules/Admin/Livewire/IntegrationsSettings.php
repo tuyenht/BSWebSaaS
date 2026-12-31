@@ -982,7 +982,7 @@ final class IntegrationsSettings extends Component
     {
         $this->resetErrorBag('cloudflareToken');
         $token = trim($this->cloudflareToken);
-        if (! $this->cloudflareOn || WebAnalytics::valid($token) || ($token === '' && ! $onSave)) {
+        if (! $this->cloudflareOn || WebAnalytics::token(['cloudflare_token' => $token]) !== null || ($token === '' && ! $onSave)) {
             return true;
         }
         $this->addError('cloudflareToken', $token === ''

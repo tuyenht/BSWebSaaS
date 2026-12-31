@@ -43,9 +43,8 @@ final class WebAnalytics
         if (preg_match('/["\']?token["\']?\s*:\s*["\']([0-9a-f]{32})["\']/i', $typed, $found) === 1) {
             $typed = $found[1];
         }
-        $token = strtolower($typed);
 
-        return self::valid($token) ? $token : null;
+        return self::token(['cloudflare_token' => strtolower($typed)]);
     }
 
     /**
