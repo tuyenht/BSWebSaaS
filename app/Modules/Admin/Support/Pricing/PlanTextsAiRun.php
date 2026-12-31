@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Pricing;
 
 use App\Modules\Admin\Support\Ai\AiAttempt;
+use App\Modules\Admin\Support\Ai\AiProviderSpend;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\AiTranslationRun;
 use App\Modules\Admin\Support\Ai\AiUsageLedger;
@@ -165,6 +166,7 @@ final readonly class PlanTextsAiRun
     {
         $use = $slot->usage;
         $channel = AiGateway::channelOf(AiTask::Translate, $use);
+        $cost = AiGateway::costMicroUsd(AiTask::Translate, $use->inputTokens(), $use->outputTokens(), $use->cacheReadTokens(), $use->cacheWriteTokens(), $slot->startedAt(), AiGateway::candidatesOf(AiTask::Translate, $use));
         $this->ledger->settlePlatform(new AiAttempt(
             ulid: Str::upper($slot->attempt()),
             requestUlid: Str::upper($slot->attempt()),
@@ -174,7 +176,7 @@ final readonly class PlanTextsAiRun
             keyId: $use->keyId(),
             status: $ok ? 'ok' : 'failed',
             period: $this->ai->period(),
-            costMicroUsd: AiGateway::costMicroUsd(AiTask::Translate, $use->inputTokens(), $use->outputTokens(), $use->cacheReadTokens(), $use->cacheWriteTokens(), $slot->startedAt(), $channel),
+            costMicroUsd: $cost,
             errorCode: $ok ? null : 'no_answer',
             inputTokens: $use->inputTokens(),
             outputTokens: $use->outputTokens(),
@@ -183,6 +185,7 @@ final readonly class PlanTextsAiRun
             latencyMs: $slot->latencyMs(),
             userId: Cast::int($actor->getKey()),
         ));
+        AiProviderSpend::recorded($channel, $use->keyId(), $cost);
     }
 
     /**

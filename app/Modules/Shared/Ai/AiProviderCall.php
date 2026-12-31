@@ -41,7 +41,7 @@ final readonly class AiProviderCall
         return app(AiKeySource::class)->mayCall(self::providerOf($task));
     }
 
-    /** Whether no call of the job $task was made in this request or job, because there was no key for it. */
+    /** Whether no call of the job $task was made in this request or job, because the provider may not be called: no key, a pause, its daily ceiling. */
     public static function refused(string $task): bool
     {
         return app(AiKeySource::class)->refused(self::providerOf($task));
