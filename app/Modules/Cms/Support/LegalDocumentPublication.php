@@ -11,10 +11,13 @@ use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -86,16 +89,36 @@ final readonly class LegalDocumentPublication
     /** What a post of the document library must have. */
     public const string FILE = 'file';
 
+    /** How long a post's write waits for a change of the categories (holdSections()). */
+    private const string SECTIONS_WAIT = '3s';
+
     public function __construct(private SectionResolver $sections, private ContentSections $own, private CurrentSite $site, private PermalinkConfig $permalinks) {}
 
     /**
      * Until the transaction ends, no category changes section or place by a change that takes changeSections(). Taken
      * after the post's row, and before the first write to a category: a change holds the lock while it waits for
-     * those. Many hold it together, so posts never wait for each other here.
+     * those. Many hold it together, so posts never wait for each other here. A move of a category with thousands of
+     * posts can hold it for long: who waits SECTIONS_WAIT for it is told to try again, instead of keeping a web
+     * worker. A shorter limit the transaction has already is kept, and the setting is as before afterwards.
+     *
+     * @throws DeadlockException it was not free in time: nothing is wrong with the post, try again
      */
     public static function holdSections(): void
     {
-        DB::select('select pg_advisory_xact_lock_shared(hashtextextended(?, 0))', [self::sectionsLock()]);
+        try {
+            // one statement, its parts done from left to right; the limit goes with the statement when it fails
+            DB::select(
+                "select set_config('lock_timeout', case was.v when '0' then ? else was.v end, true),
+                pg_advisory_xact_lock_shared(hashtextextended(?, 0)),
+                set_config('lock_timeout', was.v, true)
+                from (select current_setting('lock_timeout') as v offset 0) as was",
+                [self::SECTIONS_WAIT, self::sectionsLock()],
+            );
+        } catch (QueryException $e) {
+            throw ConcurrencyError::lockNotFree($e)
+                ? new DeadlockException('A change of the categories was still under way after '.self::SECTIONS_WAIT.': try again.', previous: $e)
+                : $e;
+        }
     }
 
     /**
