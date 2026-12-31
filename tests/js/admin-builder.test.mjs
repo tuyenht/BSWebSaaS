@@ -1614,6 +1614,79 @@ test('the veil over a page whose next version is slow to come lets a press throu
     assert.match(css, /\n\.pb-veil \{[^}&]*pointer-events: none;/);
 });
 
+test('with the text enlarged on a phone the builder keeps a part of the page, and nothing of its bars is out of reach', () => {
+    const css = readFileSync(new URL('../../resources/css/admin-builder.css', import.meta.url), 'utf8');
+    const block = (head) => {
+        const at = css.indexOf(`\n${head} {\n`);
+        assert.ok(at > 0, head);
+
+        return [css.slice(at, css.indexOf('\n}\n', at)).replace(/\s+/g, ' '), at];
+    };
+    // the layer scrolls once its bars fill the screen, upright and sideways; at the usual size (1rem = 16px) the page
+    // has no least height
+    const [phone] = block('@media (max-width: 640px), (max-height: 480px) and (max-width: 1023px)');
+    for (const rule of ['.pb-ov { overflow: hidden auto; }', '.pb-main { min-height: clamp(0px, (1rem - 16px) * 14, 220px); }']) {
+        assert.ok(phone.includes(rule), rule);
+    }
+    // the chosen block's bar: its buttons alone, in one row of 44px, after the rules they replace
+    const base = css.indexOf('\n.pb-btbtn {');
+    for (const head of ['@container (min-width: 240.02px) and (max-width: 15rem)', '@media (min-width: 480px) and (max-width: 1023px) and (max-height: 480px)']) {
+        const [large, at] = block(head);
+        assert.ok(base > 0 && at > base, head);
+        for (const rule of ['.pb-btb__n { display: none; }', '.pb-btb__b { grid-auto-columns: 44px; }', '.pb-btbtn { width: 44px; height: 44px; }']) {
+            assert.ok(large.includes(rule), `${head}: ${rule}`);
+        }
+    }
+    assert.ok(block('@media (min-width: 480px) and (max-width: 1023px) and (max-height: 480px)')[0]
+        .includes('@container ((min-width: 240.02px) and (max-width: 22rem)) or ((min-width: 481px) and (max-width: 30rem)) {'));
+    // the language label wraps, and its line gives way to «Thu nhỏ»
+    assert.doesNotMatch(css, /\.pb-ctx \{\s*flex-wrap: nowrap;/);
+    assert.match(css, /\n\.pb-lang \{[^}]*max-width: calc\(100% - 8px\);/);
+    assert.match(css, /\n {4}\.pb-ctx__t \{\s*flex: 1 1 9\.5rem;/);
+});
+
+test('the «⋯» menu is moved in by as much as it would run out at the left of the screen, and not otherwise', (t) => {
+    const frames = [];
+    globalThis.requestAnimationFrame = (fn) => frames.push(fn);
+    t.after(() => delete globalThis.requestAnimationFrame);
+    const drawn = () => frames.splice(0).forEach((fn) => fn());
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    let left = -306;
+    const menu = { style: { marginRight: '' }, getBoundingClientRect: () => ({ left }) };
+    b.$refs = { menu };
+    b.$nextTick = (fn) => fn();
+    let focused = 0;
+    b.menuItems = () => [{ getAttribute: () => null, focus: () => focused++ }];
+    b.toggleMenu();
+    // not before it is shown: no place to measure and nothing to focus until then
+    assert.deepEqual([menu.style.marginRight, focused], ['', 0]);
+    drawn();
+    assert.deepEqual([menu.style.marginRight, focused], ['-314px', 1]);
+    // opened again where it has room: hung from «⋯» as drawn
+    b.toggleMenu();
+    left = 160;
+    b.toggleMenu();
+    drawn();
+    assert.deepEqual([menu.style.marginRight, focused], ['', 2]);
+    // the phone turned with the menu open: placed anew, the focus left alone; closed, nothing is measured
+    left = -20;
+    b.placeMenu();
+    assert.deepEqual([menu.style.marginRight, focused], ['-28px', 2]);
+    b.toggleMenu();
+    left = -50;
+    b.placeMenu();
+    assert.equal(menu.style.marginRight, '-28px');
+    b.toggleMenu();
+    drawn();
+    focused = 2;
+    // closed again before the frame came: the focus stays where it is
+    b.toggleMenu();
+    b.toggleMenu();
+    b.toggleMenu();
+    drawn();
+    assert.equal(focused, 2);
+});
+
 test('a press begun before the page has its buttons is made on the one under it, once', async (t) => {
     const { w, doc, sent, tell, layer } = await bridge(t, [0, 1]);
     globalThis.MouseEvent = w.MouseEvent;

@@ -158,7 +158,7 @@ it('refuses through site:provision with a plain-language message', function (): 
     expect(__('provisioning.sites_limit_reached'))->not->toBe('provisioning.sites_limit_reached');
 
     $this->artisan('site:provision', ['--name' => 'A2', '--host' => 'a2.platform.test', '--tenant' => 'Alpha', '--owner-email' => 'owner@a2.test'])
-        ->expectsQuestion('Owner password (leave blank to auto-generate)', '')
+        ->expectsQuestion('Owner password (leave blank: the owner sets one with the forgot-password link)', '')
         ->expectsOutputToContain(__('provisioning.sites_limit_reached', ['count' => 1, 'limit' => 1]))
         ->assertFailed();
 

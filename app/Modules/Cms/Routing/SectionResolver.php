@@ -270,6 +270,52 @@ final class SectionResolver
     }
 
     /**
+     * The key of the section a category files its posts under, as the database has it at this moment: neither the
+     * memo nor the stored path is asked. The walk goes up parent_id, and the nearest category a section covers
+     * decides, as in forCategory(). One query, which reads the category and those above it, never the whole tree.
+     */
+    public function storedKeyOf(int $categoryId): ?string
+    {
+        $site = $this->current->id();
+        $row = DB::selectOne(<<<'SQL'
+            with recursive up(id, parent_id, level) as (
+                select id, parent_id, 0 from taxonomies where site_id = ? and id = ?
+                union all
+                select above.id, above.parent_id, up.level + 1
+                from up
+                join taxonomies as above on above.site_id = ? and above.id = up.parent_id
+                where up.level < ?
+            )
+            select cs.key
+            from up
+            join content_section_categories as csc on csc.site_id = ? and csc.taxonomy_id = up.id
+            join content_sections as cs on cs.id = csc.content_section_id and cs.site_id = csc.site_id
+            order by up.level
+            limit 1
+            SQL, [$site, $categoryId, $site, self::WALK_LIMIT, $site]);
+
+        return $row === null ? null : Cast::string(((array) $row)['key'] ?? null);
+    }
+
+    /**
+     * Whether the request remembers another section for this category than $now, what storedKeyOf() said; then
+     * everything remembered is forgotten. False, without a query, when they agree or nothing is remembered.
+     */
+    public function forgetIfChanged(int $categoryId, ?string $now): bool
+    {
+        $memo = $this->current->id().':'.$categoryId;
+        if (! array_key_exists($memo, $this->memo) || ($this->memo[$memo]['key'] ?? null) === $now) {
+            return false;
+        }
+        $known = $this->memo[$memo]['key'] ?? null;
+        $this->flush();
+        // a stored path that disagrees with parent_id gives the same other answer every time: that is no change
+        $stored = Taxonomy::query()->whereKey($categoryId)->first(['id', 'parent_id', 'path']);
+
+        return ! $stored instanceof Taxonomy || ($this->forCategory($stored)['key'] ?? null) !== $known;
+    }
+
+    /**
      * Resolve the section of several categories at once (a few queries for the whole set;
      * forCategory() then answers from the memo). Each must be a stored row with id, parent_id and
      * path loaded. A no-op outside a site context.
@@ -354,9 +400,10 @@ final class SectionResolver
 
     /**
      * The section of each category in $ids, nearest category first: those a section is built on
-     * directly in one query; for the rest, their ancestors read from the stored ltree path (one
-     * query for every category, read fresh so a path rewritten earlier in this transaction counts),
-     * then the sections built on those ancestors (one more). A category whose path does not match
+     * directly, and those built on the ancestors of a row in $known, in one query; for the rest, their
+     * ancestors read from the stored ltree path (one query for every category, read fresh so a path
+     * rewritten earlier in this transaction counts), then the sections built on those ancestors (one
+     * more). A category whose path does not match
      * its parent_id (not written yet, or rewritten after it was read) walks its parent chain,
      * one query per level for all such categories together; a visited-set guards against a loop.
      *
@@ -371,7 +418,8 @@ final class SectionResolver
         }
 
         $out = [];
-        $direct = $this->sections->boundToEach($ids);
+        $asked = array_values(array_unique(array_merge($ids, ...array_values(array_map(fn (Taxonomy $row): array => $this->chainOf($row) ?? [], $known)))));
+        $direct = $this->sections->boundToEach($asked);
         $rest = [];
         foreach ($ids as $id) {
             if (isset($direct[$id])) {
@@ -407,7 +455,8 @@ final class SectionResolver
             $chains[$id] = $chain;
         }
 
-        $bound = $chains === [] ? [] : $this->sections->boundToEach(array_values(array_unique(array_merge([], ...array_values($chains)))));
+        $above = array_values(array_diff(array_unique(array_merge([], ...array_values($chains))), $asked));
+        $bound = $direct + ($above === [] ? [] : $this->sections->boundToEach($above));
         foreach ($rest as $id) {
             $out[$id] = null;
             foreach ($chains[$id] ?? [] as $ancestor) {

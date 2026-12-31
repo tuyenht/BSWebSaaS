@@ -7,6 +7,7 @@ use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
+use App\Modules\Cms\Exceptions\SectionChangedMeanwhileException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
@@ -64,7 +65,8 @@ final readonly class ApplyEntryWorkflowTransition
      * Move an entry along its workflow; returns the destination state key.
      *
      * @throws EntryNotGovernedException no workflow governs this entry (the caller should use tier-1)
-     * @throws InvalidTransitionException not a move of this flow from where the entry stands, or a missing required note
+     * @throws InvalidTransitionException not a move of this flow from where the entry stands, a missing required note, or its section changed meanwhile
+     * @throws SectionChangedMeanwhileException the same change of section, met by the sweep: it tries again on its next run
      * @throws AuthorizationException the actor lacks the move's permission, or sends an entry they may not edit
      * @throws SectionReadOnlyException a move a section outside the website's plan does not take (SectionWrites::allowsMove())
      * @throws IncompleteLegalDocumentException a move that publishes an official document lacking something it needs on the website
@@ -88,7 +90,7 @@ final readonly class ApplyEntryWorkflowTransition
         // The categories' public totals follow the entry and its translation as one change
         // (CategoryPublicCounts), inside the transition's transaction.
         // $onTime: the sweep putting live a post approved for later, as its approver (ApproveEntryForLater).
-        [$destinationKey, $onTime] = DB::transaction(fn (): array => $this->publicCounts->track('entry_taxonomies', [$entry->id], function () use ($entry, $translation, $locale, $actor, $workflow, $transitionKey, $note, $assignTo): array {
+        return DB::transaction(fn (): string => $this->publicCounts->track('entry_taxonomies', [$entry->id], function () use ($entry, $translation, $locale, $actor, $workflow, $transitionKey, $note, $assignTo, $fromStatus): string {
             // Take the row lock FIRST, then read. A shared review inbox makes two people acting
             // on the same post routine; if the stage were read before the lock, both would read
             // the same value, then queue on the lock and both pass the engine's origin guard —
@@ -128,8 +130,13 @@ final readonly class ApplyEntryWorkflowTransition
             // not live past its end time (the move and its trail row roll back with the refusal)
             if ($destination->is_published) {
                 ExpiredContentException::guard($entry->expires_at);
-                foreach ($going as $language) {
-                    $this->documents->guard($entry, $language);   // nor an official document before its facts are complete
+                try {
+                    foreach ($going as $language) {
+                        $this->documents->guard($entry, $language);   // nor an official document before its facts are complete
+                    }
+                } catch (SectionChangedMeanwhileException $changed) {
+                    // the flow that let this move through is not its section's any more; the sweep tries again by itself
+                    throw $onTime ? $changed : InvalidTransitionException::wrongOrigin($transitionKey, $fromState);
                 }
             }
             // live, or sent for review from the start: never with a template's sample text, a placeholder
@@ -193,26 +200,25 @@ final readonly class ApplyEntryWorkflowTransition
                 $this->revisions->forAllLocales($entry, RevisionKind::Publish, $actor);
             }
 
-            return [$destination->key, $onTime];
+            // The workflow_log row is the transition's own record; this line is what lets ONE
+            // query answer "who changed this entry's status, by any road" across tier-1 and tier-2.
+            // In the same transaction as the move, like the notices: a clash here takes the move back too.
+            EntryStatusAudit::record($entry, $fromStatus, $entry->status, 'workflow', $actor, ['transition' => $transitionKey]);
+
+            if ($onTime && $entry->status === 'published') {
+                $this->notifier->publishedOnTime($entry, $locale);   // «… đã tự đăng theo giờ hẹn», not "… đã đăng"
+            } else {
+                $this->notify($entry, $locale, $actor, $note, $assignTo);
+            }
+
+            return $destination->key;
         }));
-
-        // The workflow_log row is the transition's own record; this line is what lets ONE
-        // query answer "who changed this entry's status, by any road" across tier-1 and tier-2.
-        EntryStatusAudit::record($entry, $fromStatus, $entry->status, 'workflow', $actor, ['transition' => $transitionKey]);
-
-        if ($onTime && $entry->status === 'published') {
-            $this->notifier->publishedOnTime($entry, $locale);   // «… đã tự đăng theo giờ hẹn», not "… đã đăng"
-        } else {
-            $this->notify($entry, $locale, $actor, $note, $assignTo);
-        }
-
-        return $destinationKey;
     }
 
     /**
      * Who hears about this move: an assignee is told the work is theirs; the author learns their
      * entry went live, or came back with the reviewer's note; otherwise the reviewers learn that
-     * something waits for them. Still inside the caller's tenant transaction.
+     * something waits for them. Part of the move's own transaction.
      */
     private function notify(Entry $entry, string $locale, User $actor, ?string $note, ?int $assignTo): void
     {

@@ -29,6 +29,7 @@ use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\SiteVerification;
+use App\Modules\Theme\Chrome\WebAnalytics;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -53,6 +54,9 @@ use Livewire\Component;
  *    switch, the id (a pasted snippet is reduced to the id, with a notice), the load strategy, tag
  *    scope and sample share the tool offers, and a server-side token. A token is write-only: the page
  *    only knows whether one is stored; what is typed is cleared once saved.
+ *  - Cloudflare Web Analytics: site_settings storefront/web_analytics, the token alone (WebAnalytics). It
+ *    sets no cookie, so it waits for no consent and offers no load choice. The setting has no switch of
+ *    its own: a stored token is «on», and switching it off removes the token.
  *  - Website-wide: site_settings tracking/config — `consent_mode` (off · mode · strict), `server_side`
  *    (switchable on only while the website's plan has `tracking.server_side`) and `consent_off_at`,
  *    when «Tắt hỏi» was chosen (kept while it stays chosen).
@@ -157,6 +161,13 @@ final class IntegrationsSettings extends Component
 
     /** @var array<string, string> tool → the id as typed (the webhook: a new address being typed, never the stored one) */
     public array $ids = [];
+
+    /** Cloudflare Web Analytics is switched on; changed only through toggleCloudflare(). */
+    #[Locked]
+    public bool $cloudflareOn = false;
+
+    /** Its token as typed; every page of the website prints the saved one, so it is no secret. */
+    public string $cloudflareToken = '';
 
     /** @var array<string, string> tool → a token being typed (never a stored one) */
     public array $secrets = [];
@@ -275,6 +286,19 @@ final class IntegrationsSettings extends Component
                 $this->ids[$provider] = TrackingProviders::accepts($provider, $saved) ? $saved : '';
             }
         }
+    }
+
+    /** Cloudflare Web Analytics on or off: like every tool here, it is switched on only when the plan has them. */
+    #[Authorize('settings.manage')]
+    public function toggleCloudflare(): void
+    {
+        if (! $this->cloudflareOn && ! $this->integrationsAllowed()) {
+            $this->notify(__('admin.int.tools_locked'), 'error');
+
+            return;
+        }
+        $this->cloudflareOn = ! $this->cloudflareOn;
+        $this->checkCloudflare();
     }
 
     /** «Thu thập phía máy chủ» (also the «Đo lường nâng cao (máy chủ)» row): on only when the plan has it. */
@@ -583,6 +607,32 @@ final class IntegrationsSettings extends Component
         $this->checkId($tool);
     }
 
+    /**
+     * Cloudflare's token was typed or pasted: a pasted snippet becomes the token (with a notice). Any other
+     * markup is dropped rather than kept in the field, and the message says what belongs there.
+     */
+    public function updatedCloudflareToken(string $value): void
+    {
+        $typed = trim($value);
+        $found = WebAnalytics::extract($typed);
+        if ($found !== null) {
+            $this->cloudflareToken = $found;
+            if ($found !== $typed) {
+                $this->notify(__('admin.int.detected', ['code' => $found]));
+            }
+            $this->checkCloudflare();
+
+            return;
+        }
+
+        $markup = preg_match('/[<>"\'{}]/', $typed) === 1;
+        $this->cloudflareToken = $markup ? '' : $typed;
+        $this->checkCloudflare();
+        if ($markup && $this->cloudflareOn) {
+            $this->addError('cloudflareToken', $this->cloudflareFormat());
+        }
+    }
+
     /** A token was typed: only a tool that takes one keeps it, and it is checked when the field is left. */
     public function updatedSecrets(mixed $value, ?string $tool = null): void
     {
@@ -642,6 +692,10 @@ final class IntegrationsSettings extends Component
             }
         }
 
+        if (! $this->checkCloudflare(onSave: true)) {
+            $bad[] = 'Cloudflare Web Analytics';
+        }
+
         if ($bad !== []) {
             $bad = array_values(array_unique($bad));
             $this->notify(count($bad) > 1
@@ -662,10 +716,14 @@ final class IntegrationsSettings extends Component
         }
 
         $changed = $this->unsavedCount() > 0;
+        $cloudflare = in_array('cloudflare', $this->unsavedFields(), true);
         try {
-            $tools = (new SiteSetting)->getConnection()->transaction(function () use ($saved): array {
+            $tools = (new SiteSetting)->getConnection()->transaction(function () use ($saved, $cloudflare): array {
                 app(SettingsRepository::class)->put('storefront', 'verification', $this->stored());
                 app(SettingsRepository::class)->put('tracking', 'config', $this->trackingValue($saved));
+                if ($cloudflare) {
+                    $this->writeCloudflare();
+                }
 
                 return $this->writeTools();
             });
@@ -682,6 +740,7 @@ final class IntegrationsSettings extends Component
                 'tools' => $tools,
                 'consent_mode' => $this->consentMode,
                 'server_side' => $this->serverSide,
+                'web_analytics' => $this->cloudflareOn,
             ]]);
         }
 
@@ -916,6 +975,42 @@ final class IntegrationsSettings extends Component
         ]));
 
         return false;
+    }
+
+    /** Whether Cloudflare's token is fine to save: switched on it must fit, and on save there must be one. */
+    private function checkCloudflare(bool $onSave = false): bool
+    {
+        $this->resetErrorBag('cloudflareToken');
+        $token = trim($this->cloudflareToken);
+        if (! $this->cloudflareOn || WebAnalytics::token(['cloudflare_token' => $token]) !== null || ($token === '' && ! $onSave)) {
+            return true;
+        }
+        $this->addError('cloudflareToken', $token === ''
+            ? __('admin.int.need_on', ['field' => mb_strtolower((string) __('admin.int.cfwa.label'))])
+            : $this->cloudflareFormat());
+
+        return false;
+    }
+
+    private function cloudflareFormat(): string
+    {
+        return (string) __('admin.int.bad_format', [
+            'field' => mb_strtolower((string) __('admin.int.cfwa.label')),
+            'example' => '0123456789abcdef0123456789abcdef',
+        ]);
+    }
+
+    /** Only the token's own key is written or, switched off, removed; what else the setting holds stays. */
+    private function writeCloudflare(): void
+    {
+        $token = $this->cloudflareOn ? trim($this->cloudflareToken) : null;
+        app(SettingsRepository::class)->change('storefront', 'web_analytics', static function (?array $stored) use ($token): ?array {
+            if ($token === null) {
+                return isset($stored['cloudflare_token']) ? array_diff_key($stored, ['cloudflare_token' => true]) : null;
+            }
+
+            return ['cloudflare_token' => $token] + ($stored ?? []);
+        });
     }
 
     /**
@@ -1235,10 +1330,10 @@ final class IntegrationsSettings extends Component
     }
 
     /**
-     * The two stored settings the page opens with, and in the same statement whether the plan has the
+     * The three stored settings the page opens with, and in the same statement whether the plan has the
      * tools (no row stored yet: planAllows() asks on its own).
      *
-     * @return array{verification: array<array-key, mixed>, tracking: array<array-key, mixed>|null}
+     * @return array{verification: array<array-key, mixed>, tracking: array<array-key, mixed>|null, web_analytics: array<array-key, mixed>|null}
      */
     private function loadSettings(): array
     {
@@ -1249,7 +1344,7 @@ final class IntegrationsSettings extends Component
             $query->selectRaw(...$this->planColumns());
         }
         $rows = $query->where(function ($where): void {
-            $where->where(fn ($pair) => $pair->where('group_name', 'storefront')->where('key', 'verification'))
+            $where->where(fn ($pair) => $pair->where('group_name', 'storefront')->whereIn('key', ['verification', 'web_analytics']))
                 ->orWhere(fn ($pair) => $pair->where('group_name', 'tracking')->where('key', 'config'));
         })->get();
 
@@ -1257,13 +1352,13 @@ final class IntegrationsSettings extends Component
         if ($first !== null) {
             $this->readPlan($first->getAttributes());
         }
-        $value = static function (string $group) use ($rows): ?array {
-            $stored = $rows->firstWhere('group_name', $group)?->value;
+        $value = static function (string $key) use ($rows): ?array {
+            $stored = $rows->firstWhere('key', $key)?->value;
 
             return is_array($stored) ? $stored : null;
         };
 
-        return ['verification' => $value('storefront') ?? [], 'tracking' => $value('tracking')];
+        return ['verification' => $value('verification') ?? [], 'tracking' => $value('config'), 'web_analytics' => $value('web_analytics')];
     }
 
     /**
@@ -1275,8 +1370,8 @@ final class IntegrationsSettings extends Component
     {
         $wanted = [];
         foreach ($this->unsavedFields() as $field) {
-            if ($field === 'server_side') {
-                $wanted[] = $this->serverSide;
+            if ($field === 'server_side' || $field === 'cloudflare') {
+                $wanted[] = $field === 'cloudflare' ? $this->cloudflareOn : $this->serverSide;
 
                 continue;
             }
@@ -1319,7 +1414,9 @@ final class IntegrationsSettings extends Component
     private function load(): void
     {
         $this->needsDomain = $this->chatFound = [];
-        ['verification' => $saved, 'tracking' => $storedTracking] = $this->loadSettings();
+        ['verification' => $saved, 'tracking' => $storedTracking, 'web_analytics' => $analytics] = $this->loadSettings();
+        $this->cloudflareToken = WebAnalytics::token($analytics) ?? '';
+        $this->cloudflareOn = $this->cloudflareToken !== '';
         foreach (array_keys(SiteVerification::PROVIDERS) as $provider) {
             $row = $saved[$provider] ?? null;
             $row = is_array($row) ? $row : [];
@@ -1393,6 +1490,7 @@ final class IntegrationsSettings extends Component
                 $draft['secret.'.$tool] = $typed;
             }
         }
+        $draft['cloudflare'] = ['on' => $this->cloudflareOn, 'token' => $this->cloudflareOn ? trim($this->cloudflareToken) : ''];
         $draft['consent_mode'] = $this->consentMode;
         $draft['server_side'] = $this->serverSide;
 

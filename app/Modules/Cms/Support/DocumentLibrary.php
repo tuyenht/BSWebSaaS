@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Support;
 
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 
 /**
  * The «Thư viện tài liệu» content section (content_sections key `documents`): each of its posts is one
@@ -19,6 +20,9 @@ final readonly class DocumentLibrary
 {
     /** The section's content_sections key. */
     public const string KEY = 'documents';
+
+    /** The plan feature that gives a website the section (OpenDocumentLibrary makes it, once). */
+    public const string FEATURE = PlanWrites::SECTIONS[self::KEY];
 
     /** The column stateOfEntry() and stateOfCategory() are read into: whether the row belongs to the section. */
     public const string STATE = 'in_document_library';

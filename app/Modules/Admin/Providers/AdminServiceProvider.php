@@ -130,6 +130,7 @@ use App\Modules\Admin\Support\Builder\FormPicker;
 use App\Modules\Admin\Support\Builder\ListCount;
 use App\Modules\Admin\Support\Builder\ProductPicker;
 use App\Modules\Admin\Support\CompactListHtml;
+use App\Modules\Admin\Support\IdleLock;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
@@ -245,6 +246,7 @@ final class AdminServiceProvider extends ServiceProvider
         // Per request (Octane-safe): where the website's admin may be opened from, read once.
         $this->app->scoped(AdminAddressLimit::class);
         $this->app->scoped(MemberAuthenticatorSwitch::class);
+        $this->app->scoped(IdleLock::class);
         // Mcp asks the same rule for the applications connected to a website, through Shared.
         $this->app->bind(AdminAddressRule::class, RestrictAdminAddress::class);
         $this->app->bind(SupportStaffRule::class, SupportAccess::class);
@@ -338,6 +340,9 @@ final class AdminServiceProvider extends ServiceProvider
         // So is whether its members must have the authenticator app (MemberAuthenticatorSwitch).
         SiteSetting::saved(MemberAuthenticatorSwitch::written(...));
         SiteSetting::deleted(MemberAuthenticatorSwitch::written(...));
+        // And after how long without use its admin locks the screen (IdleLock).
+        SiteSetting::saved(IdleLock::written(...));
+        SiteSetting::deleted(IdleLock::written(...));
 
         // The platform's name and support channels are kept in the shared cache as well (PlatformBrand).
         $forgetBrand = function (PlatformSetting $setting): void {

@@ -335,6 +335,27 @@
         </section>
 
         <section class="@container/adv flex min-w-0 flex-col gap-4 rounded-md border border-border bg-surface p-[1.375rem] shadow-card max-md:rounded-none max-md:border-0 max-md:border-t max-md:border-border max-md:bg-transparent max-md:px-0 max-md:pt-5 max-md:pb-5 max-md:shadow-none"
+                 aria-labelledby="adv-idle-h" id="adv-idle" data-adv-idle data-idle-lock="{{ $idleForPage }}">
+            {{-- data-idle-lock: this tab learns a saved choice at once (admin-screen-lock.js) --}}
+            <h2 id="adv-idle-h" class="m-0 min-w-0 text-[min(1.375rem,calc(1rem+var(--user-text-boost)))] leading-[1.4] font-semibold break-words text-text-strong">
+                <label for="adv-idle-min">{{ __('admin.adv.idle.title') }}</label>
+            </h2>
+            <select id="adv-idle-min" wire:model.live="idle" aria-describedby="adv-idle-d" @disabled($readOnly || $inSupport)
+                    class="field w-full max-w-[20rem] rounded-md border border-border-input bg-surface px-3">
+                @foreach (\App\Modules\Admin\Support\IdleLock::MINUTES as $minutes)
+                    <option value="{{ $minutes }}" @selected($idle === (string) $minutes)>{{ $minutes === 0 ? __('admin.adv.idle.off') : __('admin.adv.idle.after', ['n' => $minutes]) }}</option>
+                @endforeach
+            </select>
+            @if ($inSupport)
+                <p class="m-0 flex max-w-[46rem] items-start gap-1.5 font-medium text-warning-text [text-wrap:pretty]" id="adv-idle-d" data-adv-idle-locked>
+                    <x-bs-admin::icon name="ri-lock" class="{{ $glyph }} mt-0.5" /><span>{{ __('admin.support.locked') }}</span>
+                </p>
+            @else
+                <p class="m-0 max-w-[46rem] text-text [text-wrap:pretty]" id="adv-idle-d">{{ __('admin.adv.idle.hint').($idleExempt ? ' '.__('admin.adv.idle.exempt') : '') }}</p>
+            @endif
+        </section>
+
+        <section class="@container/adv flex min-w-0 flex-col gap-4 rounded-md border border-border bg-surface p-[1.375rem] shadow-card max-md:rounded-none max-md:border-0 max-md:border-t max-md:border-border max-md:bg-transparent max-md:px-0 max-md:pt-5 max-md:pb-5 max-md:shadow-none"
                  aria-labelledby="adv-app-h" id="adv-app" data-adv-app>
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <h2 id="adv-app-h" class="min-w-0 flex-[1_1_12em] text-[min(1.375rem,calc(1rem+var(--user-text-boost)))] leading-[1.4] font-semibold break-words text-text-strong">{{ __('admin.adv.app.title') }}</h2>

@@ -335,6 +335,7 @@ it('loads the flourish heading decoration, round floating buttons of email, Zalo
     $folder = ContentPacks::use('an-vinh', database_path('content-packs'));
     ContentPacks::edit($folder, 'pack.json', fn (array $pack): array => ['hosts' => [ContentPacks::HOST]] + $pack);
     $siteId = StorefrontCards::site('Demo', ContentPacks::HOST);
+    enableTrackingIntegrations($siteId); // the speed beacon runs on a plan that has the tracking tools
     [$exit, $output] = ContentPacks::load('an-vinh');
     expect($exit)->toBe(0, $output);
 

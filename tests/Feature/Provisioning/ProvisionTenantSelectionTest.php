@@ -21,7 +21,7 @@ use Illuminate\Support\Str;
  * customer with a fresh `sites.max` quota. An existing website always keeps its own customer.
  */
 
-const TSEL_PROMPT = 'Owner password (leave blank to auto-generate)';
+const TSEL_PROMPT = 'Owner password (leave blank: the owner sets one with the forgot-password link)';
 
 beforeEach(function (): void {
     DB::connection('pgsql_admin')->statement(

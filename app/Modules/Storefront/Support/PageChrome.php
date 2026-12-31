@@ -8,17 +8,21 @@ use App\Modules\Catalog\Support\ContactPageSetting;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Navigation\MenuResolver;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\Markdown\PageFormat;
+use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Chrome\FloatingContact;
 use App\Modules\Theme\Chrome\SiteVerification;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Chrome\TrialNotices;
 use App\Modules\Theme\Chrome\WebAnalytics;
 use App\Modules\Theme\Theming\StorefrontSettings;
+use Carbon\CarbonImmutable;
 
 /**
  * The page chrome of a storefront page — its header, footer, menus and business identity — read
@@ -97,11 +101,19 @@ final readonly class PageChrome
         $trial = $this->trialNotices->forPage();
         app(PageEndTime::class)->until($trial['adFrom']);
 
+        $footerMenu = $footer === null ? [] : $menus[$footer['region']] ?? [];
+        if (($footer['columns_fallback'] ?? null) === 'primary') {
+            $footerMenu = StorefrontChrome::footerColumns($footerMenu, $menus['primary'] ?? [], Cast::string(__('storefront.nav_footer', [], $locale)));
+        }
+
         return [
             'trial' => $trial,
             'menu' => $menus['primary'] ?? [],
             'mobileMenu' => $mobileMenu,
-            'footerMenu' => $footer === null ? [] : ($menus[$footer['region']] ?? []),
+            // The rich footer's link columns (`columns_fallback` above: the main menu's links where its area has none).
+            'footerMenu' => $footerMenu,
+            // The copyright year where the website is (its time zone rides with the settings: no query of its own).
+            'footerYear' => (int) CarbonImmutable::now(SiteTime::zoneFrom($this->settings->get('general', 'timezone')))->format('Y'),
             'header' => $header,
             // The notice bar above the header, in the page's language (read with the header's setting; null = none).
             'noticeBar' => StorefrontChrome::notice($this->settings->get('storefront', 'notice'), $locale),
@@ -126,8 +138,11 @@ final readonly class PageChrome
             // Site-ownership meta tags (Google, Bing, Facebook), read with the other storefront settings.
             'verification' => SiteVerification::tags($this->settings->get('storefront', 'verification')),
             // The site's Cloudflare Web Analytics token, for the beacon that closes the page (null = none,
-            // or the admin's preview, which is no visitor's page view).
-            'webAnalytics' => PreviewMode::on() ? null : WebAnalytics::token($this->settings->get('storefront', 'web_analytics')),
+            // or the admin's preview, which is no visitor's page view). Like every tracking tool it runs only
+            // while the plan has them (the plan's answer comes with the settings: no query of its own).
+            'webAnalytics' => PreviewMode::on() || ! SiteIntegrations::allowedFrom($this->settings->plan(SiteIntegrations::FEATURE_INTEGRATIONS))
+                ? null
+                : WebAnalytics::token($this->settings->get('storefront', 'web_analytics')),
             // The logo and footer home links stay in the page's language (/en for an English page).
             'homeUrl' => $this->paths->publicUrl('/', $locale),
             // The website's llms.txt in the page's language, named by the head of a page AI tools may read (PageReadings).
