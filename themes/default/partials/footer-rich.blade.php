@@ -18,6 +18,8 @@
     $sfPhone = $brand['hotline'] ?? $brand['phone'] ?? null;
     $sfTel = \App\Modules\Shared\Support\SafeLink::tel($sfPhone);
     $sfMail = \App\Modules\Shared\Support\SafeLink::mailto($brand['email'] ?? null);
+    // «Hiện địa chỉ, số điện thoại và email ở chân trang» rules all three
+    $sfAddress = $footer['show_contact'] && ! empty($brand['address']) ? $brand['address'] : null;
     $sfIssued = null;
     if (is_string($brand['license_issued_at'] ?? null)) {
         $sfDate = \DateTimeImmutable::createFromFormat('!Y-m-d', substr($brand['license_issued_at'], 0, 10));
@@ -36,7 +38,7 @@
     $sfHours = \App\Modules\Theme\Chrome\StorefrontChrome::hours($brand['business_hours'] ?? null, $brand['opening_hours'] ?? null);
     $sfMoit = \App\Modules\Shared\Support\SafeLink::href($brand['moit_url'] ?? null);
     $sfMoit = $sfMoit !== null && preg_match('~\Ahttps?://~i', $sfMoit) === 1 ? $sfMoit : null;
-    $sfYear = (int) date('Y');
+    $sfYear = $footerYear;
     $sfHolder = $footer['holder'] ?? $sfName;
     $sfMark = "\u{E000}";   // placeholder for a bold name inside a translated sentence
     $sfCopyright = $footer['start_year'] !== null && $footer['start_year'] < $sfYear
@@ -91,7 +93,7 @@
         @endforeach
     </div>
 
-    @if ($sfLegal !== null || ! empty($brand['address']) || $sfLicense !== null || $sfHours !== null || $sfMoit !== null || $footer['factories'] !== [])
+    @if ($sfLegal !== null || $sfAddress !== null || $sfLicense !== null || $sfHours !== null || $sfMoit !== null || $footer['factories'] !== [])
         <div class="sf-footer__company">
             <div class="sf-container">
                 <div class="sf-footer__legal">
@@ -99,8 +101,8 @@
                         <h2 class="sf-footer__legal-name">{{ $sfLegal }}</h2>
                     @endif
                     <ul class="sf-footer__facts">
-                        @if (! empty($brand['address']))
-                            <li class="sf-footer__fact">@include('theme::partials.sf-icon', ['name' => 'address', 'size' => 20])<span>{{ __('storefront.head_office') }}: {{ $brand['address'] }}</span></li>
+                        @if ($sfAddress !== null)
+                            <li class="sf-footer__fact">@include('theme::partials.sf-icon', ['name' => 'address', 'size' => 20])<span>{{ __('storefront.head_office') }}: {{ $sfAddress }}</span></li>
                         @endif
                         @if ($sfLicense !== null)
                             <li class="sf-footer__fact">@include('theme::partials.sf-icon', ['name' => 'license', 'size' => 20])<span>{{ $sfLicense }}</span></li>

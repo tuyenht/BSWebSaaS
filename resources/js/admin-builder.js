@@ -849,7 +849,10 @@ export function builder(cfg) {
                 this._off = lw.hook('commit', (commit) => this.committing(commit));
             }
             if (typeof ResizeObserver === 'function') {
-                this._ro = new ResizeObserver(() => this.fitFrame());
+                this._ro = new ResizeObserver(() => {
+                    this.fitFrame();
+                    this.placeMenu();   // the phone turned with «⋯» open
+                });
                 this._ro.observe(this.$refs.center);
             }
             this.watchSave();
@@ -1804,15 +1807,34 @@ export function builder(cfg) {
             });
         },
 
+        // «⋯»'s open menu hangs from the right edge of «⋯», which stands at the left of the screen once enlarged text
+        // has wrapped the bar: moved in as far as it would run out there
+        placeMenu() {
+            const box = this.$refs.menu;
+            if (!this.menu || !box) {
+                return;
+            }
+            box.style.marginRight = '';
+            const left = box.getBoundingClientRect().left;
+            if (left < 8) {
+                box.style.marginRight = `${left - 8}px`;
+            }
+        },
+
         // «⋯»: opens on its first item; Escape or Tab closes it with the focus back on «⋯».
         toggleMenu() {
             this.menu = !this.menu;
             if (this.menu) {
-                // the checked frame size when the sizes are shown (1023px and below), else the first item
-                this.$nextTick(() => {
+                // the frame after the one that shows it: until then it has no place on the screen and takes no focus
+                this.$nextTick(() => requestAnimationFrame(() => {
+                    if (!this.menu) {
+                        return;
+                    }
+                    this.placeMenu();
+                    // the checked frame size when the sizes are shown (1023px and below), else the first item
                     const items = this.menuItems();
                     (items.find((el) => el.getAttribute('aria-checked') === 'true') || items[0])?.focus();
-                });
+                }));
             }
         },
 

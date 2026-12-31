@@ -8,7 +8,7 @@ import { JSDOM } from 'jsdom';
 
 let load = 0;
 
-const tab = (n, approx) => `<button type="button" class="sf-bmap__tab" data-sf-bmap-tab data-embed="https://www.google.com/maps?q=${n}&amp;output=embed" data-dir="https://www.google.com/maps/dir/?api=1&amp;destination=${n}" data-open="https://www.google.com/maps/search/?api=1&amp;query=${n}" data-name="Nhà máy ${n}" data-meta="${n}00 m²" data-addr="${n === 3 ? '' : `Địa chỉ ${n}`}" data-approx="${approx ? '1' : ''}" data-title="Bản đồ ${n}"><span>Nhà máy ${n}</span></button>`;
+const tab = (n, approx) => `<button type="button" class="sf-bmap__tab" data-sf-bmap-tab data-embed="https://www.google.com/maps?q=${n}&amp;output=embed" data-dir="https://www.google.com/maps/dir/?api=1&amp;destination=${n}" data-open="https://www.google.com/maps/search/?api=1&amp;query=${n}" data-name="Nhà máy ${n}" data-meta="${n}00 m²" data-addr="${n === 3 ? '' : `Địa chỉ ${n}`}" data-tel="${n === 3 ? '' : `tel:024${n}`}" data-approx="${approx ? '1' : ''}" data-title="Bản đồ ${n}"><span>Nhà máy ${n}</span></button>`;
 
 // Like the server's markup: with one branch the chooser is not printed at all.
 const block = (count = 3) => `<section data-sf-bmap data-copy-label="Sao chép" data-copied-label="Đã chép ✓" data-copy-failed="Không sao chép được">
@@ -16,7 +16,7 @@ ${count > 1 ? `    <div data-sf-bmap-tabs data-label="Chọn nhà máy" hidden>$
         <iframe data-sf-bmap-frame src="https://www.google.com/maps?q=1&amp;output=embed" title="Bản đồ 1"></iframe>
         <h3 data-sf-bmap-name>Nhà máy 1</h3><span data-sf-bmap-meta>100 m²</span>
         <p data-sf-bmap-addr>Địa chỉ 1</p><p data-sf-bmap-approx hidden>Gần đúng</p>
-        <a data-sf-bmap-dir href="d1">Chỉ đường</a><a data-sf-bmap-open href="o1">Mở Maps</a>
+        <a data-sf-bmap-dir href="d1">Chỉ đường</a><a data-sf-bmap-call href="tel:0241">Gọi</a><a data-sf-bmap-open href="o1">Mở Maps</a>
         <button type="button" data-sf-bmap-copy hidden>Sao chép</button>
         <p data-sf-bmap-status role="status" aria-live="polite"></p>
     </div>
@@ -106,11 +106,14 @@ test('a pick swaps the map, the links and the card text, and shows the approxima
     assert.equal(text(doc, 'meta'), '200 m²');
     assert.equal(text(doc, 'addr'), 'Địa chỉ 2');
     assert.equal(doc.querySelector('[data-sf-bmap-approx]').hidden, false);
+    assert.equal(doc.querySelector('[data-sf-bmap-call]').getAttribute('href'), 'tel:0242');
+    assert.equal(doc.querySelector('[data-sf-bmap-call]').hidden, false);
     assert.deepEqual(tabs.map((t) => t.getAttribute('aria-selected')), ['false', 'true', 'false']);
     assert.equal(doc.querySelector('[data-sf-bmap-panel]').getAttribute('aria-labelledby'), tabs[1].id);
 
-    // a branch with no address hides the address and the copy button
+    // a branch with no address hides the address and the copy button, one with no number the call button
     tabs[2].click();
+    assert.equal(doc.querySelector('[data-sf-bmap-call]').hidden, true);
     assert.equal(doc.querySelector('[data-sf-bmap-addr]').hidden, true);
     assert.equal(doc.querySelector('[data-sf-bmap-copy]').hidden, true);
     assert.equal(doc.querySelector('[data-sf-bmap-approx]').hidden, true);
