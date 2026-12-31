@@ -180,10 +180,12 @@ final readonly class AiConsoleData
     private function byProvider(QueryBuilder $rows): array
     {
         $lines = [];
+        $shared = 'p.name IS NULL AND ai_usage_daily.channel_id = '.AiQuotaBook::ENV_CHANNEL;
         AiProviderSpend::withProvider($rows)
             ->leftJoin('ai_providers as p', 'p.id', '=', DB::raw(AiProviderSpend::PROVIDER))
-            ->groupBy('p.name')->groupByRaw('ai_usage_daily.channel_id = '.AiQuotaBook::ENV_CHANNEL)
-            ->selectRaw('p.name AS name, ai_usage_daily.channel_id = '.AiQuotaBook::ENV_CHANNEL.' AS shared, sum(cost_micro_usd) AS micro');
+            // a provider has one line, whether its cost names a channel or only its key
+            ->groupBy('p.name')->groupByRaw($shared)
+            ->selectRaw("p.name AS name, {$shared} AS shared, sum(cost_micro_usd) AS micro");
         foreach ($rows->get() as $row) {
             if ($row->name !== null) {
                 $lines[] = ['kind' => self::NAMED, 'key' => Cast::string($row->name), 'micro' => Cast::int($row->micro)];

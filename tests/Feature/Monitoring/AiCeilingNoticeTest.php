@@ -67,8 +67,9 @@ it('waits on the queue of the notices, never in the request that crossed the cei
     Queue::fake();
 
     event(new AiDailyCeilingReached('reached', 'Claude A', '2027-03-10', 5, 5));
-    Queue::assertPushedOn('monitoring', CallQueuedListener::class, fn (CallQueuedListener $job): bool => $job->class === TellOperatorAboutAiCeiling::class && $job->tries === 3 && $job->connection === SendErrorNotice::CONNECTION);
-    expect(Queue::pushed(CallQueuedListener::class))->toHaveCount(1);
+    Queue::assertPushedOn('monitoring', CallQueuedListener::class, fn (CallQueuedListener $job): bool => $job->class === TellOperatorAboutAiCeiling::class && $job->tries === 3);
+    expect(Queue::pushed(CallQueuedListener::class))->toHaveCount(1)
+        ->and(app(TellOperatorAboutAiCeiling::class)->connection)->toBe(SendErrorNotice::CONNECTION);
 });
 
 it('sends nothing while the notices are off', function (): void {

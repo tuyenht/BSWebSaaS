@@ -21,8 +21,9 @@ use Throwable;
  *
  * The rows of a call are those of its model's channels through the provider called, matched by its laravel/ai
  * driver as StoredAiKeys matches it, retired ones left out. There may be several (two accounts at one vendor, two
- * names of one model). A price counts only when all the channels a call can have gone through (candidates()) have the
- * same one in force; with no such channel the call has no price here, whatever another provider's says. A column of 0
+ * names of one model). A price counts only when all the channels a call can have gone through (candidates()), or every
+ * channel of the model when that is not asked, have the same one in force; with no such channel the call has no price
+ * here, whatever another provider's says, and nothing is reported. A column of 0
  * is a price nobody entered (the table's default): a row without its input or its output price prices no text. A price
  * that was entered and does not count is reported, once a request.
  * A stored key names its provider, so the call's channel is that provider's; the server configuration's key names
@@ -63,7 +64,7 @@ final class StoredModelPrices implements ModelPrices
             $price = $row['price'] ?? null;
             if ($price === null || $agreed === null || ! $agreed->equals($price)) {
                 if (array_filter($rows) !== []) {
-                    $this->tell("{$provider} {$model}", new RuntimeException("AI model {$model} through {$provider}: the price entered in ai_model_prices is not used. Of the channels the call can have gone through not all have the same one, an input or output price is missing, or a price is out of range."));
+                    $this->tell("{$provider} {$model}", new RuntimeException("AI model {$model} through {$provider}: the price entered in ai_model_prices is not used. Of the channels the call can have gone through (every one of the model when that is not asked) not all have the same one, an input or output price is missing, or a price is out of range."));
                 }
 
                 return null;

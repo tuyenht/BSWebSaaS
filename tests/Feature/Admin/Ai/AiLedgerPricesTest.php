@@ -632,6 +632,26 @@ it('charges a call with the server\'s key at the price of the organisations it c
     expect(alpCharged()['cost_micro_usd'])->toBe(3_900)->and(alpWhose())->toBe([0, null]);
 });
 
+it('charges calls made with the keys of two organisations at their one price, and at the configured one when one of them has no channel', function (bool $both, int $cost): void {
+    seedTenancy();
+    resetAiLedger();
+    alpOthers();
+    $first = alpKey($one = alpProvider());
+    alpKey($two = alpProvider());
+    if ($both) {
+        alpPrice(alpChannel($one), 3_000_000, 9_000_000);
+    }
+    alpPrice(alpChannel($two), 3_000_000, 9_000_000);
+    alpAnswers();
+    $slot = alpBegun();
+    alpAsk($slot);
+    alpKeyOff($first);
+    alpAsk($slot);
+    alpEnd($slot);
+
+    expect(alpCharged()['cost_micro_usd'])->toBe($cost)->and(alpWhose())->toBe([0, null]);
+})->with(['both have the same price' => [true, 2 * 3_900], 'the first has no channel' => [false, 2 * 1_500]]);
+
 it('charges the configured price for a channel that has none yet, whatever another organisation\'s says', function (): void {
     seedTenancy();
     resetAiLedger();
@@ -996,14 +1016,19 @@ it('counts and tells a stored key\'s cost for its provider also when the channel
     foreach ([1, 2, 3] as $part) {
         alpPart();
     }
+    // another job's model has one channel there: both kinds of cost are one line of the provider
+    DB::connection('pgsql_admin')->table('ai_usage_daily')->insert([
+        'day' => $day = DB::connection('pgsql_admin')->table('ai_usage_daily')->max('day'), 'channel_id' => alpChannel($provider, 'claude-other')->id,
+        'task' => 'seo_pair', 'stripe' => 1, 'cost_micro_usd' => 700,
+    ]);
 
-    expect(DB::connection('pgsql_admin')->table('ai_usage_daily')->pluck('channel_id')->unique()->all())->toBe([0])
+    expect(DB::connection('pgsql_admin')->table('ai_usage_daily')->where('task', 'translate')->pluck('channel_id')->unique()->all())->toBe([0])
         ->and(alpTold())->toBe([['near', $provider->name, 4_500, 5_500]]);
 
     // the hour both the console's month and the ledger's UTC day agree on
-    $this->travelTo(CarbonImmutable::parse(DB::connection('pgsql_admin')->table('ai_usage_daily')->max('day').' 05:00:00', 'UTC'));
-    expect(app(AiConsoleData::class)->monthSplit(AiConsoleData::BY_PROVIDER, 4_500))
-        ->toBe([['kind' => AiConsoleData::NAMED, 'key' => $provider->name, 'micro' => 4_500]]);
+    $this->travelTo(CarbonImmutable::parse($day.' 05:00:00', 'UTC'));
+    expect(app(AiConsoleData::class)->monthSplit(AiConsoleData::BY_PROVIDER, 5_200))
+        ->toBe([['kind' => AiConsoleData::NAMED, 'key' => $provider->name, 'micro' => 5_200]]);
 });
 
 it('tells nothing, and settles without another query, while no ceiling is entered', function (): void {
