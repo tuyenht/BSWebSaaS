@@ -1240,8 +1240,8 @@ final class AdvancedSettings extends Component
      * The typed list: each address once, as NetworkAddress keeps it, and the first fault of each line
      * (by its number in the box). Addresses on one line may stand apart by spaces, commas or semicolons.
      * An address of Cloudflare's own, or a range with some of them, is a fault (`edge`, `edge_wide`): on a customer's domain behind their own
-     * Cloudflare it is what the app sees in place of the visitor's (ClientAddress::known). Reading
-     * stops at too much text (`long`), or too many addresses or lines with a fault (`many`).
+     * Cloudflare it is what the app sees in place of the visitor's (ClientAddress::known). One the list
+     * held when this page opened is none: it would hold up every later save of the page. Reading stops at too much text (`long`), or too many addresses or lines with a fault (`many`).
      *
      * @return array{kept: list<string>, faults: array<int, array{text: string, error: string}>, stop: 'long'|'many'|null}
      */
@@ -1259,7 +1259,7 @@ final class AdvancedSettings extends Component
                 $address = NetworkAddress::normalize($text);
                 if (! $address['ok']) {
                     $faults[$i + 1] ??= ['text' => mb_strimwidth($text, 0, 64, '…'), 'error' => $address['error']];
-                } elseif (($edge = self::edgeFault($address['address'])) !== null) {
+                } elseif (! in_array($address['address'], $this->loadedAddresses, true) && ($edge = self::edgeFault($address['address'])) !== null) {
                     $faults[$i + 1] ??= ['text' => mb_strimwidth($text, 0, 64, '…'), 'error' => $edge];
                 } elseif (! in_array($address['address'], $kept, true)) {
                     $kept[] = $address['address'];

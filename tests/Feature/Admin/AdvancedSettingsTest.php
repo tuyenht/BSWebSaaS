@@ -404,6 +404,34 @@ it('tells which line is wrong and why, and saves nothing until it is right', fun
     '100 KB of spaces around an address' => [str_repeat(' ', 102400).'203.0.113.24', ['Danh sách quá dài.']],
 ]);
 
+it('saves the page with a range of Cloudflare the list already held, and takes no new one', function (): void {
+    advSeenSaved(['162.156.0.0/14', '203.0.113.24']);
+    $owner = blockLibraryUser(1, 'owner');
+
+    $lw = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
+        ->set('messages.vi', 'Đang nâng cấp.')->call('save')->assertReturned(true)->assertHasNoErrors()
+        ->set('addresses', "162.156.0.0/14\n203.0.113.24\n104.16.0.0/12")->assertHasErrors('addresses')->call('save')->assertReturned(false));
+    expect(advStored()['addresses'])->toBe(['162.156.0.0/14', '203.0.113.24'])->and(advStored()['messages'])->toBe(['vi' => 'Đang nâng cấp.']);
+
+    // once taken off and saved, it is a new one like any other
+    app(Tenancy::class)->enter(1, fn () => $lw->set('addresses', '203.0.113.24')->call('save')->assertReturned(true)
+        ->set('addresses', "203.0.113.24\n162.156.0.0/14")->assertHasErrors('addresses')->call('save')->assertReturned(false));
+    expect(advStored()['addresses'])->toBe(['203.0.113.24']);
+});
+
+it('saves words and embed code that differ only as text from those stored', function (): void {
+    $owner = blockLibraryUser(1, 'owner');
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'maintenance', 'value' => ['on' => false, 'messages' => ['vi' => '01'], 'reopens_at' => null]]);
+        SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'embed_code', 'value' => [
+            'on' => true, 'code' => ['head' => '1', 'body_top' => '', 'body_end' => '', 'foot' => ''], 'acknowledged_at' => '2026-11-01T00:00:00Z', 'acknowledged_by' => $owner->id,
+        ]]);
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)->set('messages.vi', '1')->set('code.head', '1.0')->call('save')->assertReturned(true);
+    });
+
+    expect(advStored()['messages'])->toBe(['vi' => '1'])->and(advStored(1, 'embed_code')['code']['head'])->toBe('1.0');
+});
+
 it('takes fifty addresses, a repeated one not counted', function (): void {
     $owner = blockLibraryUser(1, 'owner');
     $fifty = array_map(fn (int $n): string => '203.0.113.'.$n, range(1, 50));
