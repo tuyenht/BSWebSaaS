@@ -309,7 +309,7 @@ it('opens the library only for who may see it', function (): void {
 
 it('shows a member without the right the card, and reads nothing', function (): void {
     chromeScreenAwkward();
-    $who = chromeScreenMember(['content.view']);
+    $who = chromeScreenMember(['entries.view']);
     $this->actingAs($who)->get('http://a.test/admin/settings/header-footer')->assertOk()
         ->assertSee('Bạn chưa có quyền sửa cài đặt')->assertDontSee('NHÀ MÁY 1')->assertDontSee('Hotline: 0912 000 111');
     chromeScreenOn(fn (Testable $lw) => $lw->assertSet('loaded', [])->assertSet('branches', []), $who);
@@ -317,7 +317,7 @@ it('shows a member without the right the card, and reads nothing', function (): 
 
 it('refuses every action to a member without the right', function (string $action, array $with): void {
     [$header, $footer] = chromeScreenAwkward();
-    chromeScreenOn(fn (Testable $lw) => $lw->call($action, ...$with)->assertForbidden(), chromeScreenMember(['content.view']));
+    chromeScreenOn(fn (Testable $lw) => $lw->call($action, ...$with)->assertForbidden(), chromeScreenMember(['entries.view']));
     expect(chromeScreenGet('header'))->toEqual($header)->and(chromeScreenGet('footer'))->toEqual($footer);
 })->with([
     ['save', []], ['resetChanges', []], ['retry', []], ['setLocale', ['vi']], ['addTop', []], ['addBranch', []],
@@ -325,7 +325,7 @@ it('refuses every action to a member without the right', function (string $actio
 ]);
 
 it('refuses a field sent by a member without the right', function (): void {
-    chromeScreenOn(fn (Testable $lw) => $lw->set('header.sticky', false)->assertForbidden(), chromeScreenMember(['content.view']));
+    chromeScreenOn(fn (Testable $lw) => $lw->set('header.sticky', false)->assertForbidden(), chromeScreenMember(['entries.view']));
 });
 
 it('reads and writes the website it is on, and no other', function (): void {
