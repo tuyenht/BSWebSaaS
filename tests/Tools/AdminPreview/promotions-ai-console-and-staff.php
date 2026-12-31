@@ -127,6 +127,7 @@ return function (Preview $preview): void {
     $aiConsoleStates = [
         'ai-console-provider-edit' => $aiConsoleDraft,
         'ai-console-provider-first-key' => ['pvKeys' => [], 'pvServerKey' => true] + $aiConsoleDraft,
+        'ai-console-provider-ceiling-misses' => ['pvKeys' => [], 'pvServerKey' => true, 'pvCeilingMisses' => true, 'pvCeiling' => '10'] + $aiConsoleDraft,
         'ai-console-provider-ceiling-error' => ['pvCeiling' => '0'] + $aiConsoleDraft,
         'ai-console-provider-pause' => ['pauseOpen' => true, 'pauseUlid' => $aiConsoleProvider->ulid, 'pauseName' => $aiConsoleProvider->name, 'pauseJobs' => ['translate', 'post']],
         'ai-console-provider-undo' => ['toast' => __('admin.aic.pv_paused_toast', ['name' => $aiConsoleProvider->name]), 'toastSeq' => 1, 'undo' => []],

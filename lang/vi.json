@@ -15794,6 +15794,8 @@
     "admin.aic.pv_cap_example": "Ví dụ: 10",
     "admin.aic.pv_cap_hint": "Trần tính theo ngày giờ UTC, tính lại lúc 7 giờ sáng giờ Việt Nam. Chạm 80% thì báo. :then Để trống: không đặt trần.",
     "admin.aic.pv_cap_wrong": "Nhập một số lớn hơn 0 và không quá 100000, không dùng dấu ngăn hàng nghìn, ví dụ 20. Để trống nếu không đặt trần.",
+    "admin.aic.pv_cap_misses": "Trần này chưa có tác dụng:",
+    "admin.aic.pv_cap_misses_why": "AI đang gọi bằng khoá của máy chủ. Hãy thêm khoá cho nhà cung cấp này.",
     "admin.aic.pv_keys": "Khoá API · :n khoá",
     "admin.aic.pv_key_hidden": "đã mã hoá, không xem lại được",
     "admin.aic.pv_key_unchecked": "chưa kiểm tra",

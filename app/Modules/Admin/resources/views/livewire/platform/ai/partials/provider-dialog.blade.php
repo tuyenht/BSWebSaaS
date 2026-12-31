@@ -93,6 +93,11 @@
         <label for="ai-p-cap" class="{{ $lab }}">{{ __('admin.aic.pv_cap') }}</label>
         <x-bs-admin::input id="ai-p-cap" wire:model="pvCeiling" inputmode="decimal" :placeholder="__('admin.aic.pv_cap_example')" autocomplete="off" aria-describedby="ai-p-cap-hint" />
         <p id="ai-p-cap-hint" class="{{ $hint }}">{{ __('admin.aic.pv_cap_hint', ['then' => $atCeiling($catalog->providers->firstWhere('ulid', $pvUlid))]) }}</p>
+        {{-- a key added in the dialog ends it: the calls then say whose they are --}}
+        @if ($pvCeilingMisses && $pvKeys === [])
+            <div id="ai-p-cap-misses" x-show="$wire.pvCeiling.trim() !== ''" x-cloak aria-hidden="true"><x-bs-admin::alert color="warning" icon="ri-alert" role="note"><b class="font-semibold">{{ __('admin.aic.pv_cap_misses') }}</b> {{ __('admin.aic.pv_cap_misses_why') }}</x-bs-admin::alert></div>
+            <x-bs-admin::sr-live x-text="$wire.pvCeiling.trim() === '' ? '' : {{ Js::from(__('admin.aic.pv_cap_misses').' '.__('admin.aic.pv_cap_misses_why')) }}" />
+        @endif
     </div>
 
     <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">

@@ -565,6 +565,12 @@ final readonly class AiGateway
         return count(array_unique($named)) === 1 ? $named[0] : null;
     }
 
+    /** Whether the catalog channel of the job's calls is known while they are made with the server configuration's key. */
+    public static function channelKnownOnServerKey(AiTask $task): bool
+    {
+        return app()->bound(ModelPrices::class) && app(ModelPrices::class)->channel(...self::called($task), owner: null) !== null;
+    }
+
     /**
      * The catalog channels the calls of $usage can have gone through, whose price is the calls' (costMicroUsd()): the
      * one of channelOf() when that is known. None as soon as one of the calls has none: its price is not in the

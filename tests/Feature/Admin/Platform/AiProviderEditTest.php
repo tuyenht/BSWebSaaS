@@ -463,7 +463,7 @@ it('keeps at most ten keys of a provider', function (): void {
 
 it('takes from the browser nothing it decides by', function (string $property, mixed $value): void {
     apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set($property, $value);
-})->with([['pvUlid', 'x'], ['pvSeen', []], ['pvKeys', []], ['pvServerKey', false], ['pvTurnOn', true], ['undo', []]])
+})->with([['pvUlid', 'x'], ['pvSeen', []], ['pvKeys', []], ['pvServerKey', false], ['pvCeilingMisses', true], ['pvTurnOn', true], ['undo', []]])
     ->throws(CannotUpdateLockedPropertyException::class);
 
 it('writes down what the commitments became, and since when one was given that is taken back', function (): void {
@@ -612,3 +612,29 @@ it('says at the ceiling what stops when it is reached', function (): void {
     }
     expect($words($this->claude))->toContain(trans_choice('admin.aic.cap_stops', 1, ['name' => 'Anthropic', 'n' => 1, 'jobs' => $jobs('translate')]));
 });
+
+it('warns at the ceiling while it would miss calls made with the server configuration\'s key', function (Closure $entered, bool $warns): void {
+    config(['bs-ai.write_post.enabled' => false, 'bs-ai.rewrite.enabled' => false, 'bs-ai.learn_voice.enabled' => false]);
+    $entered($this->claude);
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSet('pvCeilingMisses', $warns);
+    expect(str_contains($screen->html(), 'id="ai-p-cap-misses"'))->toBe($warns);
+    if ($warns) {
+        // it is there for a ceiling alone, and goes as a key is added
+        $screen->assertSeeHtml('x-show="$wire.pvCeiling.trim() !== \'\'"')->assertSee(__('admin.aic.pv_cap_misses_why'));
+        expect($screen->call('addKey', 'Khoá mới', APE_FIRST)->html())->not->toContain('id="ai-p-cap-misses"');
+    }
+})->with([
+    'one account, each model entered once' => [fn () => null, false],
+    'a second account at the vendor' => [fn (AiProvider $provider) => $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second'])->save(), true],
+    'an address of its own' => [fn (AiProvider $provider) => $provider->update(['base_url' => 'https://gateway.example']), true],
+    'a model that is not entered' => [fn () => config(['bs-ai.translate.model' => 'claude-unknown']), true],
+    'a model of a job that is off' => [fn () => config(['bs-ai.write_post.model' => 'claude-unknown']), false],
+    'paused' => [function (AiProvider $provider): void {
+        $provider->update(['status' => 'paused', 'base_url' => 'https://gateway.example']);
+    }, false],
+    'the other account has a key, which the calls use' => [function (AiProvider $provider): void {
+        $other = $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second']);
+        $other->save();
+        apeKey($other, APE_SECOND);
+    }, false],
+]);
