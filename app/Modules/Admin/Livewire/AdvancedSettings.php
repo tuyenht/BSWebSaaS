@@ -1382,7 +1382,10 @@ final class AdvancedSettings extends Component
     {
         $state = ['on' => $this->maintenanceOn];
         foreach ($this->locales() as $lc) {
-            $state['messages.'.$lc] = trim($this->messages[$lc] ?? '');
+            // a language switched on since this page was opened is no change of this tab until something is typed for it
+            if (array_key_exists($lc, $this->messages)) {
+                $state['messages.'.$lc] = trim($this->messages[$lc]);
+            }
         }
         $state['reopen'] = trim($this->reopenDate).' '.trim($this->reopenTime);
         // line endings, blank lines and spaces around a line change nothing that would be kept

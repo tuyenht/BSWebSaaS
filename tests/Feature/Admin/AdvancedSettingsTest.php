@@ -7,6 +7,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -435,7 +436,7 @@ it('never writes back a list this tab left alone: an address taken off in anothe
     expect(advStored()['addresses'])->toBe(['203.0.113.24'])->and(advStored()['messages'])->toBe(['vi' => 'Đang nâng cấp.']);
 });
 
-it('never writes back what this tab left alone: the switch, the reopen time and the other language', function (string $first, array $second): void {
+it('never writes back what this tab left alone: the switch, the words and the reopen time', function (string $first, array $second): void {
     CarbonImmutable::setTestNow('2026-12-01 03:00:00');
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'maintenance'], ['value' => json_decode($first, true)]));
     $owner = blockLibraryUser(1, 'owner');
@@ -460,6 +461,28 @@ it('never writes back what this tab left alone: the switch, the reopen time and 
 })->with([
     'the website was opened elsewhere' => ['{"on":true,"messages":{"vi":"Bảo trì"},"reopens_at":"2026-12-10T01:00:00Z"}', []],
     'the website was closed elsewhere, with words and a time' => ['{"on":false,"messages":{},"reopens_at":null}', ['messages.vi' => 'Đang nâng cấp.', 'reopenDate' => '2026-12-20', 'reopenTime' => '08:00']],
+]);
+
+it('keeps the words of a language switched on after this tab was opened', function (?string $typed, string $kept): void {
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'maintenance'], ['value' => ['on' => true, 'messages' => ['vi' => 'Bảo trì', 'en' => 'Back soon.'], 'reopens_at' => null]]));
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $typed, $kept): void {
+        $tab = Livewire::actingAs($owner)->test(AdvancedSettings::class)->assertDontSee('Lời nhắn — English');
+        DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
+        app(SiteLocale::class)->forget();
+
+        $tab->set('addresses', '203.0.113.24')->assertSee('Lời nhắn — English');
+        if ($typed !== null) {
+            $tab->set('messages.en', $typed);
+        }
+        $tab->call('save')->assertReturned(true)->assertSet('messages.en', $kept);
+    });
+
+    expect(advStored())->toEqual(['on' => true, 'messages' => ['vi' => 'Bảo trì', 'en' => $kept], 'reopens_at' => null, 'addresses' => ['203.0.113.24']]);
+})->with([
+    'nothing typed for it' => [null, 'Back soon.'],
+    'new words typed for it' => ['Open again on Monday.', 'Open again on Monday.'],
 ]);
 
 it('lets support change the list for the owner, recorded as the switch is', function (): void {
