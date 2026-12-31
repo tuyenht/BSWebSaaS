@@ -422,6 +422,11 @@ it('records the channel and the stored key of the call, at that channel\'s price
     $other = AiProvider::query()->create(['name' => 'Another organisation', 'org_ref' => 'org-1', ...$entered]);
     $provider = AiProvider::query()->create(['name' => 'Ours', 'org_ref' => 'org-2', ...$entered]);
     $model = AiModel::query()->create(['model_key' => 'claude-haiku-4-5', 'display_name' => 'A model', 'lab' => 'anthropic', 'capabilities' => '{text}']);
+    // a channel nothing calls, so that the call's channel, its provider and its key do not share one number
+    AiModelChannel::query()->create([
+        'model_id' => AiModel::query()->create(['model_key' => 'claude-sonnet-4-6', 'display_name' => 'Another model', 'lab' => 'anthropic', 'capabilities' => '{text}'])->id,
+        'provider_id' => $other->id, 'model_ref' => 'claude-sonnet-4-6', 'status' => 'active',
+    ]);
     foreach ([[$other, 4_000_000, 20_000_000], [$provider, 2_000_000, 10_000_000]] as [$whose, $input, $output]) {
         $channel = AiModelChannel::query()->create(['model_id' => $model->id, 'provider_id' => $whose->id, 'model_ref' => 'claude-haiku-4-5', 'status' => 'active']);
         AiModelPrice::query()->create([
@@ -446,6 +451,7 @@ it('records the channel and the stored key of the call, at that channel\'s price
     $done = $run->run($staff, ['p' => ['name' => 'Cơ bản', 'fit' => '', 'benefits' => []]], 'en');
 
     $admin = DB::connection('pgsql_admin');
+    expect($channel->id)->not->toBeIn([$provider->id, $key->id]);
     $whose = $case === 'not sent' ? ['channel_id' => 0, 'key_id' => null] : ['channel_id' => $channel->id, 'key_id' => $key->id];
     expect($done['why'])->toBe($case === 'answered' ? 'done' : 'failed')
         ->and((array) $admin->table('ai_usage_events')->sole(['channel_id', 'key_id', 'site_id', 'units_charged', 'cost_micro_usd']))
