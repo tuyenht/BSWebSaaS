@@ -135,7 +135,7 @@ Mỗi lần gọi đi đúng một đường:
 |---|---|
 | Chưa có dòng nhà cung cấp | Cấu hình máy chủ (`config/ai.php`) |
 | Tạm dừng hoặc đã bỏ | Không gọi, kể cả khi máy chủ có khoá |
-| Đang chạy, chi phí trong ngày (UTC) đã chạm trần `daily_budget_micro_usd` | Như tạm dừng, tới hết ngày UTC; phần đang chạy dở được chạy xong. Trần trống: không giới hạn. Không tính được lượt gọi bằng khoá máy chủ khi cùng `driver` có nhiều dòng hoặc dòng đó có địa chỉ riêng |
+| Đang chạy, chi phí trong ngày (UTC) đã chạm trần `daily_budget_micro_usd` | Như tạm dừng, tới hết ngày UTC; phần đang chạy dở được chạy xong. Trần trống: không giới hạn. Lượt gọi bằng khoá máy chủ chỉ được tính khi `driver` có đúng một dòng, dòng đó không có địa chỉ riêng và có đúng một kênh cho model của việc. Lượt gọi bằng khoá lưu mà không rõ kênh được tính theo khoá; xoá khoá thì phần đó không còn được tính |
 | Đang chạy, chưa từng đưa khoá nào vào dùng | Cấu hình máy chủ |
 | Đang chạy, có khoá lưu | Khoá đang bật, chưa thu hồi, chưa hết hạn; **cũ nhất** trong loại `any`/`interactive`, hết mới tới `batch` |
 | Có khoá lưu nhưng không khoá nào dùng được | Không gọi, không quay về cấu hình máy chủ |

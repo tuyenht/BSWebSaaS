@@ -53,7 +53,7 @@ final readonly class AiConsoleData
     /** A line of the split: a provider or a job by its name. */
     public const string NAMED = 'named';
 
-    /** The calls recorded without a channel: whose they were is not known for certain. */
+    /** The calls recorded without a channel or a stored key still kept: whose they were is not known for certain. */
     public const string SHARED = 'shared';
 
     /** What the month's total holds beyond the lines above it. */
@@ -171,16 +171,17 @@ final readonly class AiConsoleData
     }
 
     /**
-     * Left joins, so no call's cost is dropped: a call recorded without a channel is on the SHARED line, and
-     * one whose channel is gone from the catalog is left to the REST line.
+     * Whose a call is comes from the same place as for the daily ceiling (AiProviderSpend::withProvider()). No call's
+     * cost is dropped: one on the shared connection that names no stored key still kept is on the SHARED line, and one
+     * whose channel is gone from the catalog is left to the REST line.
      *
      * @return list<array{kind: self::NAMED|self::SHARED, key: string, micro: int}>
      */
     private function byProvider(QueryBuilder $rows): array
     {
         $lines = [];
-        $rows->leftJoin('ai_model_channels as c', 'c.id', '=', 'ai_usage_daily.channel_id')
-            ->leftJoin('ai_providers as p', 'p.id', '=', 'c.provider_id')
+        AiProviderSpend::withProvider($rows)
+            ->leftJoin('ai_providers as p', 'p.id', '=', DB::raw(AiProviderSpend::PROVIDER))
             ->groupBy('p.name')->groupByRaw('ai_usage_daily.channel_id = '.AiQuotaBook::ENV_CHANNEL)
             ->selectRaw('p.name AS name, ai_usage_daily.channel_id = '.AiQuotaBook::ENV_CHANNEL.' AS shared, sum(cost_micro_usd) AS micro');
         foreach ($rows->get() as $row) {

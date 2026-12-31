@@ -26,6 +26,7 @@ use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Contracts\VoiceLearner;
 use App\Modules\Shared\Support\Cast;
 use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
@@ -316,7 +317,7 @@ final readonly class AiGateway
         $channel = self::channelOf($slot->task, $slot->usage);
         $used = $this->book->settle(
             $hold, $slot->attempt(), $status, $units, $errorCode, $slot->latencyMs(),
-            $input, $output, self::costMicroUsd($slot->task, $input, $output, $cacheRead, $cacheWrite, $slot->startedAt(), $channel),
+            $input, $output, self::costMicroUsd($slot->task, $input, $output, $cacheRead, $cacheWrite, $slot->startedAt(), self::candidatesOf($slot->task, $slot->usage)),
             $cacheRead, $cacheWrite, $channel, $slot->usage->keyId(),
         );
         if ($used !== null) {
@@ -482,18 +483,22 @@ final readonly class AiGateway
      * ($input less both) is priced at `input`, a cache write at `cache_write`, a cache read at
      * `cache_read`. Cache counts that pass $input are priced in full, with no plain part:
      * never less than they say. With no cache tokens the cost is exactly $input × `input` + $output ×
-     * `output`, rounded up. $channel: channelOf() the calls, when known; the price is then that channel's own.
+     * `output`, rounded up. $among: candidatesOf() the calls; the price is then one of theirs, never another provider's.
+     *
+     * @param  list<int>|null  $among
      */
-    public static function costMicroUsd(AiTask $task, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0, ?CarbonInterface $at = null, ?int $channel = null): int
+    public static function costMicroUsd(AiTask $task, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0, ?CarbonInterface $at = null, ?array $among = null): int
     {
-        return self::modelCostMicroUsd(Cast::string(config("bs-ai.{$task->value}.model")), $input, $output, $cacheRead, $cacheWrite, AiProviderCall::providerOf($task->value), $at, $channel);
+        return self::modelCostMicroUsd(Cast::string(config("bs-ai.{$task->value}.model")), $input, $output, $cacheRead, $cacheWrite, AiProviderCall::providerOf($task->value), $at, $among);
     }
 
     /**
      * costMicroUsd() for a model by name, whatever job it is set to: `ai:eval` compares models no job uses.
      * $provider: the one that was called; null, not known: the server configuration's price.
+     *
+     * @param  list<int>|null  $among
      */
-    public static function modelCostMicroUsd(string $model, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0, ?string $provider = null, ?CarbonInterface $at = null, ?int $channel = null): int
+    public static function modelCostMicroUsd(string $model, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0, ?string $provider = null, ?CarbonInterface $at = null, ?array $among = null): int
     {
         $input = max(0, $input);
         $output = max(0, $output);
@@ -502,7 +507,7 @@ final readonly class AiGateway
         if ($input === 0 && $output === 0 && $cacheRead === 0 && $cacheWrite === 0) {
             return 0;
         }
-        $price = self::listPrice($provider, $model, $at ?? now(), $channel);
+        $price = self::listPrice($provider, $model, $at ?? now(), $among);
         if ($price === null) {
             report(new RuntimeException("AI model {$model} has no list price (ai_model_prices, bs-ai.prices): its cost is recorded as 0."));
 
@@ -522,8 +527,10 @@ final readonly class AiGateway
      * (`bs-ai.prices.<model>`), else null. A prompt cache price the first does not know is the configuration's
      * only while both name the same input price, so it belongs to the same list; otherwise it stays unknown, and
      * a write is priced at 1.25× the input (rounded up) and a read at the input price: never less than it cost.
+     *
+     * @param  list<int>|null  $among
      */
-    private static function listPrice(?string $provider, string $model, CarbonInterface $at, ?int $channel): ?ModelPrice
+    private static function listPrice(?string $provider, string $model, CarbonInterface $at, ?array $among): ?ModelPrice
     {
         $entry = config('bs-ai.prices.'.$model);
         $configured = is_array($entry) ? new ModelPrice(
@@ -532,7 +539,7 @@ final readonly class AiGateway
             isset($entry['cache_write']) ? max(0, Cast::int($entry['cache_write'])) : null,
             isset($entry['cache_read']) ? max(0, Cast::int($entry['cache_read'])) : null,
         ) : null;
-        $listed = $provider !== null && app()->bound(ModelPrices::class) ? app(ModelPrices::class)->inForce($provider, $model, $at, $channel) : null;
+        $listed = $provider !== null && app()->bound(ModelPrices::class) ? app(ModelPrices::class)->inForce($provider, $model, $at, $among) : null;
         if ($listed === null || $configured === null || $listed->input !== $configured->input) {
             return $listed ?? $configured;
         }
@@ -549,17 +556,48 @@ final readonly class AiGateway
      */
     public static function channelOf(AiTask $task, AiUsageMeter $usage): ?int
     {
-        $owners = $usage->providerIds();
-        if (! $usage->wasSent() || count($owners) > 1 || ! app()->bound(ModelPrices::class)) {
+        if (! $usage->wasSent() || count($usage->providerIds()) > 1 || ! app()->bound(ModelPrices::class)) {
             return null;
         }
-
-        $named = array_map(
-            static fn (?int $owner): ?int => app(ModelPrices::class)->channel(AiProviderCall::providerOf($task->value), Cast::string(config("bs-ai.{$task->value}.model")), $owner),
-            $usage->usedServerKey() ? [null, ...$owners] : $owners,
-        );
+        $named = self::perOwner($usage, static fn (?int $owner): ?int => app(ModelPrices::class)->channel(...self::called($task), owner: $owner));
 
         return count(array_unique($named)) === 1 ? $named[0] : null;
+    }
+
+    /**
+     * The catalog channels the calls of $usage can have gone through, whose price is the calls' (costMicroUsd()): the
+     * one of channelOf() when that is known. None as soon as one of the calls has none: its price is not in the
+     * catalog. Null when no call was sent, and with no catalog.
+     *
+     * @return list<int>|null
+     */
+    public static function candidatesOf(AiTask $task, AiUsageMeter $usage): ?array
+    {
+        if (! $usage->wasSent() || ! app()->bound(ModelPrices::class)) {
+            return null;
+        }
+        $each = self::perOwner($usage, static fn (?int $owner): array => app(ModelPrices::class)->candidates(...self::called($task), owner: $owner));
+
+        return in_array([], $each, true) ? [] : array_values(array_unique(array_merge(...$each)));
+    }
+
+    /** @return array{string, string} the provider and the model of the job $task */
+    private static function called(AiTask $task): array
+    {
+        return [AiProviderCall::providerOf($task->value), Cast::string(config("bs-ai.{$task->value}.model"))];
+    }
+
+    /**
+     * $ask for each entered provider whose key made a call of $usage, and null for the server configuration's key.
+     *
+     * @template T
+     *
+     * @param  Closure(int|null): T  $ask
+     * @return list<T>
+     */
+    private static function perOwner(AiUsageMeter $usage, Closure $ask): array
+    {
+        return array_map($ask, $usage->usedServerKey() ? [null, ...$usage->providerIds()] : $usage->providerIds());
     }
 
     /**

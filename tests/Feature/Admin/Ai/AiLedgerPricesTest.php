@@ -526,7 +526,7 @@ it('records the channel and the key a call used, each only when known for certai
 })->with([
     'the server\'s key' => [fn (): array => [alpChannel()->id, null]],
     'the server\'s key, an organisation reached at an address of its own' => [function (): array {
-        alpChannel($provider = alpProvider());
+        alpPrice(alpChannel($provider = alpProvider()), 3_000_000, 9_000_000);
         $provider->update(['base_url' => 'https://ai.example.test/v1']);
 
         return [0, null];
@@ -591,7 +591,7 @@ it('records the channel and the key a call used, each only when known for certai
         return [$channel->id, alpKey($provider)->id];
     }],
     'a stored key of another organisation than the channel\'s' => [function (): array {
-        alpChannel();
+        alpPrice(alpChannel(), 3_000_000, 9_000_000);
 
         return [0, alpKey(alpProvider())->id];
     }],
@@ -615,6 +615,22 @@ it('charges a call at the price of the channel it went through, whatever another
     'the first' => [false, 1_000 * 3 + 100 * 9],
     'the second' => [true, 1_000 * 7 + 100 * 20],
 ]);
+
+it('charges a call with the server\'s key at the price of the organisations it can have gone to, not of one with an address of its own', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    alpOthers();
+    $away = alpProvider();
+    $away->update(['base_url' => 'https://ai.example.test/v1']);
+    alpPrice(alpChannel($away), 7_000_000, 20_000_000);
+    alpPrice(alpChannel(), 3_000_000, 9_000_000);
+    alpAnswers();
+    $slot = alpBegun();
+    alpAsk($slot);
+    alpEnd($slot);
+
+    expect(alpCharged()['cost_micro_usd'])->toBe(3_900)->and(alpWhose())->toBe([0, null]);
+});
 
 it('charges the configured price for a channel that has none yet, whatever another organisation\'s says', function (): void {
     seedTenancy();
@@ -968,6 +984,26 @@ it('tells once a UTC day that a provider is near its ceiling and once that it re
         $this->travelBack();
     }
     expect(array_slice(alpTold(), 3))->toBe([['reached', $provider->name, 95_000, 90_000]]);
+});
+
+it('counts and tells a stored key\'s cost for its provider also when the channel is not known, and names it in the month', function (): void {
+    alpOthers();
+    $provider = alpCapped(5_500);
+    // two channels of the model: which one a call goes through is not known
+    alpChannel($provider);
+    alpKey($provider);
+    Event::fake([AiDailyCeilingReached::class]);
+    foreach ([1, 2, 3] as $part) {
+        alpPart();
+    }
+
+    expect(DB::connection('pgsql_admin')->table('ai_usage_daily')->pluck('channel_id')->unique()->all())->toBe([0])
+        ->and(alpTold())->toBe([['near', $provider->name, 4_500, 5_500]]);
+
+    // the hour both the console's month and the ledger's UTC day agree on
+    $this->travelTo(CarbonImmutable::parse(DB::connection('pgsql_admin')->table('ai_usage_daily')->max('day').' 05:00:00', 'UTC'));
+    expect(app(AiConsoleData::class)->monthSplit(AiConsoleData::BY_PROVIDER, 4_500))
+        ->toBe([['kind' => AiConsoleData::NAMED, 'key' => $provider->name, 'micro' => 4_500]]);
 });
 
 it('tells nothing, and settles without another query, while no ceiling is entered', function (): void {

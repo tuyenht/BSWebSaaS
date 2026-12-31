@@ -20,9 +20,9 @@ use Throwable;
  *
  * The cost is the ledger's own (`ai_usage_daily`), of the UTC day, over every channel of the provider: a retired
  * one's was real too. A cost on the shared connection (AiQuotaBook::ENV_CHANNEL) counts when it names the stored key
- * that paid, as long as that key is kept. One that names none, a call with the server configuration's key that no
- * single provider can be told for (StoredModelPrices::channel()), counts toward no ceiling: a provider of several of
- * one driver, or with an address of its own, has a ceiling that holds only for calls made with its stored keys.
+ * that paid, as long as that key is kept: deleting it takes that cost out of the day. One that names none counts
+ * toward no ceiling: a call with the server configuration's key counts only while its driver has one provider entered,
+ * without an address of its own, and exactly one channel for the job's model there (StoredModelPrices::channel()).
  * A call is in the sum once it is settled, so one that still runs is not.
  *
  * The operator is told near a ceiling and at it, once each per provider, UTC day and ceiling (AiDailyCeilingReached):
@@ -40,6 +40,9 @@ final readonly class AiProviderSpend
     /** Longer than the day a mark is for. */
     private const int TOLD_SECONDS = 172_800;
 
+    /** The provider id of a row of `ai_usage_daily` after withProvider(); null: not known. */
+    public const string PROVIDER = 'coalesce(c.provider_id, k.provider_id)';
+
     public function __construct(private BoundedRead $bounded) {}
 
     /**
@@ -52,16 +55,26 @@ final readonly class AiProviderSpend
     {
         return $providers === [] ? [] : $this->read(static function () use ($providers): array {
             $spent = [];
-            $rows = DB::table('ai_usage_daily as d')->leftJoin('ai_model_channels as c', 'c.id', '=', 'd.channel_id')
-                ->leftJoin('ai_provider_keys as k', static fn (JoinClause $join): JoinClause => $join->on('k.id', '=', 'd.key_id')->where('d.channel_id', AiQuotaBook::ENV_CHANNEL))
-                ->where('d.day', now('UTC')->toDateString())->whereIn(DB::raw('coalesce(c.provider_id, k.provider_id)'), $providers)
-                ->groupByRaw('coalesce(c.provider_id, k.provider_id)')->selectRaw('coalesce(c.provider_id, k.provider_id) as provider_id, sum(d.cost_micro_usd) as spent')->get();
+            $rows = self::withProvider(DB::table('ai_usage_daily')->where('day', now('UTC')->toDateString()))
+                ->whereIn(DB::raw(self::PROVIDER), $providers)
+                ->groupByRaw(self::PROVIDER)->selectRaw(self::PROVIDER.' as provider_id, sum(cost_micro_usd) as spent')->get();
             foreach ($rows as $row) {
                 $spent[Cast::int($row->provider_id)] = Cast::int($row->spent);
             }
 
             return $spent;
         });
+    }
+
+    /**
+     * Joins to rows of `ai_usage_daily` what PROVIDER needs: the provider of the row's channel or, on the shared
+     * connection, of the stored key that paid. No row is dropped nor comes twice.
+     */
+    public static function withProvider(Builder $daily): Builder
+    {
+        return $daily->leftJoin('ai_model_channels as c', 'c.id', '=', 'ai_usage_daily.channel_id')
+            ->leftJoin('ai_provider_keys as k', static fn (JoinClause $join): JoinClause => $join
+                ->on('k.id', '=', 'ai_usage_daily.key_id')->where('ai_usage_daily.channel_id', AiQuotaBook::ENV_CHANNEL));
     }
 
     /** A ceiling of 0 is reached before anything is spent. */
@@ -104,7 +117,8 @@ final readonly class AiProviderSpend
                 ->first(['id', 'name', 'daily_budget_micro_usd as ceiling']));
             if ($provider !== null) {
                 $id = Cast::int($provider->id);
-                $this->notice($id, Cast::string($provider->name), $this->today([$id])[$id] ?? 0, Cast::int($provider->ceiling));
+                $day = now('UTC')->toDateString();
+                $this->notice($day, $id, Cast::string($provider->name), $this->today([$id])[$id] ?? 0, Cast::int($provider->ceiling));
             }
         } catch (Throwable $e) {
             report($e);
@@ -122,10 +136,12 @@ final readonly class AiProviderSpend
         if ($providers === []) {
             return;
         }
-        DB::afterCommit(function () use ($providers): void {
+        // the day of the cost, which the commit may come after
+        $day = now('UTC')->toDateString();
+        DB::afterCommit(function () use ($day, $providers): void {
             try {
                 foreach ($providers as $provider) {
-                    $this->notice(...$provider);
+                    $this->notice($day, ...$provider);
                 }
             } catch (Throwable $e) {
                 report($e);
@@ -133,13 +149,12 @@ final readonly class AiProviderSpend
         });
     }
 
-    private function notice(int $id, string $name, int $spent, int $ceiling): void
+    private function notice(string $day, int $id, string $name, int $spent, int $ceiling): void
     {
         $reached = self::reached($spent, $ceiling);
         if ($ceiling === 0 || (! $reached && ! self::near($spent, $ceiling))) {
             return;
         }
-        $day = now('UTC')->toDateString();
         $first = static fn (string $threshold): bool => Cache::add("ai-ceiling-told:{$id}:{$day}:{$ceiling}:{$threshold}", 1, self::TOLD_SECONDS);
         // a jump past both is told as the second alone
         $near = $first('near');

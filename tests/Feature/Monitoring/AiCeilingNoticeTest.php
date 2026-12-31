@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Monitoring\Jobs\SendErrorNotice;
 use App\Modules\Monitoring\Listeners\TellOperatorAboutAiCeiling;
 use App\Modules\Shared\Events\AiDailyCeilingReached;
 use Illuminate\Events\CallQueuedListener;
@@ -66,7 +67,7 @@ it('waits on the queue of the notices, never in the request that crossed the cei
     Queue::fake();
 
     event(new AiDailyCeilingReached('reached', 'Claude A', '2027-03-10', 5, 5));
-    Queue::assertPushedOn('monitoring', CallQueuedListener::class, fn (CallQueuedListener $job): bool => $job->class === TellOperatorAboutAiCeiling::class && $job->tries === 3);
+    Queue::assertPushedOn('monitoring', CallQueuedListener::class, fn (CallQueuedListener $job): bool => $job->class === TellOperatorAboutAiCeiling::class && $job->tries === 3 && $job->connection === SendErrorNotice::CONNECTION);
     expect(Queue::pushed(CallQueuedListener::class))->toHaveCount(1);
 });
 

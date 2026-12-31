@@ -544,6 +544,26 @@ it('tells the operator once that a provider is stopped, also when no cost brough
     Event::assertDispatchedTimes(AiDailyCeilingReached::class, 1);
 })->with(['found by a page' => true, 'found by a call' => false]);
 
+it('tells a stop under the day it was found, also when the commit comes after midnight UTC', function (): void {
+    Event::fake([AiDailyCeilingReached::class]);
+    $this->travelTo('2027-03-10 23:59:59');
+    $provider = aksProvider(['daily_budget_micro_usd' => 1_000]);
+    aksKey($provider, 'test-key-stored-1234');
+    aksSpent($provider, 1_000);
+    aksNext();
+    DB::transaction(function (): void {
+        expect(aksCall())->toBeNull();
+        $this->travelTo('2027-03-11 00:00:01');
+    });
+    // the next day's own notice still goes out
+    aksSpent($provider, 2_000);
+    aksNext();
+    expect(aksCall())->toBeNull();
+
+    expect(Event::dispatched(AiDailyCeilingReached::class)->map(fn (array $args): array => [$args[0]->day, $args[0]->spentMicroUsd])->all())
+        ->toBe([['2027-03-10', 1_000], ['2027-03-11', 2_000]]);
+});
+
 it('uses the key of another organisation of the provider when one is at its ceiling, never the server\'s', function (): void {
     $full = aksProvider(['daily_budget_micro_usd' => 1_000]);
     $other = aksProvider(['daily_budget_micro_usd' => 9_000]);

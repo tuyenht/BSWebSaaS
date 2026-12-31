@@ -166,7 +166,7 @@ final readonly class PlanTextsAiRun
     {
         $use = $slot->usage;
         $channel = AiGateway::channelOf(AiTask::Translate, $use);
-        $cost = AiGateway::costMicroUsd(AiTask::Translate, $use->inputTokens(), $use->outputTokens(), $use->cacheReadTokens(), $use->cacheWriteTokens(), $slot->startedAt(), $channel);
+        $cost = AiGateway::costMicroUsd(AiTask::Translate, $use->inputTokens(), $use->outputTokens(), $use->cacheReadTokens(), $use->cacheWriteTokens(), $slot->startedAt(), AiGateway::candidatesOf(AiTask::Translate, $use));
         $this->ledger->settlePlatform(new AiAttempt(
             ulid: Str::upper($slot->attempt()),
             requestUlid: Str::upper($slot->attempt()),
