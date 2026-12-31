@@ -1201,22 +1201,43 @@ it('waits for a change of the sections before it writes a category, as such a ch
     });
 });
 
-it('names the posts of a change to its files by their category, not one by one', function (): void {
-    app(Tenancy::class)->enter(1, function (): void {
-        $made = dlbComing();
-        $this->actingAs($made['user']);
+it('reads the posts of a change, then their files, and locks each by their ids in lots, in the order of the ids', function (): void {
+    $made = app(Tenancy::class)->enter(1, dlbComing(...));
+    // more live documents than one statement names
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement("insert into entries (ulid, site_id, type, status, meta, published_at, created_at, updated_at) select 'AA'||lpad(g::text, 24, '0'), 1, 'post', 'published', '{}', now(), now(), now() from generate_series(1, 1001) g");
+    $admin->statement("insert into entry_taxonomies (site_id, entry_id, taxonomy_id, position) select 1, id, ?, 0 from entries where site_id = 1 and ulid like 'AA0%'", [$made['news']->id]);
+    $admin->statement("insert into media (ulid, site_id, collection, slug, hash, storage_key, disk, mime, size) select 'AA'||lpad(g::text, 24, '0'), 1, 'library', 'nhieu-'||g, md5(g::text), 's1/library/nhieu-'||g, 'r2', 'application/pdf', 1000 from generate_series(1, 1001) g");
+    $admin->statement("insert into mediables (media_id, mediable_type, mediable_id, site_id, collection) select m.id, 'entry', e.id, 1, 'document_file' from media m join entries e on e.site_id = m.site_id and e.ulid = m.ulid where m.site_id = 1 and m.ulid like 'AA0%'");
+    $this->actingAs($made['user']);
+    app(Tenancy::class)->enter(1, function () use ($made): void {
         DB::flushQueryLog();
         DB::enableQueryLog();
         app(MoveTaxonomy::class)->handle($made['news'], $made['group'], 0, true);
         DB::disableQueryLog();
-        $files = array_values(array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $query): bool => str_contains($query, 'from "media"') && str_contains($query, 'for key share')));
+        $log = array_column(DB::getQueryLog(), 'query');
+        $ids = static fn (string $end, string $table): array => array_map(
+            static fn (string $sql): array => preg_match('/"id" in \(([\d, ]+)\)/', $sql, $named) === 1 ? array_map(intval(...), explode(', ', $named[1])) : [],
+            array_values(array_filter($log, static fn (string $sql): bool => str_contains($sql, "from \"{$table}\"") && str_ends_with($sql, $end))),
+        );
+        $posts = $ids('order by "id" asc for update', 'entries');
+        $files = $ids('order by "id" asc for key share', 'media');
 
-        // before the lock of the sections, and once more after it
-        expect($files)->toHaveCount(4)
-            ->and($files[0])->toContain('from "entries"')
-            ->and($files[1])->toContain('from "entries"')->toEndWith('for key share skip locked')
-            ->and($files[2])->toBe($files[0])
-            ->and($files[3])->toBe($files[1]);
+        expect(array_map(count(...), $posts))->toBe([1000, 2])
+            // before the lock of the sections, and once more after it
+            ->and(array_map(count(...), $files))->toBe([1000, 2, 1000, 2])
+            ->and($ids('order by "id" asc for key share skip locked', 'media'))->toBe($files)
+            ->and([$files[2], $files[3]])->toBe([$files[0], $files[1]]);
+        foreach ([array_merge(...$posts), [...$files[0], ...$files[1]]] as $locked) {
+            $sorted = $locked;
+            sort($sorted);
+            expect($locked)->toBe($sorted);
+        }
+        // nobody can publish while these run: none of them joins the posts to their files or categories in one read
+        $tables = static fn (string $sql): int => count(array_filter(['entries', 'media', 'mediables', 'entry_taxonomies'], static fn (string $table): bool => str_contains($sql, "\"{$table}\"")));
+        $held = array_filter($log, static fn (string $sql): bool => str_contains($sql, 'for key share') || (str_contains($sql, 'from "entries"') && str_contains($sql, 'for update')) || str_contains($sql, 'from "mediables"'));
+        expect(array_filter($held, static fn (string $sql): bool => $tables($sql) > 1))->toBe([])
+            ->and($made['news']->fresh()->parent_id)->toBe($made['group']->id);
     });
 });
 
@@ -1741,7 +1762,7 @@ it('asks again about a post filed under the category while it waited to move', f
         return $made;
     });
     $this->actingAs($made['user']);
-    dlbOnce(' as "held"', static fn () => dlbBeside(static fn () => app(EntryCategoryWriter::class)->assign(Entry::query()->findOrFail($made['draft']->id), [$made['category']->id], null)));
+    dlbOnce('select distinct "entry_id" from "entry_taxonomies"', static fn () => dlbBeside(static fn () => app(EntryCategoryWriter::class)->assign(Entry::query()->findOrFail($made['draft']->id), [$made['category']->id], null)));
 
     app(Tenancy::class)->enter(1, function () use ($made, $governed, $reason): void {
         expect(dlbReason(static fn () => dlbMove($made, confirmed: $governed)))->toBe($reason)
@@ -1808,6 +1829,229 @@ it('keeps the posts being published waiting only for a move that changes their s
             ->and($waits($parts, null))->toBeFalse();
     });
 });
+
+/** The addresses of each section from now on. @param array<string, string> $patterns the pattern by section; "base" puts the section's key in front */
+function dlbPatterns(array $patterns): void
+{
+    foreach ($patterns as $key => $pattern) {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => $key], ['value' => ['pattern' => $pattern, ...($pattern === 'base' ? ['base' => $key] : [])]]);
+    }
+    app(PermalinkConfig::class)->flush();
+}
+
+/** A category under $under. */
+function dlbUnder(?Taxonomy $under, string $slug, int $position = 1): Taxonomy
+{
+    $made = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => $position, 'parent_id' => $under?->id]);
+    $made->translations()->create(['locale' => 'vi', 'name' => $slug, 'slug' => $slug]);
+
+    return $made->fresh();
+}
+
+it('says «try again» to an approval whose category went to another place in its section meanwhile, and approves it then', function (string $road): void {
+    $made = app(Tenancy::class)->enter(1, static function (): array {
+        $made = dlbMoving('to another place in its section');
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        $made['draft']->update(['status' => 'pending', 'workflow_state' => 'pending', 'author_id' => User::factory()->create()->id]);
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    app(Tenancy::class)->enter(1, function () use ($made, $road): void {
+        $page = match ($road) {
+            'action' => null,
+            'inbox' => Livewire::actingAs($made['user'])->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $made['draft']->ulid),
+            default => Livewire::actingAs($made['user'])->test(Index::class, ['section' => 'posts']),
+        };
+        $approve = static fn () => match ($road) {
+            'action' => DB::transaction(static fn () => app(ApplyEntryWorkflowTransition::class)->handle($made['draft']->fresh(), 'vi', $made['user'], 'approve')),
+            'inbox' => $page->call('apply', 'approve'),
+            'list' => $page->call('applyTransition', $made['draft']->ulid, 'approve'),
+            'bulk' => $page->set('selected', [$made['draft']->ulid])->call('bulkTransition', 'approve'),
+        };
+        $stored = static fn (): array => [(array) DB::table('entries')->where('id', $made['draft']->id)->first(['status', 'workflow_state', 'published_at']), DB::table('workflow_log')->count()];
+        $before = $stored();
+        Exceptions::fake();
+        // the post's row is locked and its category read; the lock of the sections is not asked for yet
+        dlbOnce('insert into "workflow_log"', static fn () => dlbBeside(static fn () => dlbMove($made)));
+
+        if ($road === 'action') {
+            expect($approve)->toThrow(static function (SectionChangedMeanwhileException $changed): void {
+                expect($changed->placeOnly)->toBeTrue();
+            });
+        } else {
+            $approve();
+        }
+        match ($road) {
+            'action' => null,
+            'inbox' => $page->assertHasErrors('inbox')->assertSee(__('entries.conflict_again')),
+            default => $page->assertDispatched('bs-toast', text: __($road === 'bulk' ? 'entries.bulk_conflict' : 'entries.conflict_again')),
+        };
+        expect($stored())->toBe($before)
+            ->and($made['category']->fresh()->parent_id)->toBe($made['to']->id);
+        Exceptions::assertNothingReported();   // a colleague's ordinary work, not a fault
+
+        $approve();
+        expect($made['draft']->fresh()->status)->toBe('published')
+            ->and(dlbAddress($made['draft'], $made['was']))->toBe([$made['becomes'], null]);
+    });
+})->with(['action', 'inbox', 'list', 'bulk']);
+
+it('puts a post live at the address of now when a category higher up than its own moved meanwhile', function (string $moved, string $road): void {
+    $made = app(Tenancy::class)->enter(1, static function () use ($moved, $road): array {
+        $made = dlbMoving('to another place in its section');
+        $home = $made['category'];
+        $path = '/posts/nhom-posts';
+        if ($moved === 'the root of the section') {
+            $made['category'] = Taxonomy::query()->findOrFail($home->parent_id);
+        } else {
+            $home = dlbUnder($made['category'], 'con', 0);
+            $path .= '/con';
+        }
+        $made['to'] = dlbUnder(null, 'tren');
+        if ($moved === 'the category above its own') {
+            // a second category at the top that the same section covers
+            ContentSection::query()->where('key', 'posts')->sole()->categories()->create(['taxonomy_id' => $made['to']->id]);
+        }
+        $draft = dlbPost($home);
+        if ($road === 'approved') {
+            app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+            $draft->update(['status' => 'pending', 'workflow_state' => 'pending']);
+        }
+
+        return [...$made, 'draft' => $draft, 'was' => "{$path}/tl-{$draft->id}",
+            'becomes' => ($moved === 'the root of the section' ? '/tren/posts/nhom-posts' : '/tren/nhom-posts/con')."/tl-{$draft->id}"];
+    });
+    $this->actingAs($made['user']);
+    // the post's category has been read, the lock of the sections is not asked for yet
+    dlbOnce($road === 'approved' ? 'insert into "workflow_log"' : 'from "workflows"', static fn () => dlbBeside(static fn () => dlbMove($made)));
+
+    app(Tenancy::class)->enter(1, function () use ($made, $road): void {
+        $road === 'approved'
+            ? app(ApplyEntryWorkflowTransition::class)->handle($made['draft']->fresh(), 'vi', $made['user'], 'approve')
+            : app(PublishEntry::class)->handle($made['draft']->fresh(), 'vi', $made['user']);
+
+        expect($made['category']->fresh()->parent_id)->toBe($made['to']->id)
+            ->and($made['draft']->fresh()->status)->toBe('published')
+            ->and(app(SectionResolver::class)->forEntry($made['draft']->fresh())['key'] ?? null)->toBe('posts')
+            ->and(dlbAddress($made['draft'], $made['was']))->toBe([$made['becomes'], null]);
+    });
+})->with(['the category above its own', 'the root of the section'])->with(['published', 'approved']);
+
+it('takes the live posts along when the root of their section moves, and waits for the posts being published', function (): void {
+    $made = app(Tenancy::class)->enter(1, static function (): array {
+        $made = dlbMoving('to another place in its section');
+        app(PublishEntry::class)->handle($made['draft']->fresh(), 'vi', $made['user']);
+        $made['late'] = dlbPost($made['category']);
+
+        return [...$made, 'category' => Taxonomy::query()->findOrFail($made['category']->parent_id), 'to' => dlbUnder(null, 'tren')];
+    });
+    $this->actingAs($made['user']);
+    $stopped = null;
+    dlbOnce('update "entries"', static function () use ($made, &$stopped): void {
+        $stopped = dlbStopped(static fn () => dlbMove($made));
+    }, 'published');
+    app(Tenancy::class)->enter(1, static fn () => app(PublishEntry::class)->handle($made['late']->fresh(), 'vi', $made['user']));
+    expect($stopped)->toContain('lock timeout')->toContain('pg_advisory_xact_lock(');
+
+    app(Tenancy::class)->enter(1, static fn () => dlbMove($made));
+    app(Tenancy::class)->enter(1, function () use ($made): void {
+        foreach ([$made['draft'], $made['late']] as $post) {
+            $was = "/posts/nhom-posts/tl-{$post->id}";
+            expect(dlbAddress($post, $was))->toBe(['/tren'.$was, '/tren'.$was]);
+        }
+        expect(app(SectionResolver::class)->forEntry($made['draft']->fresh())['key'] ?? null)->toBe('posts');
+    });
+});
+
+it('gives the posts the addresses of the section their category comes into, whatever each section\'s are', function (string $from, string $to, string $was, string $becomes): void {
+    app(Tenancy::class)->enter(1, function () use ($from, $to, $was, $becomes): void {
+        $this->actingAs($user = dlbUser());
+        dlbPatterns(['bang' => 'flat', 'goc' => 'base', 'muc' => 'category', 'cay' => 'category_path']);
+        $groups = [];
+        foreach (['bang', 'goc', 'muc', 'cay'] as $key) {
+            $groups[$key] = dlbGroup($key);
+        }
+        $post = dlbPost($groups[$from]);
+        app(PublishEntry::class)->handle($post, 'vi', $user);
+        $at = static fn (string $path): string => $path."/tl-{$post->id}";
+        expect(dlbAddress($post, '')[0])->toBe($at($was));
+
+        app(MoveTaxonomy::class)->handle($groups[$from]->fresh(), $groups[$to]->fresh(), 0, true);
+        expect(dlbAddress($post, $at($was)))->toBe([$at($becomes), $at($becomes)]);
+    });
+})->with([
+    'plain to every category above' => ['bang', 'cay', '', '/cay/nhom-cay/nhom-bang'],
+    'plain to the main category' => ['bang', 'muc', '', '/nhom-bang'],
+    'plain to a fixed word' => ['bang', 'goc', '', '/goc'],
+    'a fixed word to every category above' => ['goc', 'cay', '/goc', '/cay/nhom-cay/nhom-goc'],
+    'the main category to a fixed word' => ['muc', 'goc', '/nhom-muc', '/goc'],
+    'every category above to the plain one' => ['cay', 'bang', '/cay/nhom-cay', ''],
+]);
+
+it('waits in every section once the addresses of one are not plain, and changes only those that hold the place', function (string $key, bool $follows): void {
+    app(Tenancy::class)->enter(1, function () use ($key, $follows): void {
+        $this->actingAs($user = dlbUser());
+        $groups = [];
+        foreach (['bang', 'goc', 'muc', 'cay'] as $each) {
+            $groups[$each] = dlbGroup($each);
+        }
+        $beside = dlbUnder(Taxonomy::query()->findOrFail($groups[$key]->parent_id), 'ben-canh');
+        $post = dlbPost($groups[$key]);
+        $waits = static function (?Taxonomy $under) use ($groups, $key): bool {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            app(MoveTaxonomy::class)->handle($groups[$key]->fresh(), $under?->fresh(), 0, true);
+            DB::disableQueryLog();
+
+            return array_filter(DB::getQueryLog(), static fn (array $query): bool => $query['bindings'] === ['document_sections:1']) !== [];
+        };
+        $root = Taxonomy::query()->findOrFail($groups[$key]->parent_id);
+        expect($waits($beside))->toBeFalse()->and($waits($root))->toBeFalse();   // all of them plain
+
+        dlbPatterns(['goc' => 'base', 'muc' => 'category', 'cay' => 'category_path']);
+        app(PublishEntry::class)->handle($post->fresh(), 'vi', $user);
+        $was = dlbAddress($post, '')[0];
+        expect($waits($beside))->toBeTrue()
+            ->and(dlbAddress($post, (string) $was))->toBe($follows ? ["/cay/ben-canh/nhom-cay/tl-{$post->id}", "/cay/ben-canh/nhom-cay/tl-{$post->id}"] : [$was, null]);
+    });
+})->with(['plain' => ['bang', false], 'a fixed word' => ['goc', false], 'the main category' => ['muc', false], 'every category above' => ['cay', true]]);
+
+it('puts a change of a live post on the website by the section its category is in now, not the one the editor read', function (bool $governed): void {
+    $made = app(Tenancy::class)->enter(1, static function () use ($governed): array {
+        $user = dlbUser();
+        $made = ['user' => $user, 'category' => dlbGroup('posts'), 'to' => dlbGroup('tin-khac')];
+        dlbPatterns(['posts' => 'base', 'tin-khac' => 'base']);
+        $made['post'] = dlbPost($made['category']);
+        app(PublishEntry::class)->handle($made['post']->fresh(), 'vi', $user);
+        $governed && app(InstantiateWorkflow::class)->handle('admin_approval', 'tin-khac', active: true);
+        app(SaveEntryDraft::class)->handle($made['post']->fresh(), dlbUser('entries.view', 'entries.create', 'entries.edit.any', 'entries.submit'), 'vi', ['title' => 'Tên mới', 'slug' => 'moi']);
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    app(Tenancy::class)->enter(1, function () use ($made, $governed): void {
+        $page = Livewire::actingAs($made['user'])->test(EntryEditor::class, ['ulid' => $made['post']->ulid]);
+        app(SectionResolver::class)->flush();   // the click is a request of its own
+        // the editor has asked which approval holds, and so the post's section; the post is not locked yet
+        dlbOnce('from "workflows"', static fn () => dlbBeside(static fn () => dlbMove($made)));
+        $page->call('applyChange');
+
+        $post = $made['post']->fresh();
+        expect($made['category']->fresh()->parent_id)->toBe($made['to']->id);
+        if ($governed) {
+            expect($page->get('refusal')['text'] ?? null)->toBe(__('entries.change_err_workflow_governed'))
+                ->and($post->translationFor('vi')?->title)->toBe('Catalogue')
+                ->and(EntryDraft::query()->where('entry_id', $post->id)->exists())->toBeTrue()
+                ->and(dlbAddress($post, '')[0])->toBe("/tin-khac/tl-{$post->id}");
+
+            return;
+        }
+        $page->assertHasNoErrors();
+        expect($post->translationFor('vi')?->title)->toBe('Tên mới')
+            ->and(dlbAddress($post, "/tin-khac/tl-{$post->id}"))->toBe(['/tin-khac/moi', '/tin-khac/moi']);
+    });
+})->with(['without an approval there' => false, 'with an approval there' => true]);
 
 it('locks the live posts of a category that moves, then the sections, then writes the category', function (string $move): void {
     app(Tenancy::class)->enter(1, function () use ($move): void {

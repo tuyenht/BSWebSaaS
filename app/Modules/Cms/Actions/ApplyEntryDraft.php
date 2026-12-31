@@ -10,6 +10,7 @@ use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
+use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\EntryDraftApplier;
 use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryNotifier;
@@ -43,6 +44,7 @@ final readonly class ApplyEntryDraft
         private RecordEntryRevision $revisions,
         private EntryNotifier $notifier,
         private ScheduledSubPages $scheduledSubPages,
+        private SectionResolver $sections,
     ) {}
 
     /**
@@ -62,6 +64,9 @@ final readonly class ApplyEntryDraft
             return DB::transaction(function () use ($entry, $actor, $seenVersion): array {
                 Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
                 $entry->refresh();
+                // The screen asked for the post's section before this waited, and its category may have moved to
+                // another one since: the approval flow and the address below follow the section it is in now.
+                $this->sections->flush();
 
                 // Judged again on the row as it is now: someone may have re-filed the post while
                 // this waited, outside the publisher's category limits.

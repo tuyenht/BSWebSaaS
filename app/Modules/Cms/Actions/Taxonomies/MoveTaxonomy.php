@@ -51,13 +51,17 @@ use Illuminate\Support\Facades\DB;
  * its address from where the category stands now. So a move of a post category that gives it another section, or after
  * which addresses are written again (what relink() is asked), waits for these posts and keeps the next ones waiting
  * until its transaction ends (LegalDocumentPublication::changeSections). Whether the category has posts is not asked
- * first: one being filed there cannot be seen yet. Another place in the list, or in a section whose addresses hold no
- * category, changes nothing for a post and waits for none; nor does a product category, which holds no post. The locks,
- * in order: the tree; the live posts of the branch, then their document files (LegalDocumentFiles::holdPublished):
- * every post where addresses are written again, as its redirect needs the post's row, and those with a document on
- * the way into the document library, so a file on its way to the Trash is waited for; the sections; the category
- * rows. What the wait may have changed is read after it: the posts filed here, the posts that lack something, the
- * live posts to re-address.
+ * first: one being filed there cannot be seen yet. relink() answers for the whole website, not for the sections this
+ * move touches: once the addresses of one section are not the plain ones, every move of a post category to another
+ * parent waits, also inside a section whose addresses hold no category. Only where all of them are plain does a new
+ * parent in the same section wait for none. Another position under the same parent never waits, nor does a product
+ * category, which holds no post.
+ *
+ * The locks, in order: the tree; the live posts of the branch, then their document files
+ * (LegalDocumentFiles::holdPublished): every post where addresses are written again, as its redirect needs the post's
+ * row, and those with a document on the way into the document library, so a file on its way to the Trash is waited
+ * for; the sections; the category rows. What the wait may have changed is read after it: the posts filed here, the
+ * posts that lack something, the live posts to re-address.
  *
  * Reordering under the current parent skips those checks, so a tree that predates the rules can
  * still be sorted. On a new parent the branch's structural paths are
