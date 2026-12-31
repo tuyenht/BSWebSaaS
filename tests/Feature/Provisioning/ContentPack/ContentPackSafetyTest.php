@@ -610,6 +610,11 @@ it('plans as a conflict every address the load would write that already belongs 
         ContentPacks::edit($test->folder, 'pack.json', fn (array $pack): array => ['locales' => ['vi', 'en']] + $pack);
         ContentPacks::item($test->folder, 'taxonomies.json', 'tax:post_cat/dich-vu', fn (array $item): array => ['name' => ['vi' => 'Dịch vụ', 'en' => 'Services'], 'slug' => ['en' => 'services']] + $item);
     }, 'tax:post_cat/dich-vu'],
+    'an address the platform keeps for itself' => [function ($test): void {
+        ContentPacks::in($test->siteId, fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true]));
+        ContentPacks::edit($test->folder, 'pack.json', fn (array $pack): array => ['locales' => ['vi', 'en']] + $pack);
+        ContentPacks::item($test->folder, 'taxonomies.json', 'tax:post_cat/dich-vu', fn (array $item): array => ['name' => ['vi' => 'Dịch vụ', 'en' => 'Fonts'], 'slug' => ['en' => 'fonts']] + $item);
+    }, 'tax:post_cat/dich-vu'],
     'a staff post a category rename would move onto a taken address' => [function ($test): void {
         ContentPacks::load();
         cpStaffPost($test->siteId, 'bai-cua-nhan-vien', 'cap-nhat');
@@ -621,6 +626,22 @@ it('plans as a conflict every address the load would write that already belongs 
         cpRenameCapNhat($test->folder);
     }, 'tax:post_cat/tin-tuc/ban-tin'],
 ]);
+
+it('plans an item that already stands at an address the platform keeps as an ordinary change', function (): void {
+    ContentPacks::in($this->siteId, fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true]));
+    ContentPacks::edit($this->folder, 'pack.json', fn (array $pack): array => ['locales' => ['vi', 'en']] + $pack);
+    $english = fn (string $slug) => ContentPacks::item($this->folder, 'taxonomies.json', 'tax:post_cat/dich-vu', fn (array $item): array => ['name' => ['vi' => 'Dịch vụ', 'en' => 'Fonts'], 'slug' => ['en' => $slug]] + $item);
+    $english('typefaces');
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->toBe(0, $output);
+
+    // it stood at /fonts before the platform kept that address
+    expect(ContentPacks::in($this->siteId, fn (): int => SiteRoute::query()->where('locale', 'en')->where('path', '/typefaces')->update(['path' => '/fonts'])))->toBe(1);
+    $english('fonts');
+
+    [$exit, $output] = ContentPacks::run();
+    expect($exit)->toBe(0, $output)->and(ContentPacks::verdict($output, 'tax:post_cat/dich-vu'))->toBe('update');
+});
 
 /** The last plan's addresses: [planned paths, carried moves], planned in the site's tenant context. @return array{0: array<string, array<string, string>>, 1: array<string, list<array<string, mixed>>>} */
 function cpPlannedAddresses(int $siteId): array

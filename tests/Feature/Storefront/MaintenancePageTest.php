@@ -226,3 +226,22 @@ it('reads nothing more for the maintenance page than for a site that is not open
 
     expect($maintenance)->toBeLessThanOrEqual($closed);
 });
+
+it('closes /llms.txt with the pages it names, in every language, and leaves it to a signed-in member', function (): void {
+    mtEnglish(1);
+    $this->get('http://a.test/llms.txt')->assertOk()->assertSee('Trang chủ Ánh Kim Hà');
+    mtSet(1, ['on' => true, 'messages' => [], 'reopens_at' => null]);
+
+    foreach (['/llms.txt', '/en/llms.txt', '/xx/llms.txt'] as $path) { // the last: a first part that is no language of the website, closed like any page
+        $closed = $this->get('http://a.test'.$path)->assertStatus(503)->assertHeader('Retry-After', '3600')->assertDontSee('Trang chủ Ánh Kim Hà');
+        expect($closed->headers->get('Cache-Control'))->toContain('no-store');
+    }
+    $this->actingAs(blockLibraryUser(1, 'editor'))->withCookie((string) config('session.cookie'), 'member')->get('http://a.test/llms.txt')
+        ->assertOk()->assertSee('Trang chủ Ánh Kim Hà');
+    auth()->logout();
+    // another file of that name is no page of the website: the plain 404
+    $this->get('http://a.test/tin/cu/llms.txt')->assertNotFound();
+
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['status' => 'suspended']);
+    $this->get('http://b.test/llms.txt')->assertStatus(503)->assertDontSee('Trang chủ Ước Mơ Sứ');
+});

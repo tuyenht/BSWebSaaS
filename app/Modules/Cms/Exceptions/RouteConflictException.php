@@ -44,7 +44,7 @@ final class RouteConflictException extends RuntimeException
         return $locale === null ? $this->path : app(PathBuilder::class)->publicUrl($this->path, $locale);
     }
 
-    /** The path is one the platform keeps for a page of its own (PathBuilder::RESERVED_PATHS), not another item's. */
+    /** The path is one the platform keeps for itself (PathBuilder::isReserved()), not another item's. */
     public function reserved(): bool
     {
         return PathBuilder::isReserved($this->path);

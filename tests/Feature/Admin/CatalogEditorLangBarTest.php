@@ -513,3 +513,21 @@ it('opens the editor on one query budget, reading every language\'s state in one
         expect($fewReads)->toBe(1)->and($manyReads)->toBe(1)->and($manyQueries)->toBe($fewQueries)->and($manyQueries)->toBeLessThanOrEqual(40);
     });
 });
+
+it('saves a new price of a product that stood at an address before the website kept it for its own files', function (): void {
+    $editor = plbMember();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        $product = plbProduct('draft');
+        $product->translations()->where('locale', 'vi')->update(['slug' => 'fonts']);
+        $product->update(['status' => 'published', 'published_at' => now()->subDay()]);
+        SiteRoute::query()->where('product_id', $product->id)->delete();
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/fonts', 'product_id' => $product->id]);
+
+        Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $product->ulid])
+            ->assertSet('slug', 'fonts')->set('price', '900.000')->call('save')->assertHasNoErrors();
+
+        expect($product->fresh()?->price)->toBe(900000)
+            ->and(SiteRoute::query()->where('product_id', $product->id)->pluck('path')->all())->toBe(['/fonts']);
+    });
+});
