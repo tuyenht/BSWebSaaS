@@ -15,6 +15,8 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\Repository;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
@@ -54,6 +56,21 @@ function ilkMember(string $role = 'owner', int $site = 1): User
 function ilkStore(mixed $value, int $site = 1): void
 {
     app(Tenancy::class)->enter($site, fn () => app(SettingsRepository::class)->put(IdleLock::GROUP, IdleLock::KEY, $value));
+    app()->forgetScopedInstances();
+}
+
+/** From here on the cache answers as the server's does: a number comes back as a string. */
+function ilkStringCache(): void
+{
+    app()->instance('cache.store', new Repository(new class extends ArrayStore
+    {
+        public function get($key): mixed
+        {
+            $value = parent::get($key);
+
+            return is_int($value) || is_float($value) ? (string) $value : $value;
+        }
+    }));
     app()->forgetScopedInstances();
 }
 
@@ -257,6 +274,7 @@ it('leaves the choice as another tab saved it when only another part is saved', 
 });
 
 it('costs a page no query of its own, and drops the kept answer with a write', function (): void {
+    ilkStringCache();
     $owner = ilkMember();
     $asked = 0;
     DB::listen(function (QueryExecuted $query) use (&$asked): void {
@@ -267,7 +285,9 @@ it('costs a page no query of its own, and drops the kept answer with a write', f
     expect($open())->toBe(0)->and($asked)->toBe(1);
 
     ilkStore(['minutes' => 30]);
-    expect($open())->toBe(30);
+    $asked = 0;
+    expect($open())->toBe(30)->and($asked)->toBe(1);
+    expect($open())->toBe(30)->and($asked)->toBe(1);
 });
 
 it('answers the value just written to the request that wrote it, and keeps none that was not saved', function (): void {
@@ -304,7 +324,7 @@ it('asks the database when the cache is down or holds something else', function 
     app(Tenancy::class)->enter(1, function () use ($down): void {
         $lock = new IdleLock(app(SettingsRepository::class), app(CurrentSite::class), app(SupportSession::class), $down);
         expect($lock->minutes())->toBe(15);
-        foreach (['30', true, 45, ['minutes' => 30]] as $held) {
+        foreach (['30', 30, true, ['minutes' => '30'], ['minutes' => 45], ['on' => true]] as $held) {
             cache()->put('admin-idle-lock:v1:1', $held, 60);
             expect(app(IdleLock::class)->minutes())->toBe(15);
         }

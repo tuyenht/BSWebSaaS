@@ -68,11 +68,11 @@ test('a use right after a page has loaded is told to the other tabs at once', as
     assert.equal(kept(w).at, w.now);
 });
 
-test('keys, presses, touches, the wheel and a moving pointer are use, heard without holding the page up', async () => {
+test('keys, words put in without a key, presses, touches, the wheel and a moving pointer are use, heard without holding the page up', async () => {
     const w = await start(15);
     const [tab] = w.tabs;
     let at = 0;
-    for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart', 'touchmove']) {
+    for (const type of ['keydown', 'input', 'pointerdown', 'click', 'pointermove', 'wheel', 'touchstart', 'touchmove']) {
         assert.ok(tab.heardBy[type].some(({ options }) => options?.capture && options.passive === (type !== 'keydown')), type);
         w.wait(10 * MINUTE);
         tab.use(type, { screenX: at += 1, screenY: 0 });
