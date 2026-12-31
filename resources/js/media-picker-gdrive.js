@@ -114,6 +114,7 @@ export function createPickerGdrive(el) {
         organisation: ['warn', 'building', 'alert'],
         silent: ['err', 'offline', 'alert'],
         stopped: ['warn', 'warn', 'alert'],
+        notStarted: ['warn', 'warn', 'alert'],
     };
 
     /** Back to the start, the pick forgotten, with the sentence of what happened (none after «Hủy»). */
@@ -266,7 +267,7 @@ export function createPickerGdrive(el) {
             later(askStatus, nextAsk());
         } else if (!pick.known) {
             // our server never took the start (too many, or the folder is gone): nothing ran out, nor is it Google
-            backToStart('stopped');
+            backToStart('notStarted');
         } else if (!ended(data)) {
             backToStart('silent');
         }
