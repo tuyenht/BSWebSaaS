@@ -9,6 +9,7 @@ use App\Modules\Audit\Models\SiteActivity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Tenancy\Context\Tenancy;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -192,12 +193,15 @@ it('stops a slow read inside the website\'s transaction and leaves both the tran
 });
 
 it('reads the list, a next page and a span of days by the website\'s index, and only the months of the span', function (): void {
+    // mid-afternoon at the website: just after its midnight «today» holds a row or two, and the time index alone is
+    // then the cheaper way to them
+    $this->travelTo(CarbonImmutable::now('Asia/Ho_Chi_Minh')->setTime(15, 0));
     $admin = DB::connection('pgsql_admin');
     $admin->statement(<<<'SQL'
         insert into audit_logs (ulid, action, actor_id, site_id, meta, created_at)
-        select lpad(g::text, 26, '0'), 'cms.menu.saved', 1000000000 + g % 500, 1 + g % 50, '{}', now() - g * interval '4 minutes'
+        select lpad(g::text, 26, '0'), 'cms.menu.saved', 1000000000 + g % 500, 1 + g % 50, '{}', ?::timestamptz - g * interval '4 minutes'
         from generate_series(1, 20000) g
-    SQL);
+    SQL, [now()->utc()->format('Y-m-d H:i:sP')]);
     $admin->statement('analyze audit_logs');
 
     $plan = fn (Closure $shape): string => saOn(1, function () use ($shape): string {

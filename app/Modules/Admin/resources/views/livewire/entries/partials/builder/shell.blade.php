@@ -36,6 +36,7 @@
     foreach (['add_btn', 'add_btn2', 'add_line', 'add_bg', 'add_bg_on', 'add_slide', 'add_pic', 'add_photo', 'add_avatar', 'add_photo_on', 'add_avatar_on', 'add_icon', 'add_icon_name', 'add_col', 'new_btn', 'new_btn2', 'new_line'] as $pbKey) {
         $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
     }
+    $pbSay['add_part'] = __('entries.pb.col_part', ['kind' => __('entries.opt_kind_image')]);
     $pbAdds = ['on' => $builder['save'] !== null, 'pics' => \Illuminate\Support\Facades\Gate::allows('media.view'), 'max' => \App\Modules\Theme\Components\SectionProps::MAX_ITEMS];
     $pbCfg = ['adds' => $pbAdds, 'preview' => $builder['preview'], 'say' => $pbSay, 'lib' => $pbLib, 'texts' => \App\Modules\Admin\Support\Builder\PageTexts::of($schemas), 'figures' => \App\Modules\Admin\Support\Builder\PageFigures::of($schemas)];
     // where the cards of the blocks the website fills come from (only while the builder is open)
@@ -79,7 +80,7 @@
          layer itself when what held it went away. data-bs-builder: there only while the builder covers the
          frame, so the frame's search leaves Ctrl/⌘+K alone (admin-top-search.js) --}}
     <div class="pb-ov" x-ref="ov" x-show="open" style="display: none" role="dialog" aria-modal="true" aria-labelledby="pb-h1" tabindex="-1"
-         x-bind:data-bs-builder="open ? '' : null" x-bind:data-drawer="drawer" x-on:keydown.document="key($event)" x-on:input="typed($event)" x-on:change="flush()" x-on:pointerdown.capture="flush()" x-on:focusin="focusIn($event)">
+         x-bind:data-bs-builder="open ? '' : null" x-bind:data-drawer="drawer" x-on:keydown.document="key($event)" x-on:input="typed($event)" x-on:change="fieldLeft()" x-on:pointerdown.capture="flush()" x-on:focusin="focusIn($event)">
         <div class="pb-scrim" x-on:click="closeDrawer()" aria-hidden="true"></div>
         @include('admin::livewire.entries.partials.builder.toolbar')
         <div class="pb-main">

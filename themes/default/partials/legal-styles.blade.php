@@ -124,6 +124,7 @@
 .sf-legal__find,.sf-legal__cards{display:none}
 .sf-legal__hint--wide{display:block}
 .sf-legal__table{display:table}
+.sf-legal__list{container-type:inline-size}
 .sf-legal__page{flex:none}
 .sf-legal__page--next{margin-left:auto}
 .sf-legal__cols{grid-template-columns:minmax(0,1fr) 23.75rem;gap:1.75rem;align-items:start}
@@ -140,6 +141,10 @@
 .sf-legal__scan{order:0;border:0;border-top:1px solid var(--sf-line);border-radius:0}
 .sf-legal__annex{flex-wrap:nowrap}
 .sf-legal__same{display:flex}
+}
+@container (max-width:47.99rem){
+.sf-legal__table{display:none}
+.sf-legal__cards{display:flex}
 }
 @media (min-width:1101px){
 .sf-legal__form{grid-template-columns:minmax(0,2fr) repeat(4,minmax(0,1fr)) auto}

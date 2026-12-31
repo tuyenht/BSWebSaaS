@@ -162,7 +162,7 @@
     {{ $slot }}
 
     @if ($actions['secondary'] !== null || $actions['primary'] !== null)
-        <div class="ped-bbar flex gap-2 border-t border-border bg-bg pt-2.5 @min-[48rem]:hidden">
+        <div data-toast-clear class="ped-bbar flex gap-2 border-t border-border bg-bg pt-2.5 @min-[48rem]:hidden">
             @if ($actions['secondary'] !== null)
                 <x-bs-admin::button variant="outline" color="secondary" class="min-w-0 flex-1 any-pointer-coarse:min-h-hit" data-guide="save-b" wire:click="save" wire:loading.attr="disabled" wire:target="{{ $target }}" :title="$saveTip">
                     <x-bs-admin::icon name="ri-save-3" :class="$glyph" /> {{ $actions['secondary'] }}

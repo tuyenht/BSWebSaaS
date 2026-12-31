@@ -312,30 +312,35 @@
                 @include('admin::partials.site-switch-button', ['look' => 'compact', 'place' => 'site-switch-top-named shrink-0'])
             @endif
 
-            {{-- Search (board 01): the shared field, drop-down and phone search, with the website's addresses and words. --}}
-            @include('admin::partials.topbar-search', [
-                'quickUrl' => route('admin.search.quick'),
-                'allUrl' => \Illuminate\Support\Facades\Route::has('admin.search') ? route('admin.search') : '',
-                'placeholders' => [__('admin.search_placeholder'), __('admin.search_placeholder_2'), __('admin.search_placeholder_3'), __('admin.search_placeholder_4'), __('admin.search_placeholder_5')],
-                'hint' => __('admin.search_quick_hint'),
-                'words' => [
-                    'status' => collect(['published', 'draft', 'scheduled', 'private', 'pending', 'archived'])
-                        ->mapWithKeys(fn (string $s): array => [$s => __('entries.status_'.$s)])->all(),
-                    'post' => __('admin.search_quick_post'),
-                ],
-                'glyphs' => ['screen' => 'ri-arrow-right-up', 'page' => 'ri-pages', 'post' => 'ri-article', 'product' => 'ri-shopping-bag-3', 'member' => 'ri-team', 'settings' => 'ri-settings-3'],
-            ])
+            {{-- Search (board 01): the shared field, drop-down and phone search, with the website's addresses and words.
+                 Not for a member who must turn the authenticator app on first ($held): every search would be refused. --}}
+            @php $held = request()->attributes->has(\App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator::HELD); @endphp
+            @if (! $held)
+                @include('admin::partials.topbar-search', [
+                    'quickUrl' => route('admin.search.quick'),
+                    'allUrl' => \Illuminate\Support\Facades\Route::has('admin.search') ? route('admin.search') : '',
+                    'placeholders' => [__('admin.search_placeholder'), __('admin.search_placeholder_2'), __('admin.search_placeholder_3'), __('admin.search_placeholder_4'), __('admin.search_placeholder_5')],
+                    'hint' => __('admin.search_quick_hint'),
+                    'words' => [
+                        'status' => collect(['published', 'draft', 'scheduled', 'private', 'pending', 'archived'])
+                            ->mapWithKeys(fn (string $s): array => [$s => __('entries.status_'.$s)])->all(),
+                        'post' => __('admin.search_quick_post'),
+                    ],
+                    'glyphs' => ['screen' => 'ri-arrow-right-up', 'page' => 'ri-pages', 'post' => 'ri-article', 'product' => 'ri-shopping-bag-3', 'member' => 'ri-team', 'settings' => 'ri-settings-3'],
+                ])
+            @endif
 
             {{-- Right cluster: (phone) search · language · fullscreen · light/dark · notifications · user.
                  Below 768px the language and light/dark buttons step out: the user menu carries both. --}}
             <div class="ms-auto flex items-center gap-1">
-                @include('admin::partials.topbar-search-trigger')
+                @includeWhen(! $held, 'admin::partials.topbar-search-trigger')
                 @include('admin::partials.topbar-tools')
                 @include('admin::partials.topbar-user')
             </div>
         </header>
-        {{-- How the payment of the website's plan stands; an error page keeps only the menu and the top bar. --}}
-        @if (empty($errorFrame))
+        {{-- How the payment of the website's plan stands; an error page keeps only the menu and the top bar,
+             and so does the account page of a member who must turn the authenticator app on first. --}}
+        @if (empty($errorFrame) && ! $held)
             <livewire:admin.payment-band />
         @endif
 
@@ -360,6 +365,9 @@
     @include('admin::partials.site-switch-panel')
 @endif
 @include('admin::partials.customizer')
+@if (! app(\App\Modules\Identity\Support\SupportSession::class)->active())
+    @include('admin::partials.screen-lock')
+@endif
 @livewireScripts
 </body>
 </html>

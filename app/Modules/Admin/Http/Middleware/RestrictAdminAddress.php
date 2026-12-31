@@ -62,15 +62,6 @@ final class RestrictAdminAddress implements AdminAddressRule
     #[\Override]
     public function admits(Request $request): bool
     {
-        return ! $this->current->hasId() || $this->limit->allows($request->ip()) || $this->inSupport();
-    }
-
-    private function inSupport(): bool
-    {
-        $session = $this->support->current();
-
-        return $session !== null
-            && $session['expires_at'] > now()->getTimestamp()
-            && $session['site_id'] === $this->current->id();
+        return ! $this->current->hasId() || $this->limit->allows($request->ip()) || $this->support->liveOn($this->current->id());
     }
 }

@@ -110,10 +110,10 @@
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
-      "css": 3151
+      "css": 3325
     },
     "resources/js/app.js": {
-      "js": 41495,
+      "js": 44403,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -129,7 +129,7 @@
       "css": 0
     },
     "resources/js/sf-builder-bridge.js": {
-      "js": 7612,
+      "js": 7899,
       "css": 0
     },
     "resources/js/sf-footer-rot.js": {
@@ -231,11 +231,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 60565,
+      "js": 64890,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 52400,
+      "js": 56219,
       "css": 0
     },
     "resources/js/admin-new-plan.js": {
@@ -279,7 +279,7 @@
       "css": 0
     },
     "resources/js/media-picker-uploader.js": {
-      "js": 73901,
+      "js": 76850,
       "css": 920
     },
     "resources/js/media-uppy.js": {
@@ -303,7 +303,7 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 26219,
+      "js": 27595,
       "css": 0
     },
     "resources/js/sf-builder-add.js": {
@@ -323,7 +323,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 51300,
+      "js": 55119,
       "css": 0
     },
     "resources/js/admin-site-switcher.js": {

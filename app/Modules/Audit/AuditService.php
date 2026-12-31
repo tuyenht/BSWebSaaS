@@ -74,6 +74,7 @@ final class AuditService
         'auth.otp.throttled',
         'auth.password.forgot_throttled',
         'auth.password.reset_send_failed',
+        'auth.screen_lock.throttled',
         'identity.email.change_locked',
         'identity.email.code_throttled',
     ];

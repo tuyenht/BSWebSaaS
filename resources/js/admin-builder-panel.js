@@ -17,6 +17,43 @@ export function reachable(kind, value) {
     return /^(tel:)?[+\d\s().-]+$/i.test(v) && v.replace(/\D/g, '').length >= 3;
 }
 
+/**
+ * Whether the focus of `doc` is on a frame whose page does not hold it. In Firefox the first focus() called while
+ * the page of a frame (the preview) holds the focus only takes it away from there: this page is left with the
+ * empty frame as its focus, and the next call works. The page of another site (no contentDocument) cannot be asked.
+ */
+export const frameEmpty = (doc) => doc?.activeElement?.contentDocument?.hasFocus() === false && doc.hasFocus();
+
+// el.focus(), from a press on the page in the frame too
+export const take = (el, options) => {
+    el?.focus(options);
+    if (frameEmpty(globalThis.document)) {
+        el?.focus(options);
+    }
+};
+
+/**
+ * Whether the member put the focus elsewhere while a call was out: on none of `mine`. A button turned off or taken
+ * away meanwhile leaves the focus on the page's body, which is nobody's.
+ */
+export const wentOn = (...mine) => {
+    const a = globalThis.document?.activeElement;
+
+    return !!a && a !== globalThis.document.body && a.isConnected !== false && !mine.includes(a);
+};
+
+// a dialog whose trap asks for the focus and loses it so ($drawn, admin-drawn-trap.js): its marked control, else the
+// first one that can take it. x-trap starts by a timer of 15 ms and calls focus() by one more: the second of these
+// runs after both. A dialog closed by then has no control that takes the focus
+const takeBack = (el) => setTimeout(() => setTimeout(() => frameEmpty(el.ownerDocument)
+    && [el.querySelector('[autofocus]'), ...el.querySelectorAll('a[href], button, input, select, textarea')].some((c) => {
+        c?.focus();
+
+        return c && c === el.ownerDocument.activeElement;
+    }), 25), 25);
+globalThis.bsTakeBack = takeBack;
+globalThis.bsTake = take;
+
 export const frame = () => new Promise((done) => requestAnimationFrame(() => done()));
 
 export function panelParts() {
@@ -27,6 +64,16 @@ export function panelParts() {
     // the builder itself (itemsOf). A press is run in the name of the button pressed, and Alpine finds `$wire`
     // from that button: once a redraw took the button away, a press still waiting would find no editor
     let own = null;
+    // Where a change of a list puts the focus once it landed, unless the member went elsewhere since the press
+    // (`at`: what had it then). The presses waiting behind it find it where this one put it (`put`)
+    let put = null;
+    const now = () => globalThis.document?.activeElement;
+    const give = (at, el) => {
+        if (el && !wentOn(at, put)) {
+            put = el;
+            el.focus();
+        }
+    };
     const wire = (me) => (own ?? me).$wire;
 
     return {
@@ -165,7 +212,7 @@ export function panelParts() {
                 if (await this.itemAsk(by < 0 ? 'moveItemUp' : 'moveItemDown', job, job.n)) {
                     const from = job.n;
                     this.itemShift(job, (k) => (k === from ? to : k === to ? from : k));
-                    await this.itemFocus(job.i, list, to, by < 0 ? ['up', 'down'] : ['down', 'up']);
+                    await this.itemFocus(job.i, list, to, by < 0 ? ['up', 'down'] : ['down', 'up'], job.at);
                 }
             });
         },
@@ -175,7 +222,7 @@ export function panelParts() {
                 if (await this.itemAsk('removeItem', job, job.n)) {
                     const from = job.n;
                     this.itemShift(job, (k) => (k === from ? null : k > from ? k - 1 : k));
-                    await this.itemFocus(job.i, list, from, ['open']);
+                    await this.itemFocus(job.i, list, from, ['open'], job.at);
                 }
             });
         },
@@ -201,7 +248,7 @@ export function panelParts() {
                 await frame();
                 const card = this.itemCards(job.i, list)[n];
                 const first = [...(card?.querySelectorAll('input, textarea, select, button') ?? [])].find((el) => !el.disabled && !el.closest('.pb-it') && el.getClientRects().length > 0);
-                first?.focus();
+                give(job.at, first);
             });
         },
 
@@ -214,6 +261,7 @@ export function panelParts() {
         // An undo or a change of the blocks on its way (`busy`; `pending`: also one sent by a dialog, as
         // «Chọn khối để chèn» does) lands first: only then is it known whether the press still means the same item
         itemTurn(job, run) {
+            job.at = now();
             waiting.push(job);
             const turn = last.then(async () => {
                 try {
@@ -258,6 +306,12 @@ export function panelParts() {
                 const n = to(it.n);
                 this.item = n === null ? null : { ...it, n };
             }
+            // the slide the page shows is the same one after it (none when it is the one removed)
+            const id = list === 'slides' ? this.ids?.[i] : null;
+            if (Number.isInteger(this.slideAt?.[id])) {
+                const { [id]: at, ...rest } = this.slideAt;
+                this.slideAt = to(at) === null ? rest : { ...rest, [id]: to(at) };
+            }
             waiting.forEach((job) => {
                 if (job.i === i && job.list === list && Number.isInteger(job.n)) {
                     job.n = to(job.n);
@@ -276,14 +330,14 @@ export function panelParts() {
 
         // the first of these buttons that can be pressed on item n (the last item when there is none so
         // far), or «Thêm mục» when the list is empty
-        async itemFocus(i, list, n, which) {
+        async itemFocus(i, list, n, which, at = now()) {
             await this.$nextTick();
             await frame();
             const cards = this.itemCards(i, list);
             const card = cards[Math.min(Math.max(n, 0), cards.length - 1)];
             const to = which.map((b) => card?.querySelector(`[data-pb-itb="${b}"]`)).find((b) => b && !b.disabled)
                 ?? globalThis.document?.querySelector(`#pb-right [data-pb-item-add="${i}.${list}"]`);
-            to?.focus();
+            give(at, to);
         },
 
         // A «Bố cục cột» block (builder/columns-panel): its parts are one list, `items`, and the part chosen
@@ -292,7 +346,7 @@ export function panelParts() {
         async colFocus(selector) {
             await this.$nextTick();
             await frame();
-            globalThis.document?.querySelector(`#pb-right ${selector}`)?.focus();
+            take(globalThis.document?.querySelector(`#pb-right ${selector}`));
         },
 
         colChoose(i, n) {
@@ -326,6 +380,19 @@ export function panelParts() {
             await this.colFocus(`[data-pb-coladd="${i}.${col}"]`);
             // the kinds stand under the button
             globalThis.document?.querySelector(`#pb-right [data-pb-col="${i}.${col}"]`)?.scrollIntoView?.({ block: 'nearest' });
+        },
+
+        // the place of a picture's part with none chosen yet, pressed on the page: that part's fields, the
+        // focus on «Chọn ảnh»; at 1023px and below in the panel's drawer
+        async colPicture(i, n) {
+            this.sub = null;
+            this.colOpen = null;
+            this.inspTab = 'content';
+            this.item = { i, list: 'items', n };
+            if (this.drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
+                this.openDrawer('right', this.$refs.h1fo);
+            }
+            await this.colFocus(`[data-pb-item="${i}.items.${n}"] [data-picker-home] button`);
         },
 
         // another number of columns: the places of the parts may change, so none stays chosen and no press on
@@ -395,7 +462,7 @@ export function panelParts() {
                 await frame();
                 const card = globalThis.document?.querySelector(`#pb-right [data-pb-item="${job.i}.items.${n}"]`);
                 // a divider has no field: the way back then
-                (card?.querySelector('input, textarea, .seg button, [aria-haspopup], .block-look__actions button') ?? card?.querySelector('[data-pb-colback]'))?.focus();
+                give(job.at, card?.querySelector('input, textarea, .seg button, [aria-haspopup], .block-look__actions button') ?? card?.querySelector('[data-pb-colback]'));
             });
         },
 
@@ -414,7 +481,7 @@ export function panelParts() {
                 await frame();
                 const card = globalThis.document?.querySelector(`#pb-right [data-pb-item="${job.i}.items.${to}"]`);
                 const same = card?.querySelector(`[data-pb-colmove="${way}"]`);
-                (same && !same.disabled ? same : card?.querySelector('[data-pb-colmove]:not([disabled])') ?? card?.querySelector('[data-pb-colback]'))?.focus();
+                give(job.at, same && !same.disabled ? same : card?.querySelector('[data-pb-colmove]:not([disabled])') ?? card?.querySelector('[data-pb-colback]'));
             });
         },
 
@@ -432,7 +499,7 @@ export function panelParts() {
                 await this.$nextTick();
                 await frame();
                 const left = parts(col);
-                (left[Math.min(Math.max(place, 0), left.length - 1)] ?? globalThis.document?.querySelector(`#pb-right [data-pb-coladd="${col}"]`))?.focus();
+                give(job.at, left[Math.min(Math.max(place, 0), left.length - 1)] ?? globalThis.document?.querySelector(`#pb-right [data-pb-coladd="${col}"]`));
             });
         },
 

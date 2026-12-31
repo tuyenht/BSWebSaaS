@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Http\Controllers;
 
+use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Notifications\SocialLinkedNotification;
 use App\Modules\Admin\Support\AdminPlane;
@@ -151,6 +152,12 @@ final readonly class OAuthController
         // other admin page of a paused website.
         if ($purpose === 'email' && $request->attributes->get(EnsureSiteActive::PAUSED) === true) {
             throw new SiteNotActive('paused');
+        }
+
+        // Connecting the sender is work in the website, unlike linking one's own sign-in account: a member
+        // who must turn the authenticator app on first is sent there.
+        if ($purpose === 'email' && app(RequireWebsiteAuthenticator::class)->holds($request)) {
+            return RequireWebsiteAuthenticator::toAccount();
         }
 
         // start runs on the tenant host (tenant context resolved) — its OAuth app lives there.
@@ -432,7 +439,8 @@ final readonly class OAuthController
             && ($data['origin'] ?? null) === $origin
             && Cast::int($data['site'] ?? null) === app(CurrentSite::class)->id()
             && ! app(SupportSession::class)->active()
-            && ($purpose !== 'email' || (Gate::allows('settings.manage') && $request->attributes->get(EnsureSiteActive::PAUSED) !== true));
+            && ($purpose !== 'email' || (Gate::allows('settings.manage') && $request->attributes->get(EnsureSiteActive::PAUSED) !== true
+                && ! app(RequireWebsiteAuthenticator::class)->holds($request)));
 
         if (! $mayFinish) {
             $back = $this->failTo($origin, $member instanceof User ? $purpose : 'login', OAuthError::Failed);

@@ -291,6 +291,54 @@ return function (Preview $preview): void {
 
         return substr($page, 0, $from).$root.substr($page, (int) $to);
     };
+    // «Bắt buộc thành viên bật xác thực 2 lớp»: off with the owner's own app on, the question with three other
+    // members, saved on, and locked while the owner's own app is off; then the account page of a member who must
+    // turn the app on first, and the same page with the app on (the chip and the rule line).
+    $ownApp = $owner->two_factor_confirmed_at;
+    $withoutApp = collect(['admin', 'editor', 'editor'])->map(fn (string $role): User => tap(blockLibraryUser(1, $role), fn (User $member) => $member->forceFill(['two_factor_confirmed_at' => null])->save()));
+    $elsewhere = app(Tenancy::class)->enter(1, fn () => User::query()->whereKeyNot([$owner->id, ...$withoutApp->pluck('id')->all()])->whereNull('two_factor_confirmed_at')
+        ->whereIn('id', DB::table('model_has_roles')->where('site_id', 1)->pluck('model_id'))->pluck('id'));
+    User::query()->whereKey($elsewhere)->update(['two_factor_confirmed_at' => now()]);
+    try {
+        $owner->forceFill(['two_factor_confirmed_at' => now()])->save();
+        $advanced = function () use ($owner): string {
+            $this->flushSession();
+            app('livewire')->flushState();
+
+            return (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/advanced')->assertOk()->getContent();
+        };
+        $html = $advanced();
+        expect($html)->toContain('data-adv-app-chip="off"', 'Thành viên chưa bật sẽ được hướng dẫn bật')->not->toContain('data-adv-app-own');
+        file_put_contents($dir.'/advanced-app-off.html', $html);
+        $asked = $advancedWith(app(Tenancy::class)->enter(1, fn (): mixed => Livewire::actingAs($owner)->test(AdvancedSettings::class)->call('toggleAuthenticator')));
+        expect($asked)->toContain('3 thành viên chưa có ứng dụng xác thực.', 'data-adv-app-ask-ok');
+        file_put_contents($dir.'/advanced-app-ask.html', $asked);
+        app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'admin_access', 'key' => 'require_authenticator'], ['value' => ['enabled' => true]]));
+        $html = $advanced();
+        expect($html)->toContain('data-adv-app-chip="on"');
+        file_put_contents($dir.'/advanced-app-on.html', $html);
+        $member = $withoutApp->first();
+        foreach (['account-app-needed' => [null, 'Cần bật xác thực 2 lớp trước khi làm việc trên website này.'], 'account-app-kept' => [now(), 'Bắt buộc trên website này']] as $name => [$app, $words]) {
+            $member->forceFill(['two_factor_confirmed_at' => $app])->save();
+            $this->flushSession();
+            app('livewire')->flushState();
+            $html = (string) $this->actingAs($member->fresh())->get('http://'.ADMIN_PREVIEW_HOST.'/admin/account?tab=security')->assertOk()->getContent();
+            expect($html)->toContain($words);
+            file_put_contents($dir.'/'.$name.'.html', $html);
+        }
+        app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('key', 'require_authenticator')->first()?->delete());
+        $owner->forceFill(['two_factor_confirmed_at' => null])->save();
+        $html = $advanced();
+        expect($html)->toContain('data-adv-app-locked', 'data-adv-app-own');
+        file_put_contents($dir.'/advanced-app-locked.html', $html);
+    } finally {
+        app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('key', 'require_authenticator')->first()?->delete());
+        $owner->forceFill(['two_factor_confirmed_at' => $ownApp])->save();
+        User::query()->whereKey($elsewhere)->update(['two_factor_confirmed_at' => null]);
+        app(Tenancy::class)->enter(1, fn () => $withoutApp->each(fn (User $member) => $member->syncRoles([]))); // the members screens list the site's own people only
+        $this->flushSession();
+        app('livewire')->flushState();
+    }
     $ask = $advancedWith($asking);
     expect($ask)->toContain('role="alertdialog"', 'Bật mã nhúng thêm cho website?', 'data-adv-ask-ok');
     file_put_contents($dir.'/advanced-code-ask.html', $ask);

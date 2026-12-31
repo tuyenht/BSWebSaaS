@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\Sites\MemberWebsites;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Billing\Support\CheckoutSwitch;
@@ -214,6 +215,12 @@ it('offers a further website only to who may order one', function (): void {
 
         expect($create($user->fresh()))->toBe('http://a.test/admin/websites/new')
             ->and($create(switcherMember(2, 'editor', switcherMember(1))))->toBeNull();
+
+        // nor to a member whose pages wait for the authenticator app the website asks for: that page would be refused
+        app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('admin_access', 'require_authenticator', ['enabled' => true]));
+        expect($create($user->fresh()))->toBeNull();
+        $user->forceFill(['two_factor_confirmed_at' => now()])->save();
+        expect($create($user->fresh()))->toBe('http://a.test/admin/websites/new');
     } finally {
         DB::table('platform_settings')->where($switch)->delete();
         $admin->table('tenants')->where('id', 1)->update(['owner_user_id' => null, 'plan_id' => null]);

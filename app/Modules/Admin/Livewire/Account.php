@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Jobs\LearnSiteVoice;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\AccountPasskeys;
@@ -11,6 +12,7 @@ use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\DisplayName;
 use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\MemberAuthenticatorSwitch;
 use App\Modules\Admin\Support\PasskeyFirstSwitch;
 use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Admin\Support\SecurityReminder;
@@ -959,7 +961,7 @@ final class Account extends Component
         $allowed = match ($kind) {
             'enable' => ! $twoFactorOn,
             'regen' => $twoFactorOn,
-            // Platform staff cannot turn the authenticator app off, on the console or on a website.
+            // Nor where it must stay on (keepsAuthenticator).
             'disable' => $twoFactorOn && ! $this->keepsAuthenticator($user),
             // the dialog asks for the password: nothing to open for a member who has none
             'link' => ! $this->lacksPassword($user) && $this->linkable($user, $provider),
@@ -1743,11 +1745,14 @@ final class Account extends Component
             'roleLabel' => RoleLabel::topOf($user),
             'siteName' => ! $platform && app(CurrentSite::class)->hasId() ? app(SiteDirectory::class)->nameOfCurrent(app(CurrentSite::class)) : '',
             'twoFactorOn' => $twoFactorOn,
-            'needTwoFactor' => $platform && ! $twoFactorOn,
+            // on a website: whoever may open nothing else there until the app is on
+            'needTwoFactor' => ! $twoFactorOn && ($platform || app(RequireWebsiteAuthenticator::class)->holds(request())),
             // a support session has its own reason, which comes first
             'noPassword' => ! $readOnly && $this->lacksPassword($user),
             // only the «Bảo mật» tab shows it: other tabs ask nothing more of the database
             'keepsAuthenticator' => $this->tab === 'security' && $this->keepsAuthenticator($user),
+            // whose rule the lines name: the platform's for its staff, else the website's
+            'staffAccount' => $this->tab === 'security' && $this->isPlatformStaff($user),
             'twoFactorSince' => $twoFactorSince,
             'codesLeft' => $codesLeft,
             'emailCapText' => $this->emailCapText(),
@@ -1990,11 +1995,12 @@ final class Account extends Component
     /**
      * Platform staff must keep the authenticator app on: on the console, and on any website they are
      * also a member of (accounts are shared, so a website's page reaches the same account). Asked
-     * once per request at most (PlatformAccess memoizes it); the console's boot has already asked.
+     * once per request at most (PlatformAccess memoizes it); the console's boot has already asked. A
+     * member whose app is on keeps it while the website the page is open on asks its members for it.
      */
     private function keepsAuthenticator(User $user): bool
     {
-        return $this->isPlatformStaff($user);
+        return $this->isPlatformStaff($user) || ($user->hasAuthenticatorApp() && app(MemberAuthenticatorSwitch::class)->on());
     }
 
     private function isPlatformStaff(User $user): bool

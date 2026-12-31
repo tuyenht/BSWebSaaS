@@ -26,8 +26,11 @@ beforeEach(function (): void {
     BotCheckBrowser::light();
     Cache::flush();
     config(['services.turnstile.secret_key' => '']);
-    $day = app(BotCheckCounts::class)->day();
-    Redis::del('botcheck:'.$day, 'botcheck:'.$day.':all');
+    // Tomorrow's numbers too: a test that lets an answer expire may post after midnight, on a day another file counted on.
+    foreach ([0, -1] as $daysAgo) {
+        $day = app(BotCheckCounts::class)->day($daysAgo);
+        Redis::del('botcheck:'.$day, 'botcheck:'.$day.':all');
+    }
 
     app(Tenancy::class)->enter(1, fn () => Form::query()->create([
         'key' => 'contact', 'name' => ['vi' => 'Liên hệ'], 'notify_emails' => ['sales@anvinh.test'], 'status' => 'active',

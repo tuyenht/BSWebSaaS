@@ -105,6 +105,13 @@ function psmOwner(?string $role = 'owner', array $preferences = []): User
     return $owner;
 }
 
+/** Sets the clock, and site 1's last visit with it: a visit counted from the real today is no longer old enough on that day. */
+function psmTravelTo(string $utc): void
+{
+    test()->travelTo(CarbonImmutable::parse($utc, 'UTC'));
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['last_admin_seen_at' => now()->subDays(61)]);
+}
+
 /** Runs the idle pass with the queue held back: the mail jobs it queued. */
 function psmPause(int $expected = 1): array
 {
@@ -440,7 +447,7 @@ it('links to the platform\'s own address even when the website has a primary dom
 });
 
 it('spreads the mails of a run, ten a minute, into the following days when it is that large', function (): void {
-    $this->travelTo(CarbonImmutable::parse('2027-01-10 02:40:00', 'UTC'));
+    psmTravelTo('2027-01-10 02:40:00');
     psmOwner();
     psmTwoIdle();
     $due = array_map(fn (SendQueuedNotifications $job): CarbonImmutable => CarbonImmutable::instance($job->notification->delay), psmPause(2));
@@ -458,7 +465,7 @@ it('spreads the mails of a run, ten a minute, into the following days when it is
 });
 
 it('waits for the next day once the platform\'s daily ceiling is reached, and is judged again then', function (): void {
-    $this->travelTo(CarbonImmutable::parse('2027-01-10 02:40:00', 'UTC'));
+    psmTravelTo('2027-01-10 02:40:00');
     psmOwner();
     config(['mail.quota.platform_daily_cap' => 0]);
     $job = psmPause()[0];

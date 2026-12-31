@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Errors;
 
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
+use App\Modules\Admin\Http\Middleware\RequireUnlockedScreen;
+use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Support\AccessRequests;
 use App\Modules\Admin\Support\AdminPlane;
@@ -128,6 +130,7 @@ final class AdminErrorPages
                 $e instanceof SiteNotActive && ! $livewire && PausedRefusal::of($request) !== null => $this->sitePaused(PausedRefusal::of($request)),
                 $e instanceof SiteNotActive => $this->siteClosed($e->siteStatus),
                 $e instanceof AdminAddressNotAllowed => $this->addressNotAllowed(),
+                $e instanceof MemberAuthenticatorNeeded => $this->authenticatorNeeded(),
                 $e instanceof ModuleNotEnabled => $this->locked($e->module),
                 $status === 419 => $this->expired($request),
                 $status === 429 => $this->rate($e),
@@ -570,6 +573,24 @@ final class AdminErrorPages
         return false;
     }
 
+    /**
+     * The website asks its members for the authenticator app and this one has none yet: no role is missing,
+     * so nobody is asked for one; the button leads to where the app is turned on.
+     *
+     * @return array<string, mixed>
+     */
+    private function authenticatorNeeded(): array
+    {
+        $user = Auth::user();
+        $noPassword = $user instanceof User && $user->getAuthPassword() === '';
+
+        return self::page('authenticator', __('admin.account.tfa_site_need_title'),
+            __($noPassword ? 'errors.authenticator.line_no_password' : 'errors.authenticator.line'), [
+                'icon' => 'ri-shield-keyhole', 'inShell' => true,
+                'primary' => self::action(__('admin.adv.app.open'), 'ri-arrow-right', RequireWebsiteAuthenticator::accountUrl()),
+            ]);
+    }
+
     /** @return array<string, mixed> */
     private function noPermission(Request $request): array
     {
@@ -765,6 +786,19 @@ final class AdminErrorPages
             && $request->attributes->get('admin.member') === true;
         if ($inShell) {
             try {
+                // a locked session, or one whose lock cannot be read (that fault may be this very page): no frame around it
+                $inShell = ! app(RequireUnlockedScreen::class)->holds($request);
+            } catch (Throwable $lockUnread) {
+                report($lockUnread);
+                $inShell = false;
+            }
+        }
+        if ($inShell) {
+            try {
+                // whichever check refused the request, before the website's own rule was reached or after
+                if (app(RequireWebsiteAuthenticator::class)->holds($request)) {
+                    $request->attributes->set(RequireWebsiteAuthenticator::HELD, true);
+                }
                 $layout = AdminPlane::isPlatform() ? 'admin::layouts.platform' : 'admin::layouts.app';
 
                 return response()->view('admin::errors.shell', ['page' => $page, 'layout' => $layout], $status, $headers);

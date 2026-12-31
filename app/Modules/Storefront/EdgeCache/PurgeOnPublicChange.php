@@ -11,8 +11,9 @@ use App\Modules\Tenancy\Events\PublicSiteChanged;
 
 /**
  * The changes made outside a website's tenant context that still change its public pages, which the
- * query listener (EdgeCachePurges) never sees: Tenancy announces them after they commit, and each
- * puts the websites concerned in the purge line. With no edge configured nothing is queued.
+ * query listener (EdgeCachePurges) never sees, and the owner's press of «Làm mới website ngay», which
+ * changes nothing: each is announced by a Tenancy event after it commits and puts the websites
+ * concerned in the purge line. With no edge configured nothing is queued.
  *
  * A domain notice counts when it changes where the website's pages answer: a live name that starts
  * or ends failing (a failing primary hands the site's pages back to its other hosts, a recovered one

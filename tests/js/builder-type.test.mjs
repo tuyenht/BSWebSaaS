@@ -227,6 +227,29 @@ test('a click on words of the chosen block asks about them; elsewhere it stays t
     assert.equal(p.doc.querySelector('[contenteditable]'), null, 'nothing opens before the editor says so');
 });
 
+test('a card with nothing but its title is typed in: of boxes of one size the inner one holds the words', async (t) => {
+    const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400"><ul data-r="0,0,1000,90">
+<li data-r="0,0,300,90"><div data-r="0,20,300,40"><h3 data-r="0,20,300,40">Một${mark('items.0.title')}</h3></div></li>
+<li data-r="400,0,300,90"><h3 data-r="400,0,300,90">Hai${mark('items.1.title')}</h3></li></ul>
+<div data-r="0,200,300,40"><p data-r="0,200,300,40">Trước</p><p data-r="0,200,300,40">Sau</p></div></section></main>`);
+    const one = p.click(10, 30);
+    assert.deepEqual([one.type, one.text, one.path], ['text', 'Một', 'items.0.title']);
+    const two = p.click(410, 30);
+    assert.deepEqual([two.type, two.text, two.path], ['text', 'Hai', 'items.1.title']);
+    const edge = p.click(10, 80);
+    assert.deepEqual([edge.type, edge.text, edge.card], ['text', '', true], 'the card beside its title is still the card');
+    assert.equal(p.click(10, 210).text, 'Trước', 'of two that lie over each other, neither in the other, the first');
+    assert.equal(p.open(10, 30).tagName, 'H3');
+});
+
+test('of the slides that lie over each other a press reaches the one shown', async (t) => {
+    const slide = (n, on, w, img) => `<div class="sf-slide${on ? ' is-active' : ''}" data-pb-slide="${n}" data-r="0,0,1000,400">${img ? `<img src="/m/photo${n}.jpg" data-r="0,0,1000,400">` : ''}<h2 data-r="0,100,${w},50">Trang ${n}${mark(`slides.${n}.title`)}</h2></div>`;
+    const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400">${slide(0, false, 200, true)}${slide(1, true, 300, true)}${slide(2, false, 100, false)}</section></main>`);
+    const words = p.click(10, 110);
+    assert.deepEqual([words.text, words.path], ['Trang 1', 'slides.1.title'], 'not the shorter words of a hidden slide');
+    assert.equal(p.click(900, 390).hint.img, 'photo1.jpg');
+});
+
 test('typing says the whole text each time; Enter ends and the page is as it was, with the new words', async (t) => {
     const p = await page(t, HTML);
     const before = p.doc.querySelector('main').outerHTML;
@@ -1118,6 +1141,91 @@ test('a press made while the draft is being saved is acted on once it is saved',
     }
 });
 
+test('words pressed on a page that waits for its next version are pressed again on that one, once, while the block stays chosen', async (t) => {
+    for (const [meanwhile, again] of [
+        [() => {}, [{ i: 0, path: 'heading', text: 'Cũ' }]],
+        [(e) => e.w.document.querySelector('textarea').focus(), []],
+        [(e) => e.from({ type: 'key', key: 'Tab' }), []],
+        [(e) => (e.b.sel = 1), []],
+    ]) {
+        const e = editor(t);
+        const id = (k) => 'abcdef'.replace('f', k);
+        e.b.$wire.blocks.forEach((b, k) => (b.id = id(k)));
+        e.b.$refs.frame_a.dataset.old = '1';
+        e.w.document.body.append(e.b.$refs.frame_a);
+        e.b.$refs.frame_a.focus();
+        Object.assign(e.b.frames.a, { rev: -1, print: null, ids: [id(0), id(1)] });
+        assert.equal(await e.click('Cũ'), null, 'the page shows the blocks as they were: nothing opens on it');
+        meanwhile(e);
+        const told = nextPage(e);
+        assert.deepEqual(told.filter((m) => m.type === 'again').map(({ i, path, text }) => ({ i, path, text })), again);
+        assert.equal(e.b.later, null);
+    }
+});
+
+test('words of another block than the one chosen, pressed on a page that waits, choose their block', async (t) => {
+    const e = editor(t);
+    e.b.$wire.blocks.forEach((b, k) => (b.id = 'block-' + k));
+    Object.assign(e.b.frames.a, { rev: -1, print: null, ids: ['block-1', 'block-0'] });
+    await e.click('Cũ');
+    assert.deepEqual([e.b.sel, e.b.later], [1, null], 'the page shows it first, it is the second one now');
+});
+
+test('the page makes a press again on the words of the field it was made on, or on the same words where no field is known', async (t) => {
+    const p = await page(t, HTML);
+    const again = async (m) => {
+        p.sent.length = 0;
+        p.tell({ type: 'again', i: 0, ...m });
+        await wait(5);
+
+        return p.last('text');
+    };
+    assert.deepEqual([(await again({ path: 'heading', text: 'Chữ cũ' }))?.text, p.last('text').path], ['Xin chào', 'heading'], 'by its field, whatever it says by now');
+    assert.equal((await again({ path: '', text: 'Gọi ngay' }))?.text, 'Gọi ngay');
+    assert.equal(await again({ path: '', text: 'Không có' }), undefined);
+    assert.equal(await again({ i: 1, path: '', text: 'Khác' }), undefined, 'only in the chosen block');
+    p.sent.length = 0;
+    p.tell({ type: 'again', i: 0, path: 'heading', text: 'Xin chào' });
+    p.w.dispatchEvent(new p.w.Event('pointerdown'));
+    await wait(5);
+    assert.equal(p.last('text'), undefined, 'nor once the member has pressed something else on this page');
+    assert.equal(await again({ path: 5, text: 'Gọi ngay' }), undefined);
+});
+
+test('words pressed by the pointer just after the page changed open nothing; the ones pressed on the page before do', async (t) => {
+    const p = await page(t, HTML.replace('>Khác<', '><p class="about__text" data-r="0,410,500,50">Lời</p><').replace('data-pb-i="1"', 'data-pb-i="1" class="about"'));
+    let soon = true;
+    p.w.parent.pbJustShown = () => soon;
+    const press = (x, y, i) => {
+        p.w.dispatchEvent(new p.w.Event('pointerdown'));
+
+        return p.click(x, y, i);
+    };
+    assert.equal(press(10, 10), undefined, 'words of the chosen block');
+    // the press carried over is made by the page itself, after one of the pointer that did nothing
+    p.tell({ type: 'again', i: 0, path: 'heading', text: 'Xin chào' });
+    await wait(5);
+    assert.equal(p.last('text')?.text, 'Xin chào');
+    const other = press(10, 420, 1);
+    assert.deepEqual([other.type, other.i, other.area], ['select', 1, undefined], 'its block is chosen, its text not opened for writing');
+    soon = false;
+    assert.equal(press(10, 420, 1).area, true);
+    assert.equal(press(10, 10).text, 'Xin chào');
+});
+
+test('a press held back just after the page changed does not take the place of the one carried over, and is soon forgotten', async (t) => {
+    const p = await page(t, HTML);
+    p.w.parent.pbJustShown = () => true;
+    p.tell({ type: 'again', i: 0, path: 'heading', text: 'Xin chào' });
+    p.w.dispatchEvent(new p.w.Event('pointerdown'));
+    p.click(10, 10);
+    await wait(5);
+    assert.equal(p.last('text')?.text, 'Xin chào');
+    // a click some browser sends with no press before it
+    await wait(1010);
+    assert.equal(p.click(10, 10)?.text, 'Xin chào');
+});
+
 test('words a failed send left behind are no longer held as unsent once another send took them', async (t) => {
     const e = editor(t);
     const commit = e.b.$wire.$commit;
@@ -1141,6 +1249,19 @@ test('a card the website fills says where it comes from; the block’s own headi
     assert.equal(e.b.pop, null);
     assert.equal(e.b.sel, 0, 'Escape closes it and keeps the block chosen');
     assert.notEqual(await e.click('Cũ'), null);
+});
+
+test('the box a press on a card opens takes the focus from the page’s frame', async (t) => {
+    const e = editor(t, { bound: { 0: { src: 'S', edit: 'E', note: 'N', url: null } } });
+    const taken = [];
+    // the first call is lost
+    Object.defineProperty(e.w.document, 'activeElement', { value: { contentDocument: { hasFocus: () => taken.length !== 1 } }, configurable: true });
+    e.w.document.hasFocus = () => true;
+    e.b.$refs.pop = e.w.document.createElement('div');
+    e.b.$refs.pop.innerHTML = '<button data-pb-pop-x></button>';
+    e.b.$refs.pop.firstChild.focus = (options) => taken.push(options);
+    await e.click('Cũ', { card: true });
+    assert.deepEqual(taken, [{ preventScroll: true }, { preventScroll: true }]);
 });
 
 test('only an input the member may type in counts as the field', () => {
@@ -1979,4 +2100,18 @@ test('the focus kept for an icon is not given to a block that was left meanwhile
     const told = nextPage(e);
     await wait(40);
     assert.deepEqual([told.filter((m) => m.type === 'focus' && m.i === 0), e.b.refocus], [[], null]);
+});
+
+test('words pressed while a change typed in the panel is still sent do not open once the member is in a field', async (t) => {
+    for (const away of [false, true]) {
+        const e = editor(t);
+        const flush = e.b.flush;
+        e.b.flush = async function () {
+            await flush.call(this);
+            if (away) {
+                e.w.document.querySelector('textarea').focus();
+            }
+        };
+        assert.equal((await e.click('Cũ')) === null, away);
+    }
 });

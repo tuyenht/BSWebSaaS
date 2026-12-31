@@ -22,7 +22,7 @@
     {{-- the band itself is always laid out (no height): showing the toolbar never shifts the frame,
          and where the frame sits can be measured before the toolbar shows --}}
     <div class="pb-btbw" x-ref="barw" x-show="! writing">
-        <div class="pb-btb" x-show="barShown()" x-on:focusin="barFocus = true" x-on:focusout="barFocus = $el.contains($event.relatedTarget) || ! document.hasFocus()" style="display: none" x-bind:class="barIn() && 'pb-btb--in'" x-bind:style="barAt()" role="toolbar" x-bind:aria-label="names[sel] ?? ''" x-on:keydown="barKey($event)" x-ref="bar" data-pb-bar>
+        <div class="pb-btb" x-show="barShown()" x-on:focusin="barFocus = true" x-on:focusout="barFocus = $el.contains($event.relatedTarget) || ! document.hasFocus()" style="display: none" x-bind:class="barIn() && 'pb-btb--in'" x-bind:style="barAt()" role="toolbar" x-bind:aria-label="names[sel] ?? ''" x-on:keydown="barKey($event)" x-on:pointerdown.capture="barHear($event)" x-on:click.capture="barHear($event)" x-ref="bar" data-pb-bar>
             <span class="pb-btb__n">
                 @foreach (array_unique(array_filter($pbIcons)) as $pbIcon)
                     <x-bs-admin::icon :name="$pbIcon" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)] shrink-0" x-show="icons[sel] === {{ Js::from($pbIcon) }}" style="display: none" />
@@ -30,10 +30,10 @@
                 <span x-text="names[sel] ?? ''"></span>
             </span>
             <span class="pb-btb__b">
-                <button type="button" class="pb-btbtn" x-on:click="move(sel, -1, true)" x-bind:disabled="busy || sel === 0" title="{{ __('entries.pb.up') }}" aria-label="{{ __('entries.pb.up') }}" data-pb-bar-up>
+                <button type="button" class="pb-btbtn" x-on:click="move(sel, -1, true)" x-bind:disabled="moveOff(sel) || sel === 0" title="{{ __('entries.pb.up') }}" aria-label="{{ __('entries.pb.up') }}" data-pb-bar-up>
                     <x-bs-admin::icon name="ri-arrow-up" class="size-[calc(1rem+var(--user-text-boost))]" />
                 </button>
-                <button type="button" class="pb-btbtn" x-on:click="move(sel, 1, true)" x-bind:disabled="busy || sel >= count - 1" title="{{ __('entries.pb.down') }}" aria-label="{{ __('entries.pb.down') }}" data-pb-bar-down>
+                <button type="button" class="pb-btbtn" x-on:click="move(sel, 1, true)" x-bind:disabled="moveOff(sel) || sel >= count - 1" title="{{ __('entries.pb.down') }}" aria-label="{{ __('entries.pb.down') }}" data-pb-bar-down>
                     <x-bs-admin::icon name="ri-arrow-down" class="size-[calc(1rem+var(--user-text-boost))]" />
                 </button>
                 <button type="button" class="pb-btbtn" x-on:click="dup(sel, true)" x-bind:disabled="busy" title="{{ __('entries.pb.dup') }}" aria-label="{{ __('entries.pb.dup') }}" data-pb-bar-dup>

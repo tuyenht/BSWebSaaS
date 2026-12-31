@@ -1,10 +1,10 @@
 // Adding on the page itself (board 27, .pb3-addbtn and .pb3-bgchip), the editor's half: which buttons the
 // chosen block gets on its page («Thêm nút», «Thêm nút phụ», «Thêm hạng mục», an item's picture or icon,
-// «Đổi ảnh nền», an empty column) and what a press does. The page only names a block and a field: a press counts when that
+// «Đổi ảnh nền», an empty column, a column's picture not chosen yet) and what a press does. The page only names a block and a field: a press counts when that
 // field is one of the buttons offered for the block as it is now, so no address the page makes up is written.
 // A press writes the block's own fields as their inputs in the right panel do, sent once: one step of
 // «Hoàn tác»; a picture is chosen with the panel's own button, in the same library; an empty column opens
-// its kinds in the panel.
+// its kinds in the panel, a column's empty picture its own fields there.
 
 const blank = (v) => String(v ?? '').trim() === '';
 const lines = (v) => String(v ?? '').split(/\r\n?|\n/).map((s) => s.trim()).filter((s) => s !== '');
@@ -18,7 +18,8 @@ export const addShape = (d, blocks) => Number.isInteger(d.i) && d.i >= 0 && d.i 
 /**
  * The buttons of one block, by its type and values: { path, kind, text, name }. `kind`: `btn` (a button with
  * no words), `line` (after the last line of a list), `pic` (the place of an item's picture, empty or not, or of its icon), `bg` (a banner's
- * picture), `col` (a column with no part, as ColumnsParts::view counts them). `name`, where several say the same: those words, then whose it is (a plan, a person). `texts`
+ * picture), `col` (a column with no part, as ColumnsParts::view counts them),
+ * `part` (a picture's part of a column: the page has a button only where it drew no picture). `name`, where several say the same: those words, then whose it is (a plan, a person). `texts`
  * names the type's plain-text fields, `max` the most lines a plan shows.
  */
 export function addsOf(type, props, texts, { say, max, pics }) {
@@ -61,6 +62,15 @@ export function addsOf(type, props, texts, { say, max, pics }) {
         for (let n = 1; n <= cols; n++) {
             held.includes(n) || out.push({ path: `cols.${n}.add`, kind: 'col', text: say('add_col', { n }) });
         }
+        // two pictures of one column are told apart by their number in it
+        const pictures = (n) => list(props.items).map((x, k) => k).filter((k) => props.items[k]?.kind === 'image' && held[k] === held[n]);
+        list(props.items).forEach((x, n) => {
+            if (pics && x?.kind === 'image') {
+                const same = pictures(n);
+                const who = say('add_part', { n: held[n] }) + (same.length > 1 ? ` ${same.indexOf(n) + 1}` : '');
+                out.push({ path: `items.${n}.image`, kind: 'part', text: say('add_photo'), ...whose(say('add_photo'), who) });
+            }
+        });
     } else if (type === 'pricing' && texts.includes('plans.*.features')) {
         list(props.plans).forEach((p, n) => lines(p?.features).length < max && out.push({ path: `plans.${n}.features`, kind: 'line', text: say('add_line'), ...whose(say('add_line'), p?.name) }));
     }
@@ -121,6 +131,7 @@ export function addParts({ on, pics, max }) {
                 return;
             }
             const id = this.ids[d.i] ?? null;
+            const at = globalThis.document?.activeElement;
             this.adding = true;
             this.pop = null;
             this.startOff();
@@ -128,7 +139,8 @@ export function addParts({ on, pics, max }) {
                 // what was typed before goes first, a step of its own (the page then still shows this block here)
                 await this.flush();
                 const add = this.sel === d.i && !this.busy && (this.ids[d.i] ?? null) === id ? this.addsNow().find((a) => a.path === d.path) : undefined;
-                if (!add) {
+                // (what only opens something does not take the focus from where the member went meanwhile)
+                if (!add || (['pic', 'bg', 'col', 'part'].includes(add.kind) && this.leftFor(at))) {
                     return;
                 }
                 if (add.kind === 'pic' || add.kind === 'bg') {
@@ -138,6 +150,11 @@ export function addParts({ on, pics, max }) {
                 }
                 if (add.kind === 'col') {
                     this.colKinds(d.i, Number(d.path.split('.')[1]));
+
+                    return;
+                }
+                if (add.kind === 'part') {
+                    this.colPicture(d.i, Number(d.path.split('.')[1]));
 
                     return;
                 }

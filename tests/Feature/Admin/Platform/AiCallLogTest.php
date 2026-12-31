@@ -129,9 +129,9 @@ it('opens the log for each staff group, with the cost only for those who may see
         $page->assertSee('0,0078 USD')->assertDontSee(__('admin.aic.support_note'));
     } else {
         $page->assertSee(__('admin.aic.support_note'))->assertSee('>'.__('admin.aic.yes').'<', false)
-            ->assertDontSee('7770')->assertDontSee('0,0078')->assertDontSee(__('admin.aic.log_cost').'<', false);
-        // as a word: a random id of the page may hold the three letters
-        expect((string) $page->getContent())->not->toMatch('/\bUSD\b/');
+            ->assertDontSee('0,0078')->assertDontSee(__('admin.aic.log_cost').'<', false);
+        // as words: a random id or checksum of the page may hold the same letters or digits
+        expect((string) $page->getContent())->not->toMatch('/\bUSD\b/')->not->toMatch('/\b7770\b/');
     }
 })->with(['administrator' => ['super_admin', true], 'billing' => ['billing', true], 'support' => ['support', false]]);
 

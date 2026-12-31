@@ -72,7 +72,7 @@ final class IndexNowNotices
         $this->marked = [];
     }
 
-    /** Where the website answers, its plan or its status changed. */
+    /** Where the website answers, its plan or its status changed, or its owner asked for a refresh. */
     public function site(PublicSiteChanged $event): void
     {
         if (self::on()) {
