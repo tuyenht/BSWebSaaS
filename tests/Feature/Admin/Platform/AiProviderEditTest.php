@@ -635,6 +635,12 @@ it('warns at the ceiling while it would miss calls made with the server configur
     }, false],
     'at its ceiling, which is to be raised' => [fn (AiProvider $provider) => $provider->update(['base_url' => 'https://gateway.example', 'daily_budget_micro_usd' => 0]), true],
     'another account is paused, so nothing is called' => [fn (AiProvider $provider) => $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second', 'status' => 'paused'])->save(), false],
+    'another account is retired, so nothing is called' => [fn (AiProvider $provider) => $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second', 'status' => 'retired'])->save(), false],
+    'the other account had a key that is off now, so nothing is called' => [function (AiProvider $provider): void {
+        $other = $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second']);
+        $other->save();
+        apeKey($other, APE_SECOND)->update(['status' => 'off']);
+    }, false],
     'the server has no key' => [function (AiProvider $provider): void {
         $provider->update(['base_url' => 'https://gateway.example']);
         config(['ai.providers.anthropic.key' => '']);
@@ -650,3 +656,22 @@ it('warns at the ceiling of a paused provider that saving the dialog turns on', 
     $this->claude->update(['status' => 'paused', 'base_url' => 'https://gateway.example']);
     apeScreen($this->admin)->call('resumeProvider', $this->claude->ulid)->assertSet('pvOpen', true)->assertSet('pvTurnOn', true)->assertSet('pvCeilingMisses', true);
 });
+
+it('says so as a provider turned on without the dialog makes calls a ceiling misses', function (Closure $entered, bool $warns): void {
+    apeCommit($this->claude, 'paused');
+    $entered($this->claude);
+    $told = [__($warns ? 'admin.aic.pv_on_cap_misses' : 'admin.aic.pv_on_toast', ['name' => 'Anthropic']), $warns ? 'warn' : 'success'];
+    $screen = apeScreen($this->admin)->call('resumeProvider', $this->claude->ulid)->assertSet('pvOpen', false)->assertSet('toast', $told[0])->assertSet('toastTone', $told[1]);
+    // taking a pause back tells the same
+    $screen->call('pauseProvider', $this->claude->ulid);
+    if ($screen->get('pauseOpen')) {
+        $screen->call('confirmPause');
+    }
+    $screen->call('undoPause')->assertSet('toast', $told[0])->assertSet('toastTone', $told[1]);
+    expect($this->claude->refresh()->status)->toBe('active');
+})->with([
+    'its own ceiling' => [fn (AiProvider $provider) => $provider->update(['base_url' => 'https://gateway.example', 'daily_budget_micro_usd' => 10_000_000]), true],
+    'the ceiling of another account at the vendor' => [fn (AiProvider $provider) => $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second', 'status' => 'active', 'daily_budget_micro_usd' => 10_000_000])->save(), true],
+    'no ceiling' => [fn (AiProvider $provider) => $provider->update(['base_url' => 'https://gateway.example']), false],
+    'a ceiling that counts every call' => [fn (AiProvider $provider) => $provider->update(['daily_budget_micro_usd' => 10_000_000]), false],
+]);

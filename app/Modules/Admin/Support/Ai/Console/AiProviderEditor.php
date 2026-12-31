@@ -136,6 +136,13 @@ final readonly class AiProviderEditor
             && config("bs-ai.{$task->value}.enabled", true) === true && ! AiGateway::channelKnownOnServerKey($task));
     }
 
+    /** Whether the provider, now running, makes calls that a daily ceiling set on an account at its vendor would miss. */
+    public function runsPastCeiling(AiProvider $provider): bool
+    {
+        return AiProvider::query()->where('driver', $provider->driver)->whereNotNull('daily_budget_micro_usd')->exists()
+            && $this->ceilingMissesCalls($provider, running: true);
+    }
+
     /** Stores a key that waits for save(); null when it is stored already. */
     public function addKey(User $actor, string $ulid, string $label, #[\SensitiveParameter] string $secret): ?AiProviderKey
     {

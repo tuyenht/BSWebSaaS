@@ -438,6 +438,6 @@
     @endif
     @if ($manages && in_array($tab, [Access::PROVIDERS, Access::MODELS], true) && ! $failed && ! $empty)
         @include('admin::livewire.platform.ai.partials.'.($tab === Access::PROVIDERS ? 'provider' : 'price').'-dialog')
-        <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :undo="$undo !== null ? 'undoPause' : null" :seq="$toastSeq" />
+        <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :undo="$undo !== null ? 'undoPause' : null" :seq="$toastSeq" :sticky="$toastTone === 'warn'" />
     @endif
 </div>

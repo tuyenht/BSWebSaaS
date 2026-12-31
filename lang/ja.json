@@ -15843,6 +15843,7 @@
     "admin.aic.pv_pause_title": ":name を一時停止しますか？",
     "admin.aic.pv_pause_stops": "{1} :name をメインのモデルとして使う :n 件の作業（:jobs）には予備のモデルがありません。一時停止すると、:name を再びオンにするまで、この作業の AI がすべてのウェブサイトで止まります。|[2,*] :name をメインのモデルとして使う :n 件の作業（:jobs）には予備のモデルがありません。一時停止すると、:name を再びオンにするまで、これらの作業の AI がすべてのウェブサイトで止まります。",
     "admin.aic.pv_paused_toast": ":name を一時停止しました。",
+    "admin.aic.pv_on_cap_misses": ":name をオンにしました。1日の上限はまだ効きません：AI はサーバーのキーで動いています。この提供元のキーを追加してください。",
     "admin.aic.pv_on_toast": ":name をオンにしました。",
     "admin.aic.pv_commit_toast": "2 つのデータの約束に印を付けて保存すると、:name がオンになります。",
     "admin.aic.group_paused": "一時停止中",
