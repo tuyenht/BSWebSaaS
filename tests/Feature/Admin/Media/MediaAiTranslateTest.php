@@ -14,6 +14,7 @@ use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -436,6 +437,9 @@ it('draws the lock with the way to a higher plan, or nothing while the invitatio
         $page = maiOpen($user, $file)->assertDontSeeHtml('data-ai-translate')->assertDontSeeHtml('data-ai-quota')->assertSeeHtml('data-ai-locked')
             ->assertSeeHtml('aria-describedby="mdrw-ai-lock"')
             ->assertSee('Dịch tự động điền sẵn các bản ngôn ngữ còn lại. Gói hiện tại chưa có tính năng Dịch.')->assertSee('Xem gói nâng cấp')->assertSeeHtml('/admin/settings/plan-usage#pu-plans"')->assertDontSeeHtml('data-plan-lock-ask');
+        // the lock's mark of the message, as the page hands it to the script
+        preg_match('/ d="([^"]+)"/', Blade::render('<x-bs-admin::icon name="ri-lock" />'), $lock);
+        expect($page->html())->toMatch('/lockMark.{0,400}'.preg_quote($lock[1], '/').'/s');
         expect(maiFill($page, $file->ulid, 'en')['message'])->toBe(__('catalog.ai.locked'));
         TextTranslationAgent::assertNeverPrompted();
     });
