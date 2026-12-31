@@ -849,7 +849,10 @@ export function builder(cfg) {
                 this._off = lw.hook('commit', (commit) => this.committing(commit));
             }
             if (typeof ResizeObserver === 'function') {
-                this._ro = new ResizeObserver(() => this.fitFrame());
+                this._ro = new ResizeObserver(() => {
+                    this.fitFrame();
+                    this.placeMenu();   // the phone turned with «⋯» open
+                });
                 this._ro.observe(this.$refs.center);
             }
             this.watchSave();
@@ -1805,6 +1808,20 @@ export function builder(cfg) {
         },
 
         // «⋯»: opens on its first item; Escape or Tab closes it with the focus back on «⋯».
+        // «⋯»'s open menu hangs from the right edge of «⋯», which stands at the left of the screen once enlarged text
+        // has wrapped the bar: moved in as far as it would run out there
+        placeMenu() {
+            const box = this.$refs.menu;
+            if (!this.menu || !box) {
+                return;
+            }
+            box.style.marginRight = '';
+            const left = box.getBoundingClientRect().left;
+            if (left < 8) {
+                box.style.marginRight = `${left - 8}px`;
+            }
+        },
+
         toggleMenu() {
             this.menu = !this.menu;
             if (this.menu) {
@@ -1813,14 +1830,7 @@ export function builder(cfg) {
                     if (!this.menu) {
                         return;
                     }
-                    // it hangs from the right edge of «⋯», which stands at the left of the screen once enlarged
-                    // text has wrapped the bar: moved in as far as it would run out there
-                    const box = this.$refs.menu;
-                    box.style.marginRight = '';
-                    const left = box.getBoundingClientRect().left;
-                    if (left < 8) {
-                        box.style.marginRight = `${left - 8}px`;
-                    }
+                    this.placeMenu();
                     // the checked frame size when the sizes are shown (1023px and below), else the first item
                     const items = this.menuItems();
                     (items.find((el) => el.getAttribute('aria-checked') === 'true') || items[0])?.focus();

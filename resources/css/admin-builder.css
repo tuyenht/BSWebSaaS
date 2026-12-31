@@ -1138,9 +1138,10 @@ body.sorting .pb-rows__end {
     }
 }
 
-/* the same on a phone held sideways, whose page is wider and has less height left */
+/* the same on a phone held sideways, whose page is wider and has less height left. The second range is empty at the
+   usual text size (30rem = 480px), where a page this wide has room for the name */
 @media (min-width: 480px) and (max-width: 1023px) and (max-height: 480px) {
-    @container (min-width: 240.02px) and (max-width: 22rem) {
+    @container ((min-width: 240.02px) and (max-width: 22rem)) or ((min-width: 481px) and (max-width: 30rem)) {
         .pb-btb__n {
             display: none;
         }

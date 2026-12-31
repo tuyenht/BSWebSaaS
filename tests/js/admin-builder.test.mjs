@@ -1637,7 +1637,10 @@ test('with the text enlarged on a phone the builder keeps a part of the page, an
             assert.ok(large.includes(rule), `${head}: ${rule}`);
         }
     }
+    assert.ok(block('@media (min-width: 480px) and (max-width: 1023px) and (max-height: 480px)')[0]
+        .includes('@container ((min-width: 240.02px) and (max-width: 22rem)) or ((min-width: 481px) and (max-width: 30rem)) {'));
     // the language label wraps, and its line gives way to «Thu nhỏ»
+    assert.doesNotMatch(css, /\.pb-ctx \{\s*flex-wrap: nowrap;/);
     assert.match(css, /\n\.pb-lang \{[^}]*max-width: calc\(100% - 8px\);/);
     assert.match(css, /\n {4}\.pb-ctx__t \{\s*flex: 1 1 9\.5rem;/);
 });
@@ -1665,6 +1668,17 @@ test('the «⋯» menu is moved in by as much as it would run out at the left of
     b.toggleMenu();
     drawn();
     assert.deepEqual([menu.style.marginRight, focused], ['', 2]);
+    // the phone turned with the menu open: placed anew, the focus left alone; closed, nothing is measured
+    left = -20;
+    b.placeMenu();
+    assert.deepEqual([menu.style.marginRight, focused], ['-28px', 2]);
+    b.toggleMenu();
+    left = -50;
+    b.placeMenu();
+    assert.equal(menu.style.marginRight, '-28px');
+    b.toggleMenu();
+    drawn();
+    focused = 2;
     // closed again before the frame came: the focus stays where it is
     b.toggleMenu();
     b.toggleMenu();
