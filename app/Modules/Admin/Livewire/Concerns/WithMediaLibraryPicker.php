@@ -556,7 +556,7 @@ trait WithMediaLibraryPicker
 
             return;
         }
-        if ($source === 'url') { // the other clouds join in phase 5
+        if ($source === 'url') { // the other sources are not open yet
             $this->pickerSource = 'url';
         }
     }
