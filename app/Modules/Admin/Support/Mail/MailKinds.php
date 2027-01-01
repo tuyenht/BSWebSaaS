@@ -26,9 +26,9 @@ use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Notifications\UpgradeRequestedNotification;
+use App\Modules\Admin\Notifications\VerifyEmailLinkNotification;
 use App\Modules\Forms\Notifications\LeadsHeldNotification;
 use App\Modules\Forms\Notifications\NewLeadNotification;
-use Illuminate\Auth\Notifications\VerifyEmail;
 
 /**
  * The kind of each website mail (`mail_logs.kind`, whose CHECK lists the same codes) and whether the
@@ -53,7 +53,7 @@ final class MailKinds
         TwoFactorDisabledNotification::class => 'two_factor_disabled',
         // a new way to sign in, under the kind of the other changes to how the account signs in
         SocialLinkedNotification::class => 'two_factor_disabled',
-        VerifyEmail::class => 'email_verification',
+        VerifyEmailLinkNotification::class => 'email_verification',
         NewLeadNotification::class => 'lead',
         // the hour's one digest once a website's lead ceilings are reached: a lead notice too
         LeadsHeldNotification::class => 'lead',

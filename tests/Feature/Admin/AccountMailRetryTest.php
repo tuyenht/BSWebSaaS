@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
 use App\Modules\Admin\Notifications\EmailChangedNotification;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
@@ -12,18 +13,22 @@ use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
 use App\Modules\Admin\Notifications\SocialLinkedNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
+use App\Modules\Admin\Notifications\VerifyEmailLinkNotification;
 use App\Modules\Admin\Support\Mail\PlatformOutboxNotReady;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\TenantMailer;
+use App\Modules\Identity\Models\User;
 use App\Modules\Monitoring\Jobs\SendErrorNotice;
 use App\Modules\Monitoring\Support\DayWindow;
 use App\Modules\Monitoring\Support\ErrorCounter;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Notifications\SignupWelcomeNotification;
 use App\Modules\Signup\Notifications\WebsiteReadyNotification;
+use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Request as HttpRequest;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\Notification;
@@ -41,6 +46,8 @@ use Illuminate\Support\Facades\Notification as Notifications;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
+use Livewire\Livewire;
+use Symfony\Component\Mime\Email;
 
 /*
  * An account mail leaves through the platform's outbox only. When that outbox is set up but cannot be
@@ -159,6 +166,7 @@ function amrToldOperator(): array
 
 dataset('account mails', [
     'password reset link' => [fn () => new ResetPasswordLinkNotification('https://a.test/admin/reset-password?token=t')],
+    'email verification link' => [fn () => new VerifyEmailLinkNotification('https://a.test/admin/email/verify/u/h?signature=s')],
     'website owner invitation' => [fn () => new SiteOwnerInvitationNotification('https://a.test/admin/reset-password?token=t', 'Shop A', '30/12/2026')],
     'sign-in code' => [fn () => new EmailOtpNotification('739154', 10)],
     'sign-in email change code' => [fn () => new EmailChangeCodeNotification('739154', 10, true)],
@@ -262,6 +270,7 @@ it('does not send a code or link that has stopped working by the time of the try
     'sign-in code' => [fn () => new EmailOtpNotification('739154', 10)],
     'sign-in email change code' => [fn () => new EmailChangeCodeNotification('739154', 10, false)],
     'password reset link' => [fn () => (new ResetPasswordLinkNotification('https://a.test/admin/reset-password?token=t'))->validUntil(now()->addMinutes(10))],
+    'email verification link' => [fn () => (new VerifyEmailLinkNotification('https://a.test/admin/email/verify/u/h?signature=s'))->validUntil(now()->addMinutes(10))],
     'website owner invitation' => [fn () => (new SiteOwnerInvitationNotification('https://a.test/admin/reset-password?token=t', 'Shop A', '30/12/2026'))->validUntil(now()->addMinutes(10))],
     'member invitation' => [fn () => (new MemberInvitationNotification('https://a.test/moi/abc', 'Shop A', 'Lan', [], null, '30/12/2026'))->validUntil(now()->addMinutes(10))],
 ]);
@@ -282,6 +291,65 @@ it('still sends a code just before it stops working, and a mail queued before th
     amrQueue(unserialize($old));
     expect(amrTry())->toBeNull()
         ->and($this->amrTransport->messages())->toHaveCount(2);
+});
+
+/** Signs in on site 1, on a screen in $language, as an account whose address is not confirmed yet: refused, as ever. */
+function amrSignInUnverified(string $language): User
+{
+    config(['services.turnstile.secret_key' => '']);
+    $user = User::factory()->unverified()->create();
+    app()->instance('request', HttpRequest::create('http://a.test/admin/login'));
+    app()->setLocale($language);
+    app(Tenancy::class)->enter(1, fn () => Livewire::test(Login::class)
+        ->set('email', $user->email)->set('password', 'password')->call('login')
+        ->assertHasErrors('email')->assertSee(__('auth.email_unverified', [], $language)));
+    test()->assertGuest();
+
+    // the worker that follows knows neither the screen's language nor its address
+    app()->setLocale('vi');
+    app()->instance('request', HttpRequest::create('http://localhost'));
+
+    return $user;
+}
+
+it('leaves the verification link of a sign-in to a worker, which sends it in the language of the screen', function (): void {
+    amrPlatformOutbox();
+    $this->amrRenewal->works = true;
+    $user = amrSignInUnverified('ja');
+
+    // nothing leaves inside the request, and what waits in the queue says nothing of the link
+    $waiting = implode('', Redis::connection('default')->lrange(app('amr.queue')->getQueue(null), 0, -1));
+    expect($this->amrTransport->messages())->toHaveCount(0)
+        ->and($waiting)->not->toBe('')->not->toContain($user->ulid)->not->toContain('a.test');
+
+    expect(amrTry())->toBeNull()
+        ->and($this->amrTransport->messages())->toHaveCount(1)
+        ->and(amrLogs()->sole())->toMatchObject(['site_id' => 1, 'kind' => 'email_verification', 'via' => 'platform', 'status' => 'sent']);
+    $mail = $this->amrTransport->messages()->first()?->getOriginalMessage();
+    assert($mail instanceof Email);
+    expect($mail->getSubject())->toBe(__('auth.verify_email_subject', [], 'ja'))
+        ->and($mail->getTo()[0]->getAddress())->toBe($user->email)
+        ->and($mail->getFrom()[0]->getAddress())->toBe('no-reply@nen-tang.test');
+
+    // the link is of the website's own address, and confirms the account there
+    expect(preg_match('~href="(http://a\.test/[^"]*'.$user->ulid.'[^"]*)"~', (string) $mail->getHtmlBody(), $link))->toBe(1);
+    $this->get(html_entity_decode($link[1]))->assertRedirect();
+    expect($user->fresh()?->hasVerifiedEmail())->toBeTrue();
+});
+
+it('answers a sign-in as usual while the outbox is down, and records its verification link as failed once its tries end', function (): void {
+    amrPlatformOutbox();
+    $user = amrSignInUnverified('vi');
+
+    foreach (range(1, 3) as $try) {
+        expect(amrTry())->toBeInstanceOf(PlatformOutboxNotReady::class);
+        $this->travel(1)->minutes();
+    }
+
+    $audit = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'identity.email.verify_send_failed')->where('actor_id', $user->id)->sole();
+    expect(json_decode((string) $audit->meta, true))->toMatchArray(['site_id' => 1, 'error' => PlatformOutboxNotReady::class])
+        ->and(amrLogs()->sole())->toMatchObject(['kind' => 'email_verification', 'via' => 'platform', 'status' => 'failed'])
+        ->and(amrTry())->toBeFalse();
 });
 
 it('takes no place on the website\'s day for a try that sent nothing', function (): void {
