@@ -1,7 +1,7 @@
-# Release file: prod 76c24b23 → @@T8@@ (main). No migration, no one-off command; the engine (scripts/deploy/deploy.sh) does
+# Release file: prod 76c24b23 → d3d69941 (main). No migration, no one-off command; the engine (scripts/deploy/deploy.sh) does
 # every generic step. Review this file and the printed plan:
-#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/76c24b23-@@T8@@.sh
-# Range (`git log 76c24b23..@@T8@@`): #2640, #2643, #2645, #2648, #2649, #2650, #2652, #2655, #2656, #2657, #2659, #2660, #2663,
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/76c24b23-d3d69941.sh
+# Range (`git log 76c24b23..d3d69941`): #2640, #2643, #2645, #2648, #2649, #2650, #2652, #2655, #2656, #2657, #2659, #2660, #2663,
 #   #2664, #2667, #2670, #2673, #2674, #2675, #2676, #2677, #2681, #2690, #2692; and two release files: #2637 (the one before this) and #2679 (to bb607183,
 #   never launched: this file takes its place, so that #2648 goes up together with #2677). 76c24b23 is c05281d8 with the server's own limits, put up apart from the engine
 #   (scripts/deploy/server-limits-prod-261230.sh).
@@ -196,7 +196,7 @@
 #   People check (nobody is signed in here): the list release_smoke prints last.
 # shellcheck shell=bash disable=SC2034
 OLD=76c24b236287deb4a25841a6659e0625f6a81d8b
-TARGET=@@T40@@
+TARGET=d3d69941ef0ee5b5cfd504265d5c4221bcf845c3
 HOST=ckanvinh.vn
 # asked in step 0 (old code) and step 8, each with the same answer, whatever it is: the public pages, the list of official
 # documents (/van-ban, on a website that has one), the sitemap,
