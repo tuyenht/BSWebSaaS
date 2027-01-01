@@ -168,7 +168,7 @@ final readonly class OldWebsites
                 if (RateLimiter::attempts($key) > self::PER_OLD_HOST - self::REQUESTS) {
                     throw new ToolRefused(ToolProblem::Busy, ['seconds' => max(1, RateLimiter::availableIn($key))]);
                 }
-                $place = WaitingPlaces::take(self::LOCK_SECONDS);
+                $place = WaitingPlaces::take($site, self::LOCK_SECONDS);
                 if ($place === null) {
                     throw new ToolRefused(ToolProblem::Busy, ['seconds' => self::COME_AGAIN]);
                 }

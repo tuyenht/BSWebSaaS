@@ -307,6 +307,16 @@ it('refuses a job a web request waits for while every place of the long waits is
     expect(freeWaitingPlaces())->toBe(1);
 })->with(['translation' => AiTask::Translate, 'search title and description' => AiTask::SeoPair]);
 
+it('refuses a website whose other long waits hold its most places, and still serves another one', function (): void {
+    $ai = app(AiGateway::class);
+    foreach (range(1, WaitingPlaces::PER_SITE) as $ignored) {
+        expect(WaitingPlaces::take(1, 3600))->toHaveCount(2);
+    }
+
+    expect($ai->acquire(AiTask::Translate, 1, 'job'))->toBeNull()
+        ->and($ai->acquire(AiTask::Translate, 2, 'job'))->toBeInstanceOf(AiSlot::class);
+});
+
 it('never refuses a job of the queue for want of a place, nor takes one for it', function (AiTask $task): void {
     $held = holdWaitingPlaces(WaitingPlaces::PLACES);
     expect(app(AiGateway::class)->acquire($task, 1, 'job'))->toBeInstanceOf(AiSlot::class);

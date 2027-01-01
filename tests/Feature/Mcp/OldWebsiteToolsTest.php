@@ -15,6 +15,7 @@ use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Cache;
@@ -409,23 +410,54 @@ it('lets one call read at a time on the whole platform', function (string $tool)
 
 it('reads only with one of the places all long waits share, and gives it back', function (string $tool): void {
     $seen = mcpOldFake([mcpOldEntry(7)]);
-    $taken = array_map(static fn (): mixed => WaitingPlaces::take(60), range(1, WaitingPlaces::PLACES));
-    expect($taken)->each->not->toBeNull();
+    $taken = holdWaitingPlaces(WaitingPlaces::PLACES);
 
     expect(mcpToolRefused(mcpOldCall($this->token, $tool), 'busy'))->toMatch('/wait \d+ seconds/')
         ->and($seen)->toHaveCount(0)->and(mcpOldUnlocked())->toBeTrue()
         ->and(Cache::get('mcp-old-rest:1'))->toBeNull();
 
-    $taken[1]?->release();
+    WaitingPlaces::giveBack($taken[1]);
     mcpAnswer(mcpOldCall($this->token, $tool));
-    expect(WaitingPlaces::take(60))->not->toBeNull();
+    expect(freeWaitingPlaces())->toBe(1);
 })->with('tools that read an old website');
+
+it('reads for no website whose other long waits hold its most, and for another one still', function (): void {
+    $seen = mcpOldFake([mcpOldEntry(7)]);
+    $own = array_map(static fn (): ?array => WaitingPlaces::take(1, 60), range(1, WaitingPlaces::PER_SITE));
+
+    expect(mcpToolRefused(mcpOldCall($this->token, 'read_old_item'), 'busy'))->toMatch('/wait \d+ seconds/')->and($seen)->toHaveCount(0)
+        ->and(WaitingPlaces::take(2, 60))->toHaveCount(2);
+    WaitingPlaces::giveBack($own[0]);
+    mcpAnswer(mcpOldCall($this->token, 'read_old_item'));
+});
+
+it('asks for a place only once the reading is within its own limits', function (): void {
+    $seen = mcpOldFake([mcpOldEntry(7)]);
+    $asked = [];
+    $cache = Cache::getFacadeRoot();
+    Cache::partialMock()->shouldReceive('lock')->andReturnUsing(function (string $name, int $seconds) use ($cache, &$asked): Lock {
+        $asked[] = $name;
+
+        return $cache->lock($name, $seconds);
+    });
+    $places = function () use (&$asked): array {
+        return array_values(array_filter($asked, fn (string $name): bool => str_starts_with($name, WaitingPlaces::KEY)));
+    };
+
+    Cache::put('mcp-old-rest:1', (float) now()->format('U.u') + 600, 600);   // the website here still rests
+    expect(mcpToolRefused(mcpOldCall($this->token, 'read_old_item'), 'busy'))->toMatch('/wait \d+ seconds/')
+        ->and($asked)->toContain(OldWebsites::LOCK)->and($places())->toBe([])->and($seen)->toHaveCount(0);
+
+    Cache::forget('mcp-old-rest:1');
+    mcpAnswer(mcpOldCall($this->token, 'read_old_item'));
+    expect($places())->not->toBe([]);
+});
 
 it('frees the lock after a fault, and answers it without its words', function (): void {
     Http::fake(['*' => static fn () => throw new LogicException('at /srv/secret/File.php')]);
 
     expect(mcpToolRefused(mcpOldCall($this->token, 'read_old_item'), 'fault'))->not->toContain('/srv')->and(mcpOldUnlocked())->toBeTrue()
-        ->and(array_filter(array_map(static fn (): mixed => WaitingPlaces::take(60), range(1, WaitingPlaces::PLACES))))->toHaveCount(WaitingPlaces::PLACES);
+        ->and(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES);
 });
 
 it('limits the requests to one old website over every website here', function (): void {

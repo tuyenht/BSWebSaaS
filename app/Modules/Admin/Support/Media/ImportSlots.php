@@ -8,7 +8,6 @@ use App\Modules\Media\Exceptions\DriveFileRefusedException;
 use App\Modules\Shared\Support\WaitingPlaces;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
-use Throwable;
 
 /**
  * How many requests wait for the service of the files at the same moment: each holds a worker and a database
@@ -20,14 +19,15 @@ final readonly class ImportSlots
 {
     public const int PER_MEMBER = 1;
 
-    /** Of this kind alone. That pages are always served is the number all long waits share (WaitingPlaces::PLACES). */
+    /** Of this kind alone; that long waits leave a worker for pages is the number they share (WaitingPlaces::PLACES). */
     public const int ON_PLATFORM = 2;
 
     /** When a place comes back by itself: well past the longest a request may run (octane.max_execution_time). */
     private const int SECONDS = 60;
 
     /**
-     * Runs $work in one of the member's places, one of the platform's and one of those all long waits share.
+     * Runs $work in one of the member's places, one of the platform's and one of those all long waits share, of
+     * which the website holds so many at most.
      *
      * @template T
      *
@@ -36,23 +36,17 @@ final readonly class ImportSlots
      *
      * @throws DriveFileRefusedException busy, when one of them has none left
      */
-    public function run(int $userId, callable $work): mixed
+    public function run(int $siteId, int $userId, callable $work): mixed
     {
         $held = [];
         try {
             $held[] = self::take('member:'.$userId, self::PER_MEMBER);
             $held[] = self::take('platform', self::ON_PLATFORM);
-            $held[] = WaitingPlaces::take(self::SECONDS) ?? throw new DriveFileRefusedException(DriveFileRefusedException::BUSY);
+            array_push($held, ...WaitingPlaces::take($siteId, self::SECONDS) ?? throw new DriveFileRefusedException(DriveFileRefusedException::BUSY));
 
             return $work();
         } finally {
-            foreach ($held as $place) {
-                try {
-                    $place->release();
-                } catch (Throwable $fault) {
-                    report($fault); // it comes back by itself, and what the work gave stands
-                }
-            }
+            WaitingPlaces::giveBack($held);
         }
     }
 

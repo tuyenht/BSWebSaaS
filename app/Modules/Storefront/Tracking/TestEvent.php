@@ -154,8 +154,8 @@ final readonly class TestEvent
      * (5 a minute per website) limits how often a website can make the server wait like that; a
      * website has one test waiting at a time, so it never holds more than one of the WEBHOOK_SLOTS
      * that may wait at once across the platform, and takes one of the places all long waits share
-     * (WaitingPlaces) last. When its own test, every slot or every place is taken, nothing is sent and
-     * the member is asked to try again in a few minutes.
+     * (WaitingPlaces) last. When its own test, every slot or every place is taken, nothing is sent
+     * and the member is told so (Busy), not that the receiver gave no answer.
      *
      * @return array{outcome: TestEventOutcome, codes: list<string>}
      */
@@ -175,21 +175,21 @@ final readonly class TestEvent
         if (! $own->get()) {
             Log::info('A webhook test waited: another test of this website was still waiting.', ['site_id' => $siteId]);
 
-            return self::result(TestEventOutcome::Unreachable);
+            return self::result(TestEventOutcome::Busy);
         }
         try {
             $slot = self::webhookSlot();
             if ($slot === null) {
                 Log::info('A webhook test waited: every test slot was taken.', ['site_id' => $siteId]);
 
-                return self::result(TestEventOutcome::Unreachable);
+                return self::result(TestEventOutcome::Busy);
             }
             try {
-                $place = WaitingPlaces::take(self::WEBHOOK_SLOT_SECONDS);
+                $place = WaitingPlaces::take($siteId, self::WEBHOOK_SLOT_SECONDS);
                 if ($place === null) {
                     Log::info('A webhook test waited: every place for a long wait was taken.', ['site_id' => $siteId]);
 
-                    return self::result(TestEventOutcome::Unreachable);
+                    return self::result(TestEventOutcome::Busy);
                 }
                 try {
                     $delivery = $this->webhooks->send($hook['url'], $hook['key'], $body, (string) Str::uuid());

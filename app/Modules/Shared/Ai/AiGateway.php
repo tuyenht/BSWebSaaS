@@ -55,8 +55,8 @@ use Throwable;
  *    across the platform (cache locks, held at most lockSeconds(): budget + timeout + 25 s). One
  *    website never takes every slot of the platform: while the platform has more than one, a website gets one fewer at most. A part that runs inside a web
  *    request (AiTask::waitsInRequest()) holds its Octane worker for up to `budget` seconds, so it also
- *    takes one of the places all long waits share (Shared\Support\WaitingPlaces), last: pages always
- *    have a worker. A part on the queue takes none. A busy moment is refused in plain words by the
+ *    takes one of the places these waits share (Shared\Support\WaitingPlaces), last: together they leave
+ *    one worker for pages, and one website never holds every place. A part on the queue takes none. A busy moment is refused in plain words by the
  *    caller, as is a moment the cache store is down; a store whose locks are not shared by every worker (database,
  *    file, a failover chain…) refuses every call and is reported.
  *  - Holding (reserve()): a part holds its units in the subscription's book before it calls, beside
@@ -235,11 +235,11 @@ final readonly class AiGateway
                     }
                     $held[] = $lock;
                     if ($task->waitsInRequest()) {
-                        $place = WaitingPlaces::take($seconds);
+                        $place = WaitingPlaces::take($siteId, $seconds);
                         if ($place === null) {
                             break;
                         }
-                        $held[] = $place;
+                        array_push($held, ...$place);
                     }
 
                     return new AiSlot($task, $siteId, $index, $held, $this->book);

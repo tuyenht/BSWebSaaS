@@ -645,7 +645,7 @@ it('is busy at the second file of a member and the third of the platform', funct
     $code = gdiPick($member, 1);
     $slots = app(ImportSlots::class);
     $import = fn (): TestResponse => gdiPost($this, $member, $what, ['pick' => $code, 'index' => 0]);
-    $busy = array_reduce($working, fn (Closure $work, int $of): Closure => fn () => $slots->run($of === 0 ? $member->id : 1_000_000 + $of, $work), $import)();
+    $busy = array_reduce($working, fn (Closure $work, int $of): Closure => fn () => $slots->run(1, $of === 0 ? $member->id : 1_000_000 + $of, $work), $import)();
 
     $busy->assertTooManyRequests()->assertJsonPath('reason', 'busy')->assertHeader('Retry-After', '2');
     expect(array_keys($busy->json()))->toBe(['message', 'reason'])->and(count($asked))->toBe(0);
@@ -658,7 +658,7 @@ it('lets a file through while another member brings one in', function (): void {
     $member = gdiMember();
     $code = gdiPick($member, 1);
     $slots = app(ImportSlots::class);
-    $slots->run(1_000_001, fn (): TestResponse => gdiPost($this, $member, 'import', ['pick' => $code, 'index' => 0]))->assertOk();
+    $slots->run(1, 1_000_001, fn (): TestResponse => gdiPost($this, $member, 'import', ['pick' => $code, 'index' => 0]))->assertOk();
 });
 
 it('gives the places back after a failure, and by themselves after a cut request', function (): void {
@@ -670,10 +670,10 @@ it('gives the places back after a failure, and by themselves after a cut request
     }
 
     $slots = app(ImportSlots::class);
-    $another = fn (): bool => $slots->run($member->id, fn (): bool => true);
-    expect(fn () => $slots->run($member->id, $another))->toThrow(DriveFileRefusedException::class, 'busy')
+    $another = fn (): bool => $slots->run(1, $member->id, fn (): bool => true);
+    expect(fn () => $slots->run(1, $member->id, $another))->toThrow(DriveFileRefusedException::class, 'busy')
         // one that never came to its end: a minute later its place is free
-        ->and($slots->run($member->id, function () use ($another): bool {
+        ->and($slots->run(1, $member->id, function () use ($another): bool {
             $this->travel(61)->seconds();
 
             return $another();
@@ -735,16 +735,26 @@ it('is busy while every place of the long waits is taken, and brings the file as
 
 it('holds a place of the long waits while it works, and gives it back after a failure or by itself', function (): void {
     $slots = app(ImportSlots::class);
-    expect($slots->run(7, fn (): int => freeWaitingPlaces()))->toBe(WaitingPlaces::PLACES - 1)
-        ->and(fn () => $slots->run(7, fn () => throw new RuntimeException('the work broke off')))->toThrow(RuntimeException::class, 'the work broke off')
+    expect($slots->run(1, 7, fn (): int => freeWaitingPlaces()))->toBe(WaitingPlaces::PLACES - 1)
+        ->and(fn () => $slots->run(1, 7, fn () => throw new RuntimeException('the work broke off')))->toThrow(RuntimeException::class, 'the work broke off')
         ->and(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES);
 
-    $slots->run(7, function (): void {
+    $slots->run(1, 7, function (): void {
         $this->travel(59)->seconds();
         expect(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES - 1);
         $this->travel(2)->seconds();
         expect(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES);
     });
+});
+
+it('is busy for a website whose other long waits hold its most places, and brings a file for another one', function (): void {
+    $slots = app(ImportSlots::class);
+    foreach (range(1, WaitingPlaces::PER_SITE) as $ignored) {
+        expect(WaitingPlaces::take(1, 3600))->toHaveCount(2);
+    }
+
+    expect(fn () => $slots->run(1, 7, fn (): bool => true))->toThrow(DriveFileRefusedException::class, 'busy')
+        ->and($slots->run(2, 8, fn (): bool => true))->toBeTrue();
 });
 
 it('asks for a place only once a file is within the limits of its member and the platform', function (): void {
@@ -758,14 +768,14 @@ it('asks for a place only once a file is within the limits of its member and the
     });
     $refused = function (int $member) use ($slots, &$asked): array {
         $asked = [];
-        expect(fn () => $slots->run($member, fn (): bool => true))->toThrow(DriveFileRefusedException::class, 'busy');
+        expect(fn () => $slots->run(1, $member, fn (): bool => true))->toThrow(DriveFileRefusedException::class, 'busy');
 
         return array_values(array_filter($asked, fn (string $name): bool => str_starts_with($name, WaitingPlaces::KEY)));
     };
 
-    $slots->run(7, function () use ($slots, $refused): void {
+    $slots->run(1, 7, function () use ($slots, $refused): void {
         expect($refused(7))->toBe([]);
-        $slots->run(8, fn () => expect($refused(9))->toBe([]));
+        $slots->run(1, 8, fn () => expect($refused(9))->toBe([]));
     });
 });
 
@@ -776,11 +786,11 @@ it('keeps what the work gave, and gives back the other places, when a place cann
     $broken->shouldReceive('release')->andThrow(new RuntimeException('the cache went away'));
     $good = Mockery::mock(Lock::class);
     $good->shouldReceive('get')->andReturnTrue();
-    $good->shouldReceive('release')->twice()->andReturnTrue();
-    // the member's, the platform's, and the one of all long waits
-    Cache::shouldReceive('lock')->times(3)->andReturn($broken, $good, $good);
+    $good->shouldReceive('release')->times(3)->andReturnTrue();
+    // the member's, the platform's, and the two of the long waits' place
+    Cache::shouldReceive('lock')->times(4)->andReturn($broken, $good, $good, $good);
 
-    expect($slots->run(7, fn (): string => 'done'))->toBe('done');
+    expect($slots->run(1, 7, fn (): string => 'done'))->toBe('done');
 });
 
 it('gives Google eight seconds for a list and twenty for a file, what it says of the file included', function (): void {

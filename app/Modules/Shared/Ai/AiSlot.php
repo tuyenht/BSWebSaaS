@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai;
 
 use App\Modules\Shared\Contracts\AiUsageBook;
+use App\Modules\Shared\Support\WaitingPlaces;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Str;
@@ -120,15 +121,13 @@ final class AiSlot
         self::releaseAll($this->locks);
     }
 
-    /** @param  list<Lock>  $locks */
+    /**
+     * The last one taken first; a release that fails is reported.
+     *
+     * @param  list<Lock>  $locks
+     */
     public static function releaseAll(array $locks): void
     {
-        foreach ($locks as $lock) {
-            try {
-                $lock->release();
-            } catch (Throwable $e) {
-                report($e);
-            }
-        }
+        WaitingPlaces::giveBack($locks);
     }
 }

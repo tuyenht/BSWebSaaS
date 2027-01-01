@@ -59,8 +59,8 @@ return [
         // parts of ONE website may call the AI at once (1–8, and one fewer than the platform's number
         // while that is above 1, so one website never takes every slot), and how many across the platform. Each
         // part holds an Octane worker and its request's transaction for up to `budget` seconds, so it also
-        // takes one of the places all long waits inside web requests share (Shared\Support\WaitingPlaces: the
-        // workers less one, so pages always have a worker); a busy moment is refused in plain words, nothing
+        // takes one of the places long waits inside web requests share (Shared\Support\WaitingPlaces: the
+        // workers less one, so together they leave one for pages); a busy moment is refused in plain words, nothing
         // charged. A running part holds its words in the database ledger
         // (ai_usage_holds) for `budget` + `timeout` + 145 seconds at most (Shared\Ai\AiGateway::holdSeconds;
         // its slot's locks last `budget` + `timeout` + 25 s, AiGateway::lockSeconds): a worker that dies

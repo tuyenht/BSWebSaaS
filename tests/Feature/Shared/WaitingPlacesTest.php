@@ -7,8 +7,8 @@ use Illuminate\Support\Facades\Exceptions;
 use Symfony\Component\Yaml\Yaml;
 
 /*
- * Shared\Support\WaitingPlaces: every long wait inside a web request shares one number of places, so pages
- * always have a worker. Each kind of wait has its own test of how it uses them beside its other tests.
+ * Shared\Support\WaitingPlaces: the long waits it counts share one number of places, so together they leave a
+ * worker for pages. Each kind of wait has its own test of how it uses them beside its other tests.
  */
 
 beforeEach(function (): void {
@@ -24,18 +24,51 @@ it('has one place fewer than production has web workers', function (): void {
 
 it('gives its places and then none, without waiting, and a place given back is free again', function (): void {
     $held = holdWaitingPlaces(WaitingPlaces::PLACES);
-    expect($held)->each->toBeInstanceOf(Lock::class)
-        ->and(WaitingPlaces::take(60))->toBeNull();
+    expect($held)->each->toHaveCount(2)
+        ->and(WaitingPlaces::take(1, 60))->toBeNull();
 
     WaitingPlaces::giveBack($held[1]);
     expect(freeWaitingPlaces())->toBe(1)
-        ->and(WaitingPlaces::take(60))->toBeInstanceOf(Lock::class)
-        ->and(WaitingPlaces::take(60))->toBeNull();
+        ->and(WaitingPlaces::take(1, 60))->toHaveCount(2)
+        ->and(WaitingPlaces::take(2, 60))->toBeNull();
+});
+
+it('lets one website hold all places but one, and another one still gets that', function (): void {
+    $own = array_map(fn (): ?array => WaitingPlaces::take(1, 60), range(1, WaitingPlaces::PER_SITE));
+    expect($own)->each->toHaveCount(2)->and(WaitingPlaces::PER_SITE)->toBeLessThan(WaitingPlaces::PLACES)
+        ->and(WaitingPlaces::take(1, 60))->toBeNull();
+
+    $other = WaitingPlaces::take(2, 60);
+    expect($other)->toHaveCount(2);
+
+    // every place is taken: a refusal keeps nothing of the website's own number
+    expect(WaitingPlaces::take(3, 60))->toBeNull()->and(Cache::lock(WaitingPlaces::KEY.'site:3:0', 1)->get())->toBeTrue();
+
+    WaitingPlaces::giveBack($own[0]);
+    WaitingPlaces::giveBack($other);
+    expect(WaitingPlaces::take(1, 60))->toHaveCount(2)->and(WaitingPlaces::take(1, 60))->toBeNull();
+});
+
+it('gives the last lock back first', function (): void {
+    $order = [];
+    $lock = function (string $name) use (&$order): Lock {
+        $mock = Mockery::mock(Lock::class);
+        $mock->shouldReceive('release')->once()->andReturnUsing(function () use ($name, &$order): bool {
+            $order[] = $name;
+
+            return true;
+        });
+
+        return $mock;
+    };
+
+    WaitingPlaces::giveBack([$lock('first'), $lock('second'), $lock('last')]);
+    expect($order)->toBe(['last', 'second', 'first']);
 });
 
 it('takes a place back by itself after the time its caller gave, and no sooner', function (): void {
-    WaitingPlaces::take(30);
-    WaitingPlaces::take(70);
+    WaitingPlaces::take(1, 30);
+    WaitingPlaces::take(2, 70);
 
     $this->travel(29)->seconds();
     expect(freeWaitingPlaces())->toBe(1);
@@ -46,7 +79,7 @@ it('takes a place back by itself after the time its caller gave, and no sooner',
 });
 
 it('leaves the place of another wait alone when one that ran out is given back', function (): void {
-    $late = WaitingPlaces::take(30);
+    $late = WaitingPlaces::take(1, 30);
     $this->travel(31)->seconds();
     holdWaitingPlaces(WaitingPlaces::PLACES);
 
@@ -56,10 +89,12 @@ it('leaves the place of another wait alone when one that ran out is given back',
 
 it('reports a release that fails, and throws nothing', function (): void {
     Exceptions::fake();
-    $place = Mockery::mock(Lock::class);
-    $place->shouldReceive('release')->once()->andThrow(new RuntimeException('the cache went away'));
+    $broken = Mockery::mock(Lock::class);
+    $broken->shouldReceive('release')->once()->andThrow(new RuntimeException('the cache went away'));
+    $good = Mockery::mock(Lock::class);
+    $good->shouldReceive('release')->once()->andReturnTrue();
 
-    WaitingPlaces::giveBack($place);
+    WaitingPlaces::giveBack([$good, $broken]);
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'the cache went away');
 });
 
@@ -67,6 +102,6 @@ it('gives no place while the locks of the cache store are not shared by every wo
     Exceptions::fake();
     config(['cache.stores.array.driver' => 'file']);
 
-    expect(WaitingPlaces::take(60))->toBeNull();
+    expect(WaitingPlaces::take(1, 60))->toBeNull();
     Exceptions::assertReported(RuntimeException::class);
 });

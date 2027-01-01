@@ -346,7 +346,7 @@ it('lets at most two webhook tests wait on a receiver at once across the platfor
 
     // both slots taken (tests of other websites): nothing is sent, try again later
     expect(iwhPage(fn (Testable $page) => [$page->call('sendTest', 'webhook')->get('toast'), $page->get('toastTone')]))
-        ->toBe(['Chưa gửi được tới địa chỉ nhận dữ liệu (không trả lời kịp hoặc đang lỗi). Hãy thử lại sau ít phút.', 'error']);
+        ->toBe(['Hệ thống đang bận nên chưa gửi thử. Hãy thử lại sau ít phút.', 'error']);
     Http::assertNothingSent();
 
     // one slot free: the test sends, then gives the slot back
@@ -368,7 +368,7 @@ it('lets a website keep only one webhook test waiting, so it never holds both pl
 
     // a test of this website is still waiting (another tab, another member): nothing is sent
     expect(iwhPage(fn (Testable $page) => [$page->call('sendTest', 'webhook')->get('toast'), $page->get('toastTone')]))
-        ->toBe(['Chưa gửi được tới địa chỉ nhận dữ liệu (không trả lời kịp hoặc đang lỗi). Hãy thử lại sau ít phút.', 'error']);
+        ->toBe(['Hệ thống đang bận nên chưa gửi thử. Hãy thử lại sau ít phút.', 'error']);
     Http::assertNothingSent();
     expect(iwhFree(TestEvent::WEBHOOK_SLOT_KEY.'0'))->toBeTrue()
         ->and(iwhFree(TestEvent::WEBHOOK_SLOT_KEY.'1'))->toBeTrue();
@@ -414,7 +414,7 @@ it('sends no webhook test while every place of the long waits is taken, and one 
     $held = holdWaitingPlaces(WaitingPlaces::PLACES);
 
     expect(iwhPage(fn (Testable $page) => [$page->call('sendTest', 'webhook')->get('toast'), $page->get('toastTone')]))
-        ->toBe(['Chưa gửi được tới địa chỉ nhận dữ liệu (không trả lời kịp hoặc đang lỗi). Hãy thử lại sau ít phút.', 'error']);
+        ->toBe(['Hệ thống đang bận nên chưa gửi thử. Hãy thử lại sau ít phút.', 'error']);
     Http::assertNothingSent();
     // the refusal kept nothing of the website's nor of the platform's
     expect(iwhFree(TestEvent::WEBHOOK_SITE_KEY.'1'))->toBeTrue()->and(iwhFree(TestEvent::WEBHOOK_SLOT_KEY.'0'))->toBeTrue();
@@ -424,6 +424,19 @@ it('sends no webhook test while every place of the long waits is taken, and one 
     Http::assertSentCount(1);
     // the place was the test's while it waited, and came back with its end
     expect($free)->toBe(0)->and(freeWaitingPlaces())->toBe(1);
+});
+
+it('sends no webhook test for a website whose other long waits hold its most places', function (): void {
+    iwhSave();
+    iwhServer();
+    Http::fake(['*' => Http::response('', 200)]);
+    $own = array_map(fn (): ?array => WaitingPlaces::take(1, 3600), range(1, WaitingPlaces::PER_SITE));
+
+    expect(iwhPage(fn (Testable $page) => $page->call('sendTest', 'webhook')->get('toast')))->toBe(__('admin.int.test_wh.busy'));
+    Http::assertNothingSent();
+    WaitingPlaces::giveBack($own[0]);
+    expect(iwhPage(fn (Testable $page) => $page->call('sendTest', 'webhook')->get('toastTone')))->not->toBe('error');
+    Http::assertSentCount(1);
 });
 
 it('asks for a place only once a webhook test is within its own limits', function (): void {

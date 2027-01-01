@@ -349,20 +349,20 @@ function resetAiLedger(): void
 }
 
 /**
- * Takes $places of the places long waits inside web requests share, as other websites' waits would.
+ * Takes $places of the places long waits inside web requests share, each for a website of its own.
  *
- * @return list<Lock|null>
+ * @return list<non-empty-list<Lock>|null>
  */
 function holdWaitingPlaces(int $places): array
 {
-    return array_map(static fn (): ?Lock => WaitingPlaces::take(3600), range(1, $places));
+    return array_map(static fn (int $n): ?array => WaitingPlaces::take(900_000 + $n, 3600), range(1, $places));
 }
 
 /** How many of those places are free now; they stay free. */
 function freeWaitingPlaces(): int
 {
     $free = [];
-    while (($place = WaitingPlaces::take(60)) !== null) {
+    while (($place = WaitingPlaces::take(910_000 + count($free), 60)) !== null) {
         $free[] = $place;
     }
     array_walk($free, WaitingPlaces::giveBack(...));
