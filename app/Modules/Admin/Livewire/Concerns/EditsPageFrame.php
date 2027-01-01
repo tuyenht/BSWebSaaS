@@ -106,7 +106,9 @@ trait EditsPageFrame
         } else {
             $props['nav_hide'] = 'yes';
         }
-        data_set($this->blocks, $index.'.props', $props);
+        /** @var list<array<string, mixed>> $blocks only that block's props change */
+        $blocks = array_replace($this->blocks, [$index => array_replace($block, ['props' => $props])]);
+        $this->blocks = $blocks;
     }
 
     private function loadPageFrame(mixed $meta): void

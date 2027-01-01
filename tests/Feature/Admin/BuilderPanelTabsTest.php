@@ -112,6 +112,13 @@ it('reaches every prop of every kind in exactly one place', function (): void {
 
         expect(array_intersect($content, $look))->toBe([], $type);
         foreach ($schema as $prop => $spec) {
+            // the block's place in the contents bar: set in the page's «Khung trang» card, never in the block's own form
+            if (($spec['group'] ?? null) === 'frame') {
+                expect(in_array($prop, ['nav_label', 'nav_hide'], true))->toBeTrue("{$type}.{$prop}")
+                    ->and(in_array($prop, [...$content, ...$look], true))->toBeFalse("{$type}.{$prop}");
+
+                continue;
+            }
             if (($spec['group'] ?? null) === 'style' || ($spec['group'] ?? null) === 'heading') {
                 expect(in_array($prop, [...$shared, ...$none], true))->toBeTrue("{$type}.{$prop}")
                     ->and(in_array($prop, [...$content, ...$look], true))->toBeFalse("{$type}.{$prop}");

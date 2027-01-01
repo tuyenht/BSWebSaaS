@@ -176,6 +176,15 @@ it('keeps the Home page\'s footer: «Trang trống» is not in the select, off i
     });
 });
 
+it('draws the card in the open: it wears no class of the builder\'s preview frames, which are hidden until drawn', function (): void {
+    $user = pgFrEdMember();
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $html = pgFrEdForm($user, pgFrEdPage(pgFrEdBlocks('Một')))->call('openBuilder')->html();
+        expect($html)->toContain('data-frame-card')->and(preg_match_all('~<(\w+)\b[^>]*\sclass="(?:[^"]*\s)?pb-fr(?:\s[^"]*)?"~', $html, $worn))->toBe(2);
+        expect($worn[1])->toBe(['iframe', 'iframe']);
+    });
+});
+
 it('offers a legal text no contents bar and no side column', function (): void {
     $user = pgFrEdMember();
     app(Tenancy::class)->enter(1, function () use ($user): void {

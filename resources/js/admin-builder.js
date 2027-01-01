@@ -1551,7 +1551,10 @@ export function builder(cfg) {
             form.elements.locale.value = this.$wire.locale;
             form.elements.title.value = this.$wire.title;
             form.elements.blocks.value = JSON.stringify(blocks);
-            form.elements.frame.value = frameOf(this.$wire.pageFrame) ?? '';
+            // (a page drawn before the field existed has none: the stored frame is drawn)
+            if (form.elements.frame) {
+                form.elements.frame.value = frameOf(this.$wire.pageFrame) ?? '';
+            }
             form.elements.nonce.value = nonce;
             form.target = 'pb-frame-' + slot;
             // where the page was: the frame's script scrolls back there before it says ready

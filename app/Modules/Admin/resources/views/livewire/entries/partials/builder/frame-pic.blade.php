@@ -1,6 +1,6 @@
 {{-- The small picture of a «Khung trang» choice (board 27 frSvg): the page as that frame draws it, in the
      admin's own colours (light and dark). Takes $name. --}}
-<svg class="pb-fr__pic" viewBox="0 0 64 48" aria-hidden="true" focusable="false">
+<svg class="pb-around__pic" viewBox="0 0 64 48" aria-hidden="true" focusable="false">
     <rect class="pg" x=".5" y=".5" width="63" height="47" rx="4" />
     @switch($name)
         @case('over')

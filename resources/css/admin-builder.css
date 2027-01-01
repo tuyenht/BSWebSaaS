@@ -1783,7 +1783,7 @@ body.sorting .pb-rows__end {
 }
 
 /* «Khung trang» of a page (builder/frame-card): the six picture choices, then each part on its own */
-.pb-fr__tag {
+.pb-around__tag {
     margin-inline-start: auto;
     padding: 2px 8px;
     border-radius: 1rem;
@@ -1793,13 +1793,13 @@ body.sorting .pb-rows__end {
     color: var(--color-text);
 }
 
-.pb-fr__grid {
+.pb-around__grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(6.5rem + var(--user-text-boost) * 6)), 1fr));
     gap: 8px;
 }
 
-.pb-fr__c {
+.pb-around__c {
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -1835,7 +1835,7 @@ body.sorting .pb-rows__end {
     }
 }
 
-.pb-fr__pic {
+.pb-around__pic {
     display: block;
     width: 100%;
     max-height: 4.5rem;
@@ -1863,20 +1863,20 @@ body.sorting .pb-rows__end {
     }
 }
 
-.pb-fr__more {
+.pb-around__more {
     width: 100%;
     justify-content: space-between;
     margin-top: 10px;
 }
 
-.pb-fr__rows {
+.pb-around__rows {
     display: flex;
     flex-direction: column;
     gap: 10px;
     margin-top: 10px;
 }
 
-.pb-fr__link {
+.pb-around__link {
     display: inline-flex;
     align-items: center;
     gap: 6px;

@@ -92,7 +92,9 @@ final readonly class BuilderPreviewController
         // the page's «Khung trang» as the form has it, in memory only; not sent, the stored one is drawn
         $frame = $request->input('frame');
         if ($entry->type === 'page' && is_string($frame)) {
-            $entry->meta = PageFrame::intoMeta(Cast::arr($entry->meta), PageFrame::read(json_decode($frame, true)));
+            /** @var array<string, mixed> $meta the entry's own, with one named key in or out */
+            $meta = PageFrame::intoMeta(Cast::arr($entry->meta), PageFrame::read(json_decode($frame, true)));
+            $entry->meta = $meta;
         }
 
         $translation = $this->translation($entry, $locale, $request->input('title'), $blocks);
