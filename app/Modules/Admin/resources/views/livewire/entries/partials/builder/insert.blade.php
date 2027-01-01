@@ -4,8 +4,8 @@
      lists every block this content may hold, as «Thêm Khối» does, to fill in; «Khối dựng sẵn» are the
      platform's ready-made blocks (PageTemplateLibrary::presets), already filled with sample text, by
      group, each
-     with its small picture as the template dialog's; the chips pick what is listed («Hay dùng» first: the most
-     picked), and a search looks through the ready-made and the empty blocks alike. A choice closes the dialog and the builder chooses what went in (bs-ins-done); when nothing
+     with its small picture as the template dialog's; the chips pick what is listed («Hay dùng» first: the ones
+     the library puts first), and a search looks through the ready-made and the empty blocks alike; a chip ends it. A choice closes the dialog and the builder chooses what went in (bs-ins-done); when nothing
      went in the dialog stays open and says why in plain words. Alpine part bsInsPick (admin-builder.js,
      loaded lazily). Drawn while the builder is open; takes $availableTypes, $kinds and $sharedPicker. --}}
 @php
@@ -64,7 +64,7 @@
         @endif
         <div class="pick-chips" role="group" aria-label="{{ __('entries.ins.chips_label') }}">
             @foreach ($insChips as $insChip => $insChipName)
-                <button type="button" class="pick-chip" x-on:click="chip = @js((string) $insChip)" x-bind:aria-pressed="chip === @js((string) $insChip) ? 'true' : 'false'" data-ins-chip="{{ $insChip }}">{{ $insChipName }}</button>
+                <button type="button" class="pick-chip" x-on:click="q = ''; chip = @js((string) $insChip)" x-bind:aria-pressed="chip === @js((string) $insChip) ? 'true' : 'false'" data-ins-chip="{{ $insChip }}">{{ $insChipName }}</button>
             @endforeach
         </div>
         <x-bs-admin::search id="ins-pick-q" :label="__('entries.ins.search_label')" :placeholder="__('entries.ins.search_ph')" x-model="q" />

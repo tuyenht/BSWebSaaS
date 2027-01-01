@@ -370,13 +370,13 @@
    "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/35064539/"
   },
   {
-   "slot": "event-round",
-   "file": "media/event-round.webp",
+   "slot": "event-talk",
+   "file": "media/event-talk.webp",
    "alt": {
-    "vi": "Phòng họp lớn với các hàng ghế xếp vòng cung"
+    "vi": "Người nói chuyện trên sân khấu nhỏ trước nhóm khách ngồi nghe"
    },
    "decorative": false,
-   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/260920/"
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/29708279/"
   },
   {
    "slot": "factory-1",
@@ -847,15 +847,6 @@
    "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/5531541/"
   },
   {
-   "slot": "shop-clothes",
-   "file": "media/shop-clothes.webp",
-   "alt": {
-    "vi": "Cửa hàng quần áo sáng sủa với các giá treo"
-   },
-   "decorative": false,
-   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/37080686/"
-  },
-  {
    "slot": "shop-jars",
    "file": "media/shop-jars.webp",
    "alt": {
@@ -901,13 +892,13 @@
    "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/1926811/"
   },
   {
-   "slot": "spa-oils",
-   "file": "media/spa-oils.webp",
+   "slot": "spa-room",
+   "file": "media/spa-room.webp",
    "alt": {
-    "vi": "Các lọ tinh dầu bên khăn cuộn và hoa sứ"
+    "vi": "Góc phòng trị liệu với tường xanh, cây cảnh và tủ gỗ"
    },
    "decorative": false,
-   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/39344587/"
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/36837604/"
   },
   {
    "slot": "spa-towels",

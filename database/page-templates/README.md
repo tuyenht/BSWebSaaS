@@ -12,7 +12,7 @@ Xuất ngày 30/11/2026 từ bản mẫu canvas (bảng 27 «Trình dựng trang
 | `block-presets.json` | `{"items":[…]}` — 42 khối dựng sẵn (cụm khối chèn nhanh), cùng định dạng, có `hint` và `hot?`; không có `frame` |
 | `sample-registry.json` | Sổ nội dung mẫu: `err` (244 chuỗi), `warn` (573 chuỗi), `sig` (cặp số liệu/giá), `placeholders` (12 ô giữ chỗ) |
 | `media.json` | `{"slots":[…]}` — 114 ảnh: `slot`, `file`, `alt.vi`, `decorative`, `license` |
-| `media/` | Tệp ảnh (≈11 MB): 107 ảnh chụp thật (.webp, có alt, giấy phép Pexels: dùng thương mại không cần ghi nguồn; `license` ghi trang gốc của từng ảnh), 1 hình giữ chỗ chân dung `ceo` và 6 logo mẫu `l1`–`l6` tự vẽ (`decorative: true`, alt để trống) |
+| `media/` | Tệp ảnh (≈11 MB): 106 ảnh chụp thật (.webp, có alt, giấy phép Pexels: dùng thương mại không cần ghi nguồn; `license` ghi trang gốc của từng ảnh), 1 hình giữ chỗ chân dung `ceo` và 6 logo mẫu `l1`–`l6` tự vẽ (`decorative: true`, alt để trống) |
 
 **Tên công ty:** từ 02/01/2027 mẫu không còn dùng `:brand` trong nội dung (sổ nội dung mẫu còn giữ các chuỗi cũ). Cơ chế thay tên vẫn có cho các chuỗi đó. **Thương hiệu mẫu = `:brand`** (white-label, CLAUDE.md §0): mẫu không viết cứng tên thương hiệu nào. Khi áp mẫu, thay `:brand` bằng tên nền tảng do `Shared\Support\PlatformBrand` trả về (tên lưu ở «Cài đặt › Thông tin» của trang nền tảng; chưa lưu thì `ADMIN_BRAND_NAME`) — trong cả body lẫn các chuỗi của `sample-registry.json` trước khi so khớp, để «Cơ khí Chính xác :brand» vẫn bị chặn đăng tới khi khách đổi.
 

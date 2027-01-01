@@ -135,6 +135,22 @@ it('names the items picked most often once each, in order, and a frame every par
         ->and(array_filter(array_column($library->presets(), 'frame')))->toBe([]);
 });
 
+it('has the section every button of a template goes to on its own page', function (): void {
+    $missing = [];
+    foreach (json_decode((string) file_get_contents(database_path('page-templates/templates.json')), true)['items'] as $item) {
+        foreach ($item['body'] as $blocks) {
+            $anchors = array_filter(array_map(static fn (array $block): ?string => $block['props']['anchor_id'] ?? null, $blocks));
+            array_walk_recursive($blocks, function (mixed $value) use ($item, $anchors, &$missing): void {
+                if (is_string($value) && preg_match('/^#([\w-]+)$/', $value, $to) === 1 && ! in_array($to[1], $anchors, true)) {
+                    $missing[] = $item['key'].' '.$value;
+                }
+            });
+        }
+    }
+
+    expect($missing)->toBe([]);
+});
+
 it('draws every item with an icon the admin has', function (): void {
     $library = app(PageTemplateLibrary::class);
     $none = Blade::render('<x-bs-admin::icon name="no-such-icon" />');

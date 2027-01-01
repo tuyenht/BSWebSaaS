@@ -67,7 +67,7 @@
         </template>
         <div class="pick-chips" role="group" aria-label="{{ __('entries.tpl.chips_label') }}">
             @foreach ($tplChips as $tplChip => $tplChipName)
-                <button type="button" class="pick-chip" x-on:click="chip = @js((string) $tplChip)" x-bind:aria-pressed="chip === @js((string) $tplChip) ? 'true' : 'false'" data-tpl-chip="{{ $tplChip }}">{{ $tplChipName }}</button>
+                <button type="button" class="pick-chip" x-on:click="q = ''; chip = @js((string) $tplChip)" x-bind:aria-pressed="chip === @js((string) $tplChip) ? 'true' : 'false'" data-tpl-chip="{{ $tplChip }}">{{ $tplChipName }}</button>
             @endforeach
         </div>
         <p class="m-0 text-small text-text-muted" x-show="v.n === 0" style="display: none" x-text="none()" data-tpl-none></p>

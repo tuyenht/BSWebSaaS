@@ -221,8 +221,17 @@ trait EditsPageFrame
      */
     private function frameShown(): array
     {
-        $frame = PageFrame::read($this->pageFrame);
+        return $this->frameOnPage(PageFrame::read($this->pageFrame));
+    }
 
+    /**
+     * What a page of this kind draws of a frame.
+     *
+     * @param  Frame  $frame
+     * @return Frame
+     */
+    private function frameOnPage(array $frame): array
+    {
         return $this->frameLegal() ? PageFrame::withoutBeside($frame) : $frame;
     }
 

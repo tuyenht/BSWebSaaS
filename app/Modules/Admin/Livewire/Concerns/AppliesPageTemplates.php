@@ -75,7 +75,7 @@ trait AppliesPageTemplates
                 'v' => $this->layoutVersionOut(),
             ] + ($frame === null ? [] : ['frame' => Cast::string(__('entries.tpl.ask_frame', [
                 'from' => PageFrameNames::summary($this->frameShown()),
-                'to' => PageFrameNames::summary($frame),
+                'to' => PageFrameNames::summary($this->frameOnPage($frame)),
             ]))]) + ($stays ? $this->whyStays($template['blocks'], $why, $tooBig) : [])];
         }
 
@@ -103,6 +103,7 @@ trait AppliesPageTemplates
         $lead = match (true) {
             $replace => __($frame === null ? 'entries.tpl.replaced' : 'entries.tpl.replaced_frame', ['n' => $had, 'name' => $template['label']]),
             $had > 0 => __('entries.tpl.inserted', ['n' => count($blocks), 'name' => $template['label']]),
+            $frame !== null => __('entries.tpl.applied_frame', ['name' => $template['label'], 'frame' => PageFrameNames::summary($this->frameOnPage($frame))]),
             default => __('entries.tpl.applied', ['name' => $template['label']]),
         };
         $lead = Cast::string($lead);

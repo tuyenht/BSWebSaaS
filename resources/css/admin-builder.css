@@ -2635,6 +2635,11 @@ body.sorting .pb-rows__end {
 
 .pick-chip {
     min-height: 2.25rem;
+
+    @media (any-pointer: coarse) {
+        min-height: var(--spacing-hit);
+    }
+
     padding: 0 0.75rem;
     border: 1px solid var(--color-border-strong);
     border-radius: 2rem;

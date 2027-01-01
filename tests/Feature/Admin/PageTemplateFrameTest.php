@@ -64,7 +64,10 @@ it('gives an empty page the frame of its template, and saves it', function (): v
     app(Tenancy::class)->enter(1, function (): void {
         $page = tplFrPage();
         $form = tplFrForm(tplFrMember(), $page)
-            ->call('applyPageTemplate', 'template:landing')->assertHasNoErrors();
+            ->call('applyPageTemplate', 'template:landing')->assertHasNoErrors()
+            // nothing was asked on an empty page, so the message says that the frame changed, and for which languages
+            ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains($params['text'], 'khung trang đổi sang “')
+                && str_contains($params['text'], 'cho mọi ngôn ngữ của trang này'));
 
         expect(tplFrOwn($form))->toBe(['head' => 'mini', 'foot' => 'mini']);
         $form->call('save')->assertHasNoErrors();
@@ -129,6 +132,17 @@ it('keeps the frame when the template is added at the end, or brings none', func
     'a template without a frame' => ['template:about-page', 'replace'],
 ]);
 
+it('names no contents bar in the question on a legal page that still stores one', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $page = tplFrPage(2, ['frame' => ['toc' => true]]);
+        $page->forceFill(['page_kind' => 'legal'])->save();
+        $form = tplFrForm(tplFrMember(), $page->fresh());
+        $asked = $form->instance()->applyPageTemplate('template:landing')['ask']['frame'];
+
+        expect($asked)->toContain('đổi khung từ')->not->toContain('ục lục');
+    });
+});
+
 it('keeps the Home page\'s footer under a template that has none', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $form = tplFrForm(tplFrMember(), tplFrPage(slug: 'home'))
@@ -184,6 +198,8 @@ it('offers the blocks that list product categories only once the website has one
 it('draws both dialogs with their chips, the frame a template brings, and only the outline of each picture', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $html = tplFrForm(tplFrMember(), tplFrPage())->call('openBuilder')
+            // a chip ends the search, which looks through everything whatever chip is pressed
+            ->assertSeeHtml('x-on:click="q = \'\'; chip = ')
             ->assertSee(__('entries.tpl.chip_hot'))->assertSee(__('entries.tpl.quick'))->assertSee(__('entries.ins.chip_blank'))
             ->assertSee(__('entries.tpl.frame_badge', ['name' => __('entries.fr.p_ads')]))
             ->assertSeeHtml('data-ready-open')
