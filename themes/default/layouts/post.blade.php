@@ -92,7 +92,7 @@
             </figure>
 @elseif ($sfOwnBand && $sfHeroEmpty)
             <div class="post-cover post-cover--hero">
-                <div class="post-cover__empty" role="img" aria-label="{{ __('storefront.post_cover_none') }}">@include('theme::partials.sf-icon', ['name' => 'image', 'size' => 32, 'stroke' => 1.5])</div>
+                <div class="post-cover__empty sf-nopic" role="img" aria-label="{{ __('storefront.post_cover_none') }}"></div>
             </div>
 @endif
 @if ($sfOwnBand)

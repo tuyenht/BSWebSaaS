@@ -40,7 +40,7 @@
         .($sfFeatured ? ' sf-card--featured' : ($sfList && in_array($sfKind, ['news', 'project'], true) ? ' sf-card--row' : ''));
     // No photo: the frame keeps its ratio and turns into the soft brand tint with a picture glyph (decorative; the title says what it is).
     $sfNoPhoto = \App\Modules\Shared\Support\SafeLink::href($card['image'] ?? null) === null;
-    $sfFrameClass = 'sf-card__frame sf-card__frame--'.$sfFrame.($sfNoPhoto ? ' sf-card__frame--empty' : '');
+    $sfFrameClass = 'sf-card__frame sf-card__frame--'.$sfFrame.($sfNoPhoto ? ' sf-nopic' : '');
     $sfSizes = $sizes ?? '(min-width:1360px) 408px, (min-width:1024px) calc((100vw - 8.5rem)/3), (min-width:768px) calc((100vw - 5rem)/2), calc(100vw - 2rem)';
     // The compact row of a phone (.sf-card--row, under 640px) draws the photo in a 7.5rem frame; a taller row
     // crops it to fit, so it is asked for at 10rem. A wider screen keeps the grid's own sizes.
@@ -84,9 +84,6 @@
     </div>
 @elseif ($sfKind === 'product-overlay')
     <div class="{{ $sfFrameClass }}">
-@if ($sfNoPhoto)
-        <span class="sf-card__nophoto" aria-hidden="true">@include('theme::partials.sf-icon', ['name' => 'image', 'size' => 32, 'stroke' => 1.5])</span>
-@endif
         @include('theme::partials.sf-img', ['src' => $card['image'] ?? null, 'srcset' => $card['srcset'] ?? null, 'sizes' => $sfSizes, 'w' => 960, 'h' => 720, 'priority' => $priority ?? 'lazy', 'class' => 'sf-card__img'])
         <span class="sf-card__shade" aria-hidden="true"></span>
         <span class="sf-card__hover" aria-hidden="true"><span class="sf-card__eye">@include('theme::partials.icon', ['name' => 'eye', 'stroke' => 2])</span></span>
@@ -103,9 +100,6 @@
 @else
 @if (! $sfNoImage)
     <div class="{{ $sfFrameClass }}">
-@if ($sfNoPhoto)
-        <span class="sf-card__nophoto" aria-hidden="true">@include('theme::partials.sf-icon', ['name' => 'image', 'size' => 32, 'stroke' => 1.5])</span>
-@endif
         @include('theme::partials.sf-img', ['src' => $card['image'] ?? null, 'srcset' => $card['srcset'] ?? null, 'sizes' => $sfSizes, 'w' => 960, 'h' => $sfFrame === '4x3' ? 720 : 600, 'priority' => $priority ?? 'lazy', 'class' => 'sf-card__img'])
 @if ($sfKind === 'project')
         <span class="sf-card__shade" aria-hidden="true"></span>

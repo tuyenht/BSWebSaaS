@@ -233,18 +233,9 @@
     }
 }
 
-/* The hero look with no cover: the frame of the photo it would hold, in the soft brand tint, a picture glyph in the middle. */
+/* The hero look with no cover: the frame of the photo it would hold, drawn as a picture that is not there (sf-nopic). */
 .post-cover__empty {
-    display: flex;
-    align-items: center;
-    justify-content: center;
     aspect-ratio: 4 / 3;
-    background: color-mix(in srgb, var(--color-primary) 16%, var(--color-surface));
-    color: var(--color-primary-text);
-}
-
-.post-cover__empty .sf-icon {
-    opacity: 0.55;
 }
 
 @media (min-width: 768px) {

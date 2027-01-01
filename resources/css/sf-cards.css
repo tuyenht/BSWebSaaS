@@ -328,38 +328,13 @@
     aspect-ratio: 8 / 5;
 }
 
-/* A card without a photo: the frame keeps its ratio, in the soft brand tint (--nopic-*, storefront.css), with hills
-   along its foot and a picture glyph in the middle. */
-.sf-card__frame--empty {
-    background: var(--nopic-bg);
-}
-
-.sf-card__frame--empty::before {
-    content: '';
-    position: absolute;
-    inset: auto 0 0;
-    height: 38%;
-    background: var(--nopic-hill);
-    clip-path: polygon(0 100%, 37% 0, 53% 44%, 67% 9%, 100% 100%);
-}
-
-.sf-card__nophoto {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--nopic-ink);
-}
-
 /* On the overlay card the caption lies on the picture's place: a calm dark one, no glyph behind the words. */
-.sf-card--product-overlay :is(.sf-card__frame--empty, .sf-nopic) {
+.sf-card--product-overlay .sf-nopic {
     --nopic-bg: #5b6b85;
     --nopic-hill: #46556e;
     background: var(--nopic-bg);
 }
 
-.sf-card--product-overlay .sf-card__nophoto,
 .sf-card--product-overlay .sf-nopic::after {
     display: none;
 }
