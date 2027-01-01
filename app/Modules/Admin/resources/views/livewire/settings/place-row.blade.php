@@ -59,6 +59,8 @@
                 + ($geo ? ['lat' => [__('admin.places.ph.lat'), ['inputmode' => 'text', 'dir' => 'ltr']], 'lng' => [__('admin.places.ph.lng'), ['inputmode' => 'text', 'dir' => 'ltr']]] : []);
         @endphp
         <div id="pl-{{ $id }}-ed" class="flex flex-col gap-3 border-t border-border px-3 pb-4 pt-3.5">
+            {{-- The reminder comes when the address field is left: said to a screen reader too, which has gone on by then. --}}
+            <p role="status" class="sr-only">{{ $twice ? __('admin.places.same_office') : '' }}</p>
             @if ($twice)
                 {{-- A reminder, not an error: two places can share an address, so it does not stop a save and goes by itself once the address differs. --}}
                 <div wire:key="pl-{{ $id }}-twice" role="note" class="flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-md border border-s-4 border-warning-text/45 bg-warning-soft px-3 py-1.5 text-text-strong">

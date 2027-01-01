@@ -31,8 +31,8 @@
 --}}
 @php
     $sfMap = \App\Modules\Shared\Support\SafeLink::href($props['map_embed'] ?? null, config('cms.map_hosts'));
-    // `map_source: branches` draws the site's branches (chooser, card, buttons) in the map's place; a site
-    // with no branch to show falls back to the map address above, so the card never loses its map.
+    // `map_source: branches` draws the site's places (chooser, card, buttons) in the map's place; a site with
+    // none to show, or its head office alone, keeps the map address above (BranchMap::forForm()).
     $sfBranches = is_array($branchMap ?? null) ? array_values($branchMap) : [];
     $sfCard = $sfBranches !== [] || $sfMap !== null;
     $sfFormKey = basename((string) $action);

@@ -8,8 +8,8 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Chrome\Rows\RowOptions;
 
 /**
- * The places of the business, for everything that shows them: the footer, the map beside the contact form,
- * the «Địa điểm, chi nhánh» block and the structured data. Two sources, each typed in one screen only: the
+ * The places of the business, for whoever shows them: the map beside the contact form, the «Địa điểm, chi
+ * nhánh» block, the structured data and the footer's rows. (The older footer reads the same two sources itself.) Two sources, each typed in one screen only: the
  * head office is the address of «Thông tin chung» (the business identity), the others are the list of
  * «Địa điểm & chi nhánh» (StorefrontChrome::branches()). Both come in one shape, so whoever draws a place
  * does not ask which it is.
@@ -34,16 +34,16 @@ final class SitePlaces
      * @param  array<array-key, mixed>|null  $business  the business identity in $locale (SiteIdentity::for())
      * @param  string  $pick  one of RowOptions::BRANCH_PICKS, or the key of one place
      * @param  list<string>  $mapHosts  hosts a map link may point at
-     * @param  int  $limit  the first places alone, for a caller that shows no more
+     * @param  int|null  $limit  the first places alone, for a caller that shows no more; null for all of them
      * @return list<Place>
      */
-    public static function of(mixed $footer, ?array $business, string $pick, string $locale, string $default, array $mapHosts = [], int $limit = StorefrontChrome::MAX_BRANCHES): array
+    public static function of(mixed $footer, ?array $business, string $pick, string $locale, string $default, array $mapHosts = [], ?int $limit = null): array
     {
         $office = $pick === 'hq' || $pick === 'allhq' ? self::headOffice($business, $locale) : null;
         if ($pick === 'hq') {
             return $office === null ? [] : [$office];
         }
-        $places = StorefrontChrome::branches($footer, $locale, $default, $mapHosts, in_array($pick, RowOptions::BRANCH_PICKS, true) ? $limit : StorefrontChrome::MAX_BRANCHES);
+        $places = StorefrontChrome::branches($footer, $locale, $default, $mapHosts, in_array($pick, RowOptions::BRANCH_PICKS, true) ? $limit ?? StorefrontChrome::MAX_BRANCHES : StorefrontChrome::MAX_BRANCHES);
         if ($pick === 'all') {
             return $places;
         }
@@ -55,7 +55,8 @@ final class SitePlaces
     }
 
     /**
-     * The address of «Thông tin chung» as a place, null while none is filled in. It has no number of its own:
+     * The address of «Thông tin chung» as a place, null while none is filled in. Without a street (a province
+     * alone) it is a place a map cannot show: the middle of a province is nobody's door. It has no number of its own:
      * the business's main one is shown where a place without a number shows one.
      *
      * @param  array<array-key, mixed>|null  $business
@@ -68,6 +69,7 @@ final class SitePlaces
             return null;
         }
         $name = trim(Cast::string($business['address_label'] ?? null));
+        $units = array_filter([trim(Cast::string($business['ward'] ?? null)), trim(Cast::string($business['province'] ?? null))], static fn (string $unit): bool => $unit !== '');
 
         return [
             'key' => self::HEAD_OFFICE,
@@ -79,7 +81,7 @@ final class SitePlaces
             'address' => $address,
             'phone' => null,
             'map_url' => null,
-            'map_query' => $address,
+            'map_query' => $units !== [] && in_array($address, [implode(', ', $units), ...$units], true) ? null : $address,
             'lat' => null,
             'lng' => null,
             'approximate' => false,
@@ -89,9 +91,10 @@ final class SitePlaces
 
     /**
      * Whether a place of the list is the head office typed a second time, as a website did before the head office
-     * had a place of its own: its address, alone or with its area, is the whole address, or it is the street alone
-     * and the area it gives is a part of the whole address. Letters and digits only are compared. The same street
-     * in another province is another place. Said to whoever edits the list; a page leaves neither out, since two
+     * had a place of its own: its address, with its area, is the whole address, or it is the street and every
+     * area written after it, in the address or beside it, is a part of the whole address. Whole words are compared,
+     * so «Phường 1» is not «Phường 10», and a house number as it is written, so 1/2 is not 12. The same street in
+     * another province is another place. Said to whoever edits the list; a page leaves neither out, since two
      * places can share an address.
      *
      * @param  string  $address  the place's address in the language of $business
@@ -100,21 +103,42 @@ final class SitePlaces
      */
     public static function isHeadOffice(string $address, string $locality, array $business): bool
     {
-        $address = self::plain($address);
-        $area = self::plain($locality);
-        $whole = self::plain(Cast::string($business['address'] ?? null));
-        if ($address === '' || $whole === '') {
+        $typed = self::words($address);
+        $whole = self::words(Cast::string($business['address'] ?? null));
+        if ($typed === '' || $whole === '') {
             return false;
         }
+        if ($typed === $whole || trim($typed.' '.self::words($locality)) === $whole) {
+            return true;
+        }
 
-        return $address === $whole || ($area !== '' && $address.$area === $whole)
-            || ($address === self::plain(Cast::string($business['address_line'] ?? null)) && ($area === '' || str_contains($whole, $area)));
+        $street = self::words(Cast::string($business['address_line'] ?? null));
+        $parts = explode(',', $address);
+        for ($i = 1; $street !== '' && $i <= count($parts); $i++) {
+            if (self::words(implode(',', array_slice($parts, 0, $i))) === $street) {
+                return array_all([...array_slice($parts, $i), ...explode(',', $locality)], static fn (string $area): bool => str_contains(" {$whole} ", rtrim(' '.self::words($area)).' '));
+            }
+        }
+
+        return false;
     }
 
-    private static function plain(string $text): string
+    /**
+     * An address as words to compare: small letters, one space between words, the stroke or dash inside a house
+     * number kept (1/2, 12-14), the tone mark in one of its two customary places (hoà, hòa), and the usual short
+     * forms of an area written out, the words «tỉnh» and «thành phố» left out.
+     */
+    private static function words(string $text): string
     {
         $composed = \Normalizer::normalize($text, \Normalizer::FORM_C);
+        $text = strtr(mb_strtolower(is_string($composed) ? $composed : $text), [
+            'oà' => 'òa', 'oá' => 'óa', 'oả' => 'ỏa', 'oã' => 'õa', 'oạ' => 'ọa', 'oè' => 'òe', 'oé' => 'óe', 'oẻ' => 'ỏe', 'oẽ' => 'õe', 'oẹ' => 'ọe',
+            'uỳ' => 'ùy', 'uý' => 'úy', 'uỷ' => 'ủy', 'uỹ' => 'ũy', 'uỵ' => 'ụy',
+        ]);
+        $text = (string) preg_replace(['~(?<=\d)\s*([/-])\s*(?=\d)~u', '~(?<!\d)[/-]|[/-](?!\d)|[^\p{L}\p{N}/-]+~u'], ['$1', ' '], $text);
+        $short = ['tp' => '', 'tphcm' => 'hồ chí minh', 'hcm' => 'hồ chí minh', 'p' => 'phường', 'q' => 'quận'];
+        $text = implode(' ', array_map(static fn (string $word): string => $short[$word] ?? $word, explode(' ', $text)));
 
-        return (string) preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower(is_string($composed) ? $composed : $text));
+        return trim((string) preg_replace(['~(?<!\S)(?:thành phố|tỉnh)(?!\S)~u', '~\s+~u'], ['', ' '], $text));
     }
 }

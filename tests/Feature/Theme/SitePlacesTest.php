@@ -39,6 +39,7 @@ it('reads none, nine, fifty and all the places the list holds, and the first one
     $business = ['address' => 'Số 1 Đường Thử'];
 
     expect(placeKeysOf('all', $list))->toHaveCount($count)
+        ->and(placeKeysOf('allhq', $list))->toHaveCount($count + 1)
         ->and(SitePlaces::of(['factories' => $list], $business, 'allhq', 'vi', 'vi', limit: 12))->toHaveCount(min($count + 1, 12));
     if ($count > 0) {
         expect(array_column(SitePlaces::of(['factories' => $list], $business, 'noi-'.$count, 'vi', 'vi', limit: 1), 'title'))->toBe(['Nơi '.$count]);
@@ -52,6 +53,39 @@ it('names the head office as the website does, else in the words of the page’s
         ->and($title([], 'vi'))->toBe('Trụ sở chính')
         ->and($title([], 'en'))->toBe(__('storefront.head_office', [], 'en'));
 });
+
+it('puts a head office on a map only once it has a street', function (array $business, ?string $search): void {
+    $office = SitePlaces::of(null, $business, 'hq', 'vi', 'vi')[0];
+
+    expect($office['address'])->toBe($business['address'])->and($office['map_query'])->toBe($search);
+})->with([
+    'a street' => [['address' => 'Số 1 Đường Thử, Phường Một, Tỉnh Mẫu', 'address_line' => 'Số 1 Đường Thử', 'ward' => 'Phường Một', 'province' => 'Tỉnh Mẫu'], 'Số 1 Đường Thử, Phường Một, Tỉnh Mẫu'],
+    'an older address, whole in one line' => [['address' => 'Số 1 Đường Thử, Tỉnh Mẫu'], 'Số 1 Đường Thử, Tỉnh Mẫu'],
+    'a province alone' => [['address' => 'Tỉnh Mẫu', 'province' => 'Tỉnh Mẫu'], null],
+    'a ward and its province' => [['address' => 'Phường Một, Tỉnh Mẫu', 'ward' => 'Phường Một', 'province' => 'Tỉnh Mẫu'], null],
+]);
+
+it('compares addresses by their words, as people write them', function (string $address, string $locality, bool $same): void {
+    $office = static fn (string $street, string $area): array => ['address' => "{$street}, {$area}", 'address_line' => $street];
+    $business = match (true) {
+        str_contains($address, 'Trãi') => $office('12 Nguyễn Trãi', 'Phường 10, TP Hà Nội'),
+        str_contains($address, 'Bình') => $office('12/3 Hoà Bình', 'Phường 10, Quận 1, Thành phố Hồ Chí Minh'),
+        default => $office('Lô A12, đường số 3', 'Xã Hai, Thành phố Hà Nội'),
+    };
+
+    expect(SitePlaces::isHeadOffice($address, $locality, $business))->toBe($same);
+})->with([
+    'a stroke in the house number' => ['1/2 Nguyễn Trãi', '', false],
+    'the ward whose number begins the same' => ['12 Nguyễn Trãi', 'Phường 1', false],
+    'the ward itself' => ['12 Nguyễn Trãi', 'Phường 10', true],
+    'the stroke elsewhere in the number' => ['1/23 Hòa Bình', '', false],
+    'the tone mark in its other place' => ['12/3 Hòa Bình', 'Phường 10', true],
+    'short forms of the areas' => ['12/3 Hòa Bình, P.10, Q.1, TP.HCM', '', true],
+    'the short form of another district' => ['12/3 Hòa Bình, P.10, Q.10', '', false],
+    'the city without its title, in the address itself' => ['12 Nguyễn Trãi, Hà Nội', '', true],
+    'a street with a comma in it' => ['Lô A12, đường số 3, Xã Hai', 'Hà Nội', true],
+    'that street in another commune' => ['Lô A12, đường số 3, Xã Ba', '', false],
+]);
 
 it('tells a head office typed a second time in the list from the same street elsewhere', function (array $place, bool $same): void {
     $business = ['address' => 'Số 1 Đường Thử, Phường Một, Tỉnh Mẫu', 'address_line' => 'Số 1 Đường Thử', 'province' => 'Tỉnh Mẫu'];

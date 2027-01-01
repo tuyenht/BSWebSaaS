@@ -236,6 +236,23 @@ it('falls back to the map address when the site has no branch to show', function
     expect($html)->toContain('<div class="lead-form__map sf-map__box" data-sf-map data-src="https://www.google.com/maps/embed?pb=3"')->and($html)->not->toContain('sf-bmap');
 });
 
+it('keeps the map a form was given while the head office is the only place to show', function (): void {
+    branchesFakeVite();
+    $siteId = StorefrontCards::site();
+    $map = 'https://www.google.com/maps/embed?pb=3';
+    app(Tenancy::class)->enter($siteId, function () use ($map): void {
+        SiteProfile::query()->firstOrFail()->update(['address_line' => 'Số 1 Đường Thử', 'province' => 'Tỉnh Mẫu']);
+        StorefrontCards::page('/khoi', 'Các khối', [branchFormBlock(['map_embed' => $map])]);
+        StorefrontCards::page('/khong-ban-do', 'Không bản đồ', [branchFormBlock()]);
+    });
+
+    expect($this->get('http://mau.platform.test/khoi')->assertOk()->getContent())->toContain('data-src="'.$map.'"')->not->toContain('sf-branch-map')->not->toContain('sf-bmap')
+        ->and($this->get('http://mau.platform.test/khong-ban-do')->assertOk()->getContent())->toContain('q='.rawurlencode('Số 1 Đường Thử, Tỉnh Mẫu'))->toContain('sf-branch-map.js');
+
+    app(Tenancy::class)->enter($siteId, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'footer'], ['value' => ['factories' => [['title' => 'Kho', 'map_query' => 'Kho Mẫu']]]]));
+    expect($this->get('http://mau.platform.test/khoi')->assertOk()->getContent())->not->toContain($map)->toContain('q='.rawurlencode('Kho Mẫu'));
+});
+
 it('draws the branches block as cards with their photos', function (): void {
     $html = branchesPage([['type' => 'branches', 'props' => ['heading' => 'Ba nhà máy', 'description' => 'Tại Hà Nội.', 'layout' => 'auto']]]);
 

@@ -71,6 +71,21 @@ final readonly class BranchMap
     }
 
     /**
+     * The places a form block with `map_source: branches` draws beside itself. None while the list has no place a
+     * map can show and the block has a map address of its own: that map was chosen by hand, and shows more than
+     * a search for the head office's address would.
+     *
+     * @param  array<array-key, mixed>  $props  the block's props
+     * @return list<array{title: string, short: string, full_name: string, locality: string, area: string|null, role: string|null, address: string|null, tel: string|null, approximate: bool, embed: string, dir: string, open: string}>
+     */
+    public function forForm(string $locale, array $props): array
+    {
+        $own = SafeLink::href($props['map_embed'] ?? null, Cast::strings(config('cms.map_hosts'))) !== null;
+
+        return $own && $this->places($locale, 'all') === [] ? [] : $this->places($locale);
+    }
+
+    /**
      * The branches for a list of cards, each with its picture (one lookup for all of them, none when no
      * branch has one).
      *

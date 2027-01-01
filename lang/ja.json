@@ -13597,7 +13597,7 @@
     "entries.opt_style_accordion": "質問を押すと開く",
     "entries.opt_style_open": "常に開いた状態",
     "entries.opt_map_source_embed": "このブロックの地図リンク",
-    "entries.opt_map_source_branches": "サイトの支店",
+    "entries.opt_map_source_branches": "本社とその他の拠点",
     "entries.opt_source_categories": "カテゴリー",
     "entries.opt_source_posts": "記事",
     "entries.opt_counts_hide": "非表示",

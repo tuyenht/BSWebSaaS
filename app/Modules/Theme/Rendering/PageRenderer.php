@@ -372,8 +372,8 @@ final readonly class PageRenderer
     }
 
     /**
-     * Whether a form block on the page draws the branches' map (`map_source: branches` and at least one
-     * branch that can be mapped; otherwise the form draws its map address), the only place the chooser's
+     * Whether a form block on the page draws the map of the places (`map_source: branches` and a place to
+     * show; otherwise the form draws its map address, BranchMap::forForm()), the only place the chooser's
      * script has work. No query: the places come from the request's memoized settings.
      *
      * @param  array<string, mixed>  $body
@@ -382,7 +382,7 @@ final readonly class PageRenderer
     {
         foreach (is_array($body['blocks'] ?? null) ? $body['blocks'] : [] as $block) {
             if (is_array($block) && ($block['type'] ?? null) === 'form' && is_array($block['props'] ?? null) && ($block['props']['map_source'] ?? null) === 'branches') {
-                return app(BranchMap::class)->places(app()->getLocale()) !== [];
+                return app(BranchMap::class)->forForm(app()->getLocale(), $block['props']) !== [];
             }
         }
 
