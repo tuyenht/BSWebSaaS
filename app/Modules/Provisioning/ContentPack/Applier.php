@@ -371,8 +371,12 @@ final class Applier
             $value = HeadingDecorInput::fields($value); // keys the item does not own are carried from the live value
         }
 
-        if ($planned->item->key === 'setting:storefront.footer' && array_diff(array_keys($planned->desired), ['factories', StorefrontChrome::PLACES_ONLY]) !== []) {
-            unset($value[StorefrontChrome::PLACES_ONLY]); // the pack sets the footer itself, not only the places: it shows from now on
+        if ($planned->item->key === Planner::FOOTER_ITEM) {
+            // A pack that sets the footer itself shows it from now on; one that sets places alone leaves the look as it is.
+            unset($value[StorefrontChrome::PLACES_ONLY]);
+            if (array_diff(array_keys($planned->desired), ['factories']) === [] && $row !== null && ! StorefrontChrome::hasFooter($row->value)) {
+                $value[StorefrontChrome::PLACES_ONLY] = true;
+            }
         }
 
         $saved = SiteSetting::query()->updateOrCreate(['group_name' => $group, 'key' => $name], ['value' => $value]);
@@ -380,7 +384,7 @@ final class Applier
             $this->blockUsage->sync('site_setting', Cast::int($saved->getKey()), LayoutSlots::blockLists($saved->value));
             $this->blockPlaces->syncSiteSetting($saved, $saved->value);
         }
-        if ($planned->item->key === 'setting:storefront.footer') {
+        if ($planned->item->key === Planner::FOOTER_ITEM) {
             BranchList::syncUsage(Cast::int($saved->getKey()), Cast::arr($saved->value)['factories'] ?? null);
         }
         if ($planned->item->key === 'setting:storefront.floating_contact') {
