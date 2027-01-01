@@ -45,7 +45,7 @@ final class TimedSocketStream extends AbstractStream
         foreach (str_split($bytes, self::PIECE) as $piece) {
             $in = $this->in;
             $this->limitNext();
-            // only part of a piece is taken when the server took nothing more for the whole limit: no second wait
+            // only part of a piece is taken when no room came for the rest within the limit: no second wait
             if (! is_resource($in) || @fwrite($in, $piece) !== strlen($piece)) {
                 throw new TransportException($this->said('timed out or was closed while writing'));
             }

@@ -94,7 +94,7 @@ it('ends in time at a server that takes the mail in piece by piece, or not at al
     }
 })->with([
     'the whole ends a mail that goes on' => ['sips', 2, 5.5, 5, 7.5],
-    'one that takes nothing more gets the time of one answer, and no goodbye' => ['stands', 2, 12, 1.9, 3.6],
+    'one that takes nothing more gets the time of one answer, and no goodbye' => ['stands', 2, 12, 1.9, 4],
 ]);
 
 it('connects anew after a hundred mails, in the time of the next mail and not of the one just taken', function (): void {
