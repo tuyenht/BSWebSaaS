@@ -192,7 +192,7 @@ it('says a link that no longer holds before it looks at a password, on both invi
 
 it('names the invited address to a password manager, out of sight', function (string $page, string $email): void {
     npfOn($page, fn (Testable $form) => expect($form->html())
-        ->toContain('<input type="email" name="username" autocomplete="username" value="'.$email.'" readonly hidden>'));
+        ->toContain('<input id="username" type="email" autocomplete="username" value="'.$email.'" readonly hidden>'));
 })->with([['member', 'moi@example.test'], ['staff', 'nhung@example.test']]);
 
 it('keeps the invitation in the address out of the browser\'s hands on both pages', function (string $page): void {

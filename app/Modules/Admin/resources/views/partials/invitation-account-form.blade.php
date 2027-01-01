@@ -1,7 +1,8 @@
 {{-- Name + password of a new account, for every invitation page (the host has createAccount(), name, password, password_confirmation; $email = the invited address). --}}
 <form wire:submit="createAccount" class="auth-form">
-    {{-- Never shown: the name a password manager keeps with the new password is the address, not the person's name. --}}
-    <input type="email" name="username" autocomplete="username" value="{{ $email }}" readonly hidden>
+    {{-- Never shown: the name a password manager keeps with the new password is the address, not the person's name.
+         No name attribute: a press before the script runs would put it in the page's address. --}}
+    <input id="username" type="email" autocomplete="username" value="{{ $email }}" readonly hidden>
 
     {{-- Name --}}
     <div class="auth-input-group">
