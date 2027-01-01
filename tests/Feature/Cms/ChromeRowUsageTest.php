@@ -14,6 +14,7 @@ use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSettingPlacement;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
+use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Database\QueryException;
@@ -155,6 +156,8 @@ it('names the footer among a block\'s places, says how many a deleted block leav
     $things = chromeThings(1);
     saveChrome(1, 'footer', chromeFooterOf($things));
     $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    DB::connection('pgsql_admin')->table('site_modules')->insert(['site_id' => 1, 'module_key' => 'blocks', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
     $owner = blockLibraryUser(1, 'owner');
 
     app(Tenancy::class)->enter(1, function () use ($things, $owner): void {
