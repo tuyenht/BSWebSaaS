@@ -267,10 +267,14 @@ it('counts and writes only the other places, the head office aside', function ()
 it('asks for a save before the changes outgrow one request, and the save goes through', function (): void {
     $long = str_repeat('Đường Mẫu ', 25);
     placesScreenEnglish();
-    placesScreenPut(['factories' => array_map(static fn (array $place): array => [...$place, 'address' => ['vi' => $long, 'en' => $long], 'name' => ['vi' => $long, 'en' => $long]], placesScreenMany(200))]);
+    $places = array_map(static fn (array $place): array => [...$place, 'address' => ['vi' => $long, 'en' => $long], 'name' => ['vi' => $long, 'en' => $long]], placesScreenMany(200));
+    $places[199]['phone'] = 'gọi tôi';   // stored long ago, and refused today
+    placesScreenPut(['factories' => $places]);
+    $picture = placesScreenPicture('kho');
 
-    placesScreenOn(function (Testable $lw): void {
+    placesScreenOn(function (Testable $lw) use ($picture): void {
         $changed = 0;
+        $last = $lw->instance()->order[199];
         foreach ($lw->instance()->order as $id) {
             $lw->call('toggle', $id);
             if ($lw->instance()->open !== $id) {
@@ -283,8 +287,14 @@ it('asks for a save before the changes outgrow one request, and the save goes th
         $lw->assertSee(__('admin.places.err.save_first'))->call('add')->assertCount('order', 200);
         expect(strlen((string) json_encode(json_encode($lw->snapshot))))->toBeLessThan(Cast::int(config('livewire.payload.max_size')) * 9 / 10);
 
-        $lw->call('save')->assertHasNoErrors()->assertReturned(true)->call('toggle', $lw->instance()->order[199])->assertSet('open', $lw->instance()->order[199]);
-        expect(array_filter(array_column(placesScreenFooter()['factories'], 'phone')))->toHaveCount($changed);
+        $lw->call('dismissToast')->call('chooseImage', $last)->call('pickImage', $picture->id)->assertSee(__('admin.places.err.save_first'));
+        expect($lw->instance()->images)->not->toHaveKey($last);
+
+        // the place that keeps the save from going through opens all the same, to be put right
+        $lw->call('save')->assertReturned(false)->assertSet('open', $last)->assertHasErrors("places.{$last}.phone")
+            ->call('toggle', $last)->call('showError')->assertSet('open', $last)->set("places.{$last}.phone", '0912 345 678')
+            ->call('save')->assertHasNoErrors()->assertReturned(true)->call('toggle', $lw->instance()->order[0])->assertSet('open', $lw->instance()->order[0]);
+        expect(array_filter(array_column(placesScreenFooter()['factories'], 'phone')))->toHaveCount($changed + 1);
     });
 });
 
@@ -413,6 +423,14 @@ it('refuses a list somebody else changed meanwhile, and keeps the draft', functi
             ->call('resetChanges')->assertSee('Khác');
     });
     expect(placesScreenFooter()['factories'])->toBe([['title' => 'Khác']]);
+});
+
+it('says so when a place to be opened was taken off the list by somebody else', function (): void {
+    placesScreenPut(['factories' => placesScreenMany(3)]);
+    placesScreenOn(function (Testable $lw): void {
+        SiteSetting::query()->where('key', 'footer')->first()->update(['value' => ['factories' => placesScreenMany(2)]]);
+        $lw->call('toggle', $lw->instance()->order[2])->assertSet('open', '')->assertSet('places', [])->assertSee('Có người vừa sửa danh sách này');
+    });
 });
 
 it('saves the places while the footer is changed on its own screen, and keeps that', function (): void {

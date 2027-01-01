@@ -97,6 +97,7 @@ it('lists the branches with an address or a position as locations of the busines
 it('looks past the branches with nothing to locate for those it tells search engines of', function (): void {
     techSite(footer: ['factories' => [
         ...array_map(static fn (int $i): array => ['title' => "Văn phòng {$i}", 'address' => ['vi' => ' ']], range(1, 15)),
+        ...array_map(static fn (int $i): array => ['title' => "Văn phòng Anh {$i}", 'address' => ['en' => 'A street no Vietnamese page shows']], range(1, 15)),
         ['title' => 'Gần đúng', 'lat' => 21.3, 'lng' => 105.8, 'approximate' => true],
         ['title' => 'Kho', 'address' => ['vi' => 'Số 9 Đường Kho']],
     ]]);
