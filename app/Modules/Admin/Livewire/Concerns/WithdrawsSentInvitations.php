@@ -7,7 +7,6 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Livewire\ForgotPassword;
 use App\Modules\Admin\Support\SentInvitations;
 use App\Modules\Rbac\Support\SentInvitationOutcome;
-use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Attributes\Locked;
 
 /**
@@ -77,6 +76,6 @@ trait WithdrawsSentInvitations
     /** Seconds before another press is taken, for a row that was pressed too fast. */
     public function invitationWait(): int
     {
-        return max(1, RateLimiter::availableIn(ForgotPassword::fastKey(self::INVITATION_LIMITER)));
+        return ForgotPassword::fastWait(self::INVITATION_LIMITER);
     }
 }
