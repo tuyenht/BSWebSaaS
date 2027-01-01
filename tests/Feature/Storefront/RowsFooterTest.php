@@ -561,6 +561,8 @@ it('draws no form on the page of a website that takes no lead, and a switched-of
     $site = rfSite('tam-dung.platform.test');
     $form = rfForm($site['id']);
     app(Tenancy::class)->enter($site['id'], function (): void {
+        // only the header bar opens large panels
+        SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'header'], ['value' => ['sticky' => false]]);
         $photo = StorefrontCards::media('nen', 1600, 900)->id;
         $panel = ContentBlock::query()->create(['key' => 'bang-lon', 'name' => 'Bảng lớn', 'region' => 'menu', 'status' => 'published']);
         ContentBlockTranslation::query()->create(['content_block_id' => $panel->id, 'locale' => 'vi', 'body' => ['blocks' => [['type' => 'form', 'props' => ['form_key' => 'nhan-tin', 'bg' => 'image', 'bg_image' => $photo]]]]]);
