@@ -1,0 +1,29 @@
+{
+    "about": "A notice on its last day, in the default language for want of the page's own, all of it a link.",
+    "part": "notice",
+    "locale": "en",
+    "default": "vi",
+    "today": "2027-02-20",
+    "saves": true,
+    "stored": {
+        "on": true,
+        "texts": {
+            "vi": "Nghỉ lễ đến hết tuần"
+        },
+        "until": "2027-02-20",
+        "do": {
+            "k": "page",
+            "page": "01JGZZZZZZZZZZZZZZZZZZZZZC"
+        },
+        "bg": "soft"
+    },
+    "drawn": {
+        "text": "Nghỉ lễ đến hết tuần",
+        "do": {
+            "k": "page",
+            "page": "01JGZZZZZZZZZZZZZZZZZZZZZC"
+        },
+        "bg": "soft",
+        "until": "2027-02-20"
+    }
+}

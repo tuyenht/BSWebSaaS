@@ -1,0 +1,332 @@
+{
+    "about": "A company with one language and no contact page: no language choice, no button.",
+    "part": "header",
+    "locale": "vi",
+    "default": "vi",
+    "saves": true,
+    "stored": {
+        "sticky": true,
+        "rows_version": 1,
+        "rows": [
+            {
+                "id": "hr1",
+                "bg": "soft",
+                "dev": "desk",
+                "cells": [
+                    [
+                        {
+                            "id": "h1",
+                            "t": "address",
+                            "tpl": true
+                        },
+                        {
+                            "id": "h2",
+                            "t": "email",
+                            "tpl": true
+                        }
+                    ],
+                    [],
+                    [
+                        {
+                            "id": "h3",
+                            "t": "phone",
+                            "tpl": true
+                        }
+                    ]
+                ]
+            },
+            {
+                "id": "hr2",
+                "bg": "light",
+                "sticky": true,
+                "cells": [
+                    [
+                        {
+                            "id": "h4",
+                            "t": "logo",
+                            "tpl": true
+                        }
+                    ],
+                    [],
+                    [
+                        {
+                            "id": "h5",
+                            "t": "nav",
+                            "tpl": true
+                        },
+                        {
+                            "id": "h6",
+                            "t": "search",
+                            "tpl": true
+                        }
+                    ]
+                ]
+            }
+        ],
+        "phone_row": {
+            "id": "h-phone",
+            "bg": "light",
+            "cells": [
+                [
+                    {
+                        "id": "h7",
+                        "t": "burger",
+                        "tpl": true
+                    }
+                ],
+                [
+                    {
+                        "id": "h8",
+                        "t": "logo",
+                        "tpl": true
+                    }
+                ],
+                [
+                    {
+                        "id": "h9",
+                        "t": "phone",
+                        "tpl": true
+                    }
+                ]
+            ]
+        },
+        "drawer": {
+            "items": [
+                {
+                    "id": "h10",
+                    "t": "address",
+                    "tpl": true
+                },
+                {
+                    "id": "h11",
+                    "t": "email",
+                    "tpl": true
+                }
+            ]
+        }
+    },
+    "drawn": {
+        "rows": [
+            {
+                "id": "hr1",
+                "bg": "soft",
+                "height": "m",
+                "dev": "desk",
+                "sticky": false,
+                "over": false,
+                "columns": "eq",
+                "titles": "plain",
+                "cells": [
+                    [
+                        {
+                            "id": "h1",
+                            "type": "address",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "h2",
+                            "type": "email",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [],
+                    [
+                        {
+                            "id": "h3",
+                            "type": "phone",
+                            "dev": "all",
+                            "style": "auto",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "main",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ]
+                ]
+            },
+            {
+                "id": "hr2",
+                "bg": "light",
+                "height": "m",
+                "dev": "desk",
+                "sticky": true,
+                "over": false,
+                "columns": "eq",
+                "titles": "plain",
+                "cells": [
+                    [
+                        {
+                            "id": "h4",
+                            "type": "logo",
+                            "dev": "all",
+                            "style": null,
+                            "size": "m",
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [],
+                    [
+                        {
+                            "id": "h5",
+                            "type": "nav",
+                            "dev": "all",
+                            "style": "plain",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "h6",
+                            "type": "search",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ]
+                ]
+            }
+        ],
+        "phoneRow": {
+            "id": "h-phone",
+            "bg": "light",
+            "height": "m",
+            "dev": "phone",
+            "sticky": true,
+            "over": false,
+            "columns": "eq",
+            "titles": "plain",
+            "cells": [
+                [
+                    {
+                        "id": "h7",
+                        "type": "burger",
+                        "dev": "all",
+                        "style": null,
+                        "size": null,
+                        "text": null,
+                        "do": null,
+                        "icon": null,
+                        "pick": "",
+                        "pics": [],
+                        "lines": [],
+                        "home": false,
+                        "byCategory": false
+                    }
+                ],
+                [
+                    {
+                        "id": "h8",
+                        "type": "logo",
+                        "dev": "all",
+                        "style": null,
+                        "size": "m",
+                        "text": null,
+                        "do": null,
+                        "icon": null,
+                        "pick": "",
+                        "pics": [],
+                        "lines": [],
+                        "home": false,
+                        "byCategory": false
+                    }
+                ],
+                [
+                    {
+                        "id": "h9",
+                        "type": "phone",
+                        "dev": "all",
+                        "style": "auto",
+                        "size": null,
+                        "text": null,
+                        "do": null,
+                        "icon": null,
+                        "pick": "main",
+                        "pics": [],
+                        "lines": [],
+                        "home": false,
+                        "byCategory": false
+                    }
+                ]
+            ]
+        },
+        "drawer": [
+            {
+                "id": "h10",
+                "type": "address",
+                "dev": "all",
+                "style": null,
+                "size": null,
+                "text": null,
+                "do": null,
+                "icon": null,
+                "pick": "",
+                "pics": [],
+                "lines": [],
+                "home": false,
+                "byCategory": false
+            },
+            {
+                "id": "h11",
+                "type": "email",
+                "dev": "all",
+                "style": null,
+                "size": null,
+                "text": null,
+                "do": null,
+                "icon": null,
+                "pick": "",
+                "pics": [],
+                "lines": [],
+                "home": false,
+                "byCategory": false
+            }
+        ],
+        "copyright": null
+    }
+}
