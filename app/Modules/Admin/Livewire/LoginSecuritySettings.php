@@ -226,6 +226,7 @@ final class LoginSecuritySettings extends Component
             'passkeyOn' => ['passkeyOn', 'passkeySavedOn'],
             'passwordMin' => ['passwordMin'],
             'tries' => ['tries'],
+            'idleMinutes' => ['idleMinutes'],
         ];
     }
 
