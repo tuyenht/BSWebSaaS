@@ -272,7 +272,8 @@ it('reminds of a place that has the head office’s address, and lets the custom
             ->call('setLocale', 'en')->assertSee('Trùng địa chỉ trụ sở chính')->call('setLocale', 'vi')
             // it stops no save, and goes by itself
             ->set("places.$office.phone", '0901 234 567')->call('save')->assertHasNoErrors()->assertReturned(true)->assertSee('Trùng địa chỉ trụ sở chính')
-            ->call('toggle', $lw->instance()->order[0])->set('places.'.$lw->instance()->order[0].'.address.vi', 'Số 2 phố Mẫu')->assertDontSee('Trùng địa chỉ trụ sở chính');
+            // the place stays open after a save
+            ->set('places.'.$lw->instance()->open.'.address.vi', 'Số 2 phố Mẫu')->assertDontSee('Trùng địa chỉ trụ sở chính');
     });
     expect(array_column(placesScreenFooter()['factories'], 'key'))->toBe(['vp', 'kho']);
 });

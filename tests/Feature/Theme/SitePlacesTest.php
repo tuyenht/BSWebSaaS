@@ -78,6 +78,7 @@ it('changes the footer, the contact page’s map and the structured data with on
     foreach ([$siteId => 'Kho Bắc', $otherId => 'Kho Nam'] as $id => $store) {
         app(Tenancy::class)->enter($id, function () use ($store): void {
             SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'footer', 'value' => ['contact_title' => 'Liên hệ', 'factories' => [['key' => 'kho', 'title' => $store, 'address' => 'Số 9 Đường Kho', 'map_query' => $store]]]]);
+            StorefrontCards::page('/', 'Trang chủ', []);   // the page that carries the business in its structured data
             StorefrontCards::page('/lien-he-moi', 'Liên hệ', [['type' => 'form', 'props' => ['form_key' => 'contact', 'map_source' => 'branches']]]);
         });
     }
@@ -86,17 +87,19 @@ it('changes the footer, the contact page’s map and the structured data with on
         $profile->update(['address_line' => $street, 'ward' => null, 'province' => 'Tỉnh Mẫu']);
         SiteProfileTranslation::query()->where('site_profile_id', $profile->id)->update(['address_line' => null]);
     });
-    $page = fn (string $host = 'mau'): string => $this->get("http://{$host}.platform.test/lien-he-moi")->assertOk()->getContent();
+    $page = fn (string $host = 'mau', string $path = '/lien-he-moi'): string => $this->get("http://{$host}.platform.test{$path}")->assertOk()->getContent();
     $move('Số 7 Đường Hai', $otherId);
 
     $move('Số 1 Đường Cũ');
     expect($page())->toContain('Trụ sở chính: Số 1 Đường Cũ, Tỉnh Mẫu')
         ->toContain('<span class="sf-bmap__tab-name">Trụ sở chính</span>')->toContain('<span class="sf-bmap__tab-name">Kho Bắc</span>')
-        ->toContain('q='.rawurlencode('Số 1 Đường Cũ, Tỉnh Mẫu'))->toContain('"streetAddress":"Số 1 Đường Cũ"');
+        ->toContain('q='.rawurlencode('Số 1 Đường Cũ, Tỉnh Mẫu'))
+        ->and($page('mau', '/'))->toContain('"streetAddress":"Số 1 Đường Cũ"');
 
     $move('Số 2 Đường Mới');
     expect($page())->not->toContain('Đường Cũ')->toContain('Trụ sở chính: Số 2 Đường Mới, Tỉnh Mẫu')
-        ->toContain('q='.rawurlencode('Số 2 Đường Mới, Tỉnh Mẫu'))->toContain('"streetAddress":"Số 2 Đường Mới"');
+        ->toContain('q='.rawurlencode('Số 2 Đường Mới, Tỉnh Mẫu'))
+        ->and($page('mau', '/'))->not->toContain('Đường Cũ')->toContain('"streetAddress":"Số 2 Đường Mới"');
     expect($page('hai'))->toContain('Trụ sở chính: Số 7 Đường Hai, Tỉnh Mẫu')->toContain('<span class="sf-bmap__tab-name">Kho Nam</span>')
         ->not->toContain('Đường Mới')->not->toContain('Kho Bắc');
 });
