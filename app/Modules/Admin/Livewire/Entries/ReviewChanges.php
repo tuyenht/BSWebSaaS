@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Entries;
 
 use App\Modules\Admin\Livewire\Concerns\SaysTryAgain;
+use App\Modules\Admin\Support\Entries\EntryRefusal;
 use App\Modules\Admin\Support\Entries\PendingChangeDiff;
 use App\Modules\Admin\Support\Entries\SubPageTakenText;
 use App\Modules\Admin\Support\Locales;
@@ -652,7 +653,8 @@ final class ReviewChanges extends Component
         } catch (PublishBlockedException $blocked) {
             $said = $blocked->getMessage();
             $error = 'entries.pf.refused';
-        } catch (AuthorizationException) {
+        } catch (AuthorizationException $refused) {
+            $said = EntryRefusal::ofStep($this->actor(), $entry, $refused);
             $error = 'admin.wfb.err_forbidden';
         } catch (EntryNotGovernedException) {
             $error = 'admin.wfb.err_not_governed';

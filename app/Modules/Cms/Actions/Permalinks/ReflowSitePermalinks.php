@@ -163,6 +163,8 @@ final readonly class ReflowSitePermalinks
         if ($sections !== null && ! $this->walks($kind, $sections)) {
             return ['last' => null, 'rows' => []];
         }
+        // a category may have moved to another section since the chunk before, which ran in a transaction of its own
+        $this->sections->flush();
         $column = $this->column($kind);
         $query = SiteRoute::query()->whereNotNull($column)->where($column, '>', $after);
         if ($kind === self::ENTRIES && $sections !== null && count($types = $this->entryTypes($sections)) === 1) {

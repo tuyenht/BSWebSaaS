@@ -197,6 +197,7 @@ it('lists forms on a flat query budget (lead counts in one statement)', function
     $admin->table('tenants')->where('id', 1)->update(['plan_id' => $plan]);
 
     warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
+    warmIdleMinutes();
     $count = countQueries(fn () => $this->actingAs($manager)->get('http://a.test/admin/form-builder')->assertOk()->assertSee('Biểu mẫu 8')
         ->assertSee(__('form_builder.purpose_desc.quote_file')));
 

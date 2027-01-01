@@ -113,6 +113,24 @@ return [
             'report' => false,
         ],
 
+        // The files a website takes its own content out with, each kept 24 hours: PRIVATE, in the same place as
+        // the visitors' files above and under a prefix of its own (`exports/`, SiteExportStorage).
+        'exports' => [
+            'driver' => 's3',
+            'key' => env('R2_ACCESS_KEY_ID'),
+            'secret' => env('R2_SECRET_ACCESS_KEY'),
+            'region' => env('R2_REGION', 'auto'),
+            'bucket' => env('FORMS_FILES_BUCKET', env('R2_BUCKET')),
+            'endpoint' => env('R2_ENDPOINT'),
+            'root' => env('FORMS_FILES_ROOT', '_private'),
+            'visibility' => 'private',
+            'use_path_style_endpoint' => true,
+            'request_checksum_calculation' => 'when_required',
+            'response_checksum_validation' => 'when_required',
+            'throw' => false,
+            'report' => false,
+        ],
+
     ],
 
     /*

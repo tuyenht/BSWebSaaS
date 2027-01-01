@@ -60,6 +60,7 @@ it('lists admin entries on a flat query budget (no N+1 across rows)', function (
         }
     });
 
+    warmIdleMinutes();
     $count = countQueries(fn () => $this->actingAs($editor)->get('http://a.test/admin/content')->assertOk());
 
     // Flat ceiling: the nav/entitlement/theme baseline + the Pages list's own flat set — the
@@ -87,6 +88,7 @@ it('lists admin entries on the same budget for a member who may edit only their 
         }
     });
 
+    warmIdleMinutes();
     $count = countQueries(fn () => $this->actingAs($author)->get('http://a.test/admin/content')->assertOk());
 
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).

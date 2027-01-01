@@ -16,6 +16,7 @@ use App\Modules\Cms\Exceptions\SectionChangedMeanwhileException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
@@ -103,6 +104,7 @@ final readonly class ApproveEntryForLater
         DB::transaction(function () use ($entry, $locale, $actor, $transitionKey, $publishAt): void {
             Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
             $entry->refresh();
+            app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
 
             if ($entry->trashed()) {
                 throw new AuthorizationException(__('entries.err_publish_forbidden'));
@@ -195,6 +197,7 @@ final readonly class ApproveEntryForLater
             if ($entry->status !== EntryStatus::Scheduled->value || $entry->scheduled_by === null) {
                 return false;
             }
+            app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
 
             $workflow = $this->workflows->forEntry($entry);
             if ($workflow instanceof Workflow) {
@@ -294,6 +297,7 @@ final readonly class ApproveEntryForLater
                 return 'not_due';
             }
             $entry->refresh();
+            app(CategoryScopes::class)->forgetReach();   // which categories a limited approver reaches is read anew for each post of the run
 
             $due = $entry->status === EntryStatus::Scheduled->value
                 && ! $entry->trashed()

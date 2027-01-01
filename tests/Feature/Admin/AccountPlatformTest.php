@@ -229,6 +229,7 @@ it('opens within a fixed query budget on the console and reads no website table'
     $read = function (string $tab) use ($operator): array {
         $this->flushSession();
         $sql = [];
+        warmIdleMinutes();
         DB::listen(function ($query) use (&$sql): void {
             $sql[] = $query->sql;
         });

@@ -216,6 +216,7 @@ dataset('screens of the website admin', [
         ['/admin/settings/plan-usage/log', '', ['/admin/settings/general#settings-menu' => 'true']],
         ['/admin/settings/permalinks', '', ['/admin/settings/general#settings-menu' => 'true']],
         ['/admin/settings/redirects', '', ['/admin/settings/general#settings-menu' => 'true']],
+        ['/admin/settings/backup', '', ['/admin/settings/general#settings-menu' => 'true']],
         ['/admin/settings/domains', '', ['/admin/settings/general#settings-menu' => 'true']],
     ]],
     'the member\'s own screens, in no menu' => [[

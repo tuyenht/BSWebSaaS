@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\NewPassword;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
@@ -36,6 +37,10 @@ class DatabaseSeeder extends Seeder
 
         if ($user === null) {
             $envPassword = Cast::string(config('admin.super_admin.password'));
+            $refusal = $envPassword === '' ? null : NewPassword::refusal($envPassword);
+            if ($refusal !== null) {
+                throw new RuntimeException("SUPER_ADMIN_PASSWORD: {$refusal}");
+            }
             $password = $envPassword !== ''
                 ? $envPassword
                 : (app()->environment('local') ? 'password' : Str::random(40));

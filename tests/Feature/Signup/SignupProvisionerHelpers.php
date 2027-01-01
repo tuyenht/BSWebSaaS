@@ -32,6 +32,7 @@ function spSetUp(): void
 {
     Cache::flush();
     Notification::fake();
+    fakePwnedVerifier();
     config([
         'signup.enabled' => true,
         'signup.store' => null,

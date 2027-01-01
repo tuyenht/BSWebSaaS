@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
@@ -61,6 +62,9 @@ final readonly class LegalDocumentFiles
 
     /** The largest file a document takes. */
     public const int MAX_BYTES = 10 * 1024 * 1024;
+
+    /** The most ids one statement names: a longer list goes in lots, lowest ids first. */
+    private const int LOT = 1000;
 
     /** The latest time of a replacement taken as real: the start of the year 2100 (Unix time). */
     private const string LATEST = '4102444800';
@@ -148,48 +152,75 @@ final readonly class LegalDocumentFiles
     {
         $posts = array_values(array_map(static fn (Entry $entry): int => $entry->id, array_filter($entries, static fn (Entry $entry): bool => $entry->type === 'post')));
 
-        return $posts !== [] && self::holdFiles(self::rowsOf(...$posts));
+        return $posts !== [] && self::holdFiles([self::rowsOf(...$posts)->select('media_id')]);
     }
 
     /**
-     * @param  Builder<Mediable>  $rows  the document rows of the posts whose files are held, as holdAll() says
-     * @param  list<string>  $also  storage keys of other files held in the same read, so all of them are locked in one order
-     * @param  bool  $trashAlone  hold the files in the Trash also when there is no other: for a caller that counts the files later on
+     * Hold these files, those outside the Trash first and then those in it, each time in the order of the ids.
+     *
+     * @param  list<Builder<Mediable>|list<int>>  $files  which files: a query of their ids, or lots of them, the lowest first
+     * @param  list<Builder<Mediable>|list<int>>|null  $trashed  which of the files in the Trash are held, also when there is no other: for a caller that counts the files later on; null: those of $files, when one of them is outside the Trash
      */
-    private static function holdFiles(Builder $rows, array $also = [], bool $trashAlone = false): bool
+    private static function holdFiles(array $files, ?array $trashed = null): bool
     {
-        $rows->select('media_id');
-        $live = Media::query()->where(static fn (Builder $files) => $files->whereIn('id', clone $rows)
-            ->when($also !== [], static fn (Builder $files) => $files->orWhereIn('storage_key', $also)))
-            ->orderBy('id')->lock('for key share')->pluck('id');
-        if ($live->isNotEmpty() || $trashAlone) {
-            Media::onlyTrashed()->whereIn('id', $rows)->orderBy('id')->lock('for key share skip locked')->pluck('id');
+        $live = false;
+        foreach ($files as $which) {
+            $live = self::among(Media::query(), $which)->orderBy('id')->lock('for key share')->pluck('id')->all() !== [] || $live;
+        }
+        foreach ($trashed ?? ($live ? $files : []) as $which) {
+            self::among(Media::onlyTrashed(), $which)->orderBy('id')->lock('for key share skip locked')->pluck('id');
         }
 
-        return $live->isNotEmpty();
+        return $live;
     }
 
     /**
-     * For a change that can turn posts on the website into documents of the library: the published posts with a stored
-     * document (in the Trash too) are locked in the order of their ids, then their files as holdAll() holds them. A
-     * file on its way to the Trash is waited for, so the change then counts its post as one without a file. One that
-     * lies in the Trash is held there until the change is done, also when the post has no other: taken out and sent
-     * back meanwhile, it could be counted as a file the post no longer has. One that somebody is taking back out at
-     * that very moment is not held (holdAll() says why nothing is waited for): sent back before the change is done,
-     * it can still be counted so. A post without a stored document has no file to lose. The caller asks before it
-     * writes a category: a save holds its post first, then its categories.
+     * @param  Builder<Media>  $files
+     * @param  Builder<Mediable>|list<int>  $which
+     * @return Builder<Media>
+     */
+    private static function among(Builder $files, Builder|array $which): Builder
+    {
+        return is_array($which) ? $files->whereIntegerInRaw('id', $which) : $files->whereIn('id', clone $which);
+    }
+
+    /**
+     * For a change that gives categories another section, or their posts other addresses, and so can turn posts on the
+     * website into documents of the library: the published posts with a stored document (in the Trash too) are locked
+     * in the order of their ids, then their files as holdAll() holds them. A file on its way to the Trash is waited
+     * for, so a change into the library then counts its post as one without a file. One that lies in the Trash is held
+     * there until the change is done, also when the post has no other: taken out and sent back meanwhile, it could be
+     * counted as a file the post no longer has. One that somebody is taking back out at that very moment is not held
+     * (holdAll() says why nothing is waited for): sent back before the change is done, it can still be counted so. A
+     * post without a stored document has no file to lose. The caller asks before it writes a category: a save holds
+     * its post first, then its categories.
+     *
+     * The posts, then their files, are read first and locked by their ids, each in a statement of its own, here and in
+     * holdPublishedFiles(). Asked in one statement, they made the database go through every document once more for each
+     * post and each file while it did not know yet how many a website has (one just filled): seconds for a hundred
+     * posts, with nobody able to publish. The files are asked for anew once the posts are locked, so those of a post
+     * that came meanwhile are held too, though the post is not locked.
      *
      * @param  list<int>|null  $categories  only the posts filed first under one of these; null: every one
-     * @param  list<string>  $also  storage keys of other files the change goes on to hold: locked together with these, in one order
+     * @param  list<string>  $also  storage keys of other files the change goes on to hold: locked together with these, in one order; none when there is no post
      * @param  bool  $everyPost  lock the posts without a stored document too: for a change that goes on to write them
      */
     public static function holdPublished(?array $categories = null, array $also = [], bool $everyPost = false): void
     {
+        $held = false;
         if ($everyPost) {
-            // locked inside the count: they can be many, and their ids are not needed here
-            DB::query()->fromSub(self::published($categories, everyPost: true)->select('id')->orderBy('id')->lockForUpdate(), 'held')->count();
+            foreach ($categories === null ? [null] : array_chunk(self::filed($categories, first: true), self::LOT) as $posts) {
+                // locked inside the count: their ids are not needed here
+                $held = DB::query()->fromSub(self::published($posts)->select('id')->orderBy('id')->lockForUpdate(), 'held')->count() > 0 || $held;
+            }
+        } else {
+            foreach (array_chunk(self::withDocument($categories), self::LOT) as $posts) {
+                $held = self::published($posts)->orderBy('id')->lockForUpdate()->pluck('id')->all() !== [] || $held;
+            }
         }
-        self::holdPosts(self::published($categories), $also);
+        if ($held) {
+            self::holdPublishedFiles($categories, $also);
+        }
     }
 
     /**
@@ -199,25 +230,27 @@ final readonly class LegalDocumentFiles
      * under that lock before it is done, and is refused if the post is in the library by then.
      *
      * @param  list<int>|null  $categories  as holdPublished()
-     * @param  list<string>  $also  as holdPublished()
+     * @param  list<string>  $also  as holdPublished(), but held without a post too
      */
     public static function holdPublishedFiles(?array $categories = null, array $also = []): void
     {
-        self::holdFiles(self::rows()->whereIn('mediable_id', self::published($categories)->select('id')), $also, trashAlone: true);
+        $posts = [];
+        foreach (array_chunk($categories === null ? self::withDocument(null) : self::filed($categories, first: true), self::LOT) as $lot) {
+            array_push($posts, ...self::ids(self::published($lot)->orderBy('id')->pluck('id')));
+        }
+        self::holdFilesOf($posts, $also);
     }
 
     /**
-     * The published posts, in the Trash too: those with a stored document, or every one.
+     * The published posts, in the Trash too.
      *
-     * @param  list<int>|null  $categories
+     * @param  list<int>|null  $posts  only those among these; null: every one
      * @return Builder<Entry>
      */
-    private static function published(?array $categories, bool $everyPost = false): Builder
+    private static function published(?array $posts): Builder
     {
         return Entry::query()->withTrashed()->where('type', 'post')->where('status', 'published')
-            ->when(! $everyPost, static fn (Builder $posts) => $posts->whereIn('id', self::rows()->select('mediable_id')))
-            ->when($categories !== null, static fn (Builder $posts) => $posts
-                ->whereIn('id', self::filed($categories ?? [])->where('position', 0)));
+            ->when($posts !== null, static fn (Builder $entries) => $entries->whereIntegerInRaw('id', $posts ?? []));
     }
 
     /**
@@ -229,32 +262,86 @@ final readonly class LegalDocumentFiles
      */
     public static function holdFiled(array $categories): void
     {
-        self::holdPosts(Entry::query()->withTrashed()->whereIn('id', self::filed($categories)));
-    }
-
-    /**
-     * The files are those of the posts $entries names, asked again and not listed by id, as they can be many. A post
-     * locked here leaves them only when its last stored file is deleted for good, and then has none to hold. One
-     * that came since the lock is among them, and only its files are held.
-     *
-     * @param  Builder<Entry>  $entries
-     * @param  list<string>  $also  as holdFiles() says; none is held here when there is no post
-     */
-    private static function holdPosts(Builder $entries, array $also = []): void
-    {
-        if ((clone $entries)->orderBy('id')->lockForUpdate()->pluck('id')->all() !== []) {
-            self::holdFiles(self::rows()->whereIn('mediable_id', $entries->select('id')), $also, trashAlone: true);
+        $held = false;
+        foreach (array_chunk(self::filed($categories), self::LOT) as $posts) {
+            $held = Entry::query()->withTrashed()->whereIntegerInRaw('id', $posts)->orderBy('id')->lockForUpdate()->pluck('id')->all() !== [] || $held;
+        }
+        if ($held) {
+            self::holdFilesOf(self::filed($categories));   // asked again, as holdPublished() does
         }
     }
 
     /**
-     * @param  list<int>  $categories
-     * @return QueryBuilder the ids of the posts filed under them
+     * Hold every stored file of these posts, and the files outside the Trash that $also names, all in one order.
+     *
+     * @param  list<int>  $posts
+     * @param  list<string>  $also
      */
-    private static function filed(array $categories): QueryBuilder
+    private static function holdFilesOf(array $posts, array $also = []): void
     {
-        return DB::table('entry_taxonomies')->select('entry_id')
-            ->where('site_id', app(CurrentSite::class)->id())->whereIntegerInRaw('taxonomy_id', $categories);
+        $files = [];
+        foreach (array_chunk($posts, self::LOT) as $lot) {
+            array_push($files, ...self::ids(self::rows()->whereIntegerInRaw('mediable_id', $lot)->whereNotNull('media_id')->pluck('media_id')));
+        }
+        $named = $files;
+        foreach (array_chunk($also, self::LOT) as $keys) {
+            array_push($named, ...self::ids(Media::query()->whereIn('storage_key', $keys)->pluck('id')));
+        }
+        self::holdFiles(self::lots($named), trashed: self::lots($files));
+    }
+
+    /**
+     * The posts with a stored document, whatever became of its file.
+     *
+     * @param  list<int>|null  $categories  only those filed first under one of these; null: every one
+     * @return list<int> their ids, in order
+     */
+    private static function withDocument(?array $categories): array
+    {
+        $rows = static fn (): Builder => self::rows()->distinct()->orderBy('mediable_id');
+        if ($categories === null) {
+            return self::ids($rows()->pluck('mediable_id'));
+        }
+        $posts = [];
+        foreach (array_chunk(self::filed($categories, first: true), self::LOT) as $lot) {
+            array_push($posts, ...self::ids($rows()->whereIntegerInRaw('mediable_id', $lot)->pluck('mediable_id')));
+        }
+
+        return $posts;
+    }
+
+    /**
+     * @param  list<int>  $categories
+     * @param  bool  $first  only the posts whose main category is one of them
+     * @return list<int> the ids of the posts filed under them, in order
+     */
+    private static function filed(array $categories, bool $first = false): array
+    {
+        return self::ids(DB::table('entry_taxonomies')->where('site_id', app(CurrentSite::class)->id())
+            ->whereIntegerInRaw('taxonomy_id', $categories)
+            ->when($first, static fn (QueryBuilder $filed) => $filed->where('position', 0))
+            ->distinct()->orderBy('entry_id')->pluck('entry_id'));
+    }
+
+    /**
+     * @param  Collection<array-key, mixed>  $ids
+     * @return list<int>
+     */
+    private static function ids(Collection $ids): array
+    {
+        return array_values(array_map(Cast::int(...), $ids->all()));
+    }
+
+    /**
+     * @param  list<int>  $ids
+     * @return list<list<int>> each once, in order, at most LOT together
+     */
+    private static function lots(array $ids): array
+    {
+        $ids = array_unique($ids);
+        sort($ids);
+
+        return array_chunk($ids, self::LOT);
     }
 
     /**

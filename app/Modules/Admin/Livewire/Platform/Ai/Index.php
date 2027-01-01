@@ -28,7 +28,7 @@ use Livewire\Component;
 
 /**
  * «Điều phối AI» (console): what the AI costs this month and what needs attention, the
- * providers (EditsAiProviders changes them), their models and prices, each job's route, the log of the calls of every website, and customers'
+ * providers (EditsAiProviders changes them), their models and prices (EditsAiPrices adds one), each job's route, the log of the calls of every website, and customers'
  * requests for more (Requests, a screen of its own that this one only counts).
  * AiConsoleAccess decides the tabs on every request, actions included; staff with none read why, and those
  * who may not see costs are never sent one.
@@ -37,6 +37,7 @@ use Livewire\Component;
 final class Index extends Component
 {
     use ConsoleOnly;
+    use EditsAiPrices;
     use EditsAiProviders;
 
     #[Url(except: AiConsoleAccess::OVERVIEW)]

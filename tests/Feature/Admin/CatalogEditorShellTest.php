@@ -623,6 +623,7 @@ describe('query budget', function (): void {
         });
 
         warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
+        warmIdleMinutes();
         $get = countQueries(fn () => $this->actingAs($user)->get("http://a.test/admin/catalog/{$ulid}/edit")->assertOk());
         // the price card names the website's clock (its time zone, read once on opening)
         expect($get)->toBeLessThanOrEqual(29); // +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address); +1: the payment band under the top bar, one read
@@ -654,6 +655,7 @@ describe('query budget', function (): void {
         }
         app(CategoryScopes::class)->forget();
         warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
+        warmIdleMinutes();
 
         // the product's categories are read once, for the limits and the form both
         foreach ([$lead, $viewer] as $member) {
