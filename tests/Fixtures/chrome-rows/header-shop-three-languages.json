@@ -361,7 +361,7 @@
             "bg": "light",
             "height": "m",
             "dev": "phone",
-            "sticky": false,
+            "sticky": true,
             "over": false,
             "columns": "eq",
             "titles": "plain",

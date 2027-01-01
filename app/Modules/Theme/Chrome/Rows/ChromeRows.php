@@ -16,7 +16,7 @@ final readonly class ChromeRows
 {
     /**
      * @param  list<ChromeRow>  $rows
-     * @param  ChromeRow|null  $phoneRow  stands in for the rows with the logo or the menu on a phone; null for a footer
+     * @param  ChromeRow|null  $phoneRow  stands in for the rows with the logo or the menu on a phone, and stays or lies over the picture as they do; null for a footer
      * @param  ChromeCopyright|null  $copyright  the footer's last line, always drawn; null for a header
      * @param  list<ChromeItem>  $drawer  what the phone menu shows besides the menu itself
      */
@@ -31,9 +31,18 @@ final readonly class ChromeRows
         $owners = RowsParser::owners($value);
         $read = static fn (mixed $items, RowPlace $place): array => self::items($items, $place, $owners, $locale, $default);
 
+        $rows = self::rows($value['rows'] ?? null, RowPlace::Header, $read);
+        $last = array_key_last($rows);
+        // the phone row has neither mark of its own: it stays when a row above it stays, and lies over the picture when the last one does
+        $phone = [
+            ...Cast::arr($value['phone_row'] ?? null),
+            'sticky' => in_array(true, array_column($rows, 'sticky'), true),
+            'over' => $last !== null && $rows[$last]->over,
+        ];
+
         return new self(
-            self::rows($value['rows'] ?? null, RowPlace::Header, $read),
-            self::rows([$value['phone_row'] ?? null], RowPlace::PhoneRow, $read)[0],
+            $rows,
+            self::rows([$phone], RowPlace::PhoneRow, $read)[0],
             $read(Cast::arr($value['drawer'] ?? null)['items'] ?? null, RowPlace::Drawer),
             null,
         );

@@ -240,9 +240,10 @@ final class RowsParser
     /** @return array<string, mixed> */
     private function phoneRow(mixed $raw): array
     {
-        if (! is_array($raw) || ! is_array($raw['cells'] ?? null)) {
+        $cells = is_array($raw) ? ($raw['cells'] ?? null) : null;
+        if (! is_array($raw) || ! is_array($cells) || $cells === [] || ! array_is_list($cells) || array_filter($cells, is_array(...)) !== $cells) {
             $this->problem(RowsFault::Shape, 'phone_row');
-            // a phone with no row at all would lose its menu: the plainest one stands in
+            // a phone whose row cannot be read would lose its menu: the plainest one stands in
             $raw = ['cells' => [[['id' => 'phone-burger', 't' => 'burger']], [['id' => 'phone-logo', 't' => 'logo']], []], 'id' => 'phone-row'];
         }
         $this->onlyFields($raw, ['id', 'bg', 'cells'], 'phone_row');
@@ -409,8 +410,14 @@ final class RowsParser
         if ($raw !== null && ! is_array($raw)) {
             $this->problem(RowsFault::Shape, $path);
         }
+        $raw = is_array($raw) ? $raw : [];
+        if (count($raw) > RowOptions::LANGUAGES) {
+            $this->problem(RowsFault::TooMany, $path, RowOptions::LANGUAGES);
+            // the default language is never among those left out
+            $raw = array_slice(array_intersect_key($raw, [$this->default => true]) + $raw, 0, RowOptions::LANGUAGES, true);
+        }
         $words = [];
-        foreach (is_array($raw) ? $raw : [] as $locale => $text) {
+        foreach ($raw as $locale => $text) {
             if (! is_string($locale) || preg_match(RowOptions::LOCALE_PATTERN, $locale) !== 1 || ($text !== null && ! is_string($text))) {
                 $this->problem(RowsFault::Shape, "{$path}.{$locale}");
 
@@ -465,6 +472,7 @@ final class RowsParser
         }
         $do = [];
         foreach ($raw as $field => $value) {
+            $value = is_string($value) ? trim($value) : $value;
             if ($value !== null && $value !== '') {
                 $do[(string) $field] = $value;
             }
@@ -477,7 +485,7 @@ final class RowsParser
             'file' => 'media',
             default => 'k',
         };
-        if (! is_string($do[$named] ?? null) || trim($do[$named]) === '') {
+        if (! is_string($do[$named] ?? null)) {
             $this->problem(RowsFault::Target, ltrim("{$path}.do.{$named}", '.'));
 
             return null;

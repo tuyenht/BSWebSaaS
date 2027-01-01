@@ -25,6 +25,9 @@ final class RowOptions
     /** The pictures of one strip. */
     public const int PICTURES = 12;
 
+    /** The languages one text may be written in: more than a website can have. */
+    public const int LANGUAGES = 30;
+
     /** `second` is kept as chosen and drawn as `brand` until a website can have a second colour. */
     public const array BACKGROUNDS = ['light', 'soft', 'brand', 'second', 'dark', 'hot'];
 

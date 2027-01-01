@@ -11,7 +11,9 @@ use App\Modules\Shared\Support\Cast;
  * the nth menu or form becomes its own, and a website without branches shows its contact lines where the
  * branches would be. The result passes RowsCheck as it is. Its items carry `tpl`, the mark of an item
  * nobody has changed yet (a screen takes it off on the first change, so that choosing another
- * template can keep what the website wrote itself). Pure: reads nothing by itself.
+ * template can keep what the website wrote itself). Given the header or footer it takes the place of,
+ * it uses none of the ids in there, so an item kept from it stays the only one of its id, and a `ref`
+ * never comes to name an item of the new template. Pure: reads nothing by itself.
  *
  * @phpstan-import-type TemplateItem from RowTemplates
  * @phpstan-import-type TemplateRow from RowTemplates
@@ -25,33 +27,40 @@ final class TemplateFitter
     /** @var array<string, string> the id of the first button with these words: the next one shares them */
     private array $buttons = [];
 
-    private function __construct(private readonly SiteFacts $site, private readonly string $prefix, private readonly bool $addressShown) {}
+    /** @param  array<array-key, true>  $taken  the ids that may not be given again */
+    private function __construct(private readonly SiteFacts $site, private readonly string $prefix, private readonly bool $addressShown, private readonly array $taken) {}
 
-    /** @return array<string, mixed>|null what to store (RowsCheck::header()), null for an unknown template */
-    public static function header(string $key, SiteFacts $site): ?array
+    /**
+     * @param  array<array-key, mixed>  $current  the header as it is now, when items of it may be kept
+     * @return array<string, mixed>|null what to store (RowsCheck::header()), null for an unknown template
+     */
+    public static function header(string $key, SiteFacts $site, array $current = []): ?array
     {
         $template = RowTemplates::headers()[$key] ?? null;
         if ($template === null) {
             return null;
         }
-        $fitter = new self($site, 'h', false);
+        $fitter = new self($site, 'h', false, self::idsIn($current));
 
         return RowsCheck::header([
             'rows_version' => RowOptions::VERSION,
             'rows' => $fitter->rows($template['rows']),
-            'phone_row' => ['id' => 'h-phone', 'bg' => 'light', 'cells' => array_map($fitter->cell(...), $template['phone'])],
+            'phone_row' => ['id' => $fitter->phoneRowId(), 'bg' => 'light', 'cells' => array_map($fitter->cell(...), $template['phone'])],
             'drawer' => ['items' => $fitter->cell($template['drawer'])],
         ], $site->default);
     }
 
-    /** @return array<string, mixed>|null what to store (RowsCheck::footer()), null for an unknown template */
-    public static function footer(string $key, SiteFacts $site): ?array
+    /**
+     * @param  array<array-key, mixed>  $current  the footer as it is now, when items of it may be kept
+     * @return array<string, mixed>|null what to store (RowsCheck::footer()), null for an unknown template
+     */
+    public static function footer(string $key, SiteFacts $site, array $current = []): ?array
     {
         $template = RowTemplates::footers()[$key] ?? null;
         if ($template === null) {
             return null;
         }
-        $fitter = new self($site, 'f', self::showsAddress($template['rows']));
+        $fitter = new self($site, 'f', self::showsAddress($template['rows']), self::idsIn($current));
 
         return RowsCheck::footer(['rows_version' => RowOptions::VERSION, 'rows' => $fitter->rows($template['rows'])], $site->default);
     }
@@ -71,7 +80,7 @@ final class TemplateFitter
             }
             $cells = array_map($this->cell(...), $row['cells']);
             if (array_filter($cells) !== []) {
-                $out[] = [...$row, 'id' => $this->prefix.'r'.++$this->rows, 'cells' => $cells];
+                $out[] = [...$row, 'id' => $this->freeId($this->prefix.'r', $this->rows), 'cells' => $cells];
             }
         }
 
@@ -88,14 +97,48 @@ final class TemplateFitter
         foreach ($cell as $item) {
             $item = $this->item(is_string($item) ? ['t' => $item] : $item);
             if ($item !== null) {
-                $out[] = [...$item, 'id' => $this->prefix.++$this->items, 'tpl' => true];
+                $id = $this->freeId($this->prefix, $this->items);
+                $out[] = [...$item, 'id' => $id, 'tpl' => true];
                 if (isset($item['text'], $item['do'])) {
-                    $this->buttons[serialize($item['text'])] = $this->prefix.$this->items;
+                    $this->buttons[serialize($item['text'])] = $id;
                 }
             }
         }
 
         return $out;
+    }
+
+    /** The next id of this start that is free; `$n` is the number last given. */
+    private function freeId(string $start, int &$n): string
+    {
+        do {
+            $id = $start.++$n;
+        } while (isset($this->taken[$id]));
+
+        return $id;
+    }
+
+    private function phoneRowId(): string
+    {
+        $n = 1;
+
+        return isset($this->taken['h-phone']) ? $this->freeId('h-phone', $n) : 'h-phone';
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $current
+     * @return array<array-key, true> every id in it, and every one an item of it names
+     */
+    private static function idsIn(array $current): array
+    {
+        $ids = [];
+        array_walk_recursive($current, static function (mixed $value, int|string $field) use (&$ids): void {
+            if (($field === 'id' || $field === 'ref') && is_string($value)) {
+                $ids[$value] = true;
+            }
+        });
+
+        return $ids;
     }
 
     /**

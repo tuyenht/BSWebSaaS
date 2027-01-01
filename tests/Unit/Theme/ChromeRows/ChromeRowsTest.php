@@ -90,6 +90,48 @@ it('gives a phone its menu button and logo when the phone row is damaged', funct
     $header = ChromeRows::header(['rows_version' => 1, 'rows' => [], 'phone_row' => 'x', 'drawer' => null], 'vi', 'vi');
     expect(array_map(static fn (array $cell): array => array_map(static fn ($item): string => $item->type->value, $cell), $header->phoneRow->cells))->toBe([['burger'], ['logo'], []])
         ->and($header->drawer)->toBe([]);
+
+    $button = ['id' => 'b', 't' => 'burger'];
+    foreach ([['a' => 1], ['a' => [$button]], [], 'x', [[$button], 'x', []], [null, [$button], []]] as $cells) {
+        $row = ChromeRows::header(['rows_version' => 1, 'rows' => [], 'phone_row' => ['id' => 'p', 'cells' => $cells], 'drawer' => ['items' => []]], 'vi', 'vi')->phoneRow;
+        expect(array_map(static fn (array $cell): array => array_map(static fn ($item): string => $item->type->value, $cell), $row->cells))->toBe([['burger'], ['logo'], []]);
+    }
+    // one that was emptied on purpose stays empty
+    expect(ChromeRows::header(['rows_version' => 1, 'rows' => [], 'phone_row' => ['id' => 'p', 'cells' => [[], [], []]], 'drawer' => ['items' => []]], 'vi', 'vi')->phoneRow->isEmpty())->toBeTrue();
+});
+
+it('lets the phone row stay and lie over the picture as the rows above it do', function () {
+    $marks = static function (array ...$rows): array {
+        $stored = [];
+        foreach ($rows as $i => $row) {
+            $stored[] = ['id' => "r{$i}", 'cells' => [[], [], []], ...$row];
+        }
+        $phone = ChromeRows::header(['rows_version' => 1, 'rows' => $stored, 'phone_row' => ['id' => 'p', 'cells' => [[], [], []]], 'drawer' => ['items' => []]], 'vi', 'vi')->phoneRow;
+
+        return [$phone->sticky, $phone->over];
+    };
+
+    expect($marks())->toBe([false, false])
+        ->and($marks([], []))->toBe([false, false])
+        ->and($marks(['sticky' => true], []))->toBe([true, false])
+        ->and($marks([], ['over' => true]))->toBe([false, true])
+        ->and($marks(['sticky' => true, 'over' => true]))->toBe([true, true])
+        // only the last row lies over the picture, and a row only phones see never stays
+        ->and($marks(['over' => true], []))->toBe([false, false])
+        ->and($marks(['dev' => 'phone', 'sticky' => true]))->toBe([false, false]);
+});
+
+it('keeps a phone item whose number may be gone, for the main number to stand in', function () {
+    $phone = ['id' => 'a', 't' => 'phone', 'pick' => 'sales'];
+    $header = ChromeRows::header(['rows_version' => 1, 'rows' => [], 'phone_row' => ['id' => 'p', 'cells' => [[], [], [$phone]]], 'drawer' => ['items' => [[...$phone, 'id' => 'b']]]], 'vi', 'vi');
+    expect([$header->phoneRow->cells[2][0]->pick, $header->drawer[0]->pick])->toBe(['sales', 'sales']);
+});
+
+it('never leaves out the words of the default language when a text has too many', function () {
+    $codes = array_map(static fn (int $i): string => 'a'.chr(97 + intdiv($i, 26)).chr(97 + $i % 26), range(0, 99));
+    $text = [...array_fill_keys($codes, 'x'), 'vi' => 'Chào'];
+    $item = ChromeRows::footer(['rows_version' => 1, 'rows' => [['id' => 'r', 'cells' => [[['id' => 'a', 't' => 'text', 'text' => $text]]]]]], 'en', 'vi')->rows[0]->cells[0][0];
+    expect($item->text)->toBe('Chào');
 });
 
 it('shares the words and the target of an item, never its look', function () {

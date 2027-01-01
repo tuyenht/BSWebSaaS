@@ -202,6 +202,48 @@ it('opens what a button of a page may open, and nothing chosen is refused', func
     }
     expect($do(['k' => 'page']))->toBe(['target rows.0.cells.0.0.do.page'])
         ->and($do(['k' => 'url', 'url' => ' ']))->toBe(['target rows.0.cells.0.0.do.url']);
+
+    // blanks are no number and no address: the company's own is opened
+    $saved = static fn (array $value): array => RowsCheck::header(headerWith(RowPlace::Header, [[...rowItem(ItemType::Button), 'do' => $value]]), 'vi')['rows'][0]['cells'][0][0]['do'];
+    expect($saved(['k' => 'tel', 'phone' => '  ']))->toBe(['k' => 'tel'])
+        ->and($saved(['k' => 'zalo', 'phone' => "\t"]))->toBe(['k' => 'zalo'])
+        ->and($saved(['k' => 'mail', 'email' => ' ', 'subject' => ' ']))->toBe(['k' => 'mail'])
+        ->and($saved(['k' => 'tel', 'phone' => ' 0900 000 000 ']))->toBe(['k' => 'tel', 'phone' => '0900 000 000'])
+        ->and($saved(['k' => 'url', 'url' => 'https://example.com', 'blank' => false]))->toBe(['k' => 'url', 'url' => 'https://example.com', 'blank' => false]);
+});
+
+it('holds the number of languages of every text', function () {
+    $words = static function (int $n): array {
+        $codes = array_map(static fn (int $i): string => 'a'.chr(97 + intdiv($i, 26)).chr(97 + $i % 26), range(1, $n - 1));
+
+        return ['vi' => 'Chữ', ...array_fill_keys($codes, 'x')];
+    };
+    $problems = static function (callable $save): array {
+        try {
+            $save();
+        } catch (RowsRejected $e) {
+            return array_map(static fn (RowsProblem $p): string => "{$p->fault->value} {$p->path} {$p->limit}", $e->problems);
+        }
+
+        return [];
+    };
+    $max = RowOptions::LANGUAGES;
+    foreach ([
+        'rows.0.cells.0.0.text' => static fn (array $text) => RowsCheck::footer(footerWith([[...rowItem(ItemType::Text), 'text' => $text]]), 'vi'),
+        'texts' => static fn (array $text) => RowsCheck::notice(['on' => true, 'texts' => $text], 'vi'),
+        'copyright.holder' => static fn (array $text) => RowsCheck::copyright(['copyright' => ['holder' => $text]], 'vi', 2027),
+        'credit.label' => static fn (array $text) => RowsCheck::copyright(['credit' => ['label' => $text]], 'vi', 2027),
+    ] as $path => $save) {
+        expect($problems(static fn () => $save($words($max))))->toBe([])
+            ->and($problems(static fn () => $save($words($max + 1))))->toBe(["too_many {$path} {$max}"])
+            ->and($problems(static fn () => $save($words(600))))->toBe(["too_many {$path} {$max}"]);
+    }
+});
+
+it('refuses a phone row whose cells are not three lists', function () {
+    foreach ([['a' => 1], [], 'x', [[], 'x', []]] as $cells) {
+        expect(rowProblems([...headerWith(RowPlace::Header, []), 'phone_row' => ['id' => 'p', 'cells' => $cells]]))->toBe(['shape phone_row']);
+    }
 });
 
 it('points at a source by a code, and lets nothing be chosen yet', function () {

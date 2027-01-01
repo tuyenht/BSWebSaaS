@@ -2,6 +2,7 @@
 
 use App\Modules\Theme\Chrome\Rows\ItemType;
 use App\Modules\Theme\Chrome\Rows\RowsCheck;
+use App\Modules\Theme\Chrome\Rows\RowsRejected;
 use App\Modules\Theme\Chrome\Rows\RowTemplates;
 use App\Modules\Theme\Chrome\Rows\SiteFacts;
 use App\Modules\Theme\Chrome\Rows\TemplateFitter;
@@ -118,6 +119,50 @@ it('writes a button once and lets the phone name it', function () {
     expect($buttons)->toHaveCount(2)
         ->and($buttons[0]['do'])->toBe(['k' => 'page', 'page' => '01JGZZZZZZZZZZZZZZZZZZZZZC'])
         ->and($buttons[1])->toBe(['id' => $buttons[1]['id'], 't' => 'btn', 'ref' => $buttons[0]['id'], 'tpl' => true]);
+});
+
+it('gives no id of the header or footer it takes the place of, so that what is kept stays itself', function () {
+    $site = rowWebsites()['full'];
+    $ids = static fn (array $value): array => [...array_column(rowItems($value), 'id'), ...array_column($value['rows'], 'id'), ...(isset($value['phone_row']) ? [$value['phone_row']['id']] : [])];
+
+    foreach (['header' => RowTemplates::headers(), 'footer' => RowTemplates::footers()] as $part => $templates) {
+        $now = TemplateFitter::$part('company', $site);
+        // the same one again too, and the ids of the first are free once it is gone
+        foreach ([...array_keys($templates), 'company'] as $key) {
+            $next = TemplateFitter::$part($key, $site, $now);
+            expect(array_values(array_intersect($ids($next), $ids($now))))->toBe([])->and(array_unique($ids($next)))->toBe($ids($next));
+            $now = $next;
+        }
+        expect(TemplateFitter::$part('company', $site, []))->toBe(TemplateFitter::$part('company', $site));
+    }
+
+    // a button of the website's own and the phone's share of it, carried into another template
+    $own = ['id' => 'h3', 't' => 'btn', 'text' => ['vi' => 'Gọi kho'], 'do' => ['k' => 'tel']];
+    $share = ['id' => 'h8', 't' => 'btn', 'ref' => 'h3'];
+    $old = ['rows_version' => 1, 'rows' => [['id' => 'hr1', 'bg' => 'light', 'cells' => [[$own], [], []]]], 'phone_row' => ['id' => 'h-phone', 'cells' => [[], [], []]], 'drawer' => ['items' => [$share]]];
+    $new = TemplateFitter::header('clinic', $site, $old);
+    $twins = array_values(array_filter(rowItems($new), static fn (array $i): bool => $i['t'] === 'btn'));
+    expect($twins[1]['ref'])->toBe($twins[0]['id']);
+
+    $new['rows'][0]['cells'][1][] = $own;
+    $new['drawer']['items'][] = $share;
+    expect(RowsCheck::header($new, 'vi'))->toBe($new);
+
+    // an item that lost the one it names is refused, never given the words of another
+    array_pop($new['rows'][0]['cells'][1]);
+    expect(fn () => RowsCheck::header($new, 'vi'))->toThrow(RowsRejected::class, 'The item it shares its words with is not in the header.');
+});
+
+it('offers no search on a website whose search is off', function () {
+    $facts = static fn (bool $search): SiteFacts => new SiteFacts(['vi', 'en'], 'vi', cart: true, contactPage: '01JGZZZZZZZZZZZZZZZZZZZZZC', search: $search);
+    $found = static fn (bool $search): array => array_values(array_filter(
+        array_keys(RowTemplates::headers()),
+        static fn (string $key): bool => array_intersect(rowKinds(TemplateFitter::header($key, $facts($search))), ['search', 'sbox']) !== [],
+    ));
+
+    expect($found(true))->toContain('company', 'shop', 'school')->and($found(false))->toBe([])
+        ->and(ItemType::Search->suits($facts(false)))->toBeFalse()->and(ItemType::SearchBox->suits($facts(false)))->toBeFalse()
+        ->and(ItemType::Search->suits(new SiteFacts(['vi'], 'vi')))->toBeTrue();
 });
 
 it('speaks the languages of the website', function () {
