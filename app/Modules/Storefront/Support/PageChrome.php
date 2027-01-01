@@ -151,7 +151,7 @@ final readonly class PageChrome
             $roles = app(ThemeResolver::class)->cssVariables();
             $view = new RowsView(
                 RowsData::load($rowsNeeds, $locale), $brand ?? [], $roles, $locale,
-                $branches, $footer === null && $linksRegion !== null ? $menus[$linksRegion] ?? [] : $footerMenu, $languages, $footer['about'] ?? null, $footer['license_issuer'] ?? null,
+                $branches, $footer === null && $linksRegion !== null ? $menus[$linksRegion] ?? [] : $footerMenu, $languages, $footer['license_issuer'] ?? null,
             );
             $printedRows = $footerRows === null ? null : $view->footer($footerRows);
             $printedHeader = $headerRows === null ? null : (new RowsHeader(
