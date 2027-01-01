@@ -19,11 +19,22 @@ const AS = { h1: 'h2', h6: 'h5', strike: 's', del: 's', ins: 'u', tfoot: 'tbody'
 // What stands on lines of its own: a paragraph, unless it holds some or stands inside one.
 const LINES = new Set(('address,article,aside,caption,center,dd,details,dialog,dt,fieldset,footer,form,header,hgroup,'
     + 'legend,listing,main,nav,pre,search,section,summary,xmp').split(','));
-const HOLDS_LINES = 'p,div,ul,ol,table,blockquote,h2,h3,h4,h5,hr,figure,iframe';
+const HOLDS_LINES = 'p,div,ul,ol,li,table,blockquote,h2,h3,h4,h5,hr,figure,figcaption,iframe';
 const IN_A_LINE = 'p,h2,h3,h4,h5,a,span,strong,em,b,i,u,s,sub,sup';
 const KEPT = new Set(POST_TAGS);
-// The engine's own tags while it works, and the button of a video's card (admin-rich-editor-video.js).
-const OURS = (el) => el.localName.startsWith('jodit') || el.matches('[data-bs-card]>input[data-bs-card-del]');
+// What the engine puts round a picture or a video while it works, and the two parts of a video's card (admin-rich-editor-video.js).
+const OURS = 'jodit[data-jodit-temp],[data-bs-card]>jodit-media,[data-bs-card]>input[data-bs-card-del]';
+
+// A text may hold more parts than one call takes as its arguments, so they are moved one by one.
+function fill(to, from) {
+    while (from.firstChild) {
+        to.append(from.firstChild);
+    }
+
+    return to;
+}
+
+const unwrap = (el) => el.replaceWith(fill(el.ownerDocument.createDocumentFragment(), el));
 
 // Line breaks that only show in preformatted text become real ones.
 function breakLines(el) {
@@ -36,7 +47,9 @@ function breakLines(el) {
     for (const text of texts) {
         const lines = text.data.split(/\r\n|[\r\n]/);
         if (lines.length > 1) {
-            text.replaceWith(...lines.flatMap((line, i) => (i ? [doc.createElement('br'), line] : [line])));
+            const all = doc.createDocumentFragment();
+            lines.forEach((line, i) => (i ? all.append(doc.createElement('br'), line) : all.append(line)));
+            text.replaceWith(all);
         }
     }
 }
@@ -46,10 +59,42 @@ function rename(el, name) {
     if (el.hasAttribute('style')) {
         to.setAttribute('style', el.getAttribute('style'));
     }
-    to.append(...el.childNodes);
-    el.replaceWith(to);
+    el.replaceWith(fill(to, el));
 
     return to;
+}
+
+// Inside a line, the words before and after a block that goes stay apart.
+function spaced(el) {
+    if (el.previousSibling && !/\s$/.test(el.previousSibling.textContent)) {
+        el.before(' ');
+    }
+    if (el.nextSibling && !/^\s/.test(el.nextSibling.textContent)) {
+        el.after(' ');
+    }
+}
+
+// A block that holds blocks goes: words that stand bare between them get a paragraph of their own.
+function bareLines(el) {
+    let run = [];
+    const close = () => {
+        if (run.some((node) => /\S/.test(node.textContent) && node.nodeType !== 8 || node.localName === 'img' || node.querySelector?.('img'))) {
+            const line = el.ownerDocument.createElement('p');
+            run[0].before(line);
+            run.forEach((node) => line.append(node));
+        } else {
+            run.forEach((node) => node.nodeType === 3 && node.remove());
+        }
+        run = [];
+    };
+    for (const node of [...el.childNodes]) {
+        if (node.matches?.(HOLDS_LINES) || node.querySelector?.(HOLDS_LINES)) {
+            close();
+        } else {
+            run.push(node);
+        }
+    }
+    close();
 }
 
 /**
@@ -61,18 +106,21 @@ export function keepPostTags(root) {
         return;
     }
     for (const el of root.querySelectorAll(GONE)) {
-        if (!OURS(el)) {
+        if (!el.matches(OURS)) {
             el.remove();
         }
     }
     // from the innermost out, so a block knows what it holds by then
     for (const el of [...root.querySelectorAll('*')].reverse()) {
         const name = el.localName;
-        if (KEPT.has(name) || OURS(el)) {
+        if (KEPT.has(name) || el.matches(OURS)) {
             continue;
         }
         if (AS[name]) {
-            rename(el, AS[name]);
+            const to = rename(el, AS[name]);
+            if (name === 'tfoot' && to.parentElement?.localName === 'table') {
+                to.parentElement.append(to); // older pages write it before the rows it stands under
+            }
             continue;
         }
         if (LINES.has(name)) {
@@ -83,13 +131,16 @@ export function keepPostTags(root) {
             if (table && root.contains(table)) {
                 table.before(el); // words stand in no table outside its cells
             }
-            if (!el.querySelector(HOLDS_LINES) && /\S/.test(el.textContent) && !el.parentElement?.closest(IN_A_LINE)) {
+            if (el.parentElement?.closest(IN_A_LINE)) {
+                spaced(el);
+            } else if (el.querySelector(HOLDS_LINES)) {
+                bareLines(el);
+            } else if (/\S/.test(el.textContent)) {
                 rename(el, 'p');
                 continue;
             }
-            el.append(' ');
         }
-        el.replaceWith(...el.childNodes);
+        unwrap(el);
     }
 }
 
@@ -118,22 +169,40 @@ export function tagEvents(more = {}) {
         ...more,
         safeHTML: keepPostTags,
         processPaste: (event, text, ...rest) => {
-            const clean = pastedText(text);
+            let clean;
+            try {
+                clean = pastedText(text);
+            } catch (e) {
+                event.preventDefault(); // else the browser puts the text in as it came
+                throw e;
+            }
 
             return more.processPaste?.(event, clean, ...rest) ?? (clean === text ? undefined : clean);
         },
     };
 }
 
+// Whether what is being dragged comes from a writing area of this page. Its own words leave it on a move, and with
+// them the place a «dragend» would be told at: a mouse that moves with no button held says the drag is over too.
+let own = false;
+const over = (event) => {
+    if (event.type === 'dragend' || !event.buttons) {
+        own = false;
+    }
+};
+
 /**
- * What is dropped from outside the area the browser would put in as it came: it goes the way of a paste instead. What is
- * dragged inside the area only moves, and plain words are the browser's.
+ * What is dropped from outside the browser would put in as it came: it goes the way of a paste instead. What is dragged
+ * inside an area or from one to another of the page only moves, and plain words are the browser's.
  */
 export function bindDrop(editor) {
     const body = editor.editor;
-    let own = false;
-    body.addEventListener('dragstart', () => (own = true), true);
-    body.addEventListener('dragend', () => (own = false), true);
+    body.addEventListener('dragstart', () => {
+        own = true;
+        for (const name of ['dragend', 'mousemove']) {
+            body.ownerDocument.addEventListener(name, over, { capture: true, passive: true });
+        }
+    }, true);
     body.addEventListener('drop', (event) => {
         const data = event.dataTransfer;
         if (!own && data?.getData('text/html')) {

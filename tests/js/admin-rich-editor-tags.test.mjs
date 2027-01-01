@@ -2,9 +2,9 @@
 // drop and the source view, over the real Jodit. `node --test tests/js/admin-rich-editor-tags.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clip, doc, drawn, embed, engine, mount, wait, window, YT } from './admin-rich-editor-video-frame.mjs';
+import { clip, doc, drawn, embed, engine, mount, proseAreas, wait, window, YT } from './admin-rich-editor-video-frame.mjs';
 
-const { keepPostTags, pastedText, POST_TAGS } = await import('../../resources/js/admin-rich-editor-tags.js');
+const { keepPostTags, pastedText, POST_TAGS, tagEvents } = await import('../../resources/js/admin-rich-editor-tags.js');
 
 const kept = (html) => {
     const box = doc.createElement('div');
@@ -43,10 +43,63 @@ test('a large heading, a struck word and a table’s foot get the name the post 
 });
 
 test('words of any other tag stay, on lines of their own where they had them', () => {
-    assert.equal(kept('<section>A</section><section><p>B</p></section><dl><dt>C</dt><dd>D</dd></dl>'), '<p>A</p><p>B</p> <p>C</p><p>D</p>');
+    assert.equal(kept('<section>A</section><section><p>B</p></section><dl><dt>C</dt><dd>D</dd></dl>'), '<p>A</p><p>B</p><p>C</p><p>D</p>');
     assert.equal(kept('<pre>A\nB</pre><p><font color="red">C</font><abbr title="x">D</abbr></p>'), '<p>A<br>B</p><p>CD</p>');
-    assert.equal(kept('<a href="https://a.test"><section>A</section><section>B</section></a>'), '<a href="https://a.test">A B </a>');
+    assert.equal(kept('<a href="https://a.test"><section>A</section><section>B</section></a>'), '<a href="https://a.test">A B</a>');
     assert.equal(kept('<section> </section>').trim(), '');
+});
+
+test('words that stand bare in a block that goes keep a line of their own, and nothing is left after it', () => {
+    assert.equal(kept('<article><p>A</p>đuôi <b>b</b></article><aside>Bên lề<p>C</p></aside>'), '<p>A</p><p>đuôi <b>b</b></p><p>Bên lề</p><p>C</p>');
+    assert.equal(kept('<section>\n<p>A</p>\n</section>'), '<p>A</p>');
+    assert.equal(kept('<section><img src="a.png"><p>A</p></section>'), '<p><img src="a.png"></p><p>A</p>');
+    assert.equal(kept('<nav><li>A</li><li>B</li></nav><section><figcaption>C</figcaption></section>'), '<li>A</li><li>B</li><figcaption>C</figcaption>');
+    assert.equal(kept('<p>Một<section>hai</section>ba</p>'.replace(/<(\/?)p>/g, '<$1h3>')), '<h3>Một hai ba</h3>');
+});
+
+test('a table’s foot stands under its rows wherever it was written', () => {
+    assert.equal(
+        kept('<table><thead><tr><th>A</th></tr></thead><tfoot><tr><td>Tổng</td></tr></tfoot><tbody><tr><td>B</td></tr></tbody></table>'),
+        '<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>B</td></tr></tbody><tbody><tr><td>Tổng</td></tr></tbody></table>',
+    );
+});
+
+test('the engine’s own tags stay only where the engine puts them', () => {
+    assert.equal(kept('<p><jodit-foo>A</jodit-foo><jodit>B</jodit><jodit-media>C</jodit-media></p>'), '<p>ABC</p>');
+    const wrapped = '<jodit data-jodit-temp="1"><iframe></iframe></jodit>';
+    assert.equal(kept(wrapped), wrapped);
+});
+
+test('the parts of a very long block are moved a few at a time, as a call takes only so many', () => {
+    const kinds = [[window.Element.prototype, 'append'], [window.DocumentFragment.prototype, 'append'], [window.Element.prototype, 'replaceWith'], [window.CharacterData.prototype, 'replaceWith']];
+    const real = kinds.map(([on, name]) => on[name]);
+    let most = 0;
+    kinds.forEach(([on, name], i) => (on[name] = function (...args) {
+        most = Math.max(most, args.length);
+
+        return real[i].apply(this, args);
+    }));
+    try {
+        assert.equal(kept(`<pre>${'a\n'.repeat(500)}</pre>`).match(/<br>/g).length, 500);
+        assert.equal(kept(`<form>${'<br>'.repeat(500)}<h1>A</h1></form><h1>${'<br>'.repeat(500)}</h1>`).match(/<br>/g).length, 1000);
+    } finally {
+        kinds.forEach(([on, name], i) => (on[name] = real[i]));
+    }
+    assert.ok(most > 0 && most < 5, `${most}`);
+});
+
+test('a text that cannot be cleaned is not left to the browser', () => {
+    const event = new window.Event('paste', { cancelable: true });
+    const real = doc.implementation.createHTMLDocument;
+    doc.implementation.createHTMLDocument = () => {
+        throw new Error('full');
+    };
+    try {
+        assert.throws(() => tagEvents().processPaste(event, '<p>A</p>'), /full/);
+    } finally {
+        doc.implementation.createHTMLDocument = real;
+    }
+    assert.ok(event.defaultPrevented);
 });
 
 test('the clipboard’s text is read outside the page, and nothing in it runs', () => {
@@ -77,19 +130,64 @@ for (const [name, type] of [['a paste', 'paste'], ['a drop from another page', '
     });
 }
 
-test('what is dragged inside the area is the browser’s to move, and so are plain words', async () => {
-    const area = mount('<p>Chữ</p>');
-    const drop = (data) => {
-        const event = new window.Event('drop', { bubbles: true, cancelable: true });
-        Object.defineProperty(event, 'dataTransfer', { value: { files: [], types: Object.keys(data), getData: (t) => data[t] || '' } });
-        area.body.firstChild.dispatchEvent(event);
+/** What a drop of `data` on `at` does: true when the page takes it over from the browser. */
+const dropped = (at, data) => {
+    const event = new window.Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: { files: [], types: Object.keys(data), getData: (t) => data[t] || '' } });
+    at.dispatchEvent(event);
 
-        return event.defaultPrevented;
-    };
-    area.body.firstChild.dispatchEvent(new window.Event('dragstart', { bubbles: true }));
-    assert.equal(drop({ 'text/html': '<p>Chữ</p>' }), false);
-    assert.equal(drop({ 'text/plain': 'chữ' }), false);
-    assert.equal(drop({ 'text/html': '<p>Chữ</p>' }), true);
+    return event.defaultPrevented;
+};
+const from = (at, name, init = {}) => at.dispatchEvent(new window.MouseEvent(name, { bubbles: true, ...init }));
+
+/** Two text areas of the page builder, over the real engine. */
+const cards = () => {
+    mount('<p>Chữ</p>');
+    const root = doc.createElement('div');
+    root.innerHTML = '<div data-pv-card data-pv-now="&lt;p&gt;Chữ&lt;/p&gt;"><div data-pv-area></div><input type="hidden" data-pv-sync></div>'.repeat(2);
+    doc.body.append(root);
+    const areas = proseAreas(root);
+
+    return { bodies: [...root.querySelectorAll('.jodit-wysiwyg')], end: () => (areas.destroy(), root.remove()) };
+};
+
+test('what is dragged inside the area is the browser’s to move, and so are plain words', () => {
+    const at = mount('<p>Chữ</p>').body.firstChild;
+    from(at, 'dragstart');
+    assert.equal(dropped(at, { 'text/html': '<p>Chữ</p>' }), false);
+    assert.equal(dropped(at, { 'text/plain': 'chữ' }), false);
+    assert.equal(dropped(at, { 'text/html': '<p>Chữ</p>' }), true);
+});
+
+test('words dragged from one area of the page to another move, and the next drop from outside is cleaned again', () => {
+    const { bodies: [one, two], end } = cards();
+    from(one.firstChild, 'dragstart');
+    from(two.firstChild, 'mousemove', { buttons: 1 });
+    assert.equal(dropped(two.firstChild, { 'text/html': '<p>Chữ</p>' }), false);
+    // dropped outside every area, and the words that left told nobody the drag was over
+    from(one.firstChild, 'dragstart');
+    from(doc.body, 'mousemove');
+    assert.equal(dropped(two.firstChild, { 'text/html': '<p>Chữ</p>' }), true);
+    end();
+});
+
+for (const type of ['paste', 'drop']) {
+    test(`a text area of the page builder takes in only a post’s tags by a ${type}`, async () => {
+        const { bodies: [body], end } = cards();
+        await paste({ body }, PAGE, type);
+        assert.deepEqual(foreign(body), []);
+        assert.doesNotMatch(body.innerHTML, GONE);
+        assert.ok(body.innerHTML.includes('<h2>Đầu đề</h2>') && body.innerHTML.includes('<p>Hai</p>'), body.innerHTML);
+        end();
+    });
+}
+
+test('an area that cannot be written in takes no drop, and the browser puts nothing in it', async () => {
+    const at = mount('<p>Chữ</p>').body.firstChild;
+    (await engine()).setReadOnly(true);
+    assert.equal(dropped(at, { 'text/html': '<p>Hai</p>' }), true);
+    await drawn();
+    assert.equal(doc.querySelector('.jodit-wysiwyg').textContent, 'Chữ');
 });
 
 test('text from Word keeps its headings, lists, tables and links', async () => {
@@ -114,7 +212,7 @@ test('the source view puts only a post’s tags into the text, and a video stays
     assert.deepEqual(foreign(area.body).filter((name) => name !== 'input'), []);
     assert.equal(area.body.querySelectorAll('input').length, 1); // the card's own button
     assert.equal(area.body.querySelectorAll('[data-bs-card]').length, 1);
-    assert.equal(area.text(), `<h2>Một</h2><p>Hai</p> ${embed(YT)}`);
+    assert.equal(area.text(), `<h2>Một</h2><p>Hai</p>${embed(YT)}`);
 });
 
 test('a video is pasted as a card beside what goes', async () => {
