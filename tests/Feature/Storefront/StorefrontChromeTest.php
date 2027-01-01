@@ -647,8 +647,8 @@ it('writes the name of the address before it in the footer, «Trụ sở chính�
     expect($footer())->toContain('<span>Cửa hàng &lt;Hà Nội&gt;: Số 1 Đường Thử, TP Hà Nội</span>')->not->toContain('Trụ sở chính:')
         ->and($footer('khac'))->toContain('<span>Trụ sở chính: ')->not->toContain('Cửa hàng');
 
-    // spaces alone, which a content pack can store, are no name
-    app(Tenancy::class)->enter($siteId, fn () => SiteProfileTranslation::query()->where('locale', 'vi')->update(['address_label' => " \u{00A0} "]));
+    // spaces and signs nobody sees, which a content pack can store, are no name
+    app(Tenancy::class)->enter($siteId, fn () => SiteProfileTranslation::query()->where('locale', 'vi')->update(['address_label' => " \u{00A0}\u{200B}\u{FEFF} "]));
     expect($footer())->toContain('<span>Trụ sở chính: Số 1 Đường Thử, TP Hà Nội</span>');
 });
 

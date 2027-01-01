@@ -308,6 +308,16 @@ it('offers no map of a head office whose address is a province alone', function 
     expect(rfFooter($site['host']))->toContain('<p>Tỉnh Thử</p>')->not->toContain('sf-rw__map')->not->toContain('Xem bản đồ');
 });
 
+it('keeps a footer with two hundred places light enough to send with every page', function (): void {
+    $site = rfSite('hai-tram.platform.test', branches: 200);
+    rfSave($site['id'], [rfRow([[['t' => 'branch', 'pick' => 'allhq']]]), rfRow([[['t' => 'map', 'pick' => 'allhq']]])]);
+    $footer = rfFooter($site['host']);
+
+    expect(substr_count($footer, '<li class="sf-rw__place'))->toBe(201)
+        ->and($footer)->toContain('Xem cả 201 nơi')
+        ->and(strlen((string) gzencode($footer, 6)))->toBeLessThan(20 * 1024);
+});
+
 it('prints the last line alone for a footer saved with no rows', function (): void {
     $site = rfSite('khong-hang.platform.test');
     rfSave($site['id'], []);
