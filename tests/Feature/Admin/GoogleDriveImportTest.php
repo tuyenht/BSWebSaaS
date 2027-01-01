@@ -14,6 +14,7 @@ use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Http\SafeHttp;
+use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use Illuminate\Cache\Events\WritingKey;
@@ -716,15 +717,68 @@ it('asks the database no more for a longer pick', function (): void {
         ->and($seen['import'])->toBeLessThanOrEqual(16)->and($seen['again'])->toBeLessThanOrEqual(6);
 });
 
-it('keeps what the work gave, and gives back the other place, when a place cannot be given back', function (): void {
+it('is busy while every place of the long waits is taken, and brings the file as soon as one is free', function (string $what): void {
+    $asked = gdiGoogle([[]]);
+    $member = gdiMember();
+    $code = gdiPick($member, 1);
+    $held = holdWaitingPlaces(WaitingPlaces::PLACES);
+    $send = fn (): TestResponse => gdiPost($this, $member, $what, ['pick' => $code, 'index' => 0]);
+
+    $busy = $send()->assertTooManyRequests()->assertJsonPath('reason', 'busy')->assertHeader('Retry-After', '2');
+    expect(array_keys($busy->json()))->toBe(['message', 'reason'])->and(count($asked))->toBe(0);
+
+    // the refusal kept neither the member's place nor one of the platform's
+    WaitingPlaces::giveBack($held[0]);
+    $send()->assertOk();
+    expect(freeWaitingPlaces())->toBe(1);
+})->with(['import', 'files']);
+
+it('holds a place of the long waits while it works, and gives it back after a failure or by itself', function (): void {
+    $slots = app(ImportSlots::class);
+    expect($slots->run(7, fn (): int => freeWaitingPlaces()))->toBe(WaitingPlaces::PLACES - 1)
+        ->and(fn () => $slots->run(7, fn () => throw new RuntimeException('the work broke off')))->toThrow(RuntimeException::class, 'the work broke off')
+        ->and(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES);
+
+    $slots->run(7, function (): void {
+        $this->travel(59)->seconds();
+        expect(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES - 1);
+        $this->travel(2)->seconds();
+        expect(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES);
+    });
+});
+
+it('asks for a place only once a file is within the limits of its member and the platform', function (): void {
+    $slots = app(ImportSlots::class);
+    $asked = [];
+    $cache = Cache::getFacadeRoot();
+    Cache::partialMock()->shouldReceive('lock')->andReturnUsing(function (string $name, int $seconds) use ($cache, &$asked): Lock {
+        $asked[] = $name;
+
+        return $cache->lock($name, $seconds);
+    });
+    $refused = function (int $member) use ($slots, &$asked): array {
+        $asked = [];
+        expect(fn () => $slots->run($member, fn (): bool => true))->toThrow(DriveFileRefusedException::class, 'busy');
+
+        return array_values(array_filter($asked, fn (string $name): bool => str_starts_with($name, WaitingPlaces::KEY)));
+    };
+
+    $slots->run(7, function () use ($slots, $refused): void {
+        expect($refused(7))->toBe([]);
+        $slots->run(8, fn () => expect($refused(9))->toBe([]));
+    });
+});
+
+it('keeps what the work gave, and gives back the other places, when a place cannot be given back', function (): void {
     $slots = app(ImportSlots::class);
     $broken = Mockery::mock(Lock::class);
     $broken->shouldReceive('get')->andReturnTrue();
     $broken->shouldReceive('release')->andThrow(new RuntimeException('the cache went away'));
     $good = Mockery::mock(Lock::class);
     $good->shouldReceive('get')->andReturnTrue();
-    $good->shouldReceive('release')->once()->andReturnTrue();
-    Cache::shouldReceive('lock')->andReturn($broken, $good);
+    $good->shouldReceive('release')->twice()->andReturnTrue();
+    // the member's, the platform's, and the one of all long waits
+    Cache::shouldReceive('lock')->times(3)->andReturn($broken, $good, $good);
 
     expect($slots->run(7, fn (): string => 'done'))->toBe('done');
 });

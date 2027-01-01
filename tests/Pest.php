@@ -19,6 +19,7 @@ use App\Modules\Shared\Contracts\EdgeCache;
 use App\Modules\Shared\Support\EdgePurgeAnswer;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\SiteSearchWords;
+use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
 use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
 use App\Modules\Storefront\EdgeCache\EdgePurgePace;
@@ -26,6 +27,7 @@ use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\Tenancy;
 use Dom\HTMLDocument;
 use Illuminate\Bus\UniqueLock;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Transport\ArrayTransport;
@@ -344,6 +346,28 @@ function resetAiLedger(): void
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate ai_usage_holds, ai_usage_events, ai_usage_monthly, ai_usage_daily, ai_credit_lots restart identity');
     $admin->statement('select public.ai_usage_months_ensure()');
+}
+
+/**
+ * Takes $places of the places long waits inside web requests share, as other websites' waits would.
+ *
+ * @return list<Lock|null>
+ */
+function holdWaitingPlaces(int $places): array
+{
+    return array_map(static fn (): ?Lock => WaitingPlaces::take(3600), range(1, $places));
+}
+
+/** How many of those places are free now; they stay free. */
+function freeWaitingPlaces(): int
+{
+    $free = [];
+    while (($place = WaitingPlaces::take(60)) !== null) {
+        $free[] = $place;
+    }
+    array_walk($free, WaitingPlaces::giveBack(...));
+
+    return count($free);
 }
 
 /**

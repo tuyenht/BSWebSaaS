@@ -58,9 +58,10 @@ return [
         // A run of «Dịch sang N ngôn ngữ» sends one part per language (Shared\Ai\AiGateway): how many
         // parts of ONE website may call the AI at once (1–8, and one fewer than the platform's number
         // while that is above 1, so one website never takes every slot), and how many across the platform. Each
-        // part holds an Octane worker (prod runs 4) and its request's transaction for up to `budget`
-        // seconds, so the platform's number stays below the workers; a busy moment is refused in plain
-        // words, nothing charged. A running part holds its words in the database ledger
+        // part holds an Octane worker and its request's transaction for up to `budget` seconds, so it also
+        // takes one of the places all long waits inside web requests share (Shared\Support\WaitingPlaces: the
+        // workers less one, so pages always have a worker); a busy moment is refused in plain words, nothing
+        // charged. A running part holds its words in the database ledger
         // (ai_usage_holds) for `budget` + `timeout` + 145 seconds at most (Shared\Ai\AiGateway::holdSeconds;
         // its slot's locks last `budget` + `timeout` + 25 s, AiGateway::lockSeconds): a worker that dies
         // mid-call never keeps them longer.
@@ -82,9 +83,9 @@ return [
         'budget' => (int) env('AI_SEO_BUDGET', 12),
         'repair' => (bool) env('AI_SEO_REPAIR', true),
 
-        // How many may run at once for one website and across the platform. Each holds an Octane worker
-        // (prod runs 4) and translations already take up to 2, so one for the whole platform leaves a
-        // worker for visitors; a busy moment is refused in plain words, nothing charged. A running one
+        // How many may run at once for one website and across the platform. Each holds an Octane worker, so
+        // it also takes one of the places all long waits share, as a translation does (Shared\Support\
+        // WaitingPlaces); a busy moment is refused in plain words, nothing charged. A running one
         // holds its slot for `budget` + `timeout` + 25 s at most and its words for `budget` + `timeout`
         // + 145 s at most (Shared\Ai\AiGateway::lockSeconds, ::holdSeconds).
         'concurrent' => (int) env('AI_SEO_CONCURRENT', 1),

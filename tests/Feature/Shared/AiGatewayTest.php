@@ -8,6 +8,7 @@ use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Contracts\AiUsageBook;
+use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Database\QueryException;
@@ -283,4 +284,77 @@ it('lets a slot go without an error while the cache store fails, leaving the loc
     $slot->release(); // once only: the lock is not asked twice
 
     expect(true)->toBeTrue();
+});
+
+it('says of every job whether a web request waits for it or it runs on the queue', function (): void {
+    $queued = [AiTask::Rewrite, AiTask::Check, AiTask::LearnVoice, AiTask::WritePost];
+
+    expect(array_values(array_filter(AiTask::cases(), fn (AiTask $task): bool => ! $task->waitsInRequest())))->toBe($queued);
+});
+
+it('refuses a job a web request waits for while every place of the long waits is taken, holding nothing', function (AiTask $task): void {
+    $ai = app(AiGateway::class);
+    $held = holdWaitingPlaces(WaitingPlaces::PLACES);
+    expect($ai->acquire($task, 1, 'job'))->toBeNull();
+
+    // one place comes free: the same job of the same website runs, so the refusal kept none of its locks
+    WaitingPlaces::giveBack($held[0]);
+    config(["bs-ai.{$task->value}.platform" => 1]);
+    $slot = $ai->acquire($task, 1, 'job');
+    expect($slot)->toBeInstanceOf(AiSlot::class)->and(freeWaitingPlaces())->toBe(0);
+
+    $slot?->release();
+    expect(freeWaitingPlaces())->toBe(1);
+})->with(['translation' => AiTask::Translate, 'search title and description' => AiTask::SeoPair]);
+
+it('never refuses a job of the queue for want of a place, nor takes one for it', function (AiTask $task): void {
+    $held = holdWaitingPlaces(WaitingPlaces::PLACES);
+    expect(app(AiGateway::class)->acquire($task, 1, 'job'))->toBeInstanceOf(AiSlot::class);
+
+    array_walk($held, WaitingPlaces::giveBack(...));
+    expect(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES);
+})->with([AiTask::WritePost, AiTask::Rewrite, AiTask::Check, AiTask::LearnVoice]);
+
+it('asks for a place only once the job is within its own limits', function (): void {
+    config(['bs-ai.translate.concurrent' => 1, 'bs-ai.translate.platform' => 2]);
+    $ai = app(AiGateway::class);
+    $ai->acquire(AiTask::Translate, 1, 'job');
+    $asked = [];
+    $cache = Cache::getFacadeRoot();
+    Cache::partialMock()->shouldReceive('lock')->andReturnUsing(function (string $name, int $seconds) use ($cache, &$asked): Lock {
+        $asked[] = $name;
+
+        return $cache->lock($name, $seconds);
+    });
+    $places = function () use (&$asked): array {
+        return array_values(array_filter($asked, fn (string $name): bool => str_starts_with($name, WaitingPlaces::KEY)));
+    };
+
+    // the same job, the website's one slot, then the platform's two
+    expect($ai->acquire(AiTask::Translate, 1, 'job'))->toBeNull()->and($ai->acquire(AiTask::Translate, 1, 'other'))->toBeNull()
+        ->and($places())->toBe([])
+        ->and($ai->acquire(AiTask::Translate, 2))->not->toBeNull()->and($places())->not->toBe([]);
+    $asked = [];
+    expect($ai->acquire(AiTask::Translate, 3))->toBeNull()->and($asked)->not->toBe([])->and($places())->toBe([]);
+});
+
+it('keeps the place of a part that never lets go as long as its slot', function (): void {
+    app(AiGateway::class)->acquire(AiTask::Translate, 1);
+
+    $this->travel(AiGateway::lockSeconds(AiTask::Translate) - 1)->seconds();
+    expect(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES - 1);
+    $this->travel(2)->seconds();
+    expect(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES);
+});
+
+it('lets every lock go when the cache store fails while a place is taken', function (): void {
+    $cache = Cache::getFacadeRoot();
+    $mock = Cache::partialMock();
+    $mock->shouldReceive('lock')->andReturnUsing(fn (string $name, int $seconds): Lock => str_starts_with($name, WaitingPlaces::KEY)
+        ? throw new RuntimeException('cache down')
+        : $cache->lock($name, $seconds));
+    expect(app(AiGateway::class)->acquire(AiTask::SeoPair, 1, 'job'))->toBeNull();
+
+    Cache::swap($cache);
+    expect(app(AiGateway::class)->acquire(AiTask::SeoPair, 1, 'job'))->toBeInstanceOf(AiSlot::class);
 });
