@@ -32,12 +32,14 @@ final class SignInVerificationMail
     public static function send(User $user): void
     {
         $key = 'email-verify-send:'.Cast::int($user->getAuthIdentifier());
-        if (RateLimiter::tooManyAttempts($key, self::PER_HOUR)) {
+        // counted first, then compared: of sign-ins at the same moment none slips past the cap
+        $count = RateLimiter::hit($key, 3600);
+        $endsBy = LimiterGiveBack::endsBy(3600);
+        if ($count > self::PER_HOUR) {
+            LimiterGiveBack::apply($key, 1, $endsBy);
+
             return;
         }
-
-        RateLimiter::hit($key, 3600);
-        $endsBy = LimiterGiveBack::endsBy(3600);
         LimiterGiveBack::onRollBack($key, $endsBy);
 
         try {

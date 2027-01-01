@@ -15,9 +15,11 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
 use App\Modules\Tenancy\Models\Site;
+use Illuminate\Cache\Events\CacheHit;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
@@ -151,6 +153,29 @@ it('answers as usual when the verification link cannot be queued, and does not c
 
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'the queue is down');
     expect((int) RateLimiter::attempts('email-verify-send:'.$member->id))->toBe(0);
+});
+
+it('stays at six verification links an hour when another sign-in counts at the same moment, and does not count the refused one', function (): void {
+    $member = mailCommitMember('viewer');
+    $member->forceFill(['email_verified_at' => null])->save();
+    $key = 'email-verify-send:'.$member->id;
+    foreach (range(1, 5) as $_) {
+        RateLimiter::hit($key, 3600);
+    }
+    // the other sign-in counts right after this one has looked at the counter
+    $other = true;
+    Event::listen(CacheHit::class, function (CacheHit $event) use (&$other, $key): void {
+        if ($other && $event->key === $key) {
+            $other = false;
+            RateLimiter::hit($key, 3600);
+        }
+    });
+
+    SignInVerificationMail::send($member);
+
+    expect($other)->toBeFalse()
+        ->and($this->queue->pushed)->toHaveCount(0)
+        ->and((int) RateLimiter::attempts($key))->toBe(6);
 });
 
 it('queues a passkey notice only once its request commits', function (bool $fails): void {
