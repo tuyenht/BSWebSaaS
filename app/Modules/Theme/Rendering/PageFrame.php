@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Theme\Rendering;
 
+use App\Modules\Shared\Support\Cast;
+
 /**
  * «Khung trang»: what stands around the content of one page — the header, the footer, a bar of links to
  * the page's sections and a side column. One choice per page, the same in every language, kept in the
@@ -50,6 +52,9 @@ final class PageFrame
     /** The frame that matches none of the ready-made ones. */
     public const string CUSTOM = 'custom';
 
+    /** The parts that stand beside or above the text: a page drawn with a table of contents of its own has neither. */
+    private const array BESIDE = ['toc' => false, 'side' => 'none'];
+
     /** The blocks an opening photo or title band can be: none of them is an entry of the contents bar. */
     public const array OPENINGS = ['hero', 'hero_slider', 'page_header'];
 
@@ -80,6 +85,28 @@ final class PageFrame
             'side' => $pick('side', self::SIDES),
             'side_from' => $pick('side_from', self::SIDE_SOURCES),
         ];
+    }
+
+    /**
+     * The values of the header or the footer a visitor's page is drawn with, in the lists' order
+     * (config storefront.page_frame): one it cannot draw yet shows the website's, and is not offered.
+     *
+     * @return list<string>
+     */
+    public static function drawn(string $part): array
+    {
+        return array_values(array_intersect($part === 'head' ? self::HEADS : self::FOOTS, Cast::strings(config('storefront.page_frame.'.$part))));
+    }
+
+    /**
+     * The same frame on the layout with a table of contents of its own (a legal text).
+     *
+     * @param  Frame  $frame
+     * @return Frame
+     */
+    public static function withoutBeside(array $frame): array
+    {
+        return self::read(self::BESIDE + $frame);
     }
 
     /**

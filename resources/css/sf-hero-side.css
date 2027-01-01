@@ -113,6 +113,19 @@
     display: none;
 }
 
+/* A row may wait on one kind of screen alone: the width where the site's phone-only and computer-only items change over. */
+@media (min-width: 1024px) {
+    .sf-hc__row--more-mob {
+        display: flex;
+    }
+}
+
+@media (max-width: 1023.98px) {
+    .sf-hc__row--more-desk {
+        display: flex;
+    }
+}
+
 .sf-hc.is-all .sf-hc__row--more {
     display: flex;
 }

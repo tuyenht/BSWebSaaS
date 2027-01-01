@@ -122,6 +122,9 @@ it('picks a menu of this website by name and saves its ulid', function (): void 
         $menu = sideMenu('Trình đơn chọn');
         $c = sideBuilder(['cat_from' => 'menu']);
         $c->assertSee('Trình đơn chọn')->set('blocks.0.props.cat_menu', $menu->ulid)->call('save')->assertHasNoErrors();
+
+        $block = Entry::query()->latest('id')->firstOrFail()->translations()->where('locale', 'vi')->firstOrFail()->body['blocks'][0];
+        expect($block['props'])->toMatchArray(['cat_from' => 'menu', 'cat_menu' => $menu->ulid]);
     });
 });
 

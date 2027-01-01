@@ -4252,9 +4252,10 @@ final class Editor extends Component
         $later = array_intersect_key($stored, ['template' => true, 'display_date' => true, 'job' => true, 'focus_keyword' => true, 'share' => true, 'kind' => true, 'frame' => true]);
         // a form opened before «Mô tả ảnh» existed read it as empty (and so did a question it asked then)
         $print += ['cover_alt' => md5('')] + $later;
-        // «Ảnh chia sẻ» is locked outside the default language: no save here writes it, so there is nothing to ask about
+        // «Ảnh chia sẻ», «Loại trang» and «Khung trang» are locked outside the default language: no save here
+        // writes them, so there is nothing to ask about
         if ($this->sharedLocked()) {
-            $print['share'] = $stored['share'];
+            $print = array_replace($print, array_intersect_key($stored, ['share' => true, 'kind' => true, 'frame' => true]));
         }
 
         // in the stored print's order, so a field read as stored above compares as the same print

@@ -17,6 +17,7 @@ use App\Modules\Cms\Navigation\MenuRules;
 use App\Modules\Cms\Navigation\MenuVersion;
 use App\Modules\Cms\Navigation\SpecialLinks;
 use App\Modules\Cms\Support\BlockUsageIndex;
+use App\Modules\Cms\Support\MenuBlockPlaces;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Theming\MenuAreas;
@@ -37,6 +38,9 @@ final readonly class MenuScreen
     /** Trash rows the screen lists (newest first); the rest wait for their 30 days. */
     public const int TRASH_LIMIT = 100;
 
+    /** How many blocks that show a menu are named before the rest are counted. */
+    private const int BLOCKS_NAMED = 3;
+
     public function __construct(
         private SiteLocale $siteLocales,
         private SiteIdentity $identity,
@@ -44,6 +48,7 @@ final readonly class MenuScreen
         private ApplyMenuDraft $drafts,
         private MenuSources $sources,
         private ProductsTabSwitch $productsTab,
+        private MenuBlockPlaces $blockPlaces,
     ) {}
 
     /**
@@ -60,6 +65,8 @@ final readonly class MenuScreen
             $ulids[$row->id] = $row->ulid;
         }
 
+        $places = $this->blockPlaces->all();
+
         return [
             'locales' => array_map(fn (string $code): array => [
                 'code' => $code,
@@ -74,11 +81,29 @@ final readonly class MenuScreen
                 'locales' => $row->locales,
                 'autoAdd' => ($row->meta['auto_add_pages'] ?? false) === true,
                 'areas' => MenuLimits::areasShowing($row->id, $assignments),
+                'blocks' => $this->blockNames($places[strtoupper($row->ulid)] ?? []),
             ])->all(),
             'specials' => $this->specialLinks($main),
             'maxDepth' => MenuRules::MAX_DEPTH,
             'menu' => $menu === null ? null : $this->menu($menu, $assignments, $locales, $main),
         ];
+    }
+
+    /**
+     * The blocks that show a menu, in words: the first few by name, then how many more.
+     *
+     * @param  list<array{kind: string, name: string}>  $places
+     * @return list<string>
+     */
+    private function blockNames(array $places): array
+    {
+        $names = array_map(
+            fn (array $place): string => __('menus.place_'.$place['kind'], ['name' => $place['name']]),
+            array_slice($places, 0, self::BLOCKS_NAMED),
+        );
+        $more = count($places) - count($names);
+
+        return $more > 0 ? [...$names, __('menus.place_more', ['count' => $more])] : $names;
     }
 
     /**

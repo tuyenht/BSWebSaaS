@@ -96,6 +96,10 @@
       "js": 0,
       "css": 604
     },
+    "resources/css/sf-rows.css": {
+      "js": 0,
+      "css": 1848
+    },
     "resources/css/sf-floating.css": {
       "js": 0,
       "css": 3348
@@ -161,7 +165,7 @@
       "css": 0
     },
     "resources/js/sf-hero-side.js": {
-      "js": 643,
+      "js": 991,
       "css": 0
     },
     "resources/js/sf-stats.js": {
