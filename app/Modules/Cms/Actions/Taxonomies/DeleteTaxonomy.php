@@ -161,13 +161,17 @@ final readonly class DeleteTaxonomy
             $liftedBranches = $lifted === [] ? [] : array_values(array_diff(array_keys($branch), $deleted));
             $readdressed = $lifted !== [] && $taxonomy->vocabulary === CategoryScopes::POSTS
                 && $this->relinker->resyncs('entry_taxonomies', CategoryChange::Moved);
-            if ($readdressed || $this->mayEnterLibrary($deleted, $targetId)) {
+            $entersLibrary = $this->mayEnterLibrary($deleted, $targetId);
+            if ($readdressed || $entersLibrary) {
                 // the posts refile() locks, in its order, together with the live ones that are lifted, then their files:
                 // before lift() writes a category row
                 LegalDocumentFiles::holdFiled($deleted, $readdressed ? $liftedBranches : []);
             }
             if ($readdressed) {
                 LegalDocumentPublication::changeSections();
+                if ($entersLibrary) {
+                    LegalDocumentFiles::holdPublishedFiles($deleted);   // of a live post filed here meanwhile
+                }
                 // one may have been filed here meanwhile
                 if ($items === null && $this->relinker->hasItems($deleted)) {
                     throw new TaxonomyChangeRejectedException('has_items');

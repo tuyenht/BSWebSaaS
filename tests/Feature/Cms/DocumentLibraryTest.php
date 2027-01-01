@@ -1691,6 +1691,36 @@ it('keeps the file of a post that went live while the category waited to come in
     });
 });
 
+it('keeps the file of a live post filed under a category while it waited to lift its sub-categories and send its posts to the library', function (): void {
+    $made = app(Tenancy::class)->enter(1, function (): array {
+        $made = dlbComing();
+        dlbAddressesFollow();
+        dlbUnder($made['news'], 'con', 0);
+        $elsewhere = dlbUnder(Taxonomy::query()->findOrFail($made['news']->parent_id), 'cho-khac');
+        $made['its'] = dlbFile('moi-xep');
+        dlbGive(dlbPost($made['news']), dlbFile('co-san'));
+        $made['filed'] = dlbPost($elsewhere, ['status' => 'published', 'published_at' => now()->subDay()]);
+        dlbGive($made['filed'], $made['its']);
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    // the posts and their files are held, the lock of the sections is not asked for yet
+    dlbOnce('for key share skip locked', static fn () => dlbBeside(static fn () => app(EntryCategoryWriter::class)->assign(Entry::query()->findOrFail($made['filed']->id), [$made['news']->id], null)));
+    $stopped = null;
+    dlbOnce('as "unfinished"', static function () use ($made, &$stopped): void {
+        $stopped = dlbStopped(static fn () => app(TrashMedia::class)->trash(Media::query()->whereKey($made['its']->id)->get()));
+    });
+
+    app(Tenancy::class)->enter(1, static fn () => app(DeleteTaxonomy::class)->handle($made['news']->fresh(), CategoryItemsOnDelete::Reassign, $made['group']->fresh(), CategoryChildrenOnDelete::Lift, true));
+
+    expect($stopped)->toContain('lock timeout')->toContain('"media"');
+    app(Tenancy::class)->enter(1, function () use ($made): void {
+        expect($made['filed']->fresh()->primaryCategory()?->id)->toBe($made['group']->id)
+            ->and($made['its']->fresh()->deleted_at)->toBeNull();
+    });
+});
+
 /**
  * A draft whose category is about to move to $to: out of the library, to another section, or to another place in its
  * own one. The addresses of all these sections hold every category above the post, in Vietnamese and in English.

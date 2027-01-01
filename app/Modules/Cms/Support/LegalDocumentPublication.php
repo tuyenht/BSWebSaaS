@@ -56,12 +56,13 @@ use Illuminate\Support\Facades\DB;
  * merged, where addresses are written again (DeleteTaxonomy); and the load of a content pack on a website that has the
  * document library or the official documents, or gets one of them. Such a change waits for the writes under way and then reads what they left, and a write that comes later waits for the
  * change. The order of the locks: the posts, their files, this lock, the files again (those of a post that went live
- * while the change waited), the rows of the categories. A load of a content pack then still locks the posts it writes
+ * or was filed there while the change waited), the rows of the categories. A load of a content pack then still locks the posts it writes
  * itself: someone publishing one of those at that very moment may meet it, and one of the two is taken back whole
  * and tried again.
  * No other change takes the lock alone: not a category saved without a new slug, not one deleted or merged that has no
- * sub-category to lift (the posts it moves are locked one by one), not one of these whose posts keep their addresses,
- * not a load on a website with neither of the two sections, though it may give a category a new slug.
+ * sub-category to lift (the posts it moves are locked one by one), not one of these on a website where no address of a
+ * post holds a category (asked for the website as a whole, not for the section of the category), not a load on a
+ * website with neither of the two sections, though it may give a category a new slug.
  *
  * The section is read once the lock is held, from the database: what the request remembers may be older. When it
  * is, the request forgets it, and a post about to go live, to get a time to go live or to be re-filed while live is
