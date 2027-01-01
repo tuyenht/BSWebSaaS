@@ -223,6 +223,10 @@ it('counts the rows of a long menu as each kind of screen shows them', function 
 
     expect(preg_match_all('~sf-hc__row--more(?: sf-hc__row--more-(?:mob|desk))?(?=[ "])~', $list, $rows))->toBe(count($extra))
         ->and(array_map(static fn (string $row): string => trim(str_replace('sf-hc__row--more', '', $row)), $rows[0]))->toBe($extra);
+    // each class shows its row where the row is not one of those that wait
+    expect((string) file_get_contents(resource_path('css/sf-hero-side.css')))
+        ->toMatch('~@media \(min-width: 1024px\) \{\s*\.sf-hc__row--more-mob \{\s*display: flex;~')
+        ->toMatch('~@media \(max-width: 1023\.98px\) \{\s*\.sf-hc__row--more-desk \{\s*display: flex;~');
     $button === null
         ? expect($list)->not->toContain('data-sf-side-all')
         : expect(preg_replace('~\s+~', ' ', $list))->toContain($button);
@@ -231,6 +235,7 @@ it('counts the rows of a long menu as each kind of screen shows them', function 
     'one more on a phone only' => [['all', 'all', 'all', 'phone'], [''], '<li class="sf-hc__row sf-hc__row--all sf-only-mob"> <button type="button" class="sf-hc__link" data-sf-side-all><span class="sf-hc__words">Xem tất cả</span>'],
     'the same number on both' => [['all', 'all', 'all', 'phone', 'desktop'], ['', ''], '<li class="sf-hc__row sf-hc__row--all"> <button type="button" class="sf-hc__link" data-sf-side-all><span class="sf-hc__words">Xem tất cả 4 mục</span>'],
     'a phone full of its own rows' => [['phone', 'phone', 'phone', 'all', 'all'], ['-mob', '-mob'], '<li class="sf-hc__row sf-hc__row--all sf-only-mob"> <button type="button" class="sf-hc__link" data-sf-side-all><span class="sf-hc__words">Xem tất cả</span>'],
+    'a computer full of its own rows' => [['desktop', 'desktop', 'desktop', 'all', 'all'], ['-desk', '-desk'], '<li class="sf-hc__row sf-hc__row--all sf-only-desk"> <button type="button" class="sf-hc__link" data-sf-side-all><span class="sf-hc__words">Xem tất cả</span>'],
 ]);
 
 it('shows a heading, and the arrow and panel of a row, only on the screens that have a row under it', function (): void {

@@ -27,7 +27,13 @@ for (const list of document.querySelectorAll('[data-sf-side]')) {
     const open = (row) => {
         rows.forEach((other) => {
             other.classList.toggle('is-open', other === row);
-            other.classList.remove('is-shut');
+            // one panel at a time: the row under a resting mouse gives way to the one opened from the keyboard, and
+            // stays shut until the mouse leaves it
+            if (other !== over || other === row) {
+                other.classList.remove('is-shut');
+            } else if (row !== null) {
+                other.classList.add('is-shut');
+            }
         });
         list.classList.toggle('has-open', row !== null);
         tell();
@@ -89,13 +95,26 @@ for (const list of document.querySelectorAll('[data-sf-side]')) {
                 open(null);
             }
         });
-        row.addEventListener('mouseenter', () => { over = row; tell(); });
-        row.addEventListener('mouseleave', () => {
-            over = null;
+        // a shut row opens again when the mouse or the focus comes to it anew, not when the mouse only moves off a
+        // panel that Esc closed while the focus stays in the row
+        row.addEventListener('mouseenter', () => {
+            over = row;
             row.classList.remove('is-shut');
             tell();
         });
-        row.addEventListener('focusin', tell);
+        row.addEventListener('mouseleave', () => {
+            over = null;
+            if (!row.contains(document.activeElement)) {
+                row.classList.remove('is-shut');
+            }
+            tell();
+        });
+        row.addEventListener('focusin', (event) => {
+            if (!row.contains(event.relatedTarget)) {
+                row.classList.remove('is-shut');
+            }
+            tell();
+        });
         row.addEventListener('focusout', (event) => {
             if (!row.contains(event.relatedTarget)) {
                 row.classList.remove('is-shut');

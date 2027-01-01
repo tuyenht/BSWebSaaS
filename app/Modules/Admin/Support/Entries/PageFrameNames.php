@@ -17,9 +17,6 @@ use App\Modules\Theme\Rendering\PageFrame;
  */
 final class PageFrameNames
 {
-    /** The parts the contents bar and the side column take: a legal text has neither (its layout has its own contents). */
-    private const array BESIDE = ['toc' => false, 'side' => 'none'];
-
     /** A ready-made choice's name; one that is none of them: «Tự chỉnh trong Trình dựng». */
     public static function preset(string $name): string
     {
@@ -66,17 +63,6 @@ final class PageFrameNames
         return implode(' · ', array_map(static fn (string $part, string|bool $value): string => self::part($part).': '.self::value($part, $value), array_keys($own), $own));
     }
 
-    /**
-     * The frame as a page with a table of contents of its own (a legal text) draws it.
-     *
-     * @param  Frame  $frame
-     * @return Frame
-     */
-    public static function onLegal(array $frame): array
-    {
-        return PageFrame::read(self::BESIDE + $frame);
-    }
-
     /** Whether a part is offered on a legal text. */
     public static function partOnLegal(string $part): bool
     {
@@ -84,12 +70,18 @@ final class PageFrameNames
     }
 
     /**
-     * The ready-made choices in the board's order; the ones a legal text has no use for left out.
+     * The ready-made choices in the board's order; the ones the website's pages are not drawn with yet
+     * (PageFrame::drawn) and the ones a legal text has no use for left out.
      *
      * @return list<string>
      */
     public static function choices(bool $legal): array
     {
-        return array_values(array_filter(array_keys(PageFrame::PRESETS), static fn (string $name): bool => ! $legal || array_intersect_key(PageFrame::PRESETS[$name], self::BESIDE) === []));
+        return array_values(array_filter(array_keys(PageFrame::PRESETS), static function (string $name) use ($legal): bool {
+            $frame = PageFrame::read(PageFrame::PRESETS[$name]);
+
+            return in_array($frame['head'], PageFrame::drawn('head'), true) && in_array($frame['foot'], PageFrame::drawn('foot'), true)
+                && (! $legal || PageFrame::withoutBeside($frame) === $frame);
+        }));
     }
 }

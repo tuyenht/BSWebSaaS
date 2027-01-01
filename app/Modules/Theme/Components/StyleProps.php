@@ -143,6 +143,19 @@ final class StyleProps
     ];
 
     /**
+     * The class that hides a block on the screens its «Ẩn trên» names ('' for none): for what goes with the
+     * block elsewhere on the page, such as its entry in the contents bar.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function hideClass(array $props): string
+    {
+        $on = SectionProps::choice($props, 'hide_on', self::HIDE_ON);
+
+        return $on === self::HIDE_ON[0] ? '' : "sf-s--hide-{$on}";
+    }
+
+    /**
      * The wrapper around one rendered block, or null when the block sets no look and does not move (it
      * then renders exactly as before). $imageUrl is `bg_image` already resolved by BlockRenderer; the
      * first block never moves, so the page's main content paints at once; $slot is a block of a slot

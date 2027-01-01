@@ -193,8 +193,12 @@ final readonly class EntryPage
             $extra['slotContext'] = $this->slots->context($slotBlocks, $category, $locale, $brandData, is_array($extra['recent'] ?? null) ? $extra['recent'] : [], $entry->id);
             unset($extra['recent']);
         } else {
-            // «Khung trang»: what stands around this page's content, its side column read here.
+            // «Khung trang»: what stands around this page's content, its side column read here. The layout with a
+            // table of contents of its own has no side column: none is read, so none speaks for the page.
             $frame = PageFrame::ofMeta($entry->meta, $path === '/');
+            if (PageKind::layoutOf($entry->page_kind) === TemplateCatalog::PAGE_TOC) {
+                $frame = PageFrame::withoutBeside($frame);
+            }
             $extra['frame'] = $frame;
             $side = $frame['side'] !== 'none' && $frame['side_from'] === 'shared' ? $this->slots->blocks(['post_aside'], $locale, null) : [];
             ['body' => $body, 'slots' => $sideBlocks] = $expander->expand($body, $side, $locale);
@@ -268,7 +272,7 @@ final readonly class EntryPage
         if ($frame['side_from'] === 'group') {
             return ['sideGroup' => app(PageGroup::class)->of($entry, $locale)];
         }
-        $list = array_values(array_filter($blocks, 'is_array'));
+        $list = SlotContext::besideAPage($blocks);
         $brand = data_get($chrome, 'brand');
 
         return $list === [] ? [] : [
