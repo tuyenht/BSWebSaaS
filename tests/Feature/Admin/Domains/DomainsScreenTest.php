@@ -33,6 +33,7 @@ use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyExceptio
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Fixtures\FakeDns;
+use Tests\Fixtures\LastPlaceTaken;
 
 /*
  * A website's Domains screen (design.md §28): its owner adds their own name, points it, proves it
@@ -746,6 +747,17 @@ it('starts on the server address when the name was attached to point by number',
     dsPair(1, 'tencongty.vn', ['pointing_method' => PointingMethod::ARecord->value]);
 
     dsScreen(dsMember(1, 'owner'))->assertSee('Đang dùng tạm dãy số máy chủ cho dòng “@”.');
+});
+
+it('sends no help request when another one at the same moment took the last of the hour', function (): void {
+    Notification::fake();
+    dsPair(1, 'tencongty.vn');
+    $screen = dsScreen(dsMember(1, 'owner'));
+    LastPlaceTaken::on('domain-help:1', 3);
+
+    dsIn(1, fn () => $screen->call('requestHelp', 'tencongty.vn'))->assertSet('toastTone', 'error');
+
+    Notification::assertNothingSent();
 });
 
 it('sends a help request to the support mailbox, notes it in the trail, and holds back a flood', function (): void {

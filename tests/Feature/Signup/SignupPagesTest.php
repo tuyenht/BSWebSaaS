@@ -1695,6 +1695,22 @@ it('counts the form posts of a network in the sign-up store, like the other sign
         ->and(Cache::store()->get($key))->toBeNull();
 });
 
+it('takes no form post of a network whose last one of the minute another post took at the same moment', function (): void {
+    config(['cache.stores.signup_only' => ['driver' => 'array'], 'signup.store' => 'signup_only', 'signup.posts_per_ip_per_minute' => 2]);
+    $key = 'signup:posts:'.app(PendingSignups::class)->network('203.0.113.7');
+    expect(app(PendingSignups::class)->mayPost('203.0.113.7'))->toBeTrue();
+    // the other post counts right after this one has looked at the counter
+    $other = true;
+    Event::listen(CacheHit::class, function (CacheHit $event) use (&$other, $key): void {
+        if ($other && $event->key === $key) {
+            $other = false;
+            Cache::store('signup_only')->increment($key);
+        }
+    });
+
+    expect(app(PendingSignups::class)->mayPost('203.0.113.7'))->toBeFalse()->and($other)->toBeFalse();
+});
+
 it('tells a network over its hourly cap so without asking Cloudflare or the list of leaked passwords', function (): void {
     config(['signup.per_ip_per_hour' => 1, 'services.turnstile.site_key' => 'site-key', 'services.turnstile.secret_key' => 'secret']);
     Http::fake(['*' => Http::response(['success' => true, 'hostname' => 'signup.test'])]);

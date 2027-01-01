@@ -155,7 +155,7 @@ it('answers as usual when the verification link cannot be queued, and does not c
     expect((int) RateLimiter::attempts('email-verify-send:'.$member->id))->toBe(0);
 });
 
-it('stays at six verification links an hour when another sign-in counts at the same moment, and does not count the refused one', function (): void {
+it('mails no seventh verification link of the hour when another sign-in takes the sixth place first, and does not count the refused one', function (): void {
     $member = mailCommitMember('viewer');
     $member->forceFill(['email_verified_at' => null])->save();
     $key = 'email-verify-send:'.$member->id;

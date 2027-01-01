@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Http;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use Tests\Fixtures\LastPlaceTaken;
 
 /*
  * The «Nhà cung cấp» tab of the AI console: trying, changing, pausing and resuming a provider and its keys.
@@ -509,6 +510,17 @@ it('tries no more than a few times a minute, and nothing without a key', functio
     }
     Http::assertSentCount(6);
     $screen->assertSet('toast', __('admin.aic.pv_test_often'))->assertSet('toastTone', 'error');
+});
+
+it('tries nothing when another press at the same moment took the last of the minute', function (): void {
+    Http::fake(['*' => Http::response(['data' => []])]);
+    apeKey($this->claude, APE_FIRST);
+    $screen = apeScreen($this->admin);
+    LastPlaceTaken::on('ai-provider-test:'.$this->admin->id, 6, 60);
+
+    $screen->call('testProvider', $this->claude->ulid)->assertSet('toast', __('admin.aic.pv_test_often'));
+
+    Http::assertNothingSent();
 });
 
 /** Saves $provider as it is stored, with the ceiling $ceiling. */

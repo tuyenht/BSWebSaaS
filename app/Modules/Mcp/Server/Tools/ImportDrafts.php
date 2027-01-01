@@ -216,9 +216,7 @@ final class ImportDrafts extends OldWebsiteTool
         if ($items === []) {
             return $round->answer($trial, $language);
         }
-        if (! $trial) {
-            $this->limits->takeDrafts($connection, count($items));
-        }
+        $endsBy = $trial ? null : $this->limits->takeDrafts($connection, count($items));
         $batch = new ImportBatch(
             $read->isTyped() ? ImportSource::Manual : ImportSource::WpRest,
             ImportChannel::Mcp,
@@ -233,13 +231,13 @@ final class ImportDrafts extends OldWebsiteTool
             $round = $round->reported($this->withLocale($language, fn (): ImportReport => $this->drafts->handle($connection->siteId(), $batch, $connection->person)));
         } catch (AuthorizationException|SiteNotActive $refused) {
             // before the first item; of a call that broke off in another way nothing is known, and all stay counted
-            if (! $trial) {
-                $this->limits->giveBackDrafts($connection, count($items));
+            if ($endsBy !== null) {
+                $this->limits->giveBackDrafts($connection, count($items), $endsBy);
             }
             throw new ToolRefused($refused instanceof SiteNotActive ? ToolProblem::WebsiteClosed : ToolProblem::Forbidden);
         }
-        if (! $trial) {
-            $this->limits->giveBackDrafts($connection, count($items) - $round->tried());
+        if ($endsBy !== null) {
+            $this->limits->giveBackDrafts($connection, count($items) - $round->tried(), $endsBy);
         }
 
         return $round->answer($trial, $language);

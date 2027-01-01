@@ -41,6 +41,7 @@ use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyExceptio
 use Livewire\Livewire;
 use PragmaRX\Google2FA\Google2FA;
 use Tests\Fixtures\RecordingQueue;
+use Tests\Fixtures\WindowOver;
 
 /*
  * Changing the sign-in email from My account. Besides the password the member passes the second
@@ -652,6 +653,19 @@ it('mails only one code when two presses reach the last place of a cap together'
         expect((int) RateLimiter::attempts($eachKey))->toBe($each === $cap ? $eachMax : 0);
     }
 })->with(['account', 'ip', 'address']);
+
+it('takes nothing off a new hour when the last cap refuses a code counted in the one before', function (): void {
+    $user = emMember();
+    $account = emCap('account', $user, null)[0];
+    [$address, $max] = emCap('address', $user, null);
+    WindowOver::beforeCounting($address, $max, $account);
+
+    app(Tenancy::class)->enter(1, fn () => emStart($user, emNewAddress()));
+
+    expect(emCodeMails($user->email))->toBe([])
+        ->and((int) RateLimiter::attempts($account))->toBe(1)
+        ->and((int) RateLimiter::attempts($address))->toBe($max);
+});
 
 it('pauses the authenticator step after five wrong codes, even for the right one', function (): void {
     $user = emWithApp(emMember());

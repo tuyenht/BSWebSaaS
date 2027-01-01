@@ -14,6 +14,7 @@ use App\Modules\Identity\Passwords\ResetLinks;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\LimiterGiveBack;
+use App\Modules\Shared\Support\LimiterTake;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Closure;
 use Illuminate\Contracts\Auth\PasswordBroker;
@@ -101,12 +102,7 @@ final class ForgotPassword extends Component
      */
     public static function tooFast(string $prefix): bool
     {
-        $key = self::fastKey($prefix);
-
-        // The first question also frees a full count whose minute is gone; the second counts and compares in one
-        // step, so that sends at the same moment cannot pass together.
-        return RateLimiter::tooManyAttempts($key, self::FLOORS_PER_IP_MINUTE)
-            || RateLimiter::hit($key, 60) > self::FLOORS_PER_IP_MINUTE;
+        return ! LimiterTake::one(self::fastKey($prefix), self::FLOORS_PER_IP_MINUTE, 60);
     }
 
     /** Seconds until tooFast() lets this address on again; one at least, as the minute may end just after the refusal. */
@@ -164,14 +160,17 @@ final class ForgotPassword extends Component
         $ipKey = 'admin-forgot-ip:'.sha1($ip);
 
         // Over the cap → same generic reply (no enumeration, no throttle signal), just no send.
-        if (RateLimiter::tooManyAttempts($key, self::MAX_PER_EMAIL) || RateLimiter::tooManyAttempts($ipKey, self::MAX_PER_IP)) {
+        $emailCapped = ! LimiterTake::one($key, self::MAX_PER_EMAIL, 3600);
+        $endsBy = LimiterGiveBack::endsBy(3600);
+        if ($emailCapped || ! LimiterTake::one($ipKey, self::MAX_PER_IP, 3600)) {
+            if (! $emailCapped) {
+                // refused for the network address: the ask is not held against this email too
+                LimiterGiveBack::apply($key, 1, $endsBy);
+            }
             Audit::record('auth.password.forgot_throttled', ['actor_label' => $email]);
 
             return null;
         }
-
-        RateLimiter::hit($key, 3600);
-        RateLimiter::hit($ipKey, 3600);
 
         // An unknown address, or not a member here → the same reply, no token made (an existing link
         // of theirs stays valid).
@@ -203,8 +202,10 @@ final class ForgotPassword extends Component
         // a send that throws, a request that is rolled back), so only mails sent count. Keyed on the account, however its address was
         // typed; past it, the same reply and no new token (the last link stays valid).
         $accountKey = 'admin-forgot-account:'.sha1('user|'.Cast::int($user->getKey()));
-        if (RateLimiter::hit($accountKey, 3600) > self::MAX_PER_ACCOUNT) {
-            LimiterGiveBack::apply($accountKey, 1);
+        $accountCount = RateLimiter::hit($accountKey, 3600);
+        $accountEndsBy = LimiterGiveBack::endsBy(3600);
+        if ($accountCount > self::MAX_PER_ACCOUNT) {
+            LimiterGiveBack::apply($accountKey, 1, $accountEndsBy);
             Audit::record('auth.password.forgot_throttled', ['actor_label' => $email]);
 
             return null;
@@ -212,7 +213,7 @@ final class ForgotPassword extends Component
 
         $queue = null;
         try {
-            $status = Password::sendResetLink(['email' => $email], static function (User $user, string $token) use (&$queue, $accountKey): void {
+            $status = Password::sendResetLink(['email' => $email], static function (User $user, string $token) use (&$queue, $accountKey, $accountEndsBy): void {
                 $notification = (new ResetPasswordLinkNotification(AdminPlane::accountRoute('password.reset', [
                     'token' => $token,
                     'email' => $user->getEmailForPasswordReset(),
@@ -220,24 +221,24 @@ final class ForgotPassword extends Component
                 $notification->actorId = $user->id;
                 $notification->locale(app()->getLocale()); // the language of the screen that asked
 
-                $queue = static function () use ($user, $notification, $accountKey): void {
+                $queue = static function () use ($user, $notification, $accountKey, $accountEndsBy): void {
                     try {
                         $user->notify($notification);
                     } catch (Throwable $e) {
                         // the same reply as for every other address; the failure is in the log
                         report($e);
-                        rescue(static fn () => LimiterGiveBack::apply($accountKey, 1));
+                        rescue(static fn () => LimiterGiveBack::apply($accountKey, 1, $accountEndsBy));
                     }
                 };
-                DB::afterRollBack(static fn () => rescue(static fn () => LimiterGiveBack::apply($accountKey, 1)));
+                LimiterGiveBack::onRollBack($accountKey, $accountEndsBy);
             });
         } catch (Throwable $e) {
-            LimiterGiveBack::apply($accountKey, 1);
+            LimiterGiveBack::apply($accountKey, 1, $accountEndsBy);
 
             throw $e;
         }
         if ($status !== PasswordBroker::RESET_LINK_SENT) {
-            LimiterGiveBack::apply($accountKey, 1);
+            LimiterGiveBack::apply($accountKey, 1, $accountEndsBy);
 
             return null;
         }

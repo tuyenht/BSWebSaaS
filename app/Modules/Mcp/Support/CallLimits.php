@@ -8,6 +8,7 @@ use App\Modules\Import\Actions\ImportImages;
 use App\Modules\Mcp\Enums\ToolProblem;
 use App\Modules\Mcp\Exceptions\ToolRefused;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterGiveBack;
 use Illuminate\Support\Facades\RateLimiter;
 
 /**
@@ -76,18 +77,18 @@ final readonly class CallLimits
 
     /**
      * Counts $many drafts before they are written, or none and refuses. Those that were not tried after all are given
-     * back (giveBackDrafts).
+     * back (giveBackDrafts), with the moment this returns: the latest one at which the day they count for can end.
      *
      * @throws ToolRefused
      */
-    public function takeDrafts(Connection $connection, int $many): void
+    public function takeDrafts(Connection $connection, int $many): int
     {
-        self::reserve(self::draftKey($connection), $many, self::DRAFTS_A_DAY);
+        return self::reserve(self::draftKey($connection), $many, self::DRAFTS_A_DAY);
     }
 
-    public function giveBackDrafts(Connection $connection, int $many): void
+    public function giveBackDrafts(Connection $connection, int $many, int $endsBy): void
     {
-        self::giveBack(self::draftKey($connection), $many);
+        LimiterGiveBack::apply(self::draftKey($connection), $many, $endsBy);
     }
 
     /**
@@ -105,14 +106,14 @@ final readonly class CallLimits
      *
      * @throws ToolRefused
      */
-    public function takeRedirects(Connection $connection, int $many): void
+    public function takeRedirects(Connection $connection, int $many): int
     {
-        self::reserve(self::redirectKey($connection), $many, self::REDIRECTS_A_DAY);
+        return self::reserve(self::redirectKey($connection), $many, self::REDIRECTS_A_DAY);
     }
 
-    public function giveBackRedirects(Connection $connection, int $many): void
+    public function giveBackRedirects(Connection $connection, int $many, int $endsBy): void
     {
-        self::giveBack(self::redirectKey($connection), $many);
+        LimiterGiveBack::apply(self::redirectKey($connection), $many, $endsBy);
     }
 
     /** @throws ToolRefused */
@@ -124,28 +125,20 @@ final readonly class CallLimits
     }
 
     /**
-     * Counted and judged in one step, for two calls write at once.
+     * Counted and judged in one step, for two calls write at once. Returns the latest moment the day counted for can end.
      *
      * @throws ToolRefused
      */
-    private static function reserve(string $key, int $many, int $most): void
+    private static function reserve(string $key, int $many, int $most): int
     {
-        if (RateLimiter::increment($key, self::DAY, $many) > $most) {
-            self::giveBack($key, $many);
+        $counted = RateLimiter::increment($key, self::DAY, $many);
+        $endsBy = LimiterGiveBack::endsBy(self::DAY);
+        if ($counted > $most) {
+            LimiterGiveBack::apply($key, $many, $endsBy);
             self::over($key);
         }
-    }
 
-    /** A counter that ended since these were counted holds none of them: what would take it below 0 is put back. */
-    private static function giveBack(string $key, int $many): void
-    {
-        if ($many <= 0) {
-            return;
-        }
-        $left = RateLimiter::decrement($key, self::DAY, $many);
-        if ($left < 0) {
-            RateLimiter::increment($key, self::DAY, min($many, -$left));
-        }
+        return $endsBy;
     }
 
     /**

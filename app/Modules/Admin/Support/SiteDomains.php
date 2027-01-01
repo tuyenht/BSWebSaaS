@@ -10,6 +10,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterTake;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Actions\AttachDomain;
 use App\Modules\Tenancy\Actions\CheckDomain;
@@ -38,7 +39,6 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
-use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
 
 /**
@@ -329,7 +329,7 @@ final readonly class SiteDomains
             }
 
             $limit = Cast::int(config('support.help_requests_per_hour'), 3);
-            if (! RateLimiter::attempt('domain-help:'.$siteId, $limit, fn (): bool => true, 3600)) {
+            if (! LimiterTake::one('domain-help:'.$siteId, $limit, 3600)) {
                 throw new DomainChangeRejectedException('too_many_attempts');
             }
 

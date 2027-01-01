@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
+use Tests\Fixtures\LastPlaceTaken;
 
 /*
  * The audit log is one table per calendar month (UTC). The app (app_user, the default connection
@@ -540,6 +541,16 @@ it('refuses a wrong password, and stops trying after five within a minute', func
     }
 
     expect(amRefusal($purge('password'), 'password'))->toStartWith(explode(':seconds', __('admin.audit.purge.throttled'))[0])
+        ->and(amExists($month))->toBeTrue();
+});
+
+it('does not check a password once another try at the same moment has used the last of the five', function (): void {
+    $actor = amOperator('super_admin');
+    $month = amMonth(-13);
+    LastPlaceTaken::on('audit-month-purge:'.$actor->id, PurgeAuditMonth::ATTEMPTS, 60);
+
+    expect(amRefusal(fn () => app(PurgeAuditMonth::class)->handle($actor, $month, 'password'), 'password'))
+        ->toStartWith(explode(':seconds', __('admin.audit.purge.throttled'))[0])
         ->and(amExists($month))->toBeTrue();
 });
 

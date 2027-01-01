@@ -168,18 +168,16 @@ final class ImportRedirects extends WebsiteTool
     private function add(Connection $connection, RedirectRound $round, ImportBatch $batch, string $language): RedirectRound
     {
         $many = $batch->trial ? 0 : count($batch->items);
-        if ($many > 0) {
-            $this->limits->takeRedirects($connection, $many);
-        }
+        $endsBy = $many > 0 ? $this->limits->takeRedirects($connection, $many) : 0;
         try {
             // the import says why a redirect was refused in the language of the application: here the person's
             $round = $round->reported($this->withLocale($language, fn (): ImportReport => $this->redirects->handle($connection->siteId(), $batch, $connection->person)));
         } catch (AuthorizationException|SiteNotActive $refused) {
             // before the first one; of a call that broke off in another way nothing is known, and all stay counted
-            $this->limits->giveBackRedirects($connection, $many);
+            $this->limits->giveBackRedirects($connection, $many, $endsBy);
             throw new ToolRefused($refused instanceof SiteNotActive ? ToolProblem::WebsiteClosed : ToolProblem::Forbidden);
         }
-        $this->limits->giveBackRedirects($connection, $many - $round->tried());
+        $this->limits->giveBackRedirects($connection, $many - $round->tried(), $endsBy);
 
         return $round;
     }

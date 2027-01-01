@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Livewire;
 use Tests\Fixtures\FakeDns;
+use Tests\Fixtures\LastPlaceTaken;
 
 /*
  * «Nâng cao — các dòng xác thực tên miền» of the Email screen: «Kiểm tra & lưu kết nối» starts a
@@ -278,6 +279,17 @@ it('ends an older chain when the check is pressed again, or when the setup chang
     edcStore(1, 'khac.vn');
     expect(app(MailDnsCheck::class)->run(1, $new))->toBeNull();
     edcBox(edcAdmin(), 'khac.vn')->assertSee('Chạy sau khi bạn bấm Kiểm tra &amp; lưu', false)->assertDontSee('Đang chờ tên miền nhận');
+});
+
+it('starts no check when another press at the same moment took the last one', function (): void {
+    $this->freezeTime();
+    Queue::fake();
+    edcStore(1, 'congty.vn');
+    LastPlaceTaken::on('mail-dns-check:1', MailDnsCheck::PRESSES, 600);
+
+    expect(app(Tenancy::class)->enter(1, fn (): ?int => app(MailDnsCheck::class)->start(1)))->toBe(600)
+        ->and(edcDns())->toBeNull();
+    Queue::assertNothingPushed();
 });
 
 it('refuses a fourth press within ten minutes, in plain words, and starts nothing', function (): void {

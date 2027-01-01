@@ -134,11 +134,12 @@ final class EmailChange
             // or more at once, one may be refused while another's count is on its way back: never one too many.
             $counted = [];
             foreach ($caps as $cap => [$key, $max]) {
-                $counted[] = $key;
-                if (RateLimiter::hit($key, 3600) > $max) {
+                $hits = RateLimiter::hit($key, 3600);
+                $counted[$key] = LimiterGiveBack::endsBy(3600);
+                if ($hits > $max) {
                     $full[$cap] = [$key, $max];
-                    foreach ($counted as $taken) {
-                        LimiterGiveBack::apply($taken, 1);
+                    foreach ($counted as $taken => $endsBy) {
+                        LimiterGiveBack::apply($taken, 1, $endsBy);
                     }
                     break;
                 }

@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Http\Controllers;
 
+use App\Modules\Shared\Support\LimiterTake;
 use App\Modules\Storefront\Support\VisitorLimit;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\RateLimiter;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -72,10 +72,9 @@ final readonly class RecordCspReport
 
         $lines = 'csp-report-lines:'.$site->id();
         foreach (array_slice($this->violations($body), 0, self::MAX_ENTRIES) as $violation) {
-            if (RateLimiter::tooManyAttempts($lines, self::MAX_LINES_PER_SITE)) {
+            if (! LimiterTake::one($lines, self::MAX_LINES_PER_SITE, self::DECAY_SECONDS)) {
                 break;
             }
-            RateLimiter::hit($lines, self::DECAY_SECONDS);
             Log::warning('csp-report', ['site_id' => $site->id(), ...$violation]);
         }
 

@@ -9,6 +9,7 @@ use App\Modules\Audit\Support\AuditMonths;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterTake;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
@@ -96,13 +97,12 @@ final class PurgeAuditMonth
         }
 
         $key = 'audit-month-purge:'.Cast::int($actor->getKey());
-        if (RateLimiter::tooManyAttempts($key, self::ATTEMPTS)) {
-            throw ValidationException::withMessages(['password' => __('admin.audit.purge.throttled', ['seconds' => RateLimiter::availableIn($key)])]);
+        // the try is counted before it is checked; a right password clears the count
+        if (! LimiterTake::one($key, self::ATTEMPTS, 60)) {
+            throw ValidationException::withMessages(['password' => __('admin.audit.purge.throttled', ['seconds' => max(1, RateLimiter::availableIn($key))])]);
         }
 
         if (! Hash::check($password, $hash)) {
-            RateLimiter::hit($key, 60);
-
             throw ValidationException::withMessages(['password' => __('admin.audit.purge.wrong_password')]);
         }
 
