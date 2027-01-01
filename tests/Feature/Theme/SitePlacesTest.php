@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteProfileTranslation;
@@ -69,16 +68,20 @@ it('shows a head office that is also typed in the list once, and the same street
 it('changes the footer, the contact page’s map and the structured data with one address, on that website only', function (): void {
     StorefrontCards::reset();
     $siteId = StorefrontCards::site();
-    app(Tenancy::class)->enter($siteId, function (): void {
-        SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'footer', 'value' => ['contact_title' => 'Liên hệ', 'factories' => [['key' => 'kho', 'title' => 'Kho Bắc', 'address' => 'Số 9 Đường Kho', 'map_query' => 'Kho Bắc']]]]);
-        StorefrontCards::page('/lien-he-moi', 'Liên hệ', [['type' => 'form', 'props' => ['form_key' => 'contact', 'map_source' => 'branches']]]);
-    });
-    $move = fn (string $street) => app(Tenancy::class)->enter($siteId, function () use ($street): void {
+    $otherId = StorefrontCards::site('Xưởng Hai', 'hai.platform.test');
+    foreach ([$siteId => 'Kho Bắc', $otherId => 'Kho Nam'] as $id => $store) {
+        app(Tenancy::class)->enter($id, function () use ($store): void {
+            SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'footer', 'value' => ['contact_title' => 'Liên hệ', 'factories' => [['key' => 'kho', 'title' => $store, 'address' => 'Số 9 Đường Kho', 'map_query' => $store]]]]);
+            StorefrontCards::page('/lien-he-moi', 'Liên hệ', [['type' => 'form', 'props' => ['form_key' => 'contact', 'map_source' => 'branches']]]);
+        });
+    }
+    $move = fn (string $street, ?int $id = null) => app(Tenancy::class)->enter($id ?? $siteId, function () use ($street): void {
         $profile = SiteProfile::query()->firstOrFail();
         $profile->update(['address_line' => $street, 'ward' => null, 'province' => 'Tỉnh Mẫu']);
         SiteProfileTranslation::query()->where('site_profile_id', $profile->id)->update(['address_line' => null]);
     });
-    $page = fn (): string => $this->get('http://mau.platform.test/lien-he-moi')->assertOk()->getContent();
+    $page = fn (string $host = 'mau'): string => $this->get("http://{$host}.platform.test/lien-he-moi")->assertOk()->getContent();
+    $move('Số 7 Đường Hai', $otherId);
 
     $move('Số 1 Đường Cũ');
     expect($page())->toContain('Trụ sở chính: Số 1 Đường Cũ, Tỉnh Mẫu')
@@ -88,5 +91,6 @@ it('changes the footer, the contact page’s map and the structured data with on
     $move('Số 2 Đường Mới');
     expect($page())->not->toContain('Đường Cũ')->toContain('Trụ sở chính: Số 2 Đường Mới, Tỉnh Mẫu')
         ->toContain('q='.rawurlencode('Số 2 Đường Mới, Tỉnh Mẫu'))->toContain('"streetAddress":"Số 2 Đường Mới"');
-    expect(app(Tenancy::class)->enter(2, fn () => app(SiteIdentity::class)->for('vi'))['address'] ?? '')->not->toContain('Đường Mới');
+    expect($page('hai'))->toContain('Trụ sở chính: Số 7 Đường Hai, Tỉnh Mẫu')->toContain('<span class="sf-bmap__tab-name">Kho Nam</span>')
+        ->not->toContain('Đường Mới')->not->toContain('Kho Bắc');
 });
