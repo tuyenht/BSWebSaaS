@@ -17,7 +17,11 @@ use App\Modules\Storefront\Support\SlotContext;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ButtonLink;
+use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\ItemFields;
+use App\Modules\Theme\Components\SchemaHtml;
+use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Rendering\PageContents;
 use App\Modules\Theme\Rendering\PageFrame;
 use App\Modules\Theme\Rendering\TemplateCatalog;
@@ -35,6 +39,9 @@ use Livewire\Attributes\Locked;
  */
 trait EditsPageFrame
 {
+    /** Blocks that lead on by what they are: a form, a way to call, or a list whose cards are links. */
+    private const array LEADING = ['consult', 'form', 'recent_posts', 'category_list', 'latest_posts', 'entry_grid', 'product_grid'];
+
     /**
      * Every part of the frame, always in PageFrame's order; [] on a post, and on a form opened before the
      * field existed: a save then leaves the stored frame as it is.
@@ -162,6 +169,34 @@ trait EditsPageFrame
         $this->pageFrame = $this->kindHome ? PageFrame::forHome($frame) : $frame;
     }
 
+    /**
+     * The frame the page would take from a ready-made page that brings $frame (put in place of the page's
+     * blocks, or onto an empty page); null when the page keeps its own: the template has none, the page has
+     * no frame to change here (a post, a form that did not read it, another language than the default:
+     * nothing is said then), or it would be the one it has. As a pick: the side column's source stays, the
+     * Home page keeps a footer, and a legal text keeps the parts it does not offer.
+     *
+     * @param  Frame|null  $frame
+     * @return Frame|null
+     */
+    private function frameFromTemplate(?array $frame): ?array
+    {
+        if ($frame === null || $this->type !== 'page' || $this->pageFrame === [] || $this->sharedLocked()) {
+            return null;
+        }
+        $now = PageFrame::read($this->pageFrame);
+        $next = PageFrame::read(['side_from' => $now['side_from']] + $frame);
+        if ($this->frameLegal()) {
+            $next = PageFrame::read(['toc' => $now['toc'], 'side' => $now['side']] + $next);
+        }
+        if ($this->kindHome) {
+            // read again: forHome puts the footer first, and the order of the parts is part of the comparison
+            $next = PageFrame::read(PageFrame::forHome($next));
+        }
+
+        return $next === $now ? null : $next;
+    }
+
     /** In another language, and on a form that did not read the frame, nothing changes; why is said. */
     private function frameLocked(): bool
     {
@@ -187,8 +222,17 @@ trait EditsPageFrame
      */
     private function frameShown(): array
     {
-        $frame = PageFrame::read($this->pageFrame);
+        return $this->frameOnPage(PageFrame::read($this->pageFrame));
+    }
 
+    /**
+     * What a page of this kind draws of a frame.
+     *
+     * @param  Frame  $frame
+     * @return Frame
+     */
+    private function frameOnPage(array $frame): array
+    {
         return $this->frameLegal() ? PageFrame::withoutBeside($frame) : $frame;
     }
 
@@ -317,7 +361,12 @@ trait EditsPageFrame
         $shown = array_values(array_filter($blocks, static fn (mixed $block): bool => is_array($block) && ! HiddenBlocks::is($block)));
         $first = $shown[0] ?? null;
         $warnings = [];
-        if ($frame['head'] === 'over' && ! PageFrame::liesUnder(is_array($first) ? $first : null) && ! BlockReference::is($first ?? [])) {
+        foreach (['head', 'foot'] as $part) {
+            if (! in_array($frame[$part], PageFrame::drawn($part), true)) {
+                $warnings[] = Cast::string(__('entries.fr.w_later', ['part' => PageFrameNames::part($part), 'value' => PageFrameNames::value($part, $frame[$part])]));
+            }
+        }
+        if ($frame['head'] === 'over' && in_array('over', PageFrame::drawn('head'), true) && ! PageFrame::liesUnder(is_array($first) ? $first : null) && ! BlockReference::is($first ?? [])) {
             $warnings[] = Cast::string(__($first === null ? 'entries.fr.w_over_empty' : 'entries.fr.w_over'));
         }
         $named = count(array_filter($entries, static fn (array $entry): bool => ! $entry['hide'] && $entry['label'] !== ''));
@@ -329,8 +378,8 @@ trait EditsPageFrame
             $warnings[] = Cast::string(__($frame['side_from'] === 'group' ? 'entries.fr.w_side_group' : 'entries.fr.w_side_shared'));
         }
         // the links of the side column lead on as well: the pages of the group, or what its blocks hold
-        $beside = $side !== null && $side !== [] && ($frame['side_from'] === 'group' || array_any($side, self::leadsOn(...)));
-        if ($frame['head'] === 'none' && $frame['foot'] === 'none' && ! $beside && ! array_any($shown, self::leadsOn(...))) {
+        $beside = $side !== null && $side !== [] && ($frame['side_from'] === 'group' || array_any($side, $this->leadsOn(...)));
+        if ($frame['head'] === 'none' && $frame['foot'] === 'none' && ! $beside && ! array_any($shown, $this->leadsOn(...))) {
             $warnings[] = Cast::string(__('entries.fr.w_dead_end'));
         }
 
@@ -354,32 +403,92 @@ trait EditsPageFrame
         }
         $slots = app(ReusableBlockExpander::class)->expand([], app(SlotContext::class)->blocks(['post_aside'], $this->locale, null), $this->locale)['slots'];
 
-        return SlotContext::besideAPage($slots['post_aside'] ?? []);
+        // a document card is drawn with its title and its link only
+        return array_values(array_filter(SlotContext::besideAPage($slots['post_aside'] ?? []), fn (array $block): bool => ($block['type'] ?? null) !== 'file_card'
+            || (trim(Cast::string(data_get($block, 'props.title'))) !== '' && $this->leadsOn($block))));
     }
 
     /**
-     * Whether a block gives the visitor somewhere to go: a call, a form, a list of links, a shared block (not
-     * read here), or a button or link of its own or of one of its items, an older address or a typed one.
+     * Whether a block gives the visitor somewhere to go: a form or a way to call, a list whose cards are links, a
+     * shared block (not read here), a link in its formatted text, or a button or link the block's own schema
+     * names as one and the page draws. A picture's or a video's address is none.
      */
-    private static function leadsOn(mixed $block): bool
+    private function leadsOn(mixed $block): bool
     {
         if (! is_array($block)) {
             return false;
         }
+        $type = Cast::string($block['type'] ?? null);
+        $props = self::drawn($type, Cast::arr($block['props'] ?? null));
+        $own = match ($type) {
+            'contact' => array_any(['phone', 'email', 'zalo', 'map_embed'], static fn (string $key): bool => SectionProps::text($props, $key) !== ''),
+            'hero_slider' => $props !== [] && match (SectionProps::choice($props, 'cat_from', SectionProps::SLIDER_LISTS)) {
+                'cats' => true,
+                'menu' => preg_match(SectionProps::ULID_PATTERN, SectionProps::text($props, 'cat_menu')) === 1,
+                default => false,
+            },
+            default => in_array($type, self::LEADING, true),
+        };
+        if ($own || BlockReference::is($block)) {
+            return true;
+        }
+        $registry = app(ComponentRegistry::class);
+        if (! $registry->has($type)) {
+            return false;
+        }
+        $schema = $registry->schemaFor($type);
 
-        return in_array($block['type'] ?? null, ['cta', 'contact', 'consult', 'form', 'quick_links'], true) || BlockReference::is($block)
-            || self::holdsLink(Cast::arr($block['props'] ?? null));
+        return self::drawsButton($props, $schema)
+            || array_any(SchemaHtml::values($props, $schema), static fn (string $html): bool => preg_match('/<a\s[^>]*href=/i', $html) === 1);
     }
 
-    /** @param  array<array-key, mixed>  $props */
-    private static function holdsLink(array $props): bool
+    /**
+     * The props without what the page leaves out: a slide with neither photo nor heading, and the whole slider when
+     * none is left; a plan without a name, and the whole table under two plans. A features card's link covers the
+     * card, so one without a title still counts as having something to press.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array<array-key, mixed>
+     */
+    private static function drawn(string $type, array $props): array
     {
-        foreach ($props as $key => $value) {
-            $key = (string) $key;
-            if (is_string($value) && ($key === 'url' || str_ends_with($key, '_url')) && ButtonLink::legacy($value) !== null) {
-                return true;
-            }
-            if (is_array($value) && (str_ends_with($key, ButtonLink::SUFFIX) ? ButtonLink::isSet($value) : self::holdsLink($value))) {
+        $kept = static fn (string $list, int $least, string ...$any): array => count($items = array_filter(
+            Cast::arr($props[$list] ?? null),
+            static fn (mixed $item): bool => is_array($item) && array_any($any, static fn (string $key): bool => SectionProps::text($item, $key) !== ''),
+        )) < $least ? [] : [...$props, $list => $items];
+
+        return match ($type) {
+            'hero_slider' => $kept('slides', 1, 'image_url', 'heading'),
+            'pricing' => $kept('plans', 2, 'name'),
+            'features' => [...$props, 'items' => array_map(
+                static fn (mixed $item): mixed => is_array($item) ? [...$item, 'title' => SectionProps::text($item, 'title', '-')] : $item,
+                Cast::arr($props['items'] ?? null),
+            )],
+            default => $props,
+        };
+    }
+
+    /**
+     * Whether a button or link named by the schema, in the block or in an item of its lists, is one the page draws:
+     * it goes somewhere (the button as it was set, else the older address, as ButtonLink::of reads them) and it has
+     * something to press, its text or, for a link on a picture (the one that has an `alt`), the picture.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @param  array<array-key, mixed>  $schema
+     */
+    private static function drawsButton(array $props, array $schema): bool
+    {
+        foreach ($schema as $prop => $spec) {
+            $label = ButtonLink::labelProp($spec);
+            if ($label !== null) {
+                $do = $props[$prop.ButtonLink::SUFFIX] ?? null;
+                $press = isset($schema['alt']) ? array_keys(array_filter($schema, static fn (mixed $field): bool => is_array($field) && ($field['type'] ?? null) === 'image')) : [$label];
+                if ((is_array($do) ? ButtonLink::isSet($do) : ButtonLink::legacy($props[$prop] ?? null) !== null)
+                    && array_any($press, static fn (int|string $key): bool => SectionProps::text($props, (string) $key) !== '')) {
+                    return true;
+                }
+            } elseif (is_array($spec) && ($spec['type'] ?? null) === 'list' && is_array($spec['of'] ?? null) && ! isset($spec['of']['type'])
+                && array_any(Cast::arr($props[$prop] ?? null), static fn (mixed $item): bool => is_array($item) && self::drawsButton($item, ItemFields::of($spec, $item)))) {
                 return true;
             }
         }

@@ -433,7 +433,7 @@ it('says what a visitor would not get from the frame with the page\'s own blocks
         foreach ([
             ['type' => 'hero', 'props' => ['heading' => 'Ảnh', 'cta_label' => 'Xem', 'cta_url' => '/san-pham']],
             ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Ảnh', 'cta_label' => 'Xem', 'cta_url' => '/san-pham']]]],
-            ['type' => 'cta', 'props' => ['heading' => 'Gọi ngay']],
+            ['type' => 'cta', 'props' => ['heading' => 'Gọi ngay', 'button_label' => 'Gọi', 'button_url' => '/lien-he']],
         ] as $n => $block) {
             pgFrEdForm($user, pgFrEdPage([$block, ...pgFrEdBlocks('Một')], slug: 'trang-'.$n))->call('openBuilder')
                 ->call('pickPageFrame', 'over')->assertDontSee($over)
@@ -456,7 +456,46 @@ it('calls a page with neither header nor footer a dead end only when no block of
     'a button in a column' => [['type' => 'columns', 'props' => ['items' => [['kind' => 'button', 'col' => '1', 'label' => 'Xem', 'url' => '/x']]]], false],
     'a card that links' => [['type' => 'features', 'props' => ['heading' => 'F', 'items' => [['title' => 'X', 'url' => '/x']]]], false],
     'a button that names nothing yet' => [['type' => 'hero', 'props' => ['heading' => 'H', 'cta_label' => 'Xem', 'cta_url_do' => ['k' => 'page', 'page' => '']]], true],
+    'a button emptied, with an older address left' => [['type' => 'hero', 'props' => ['heading' => 'H', 'cta_label' => 'Xem', 'cta_url' => '/x', 'cta_url_do' => ['k' => 'page', 'page' => '']]], true],
+    'a video, whose address is no link' => [['type' => 'video', 'props' => ['heading' => 'V', 'url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ']], true],
+    'a photo kept by its address' => [['type' => 'hero', 'props' => ['heading' => 'H', 'image_url' => '/images/a.jpg']], true],
+    'a closing call without a button' => [['type' => 'cta', 'props' => ['heading' => 'Gọi ngay']], true],
+    'a link in a text' => [['type' => 'richtext_html', 'props' => ['html' => '<p><a href="/lien-he">Liên hệ</a></p>']], false],
+    'a text without a link' => [['type' => 'richtext_html', 'props' => ['html' => '<p>Liên hệ</p>']], true],
+    'a list of posts' => [['type' => 'entry_grid', 'props' => ['heading' => 'Tin']], false],
+    'a list of products' => [['type' => 'product_grid', 'props' => ['heading' => 'SP']], false],
+    'a slider beside the website\'s categories' => [['type' => 'hero_slider', 'props' => ['cat_from' => 'cats', 'slides' => [['heading' => 'x']]]], false],
+    'a slider alone' => [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'x']]]], true],
+    'branches, which print no link' => [['type' => 'branches', 'props' => ['heading' => 'Chi nhánh']], true],
+    'a contact block with a number' => [['type' => 'contact', 'props' => ['phone' => '0900 000 000']], false],
+    'a contact block with an address alone' => [['type' => 'contact', 'props' => ['address' => '1 Phố Huế']], true],
+    'a slider whose menu is not picked yet' => [['type' => 'hero_slider', 'props' => ['cat_from' => 'menu', 'slides' => [['heading' => 'x']]]], true],
+    'a slider beside a menu' => [['type' => 'hero_slider', 'props' => ['cat_from' => 'menu', 'cat_menu' => '01hzzzzzzzzzzzzzzzzzzzzzzz', 'slides' => [['heading' => 'x']]]], false],
+    'an advertising photo that links' => [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'x']], 'ads' => [['image_url' => '/images/a.jpg', 'url' => '/x']]]], false],
+    'an advertising link without its photo' => [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'x']], 'ads' => [['alt' => 'Giảm giá', 'url' => '/x']]]], true],
+    'a button without its text' => [['type' => 'hero', 'props' => ['heading' => 'H', 'cta_url' => '/x']], true],
+    'a photo that links in a column' => [['type' => 'columns', 'props' => ['items' => [['kind' => 'image', 'col' => '1', 'image' => '/images/a.jpg', 'url' => '/x']]]], false],
+    'a button turned into a text in a column' => [['type' => 'columns', 'props' => ['items' => [['kind' => 'text', 'col' => '1', 'text' => 'Chữ', 'label' => 'Xem', 'url' => '/x']]]], true],
+    'a card that links, without a title' => [['type' => 'features', 'props' => ['items' => [['text' => 'Chữ', 'url' => '/x']]]], false],
+    'a slide the page leaves out' => [['type' => 'hero_slider', 'props' => ['cat_from' => 'cats', 'slides' => [['cta_label' => 'Xem', 'cta_url' => '/x']]]], true],
+    'two plans with a button' => [['type' => 'pricing', 'props' => ['plans' => [['name' => 'A', 'cta_label' => 'Chọn', 'cta_url' => '/x'], ['name' => 'B']]]], false],
+    'a table of one named plan' => [['type' => 'pricing', 'props' => ['plans' => [['name' => 'A', 'cta_label' => 'Chọn', 'cta_url' => '/x'], ['name' => '']]]], true],
     'a card without a link' => [['type' => 'features', 'props' => ['heading' => 'F', 'items' => [['title' => 'X', 'url' => '']]]], true],
+]);
+
+it('says of a frame the website does not draw yet that visitors see the website\'s own', function (array $frame): void {
+    $user = pgFrEdMember();
+    config()->set('storefront.page_frame', ['head' => ['site', 'none'], 'foot' => ['site', 'none']]);
+    app(Tenancy::class)->enter(1, function () use ($user, $frame): void {
+        $page = pgFrEdPage(pgFrEdBlocks('Một'), ['frame' => $frame]);
+        pgFrEdForm($user, $page)->assertSee('khách đang thấy đầu trang và chân trang chung của website')
+            ->call('openBuilder')->assertSee('chưa áp dụng được: khách đang thấy phần chung của website')
+            ->assertDontSee('Khối đầu tiên không phải ảnh lớn');
+        expect($page->fresh()->meta)->toEqual(['frame' => $frame]);
+    });
+})->with([
+    'a small header and footer' => [['head' => 'mini', 'foot' => 'mini']],
+    'a header over the photo' => [['head' => 'over']],
 ]);
 
 it('counts the side column as a way on', function (): void {
@@ -472,8 +511,8 @@ it('counts the side column as a way on', function (): void {
 it('says when the side column has nothing to show, and no longer once it has', function (): void {
     $user = pgFrEdMember();
     app(Tenancy::class)->enter(1, function () use ($user): void {
-        $group = 'Chưa có trang nào cùng nhóm với trang này';
-        $shared = 'Khối dùng chung «Cột tư vấn» chưa có nội dung';
+        $group = 'Chưa có trang đã đăng nào cùng nhóm với trang này';
+        $shared = 'Cột này lấy nội dung ở «Cột bên của bài viết»';
         $page = pgFrEdPage(pgFrEdBlocks('Một'));
         $form = pgFrEdForm($user, $page)->call('openBuilder')->assertDontSee($group)
             ->call('pickPageFrame', 'side')->assertSee($group)->assertDontSee($shared)
@@ -493,16 +532,18 @@ it('reads the website\'s own side column as a visitor gets it beside a page', fu
         $held = ContentBlock::query()->create(['key' => 'cot-ben', 'name' => 'Cột bên', 'region' => 'inline', 'status' => in_array('draft', $blocks, true) ? 'draft' : 'published']);
         $held->translations()->create(['locale' => 'vi', 'body' => ['blocks' => [['type' => 'consult', 'props' => ['heading' => 'Cần tư vấn?']]]]]);
         $list = array_map(static fn (string $type): array => in_array($type, ['draft', 'published'], true)
-            ? ['type' => 'reusable_ref', 'props' => ['block' => $held->ulid]] : ['type' => $type, 'props' => ['heading' => 'Khối']], $blocks);
+            ? ['type' => 'reusable_ref', 'props' => ['block' => $held->ulid]] : ['type' => strtok($type, ' '), 'props' => ['heading' => 'Khối', 'title' => 'Bảng giá', 'url' => str_ends_with($type, 'linked') ? '/bang-gia.pdf' : '']], $blocks);
         SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'layout_blocks', 'value' => ['post_aside' => ['vi' => ['blocks' => $list]]]]);
 
-        $shared = 'Khối dùng chung «Cột tư vấn» chưa có nội dung';
+        $shared = 'Cột này lấy nội dung ở «Cột bên của bài viết»';
         $form = pgFrEdForm($user, pgFrEdPage(pgFrEdBlocks('Một')))->call('openBuilder')->call('pickPageFrame', 'side')->call('setPageFrame', 'side_from', 'shared');
         $empty ? $form->assertSee($shared) : $form->assertDontSee($shared);
     });
 })->with([
     'only the newest posts, which a page has none of' => [['recent_posts', 'category_list'], true],
     'a shared block still a draft' => [['draft'], true],
+    'a document card with no document yet' => [['file_card'], true],
+    'a document card' => [['file_card linked'], false],
     'a shared block' => [['published'], false],
     'a box to ask for advice' => [['recent_posts', 'consult'], false],
 ]);

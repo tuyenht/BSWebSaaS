@@ -42,6 +42,10 @@
             <span class="pb-lib__ic" aria-hidden="true"><x-bs-admin::icon name="ri-layout-grid" :class="$libIcon" /></span>
             <span class="pb-lib__tx"><span class="pb-lib__n">{{ __('entries.pb.tpl_card') }}</span><span class="pb-lib__d">{{ __('entries.pb.tpl_card_d') }}</span></span>
         </button>
+        <button type="button" class="pb-lib pb-lib--ref mb-2.5" x-on:click="$dispatch('bs-ins-pick', { at: null })" data-ready-open>
+            <span class="pb-lib__ic bg-[color-mix(in_srgb,var(--color-primary-text)_12%,var(--color-surface))] text-primary-text" aria-hidden="true"><x-bs-admin::icon name="ri-layout-masonry" :class="$libIcon" /></span>
+            <span class="pb-lib__tx"><span class="pb-lib__n text-primary-text">{{ __('entries.pb.ready_card') }}</span><span class="pb-lib__d">{{ __('entries.pb.ready_card_d') }}</span></span>
+        </button>
         @if ($sharedPicker ?? null)
             <button type="button" class="pb-lib pb-lib--ref mb-2.5" x-on:click="$dispatch('bs-ref-pick')" data-ref-open="rail">
                 <span class="pb-lib__ic bg-[color-mix(in_srgb,var(--color-primary-text)_12%,var(--color-surface))] text-primary-text" aria-hidden="true"><x-bs-admin::icon name="ri-stack" :class="$libIcon" /></span>

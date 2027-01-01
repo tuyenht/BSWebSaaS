@@ -99,6 +99,23 @@ final class PageFrame
     }
 
     /**
+     * The same frame with the website's own header or footer in place of one it cannot draw yet.
+     *
+     * @param  Frame  $frame
+     * @return Frame
+     */
+    public static function asDrawn(array $frame): array
+    {
+        foreach (['head', 'foot'] as $part) {
+            if (! in_array($frame[$part], self::drawn($part), true)) {
+                $frame[$part] = self::SITE[$part];
+            }
+        }
+
+        return $frame;
+    }
+
+    /**
      * The same frame on the layout with a table of contents of its own (a legal text).
      *
      * @param  Frame  $frame

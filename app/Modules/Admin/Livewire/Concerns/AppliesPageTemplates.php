@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\Builder\PageTemplateLibrary;
 use App\Modules\Admin\Support\Builder\TemplateMedia;
 use App\Modules\Admin\Support\Builder\TemplateRefused;
+use App\Modules\Admin\Support\Entries\PageFrameNames;
 use App\Modules\Admin\Support\Entries\SharedBlockPicker;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Support\BlockIds;
@@ -25,7 +26,8 @@ use Illuminate\Support\Facades\Gate;
  * with the answer, say) gets the question again with its blocks counted anew, so what goes is always
  * what was asked about. Either way the layout changes in one request, so «Hoàn tác» takes it back as
  * one step. Its pictures are this website's library pictures (TemplateMedia: copied once, used again
- * after); the question copies nothing. A layout «Hoàn tác» would not take back (more bytes than a page
+ * after); the question copies nothing. A template that brings a «Khung trang» gives it to an empty or a
+ * replaced page (EditsPageFrame::frameFromTemplate), and the question says so when it would change. A layout «Hoàn tác» would not take back (more bytes than a page
  * may hold, say) is never replaced: the question says why and the page stays. The template is written in
  * Vietnamese: in another language it is still inserted, and the message says the text is to be translated;
  * a template's legal note («Lưu ý») is said too. Nothing is saved: the page is saved as any other edit.
@@ -45,7 +47,7 @@ trait AppliesPageTemplates
      * position of its first block; when nothing was applied, `error` says why in plain words (also the
      * `blocks` error), for the dialog to show it.
      *
-     * @return array{at: int}|array{error: string}|array{ask: array{n: int, m: int, name: string, page: string, v: int, why?: string, both?: bool}}
+     * @return array{at: int}|array{error: string}|array{ask: array{n: int, m: int, name: string, page: string, v: int, frame?: string, why?: string, both?: bool}}
      */
     public function applyPageTemplate(mixed $key, mixed $mode = null, mixed $asked = null): array
     {
@@ -63,6 +65,7 @@ trait AppliesPageTemplates
         $why = Cast::string($tooBig ? __('entries.tpl.err_undo_big', ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)]) : __('entries.tpl.err_undo_parts'));
         if ($had > 0 && (($mode !== 'append' && $mode !== 'replace') || ! $this->askedOnThisLayout($asked))) {
             $page = trim($this->title);
+            $frame = $stays ? null : $this->frameFromTemplate($template['frame']);
 
             return ['ask' => [
                 'n' => $had,
@@ -70,7 +73,10 @@ trait AppliesPageTemplates
                 'name' => $template['label'],
                 'page' => $page !== '' ? $page : Cast::string(__('entries.untitled')),
                 'v' => $this->layoutVersionOut(),
-            ] + ($stays ? $this->whyStays($template['blocks'], $why, $tooBig) : [])];
+            ] + ($frame === null ? [] : ['frame' => Cast::string(__('entries.tpl.ask_frame', [
+                'from' => PageFrameNames::summary($this->frameShown()),
+                'to' => PageFrameNames::summary($this->frameOnPage($frame)),
+            ]))]) + ($stays ? $this->whyStays($template['blocks'], $why, $tooBig) : [])];
         }
 
         $replace = $had > 0 && $mode === 'replace';
@@ -86,14 +92,27 @@ trait AppliesPageTemplates
         }
         // board 27 (applyTemplate): however it went in, no block is chosen after it
         $this->openBlock = null;
+        // in the same request as the blocks, so one step of «Hoàn tác» takes both back; added at the end, the frame stays
+        $frame = $replace || $had === 0 ? $this->frameFromTemplate($template['frame']) : null;
+        if ($frame !== null) {
+            $this->resetErrorBag('pageFrame');
+            $this->pageFrame = $frame;
+        }
         $blocks = array_slice($this->blocks, $at, count($template['blocks']));
 
         $lead = match (true) {
-            $replace => __('entries.tpl.replaced', ['n' => $had, 'name' => $template['label']]),
+            $replace => __($frame === null ? 'entries.tpl.replaced' : 'entries.tpl.replaced_frame', ['n' => $had, 'name' => $template['label']]),
             $had > 0 => __('entries.tpl.inserted', ['n' => count($blocks), 'name' => $template['label']]),
+            $frame !== null => __('entries.tpl.applied_frame', ['name' => $template['label'], 'frame' => PageFrameNames::summary($this->frameOnPage($frame))]),
             default => __('entries.tpl.applied', ['name' => $template['label']]),
         };
-        $this->dispatch('bs-toast', text: $this->templateToast(Cast::string($lead), $library->sampleCount($blocks), $template['note']));
+        $lead = Cast::string($lead);
+        if ($replace) {
+            $lead .= ' · '.Cast::string(__('entries.tpl.take_back'));
+        } elseif ($had > 0 && $this->pageFrame !== []) {
+            $lead .= ' · '.Cast::string(__('entries.tpl.frame_kept'));
+        }
+        $this->dispatch('bs-toast', text: $this->templateToast($lead, $library->sampleCount($blocks), $template['note']));
 
         return ['at' => $at];
     }
