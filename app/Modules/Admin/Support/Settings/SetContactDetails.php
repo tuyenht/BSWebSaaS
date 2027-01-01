@@ -19,7 +19,8 @@ use Illuminate\Support\Facades\Gate;
  * and its name, the other numbers, the email, the street, the short description and the app links. Only what is
  * given changes. A value the «Thông tin chung» screen has too is written through that screen's own store, by its
  * rules, so the two never say different things: while the business has a hotline alone, that is the number both
- * screens show as the main one, and a save keeps it as both, as «Thông tin chung» does.
+ * screens show as the main one, and a save keeps it as both, as «Thông tin chung» does (a service number, 1900…,
+ * too: it may stay as the main number, never be newly typed as one).
  *
  * Refused as a whole (conflict) when somebody changed any of these values since the caller read them, so a save
  * never undoes another's. Needs settings.manage, whatever screen calls it. Runs in the caller's transaction when
@@ -201,12 +202,13 @@ final class SetContactDetails
 
     /**
      * Words as somebody types them: '' when there is nothing to see in them. A character that is no text (a
-     * control character, or one that turns the direction of the words after it) is refused; a line break is one "\n".
+     * control character, or one that turns the direction of the words after it) is refused; a line break is one
+     * "\n", and a tab, which comes along with words copied from a table, a space.
      */
     private static function plain(mixed $value, string $field): string
     {
-        $value = is_string($value) ? str_replace(["\r\n", "\r"], "\n", $value) : throw new SettingsChangeRejected('text_invalid', $field);
-        if (preg_match('/(?!\n)\p{Cc}|[\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $value) !== 0) {
+        $value = is_string($value) ? str_replace(["\r\n", "\r", "\u{2028}", "\u{2029}", "\t"], ["\n", "\n", "\n", "\n", ' '], $value) : throw new SettingsChangeRejected('text_invalid', $field);
+        if (preg_match('/(?!\n)\p{Cc}|[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $value) !== 0) {
             throw new SettingsChangeRejected('text_invalid', $field);
         }
 
@@ -229,7 +231,7 @@ final class SetContactDetails
         if (mb_strlen($value) > MorePhones::MAX_LABEL) {
             throw new SettingsChangeRejected('label_long', $field);
         }
-        if (MorePhones::isNumber($value) && strlen((string) preg_replace('/\D/', '', $value)) >= 8) {
+        if (MorePhones::hasPhoneShape($value) && strlen((string) preg_replace('/\D/', '', $value)) >= 8) {
             throw new SettingsChangeRejected('label_is_number', $field);
         }
 

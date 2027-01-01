@@ -425,7 +425,8 @@ final class GeneralSettings extends Component
             'licenseDate' => $value === '' || self::isDate($value) ? null : __('admin.gs.err.licenseDate'),
             'moitUrl' => ($s['moitOn'] ?? false) !== true ? null
                 : ($value === '' ? __('admin.gs.req.moitUrl') : ($url($value) ? null : __('admin.gs.err.url'))),
-            'phone' => $value === '' || GeneralSettingsStore::isPhone($value) ? null : __('admin.gs.err.phone'),
+            // a number the business already has (a service number that was its hotline) never stops a save of the rest
+            'phone' => $value === '' || $value === ($this->saved['shared']['phone'] ?? null) || GeneralSettingsStore::isPhone($value) ? null : __('admin.gs.err.phone'),
             'email' => $value === '' || GeneralSettingsStore::isEmail($value) ? null : __('admin.gs.err.email'),
             'facebook', 'youtube', 'tiktok', 'instagram', 'linkedin' => $value === '' || $url($value) ? null : __('admin.gs.err.url'),
             'provinceId' => $value === '' || (ctype_digit($value) && Province::query()->whereNull('valid_to')->whereKey((int) $value)->exists()) ? null : __('admin.gs.err.provinceId'),
