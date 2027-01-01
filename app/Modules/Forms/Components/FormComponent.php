@@ -10,6 +10,7 @@ use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\LeadFileStorage;
 use App\Modules\Shared\Contracts\Component;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LeadForms;
 use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Theme\Chrome\BranchMap;
@@ -36,10 +37,11 @@ final class FormComponent implements Component
     public const string BY_ULID = 'form_ulid';
 
     /**
-     * The hidden field a form of the footer adds: which of them was sent (`ft`, `ft2`…), as the page's body may
-     * hold the same form. No form field can have this name: theirs start with a letter.
+     * What a form of the footer adds to the address it is sent to: which of them it is (`ft`, `ft2`…), as the
+     * page's body may hold the same form. In the address and not in a field: a post over PHP's size limit
+     * arrives with no fields at all. No form field can have this name: theirs start with a letter.
      */
-    public const string FROM_FIELD = '_from';
+    public const string FROM = '_from';
 
     /** The id a form's block prints (sections/form): the key reduced to [a-z0-9_]. */
     public static function domId(string $key): string
@@ -89,7 +91,7 @@ final class FormComponent implements Component
 
         $ulid = $props[self::BY_ULID] ?? null;
 
-        $form = Form::query()
+        $form = LeadForms::closed() ? null : Form::query()
             ->where(is_string($ulid) ? 'ulid' : 'key', is_string($ulid) ? strtoupper($ulid) : $key)
             ->where('status', 'active')
             ->with('fields')

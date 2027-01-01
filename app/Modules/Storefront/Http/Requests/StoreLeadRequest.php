@@ -287,7 +287,7 @@ final class StoreLeadRequest extends FormRequest
     /** What the sent form is called in the session: its key, and its place when that is the footer. */
     public function sentName(Form $form): string
     {
-        return FormComponent::sentName($form->key, $this->input(FormComponent::FROM_FIELD));
+        return FormComponent::sentName($form->key, $this->query(FormComponent::FROM));
     }
 
     /**

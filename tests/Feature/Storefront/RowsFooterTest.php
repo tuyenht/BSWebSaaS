@@ -11,6 +11,7 @@ use App\Modules\Cms\Models\MenuItemTranslation;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormField;
+use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
@@ -499,18 +500,19 @@ it('draws the form of a row beside the same form of the page, and answers on the
 
     [$html, $body, $footer] = $read();
     expect(rfTwice($html))->toBe([])
-        ->and($body)->toContain('id="lf-nhan_tin"')->not->toContain('name="_from"')
-        ->and($footer)->toContain('<div class="sf-rw__form sf-s sf-rw__set sf-s--sch-brand">')->toContain('id="ft_lf-nhan_tin"')->toContain('for="ft_lf-nhan_tin__name"')->toContain('name="_from" value="ft"')->toContain('name="company_website"');
+        ->and($body)->toContain('id="lf-nhan_tin"')->toContain('action="/forms/nhan-tin"')
+        ->and($footer)->toContain('<div class="sf-rw__form sf-s sf-rw__set sf-s--sch-brand">')->toContain('id="ft_lf-nhan_tin"')->toContain('for="ft_lf-nhan_tin__name"')->toContain('action="/forms/nhan-tin?_from=ft"')->toContain('name="company_website"');
 
     $good = ['name' => 'An', 'phone' => '0901234567', 'consent' => '1', 'locale' => 'vi', 'company_website' => ''];
-    $send = fn (array $with) => $this->withCookie((string) config('session.cookie'), 'visitor')->from($page)->post('http://'.$site['host'].'/forms/nhan-tin', [...$good, ...$with])->assertRedirect($page);
+    $send = fn (array $with, string $from = '') => $this->withCookie((string) config('session.cookie'), 'visitor')->from($page)
+        ->post('http://'.$site['host'].'/forms/nhan-tin'.($from === '' ? '' : '?_from='.urlencode($from)), [...$good, ...$with])->assertRedirect($page);
 
-    $send(['name' => '', 'phone' => '0907654321', '_from' => 'ft']);
+    $send(['name' => '', 'phone' => '0907654321'], 'ft');
     [$html, $body, $footer] = $read();
     expect($footer)->toContain('id="ft_lf-nhan_tin__name--error"')->toContain('value="0907654321"')->and($footer)->toMatch('~id="ft_lf-nhan_tin__name"[^>]*autofocus~')
         ->and($body)->not->toContain('--error"')->not->toContain('0907654321')->and(rfTwice($html))->toBe([]);
 
-    $send(['_from' => 'ft']);
+    $send([], 'ft');
     [, $body, $footer] = $read();
     expect($footer)->toContain('class="lead-form__sent" role="status" tabindex="-1" autofocus')->and($body)->not->toContain('lead-form__sent')->toContain('name="phone"');
 
@@ -519,9 +521,80 @@ it('draws the form of a row beside the same form of the page, and answers on the
     expect($body)->toContain('id="lf-nhan_tin__name--error"')->and($footer)->not->toContain('--error"');
 
     // a made-up place is the page's own form
-    $send(['_from' => '"><b>']);
+    $send([], '"><b>');
     [$html, $body] = $read();
     expect($body)->toContain('lead-form__sent')->and($html)->not->toContain('"><b>');
+});
+
+it('answers on the footer’s own copy of a form: the second one, and one whose post was too large to arrive', function (): void {
+    Notification::fake();
+    $site = rfSite('hai-mau.platform.test');
+    $form = rfForm($site['id']);
+    rfBody($site['id'], [['type' => 'form', 'props' => ['form_key' => 'nhan-tin', 'heading' => 'Gửi']]]);
+    $block = rfBlock($site['id'], 'mau-chung', [['type' => 'form', 'props' => ['form_key' => 'nhan-tin']]]);
+    rfSave($site['id'], [rfRow([[['t' => 'block', 'pick' => $block]], [['t' => 'form', 'pick' => $form]]])]);
+    $page = 'http://'.$site['host'].'/lien-he-mau';
+    $read = function () use ($page): array {
+        rfFresh();
+        $html = (string) $this->withCookie((string) config('session.cookie'), 'visitor')->get($page)->assertOk()->getContent();
+        expect(rfTwice($html))->toBe([]);
+
+        // the page's own form, the footer's first and its second
+        return [substr($html, 0, $one = (int) strpos($html, 'id="ft_lf-nhan_tin"')), substr($html, $one, ($two = (int) strpos($html, 'id="ft_lf-nhan_tin--2"')) - $one), substr($html, $two)];
+    };
+    expect($read()[2])->toContain('action="/forms/nhan-tin?_from=ft2"');
+
+    $this->withCookie((string) config('session.cookie'), 'visitor')->from($page)
+        ->post('http://'.$site['host'].'/forms/nhan-tin?_from=ft2', ['name' => 'An', 'phone' => '0901234567', 'consent' => '1', 'locale' => 'vi', 'company_website' => ''])->assertRedirect($page);
+    [$body, $first, $second] = $read();
+    expect($second)->toContain('lead-form__sent')->and($body.$first)->not->toContain('lead-form__sent');
+
+    // over PHP's limit every field is gone: only the address says where the form stands
+    $this->withCookie((string) config('session.cookie'), 'visitor')->from($page)
+        ->call('POST', 'http://'.$site['host'].'/forms/nhan-tin?_from=ft', [], [], [], ['CONTENT_LENGTH' => (string) ((int) ini_get('post_max_size') * 1024 * 1024 + 1)])->assertRedirect($page);
+    [$body, $first, $second] = $read();
+    $said = e(__('forms.err_files_total', ['mb' => (int) ini_get('post_max_size')], 'vi'));
+    expect($first)->toContain($said)->and($body.$second)->not->toContain($said);
+});
+
+it('draws no form on the page of a website that takes no lead, and a switched-off one in the admin’s preview', function (): void {
+    $site = rfSite('tam-dung.platform.test');
+    $form = rfForm($site['id']);
+    $block = rfBlock($site['id'], 'co-mau', [['type' => 'richtext', 'props' => ['heading' => 'Chữ chung', 'paragraphs' => ['Một dòng.']]], ['type' => 'form', 'props' => ['form_key' => 'nhan-tin']]]);
+    rfSave($site['id'], [rfRow([[['t' => 'form', 'pick' => $form]], [['t' => 'block', 'pick' => $block]], [['t' => 'text', 'text' => ['vi' => 'Chữ còn lại']]]])]);
+
+    $preview = (string) $this->actingAs(User::query()->where('email', 'owner@'.$site['host'])->firstOrFail())
+        ->get('http://'.$site['host'].'/admin/settings/advanced/preview')->assertOk()->getContent();
+    expect(substr_count($preview, 'lead-form__form'))->toBe(2)->and($preview)->not->toContain('action="/forms/');
+    auth()->logout();
+    rfFresh();
+
+    app(Tenancy::class)->enter($site['id'], fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'maintenance', 'value' => ['on' => true, 'messages' => [], 'reopens_at' => null]]));
+    expect($this->get('http://'.$site['host'].'/')->assertStatus(503)->getContent())->toContain('action="/forms/nhan-tin?_from=ft"');
+
+    DB::connection('pgsql_admin')->table('sites')->where('id', $site['id'])->update(['status' => 'suspended']);
+    rfFresh();
+    $html = (string) $this->get('http://'.$site['host'].'/')->assertStatus(503)->getContent();
+    expect($html)->not->toContain('action="/forms/')->not->toContain('lead-form')->toContain('Chữ chung')->toContain('Chữ còn lại');
+});
+
+it('prints no empty band for a row whose items are all for the other kind of screen', function (): void {
+    $site = rfSite('bang-trong.platform.test');
+    $row = fn (string $row, string $item): array => rfRow([[['t' => 'text', 'text' => ['vi' => 'Chữ '.$row.' '.$item], 'dev' => $item]]], ['dev' => $row]);
+    rfSave($site['id'], [$row('desk', 'phone'), $row('phone', 'desk'), $row('desk', 'desk'), $row('phone', 'phone')]);
+
+    expect(rfFooter($site['host']))->toContain('Chữ desk desk')->toContain('Chữ phone phone')->not->toContain('Chữ desk phone')->not->toContain('Chữ phone desk');
+});
+
+it('calls the phone where the hotline is no number', function (): void {
+    $site = rfSite('goi-ngay.platform.test');
+    app(Tenancy::class)->enter($site['id'], function (): void {
+        $brand = SiteSetting::query()->where('group_name', 'general')->where('key', 'brand')->firstOrFail();
+        $brand->update(['value' => [...$brand->value, 'hotline' => 'Gọi ngay']]);
+    });
+    rfSave($site['id'], [rfRow([[['t' => 'phone']]])]);
+
+    expect(rfFooter($site['host']))->toContain('href="tel:0901234567"')->not->toContain('Gọi ngay');
 });
 
 it('leaves out a form that is switched off, deleted or of another website', function (): void {

@@ -49,6 +49,7 @@
         request()->attributes->set($sfSeen, $sfNth + 1);
     }
     $sfFrom = $sfPlace === '' ? '' : $sfPlace.($sfNth > 0 ? $sfNth + 1 : '');
+    $sfPlaced = $sfFrom === '' ? '' : '?'.\App\Modules\Forms\Components\FormComponent::FROM.'='.$sfFrom;
     $sfName = \App\Modules\Forms\Components\FormComponent::sentName($sfFormKey, $sfFrom);
     $sfShows = $sfPlace !== '' || $sfNth === 0;
     $sfBase = ($sfPlace === '' ? '' : $sfPlace.'_').\App\Modules\Forms\Components\FormComponent::domId($sfFormKey);
@@ -171,7 +172,7 @@
                 <a class="lead-form__again" href="{{ request()->getPathInfo() }}#{{ $sfFormId }}">{{ __('forms.send_another') }}</a>
             </div>
         @else
-        <form class="lead-form__form"@if (! $sfPreview) method="POST" action="{{ $action }}"@if ($sfFiles) enctype="multipart/form-data"@endif
+        <form class="lead-form__form"@if (! $sfPreview) method="POST" action="{{ $action.$sfPlaced }}"@if ($sfFiles) enctype="multipart/form-data"@endif
 @endif novalidate>
             @if ($sfFailed)
                 @php
@@ -189,9 +190,6 @@
             {{-- The language the visitor is reading, so errors and the thank-you come back in it
                  (the POST URL carries no locale prefix). The server accepts only a public locale. --}}
             <input type="hidden" name="locale" value="{{ $locale ?? '' }}">
-@if ($sfFrom !== '')
-            <input type="hidden" name="{{ \App\Modules\Forms\Components\FormComponent::FROM_FIELD }}" value="{{ $sfFrom }}">
-@endif
             {{-- Names this form, so a failed send comes back to it and not to another form on the page. --}}
             {{-- Honeypot: a real field name bots tend to fill, hidden from humans + the a11y tree.
                  A non-empty value flags the submission as spam server-side (SubmitForm). --}}

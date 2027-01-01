@@ -833,6 +833,11 @@
     clip-path: inset(50%);
 }
 
+/* The mark of a field that must be filled stands on the row: its own red is too weak on some of them. */
+.sf-rw__set .lead-form:not(.lead-form--map) {
+    --lf-req: var(--sch-head);
+}
+
 .sf-rw__set .lead-form__submit {
     border: 1px solid var(--rw-btn-line, transparent);
 }

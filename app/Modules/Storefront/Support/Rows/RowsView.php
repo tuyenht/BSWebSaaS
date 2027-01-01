@@ -112,6 +112,10 @@ final readonly class RowsView
 
         $desk = array_keys(array_filter($cells, static fn (array $cell): bool => $cell['dev'] !== 'phone'));
         $small = array_keys(array_filter($cells, static fn (array $cell): bool => $cell['dev'] !== 'desk'));
+        // a row kept for one kind of screen, whose items are all for the other, would be an empty band
+        if (($row->dev === 'desk' && $desk === []) || ($row->dev === 'phone' && $small === [])) {
+            return null;
+        }
         // the chosen widths are for the columns as they were set up: with one missing, the rest are equal
         $wide = count($desk) === count($row->cells) ? $row->columns : 'eq';
         $tabletWide = count($small) === count($row->cells) ? $row->columns : 'eq';
@@ -280,7 +284,8 @@ final readonly class RowsView
      */
     private function numbers(): array
     {
-        return RowItems::phones([['number' => self::text($this->brand['hotline'] ?? null) ?? self::text($this->brand['phone'] ?? null)]]);
+        // a hotline that cannot be dialled leaves the place to the phone
+        return array_slice(RowItems::phones([['number' => $this->brand['hotline'] ?? null], ['number' => $this->brand['phone'] ?? null]]), 0, 1);
     }
 
     /** @return array<string, mixed>|null */

@@ -323,3 +323,9 @@ test('an answer still being solved when a try is refused was not sent, and is ke
     assert.equal(asked.length, 1);
     assert.notEqual(field.value, 'wait');
 });
+
+test('a form that says in its address where it stands asks for the form alone', async () => {
+    const { doc, asked, module } = await page(leadForm.replace('/forms/contact"', '/forms/contact?_from=ft"'), () => json({ ...challenge, ttl: 300 }));
+    module.leadForm(doc.querySelector('form'));
+    assert.deepEqual(asked.map(([url]) => url), ['/_check/contact?form=contact']);
+});
