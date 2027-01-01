@@ -98,7 +98,7 @@ it('reads every template and block preset of the library, each with blocks', fun
     $library = app(PageTemplateLibrary::class);
 
     expect($library->templates())->toHaveCount(55)
-        ->and($library->presets())->toHaveCount(28);
+        ->and($library->presets())->toHaveCount(30);
     foreach ($library->templates() as $card) {
         expect($card['key'])->toStartWith('template:')
             ->and($library->template($card['key'])['blocks'] ?? [])->not->toBe([]);
@@ -128,7 +128,7 @@ it('asks only for forms a new website has, so no form block is left empty', func
         ->and(array_diff_key($keys, [$has => true]))->toBe([]);
 });
 
-it('passes ValidPageJson for all 55 templates and 28 presets once their pictures are library pictures', function (): void {
+it('passes ValidPageJson for all 55 templates and 30 presets once their pictures are library pictures', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = ptlMember();
         $library = app(PageTemplateLibrary::class);
@@ -148,7 +148,7 @@ it('passes ValidPageJson for all 55 templates and 28 presets once their pictures
         }
 
         expect($failures)->toBe([])
-            ->and(count($cards))->toBe(83);
+            ->and(count($cards))->toBe(85);
     });
 });
 
