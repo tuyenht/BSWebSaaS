@@ -164,7 +164,7 @@ test('nothing else in the admin goes by the browser\'s word, and every view wait
         assert.doesNotMatch(text, /navigator\.onLine|x-on:o(n|ff)line\b|@o(n|ff)line\b|wire:offline/, f);
         // the lock only sends its waiting request sooner on the browser's `online`; it tells nobody anything by it
         const hints = f === 'resources/js/admin-screen-lock.js' ? ['online'] : [];
-        assert.deepEqual([...text.matchAll(/(?:addEventListener\(|\[\s*window\s*,)\s*['"`](o(?:n|ff)line)['"`]/g)].map((m) => m[1]), hints, f);
+        assert.deepEqual([...text.matchAll(/(?:addEventListener\(|\[\s*window\s*,)\s*['"`](o(?:n|ff)line)['"`]|['"`](o(?:n|ff)line)['"`]\s*,\s*(?:\(|async|function|\w+\s*=>)|\.on(o(?:n|ff)line)\b/g)].map((m) => m[1] ?? m[2] ?? m[3]), hints, f);
         for (const [name] of text.matchAll(/bs-net-\w+/g)) {
             assert.ok(['bs-net-on', 'bs-net-off'].includes(name), `${f}: ${name}`);
         }
