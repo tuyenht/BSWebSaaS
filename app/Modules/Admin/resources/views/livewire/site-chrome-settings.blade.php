@@ -1,11 +1,10 @@
 @php
-    use App\Modules\Admin\Support\Settings\BranchList;
     use App\Modules\Admin\Support\Settings\SiteChromeDraft;
     use App\Modules\Theme\Chrome\StorefrontChrome;
 
     // «Đầu trang & chân trang» (board c-dau-trang-chan-trang): the frame draws the section's name, note and
-    // save bar; the page holds the language of the words, then four cards: the top bar's items, the header,
-    // the footer, the branches. Two states the board does not draw: an item whose sizes are none of the five
+    // save bar; the page holds the language of the words, then three cards: the top bar's items, the header,
+    // the footer. Two states the board does not draw: an item whose sizes are none of the five
     // choices, and a company value that is not filled in yet.
     $glyph = 'size-[calc(1rem+var(--user-text-boost))] shrink-0';
     $crumb = 'flex flex-wrap items-center gap-1 text-small text-text-muted';
@@ -48,11 +47,9 @@
         </div>
     @else
     <x-bs-admin::settings-shell active="chrome" card="none" :unsaved="count($dirty)" :invalid="count($errors->keys())" first-error="chrome-first-error">
-    {{-- `open`: the branch whose fields are shown. The first field in error gets the focus after a refused
-         save (and from the save bar), its branch opened first. --}}
-    <div class="@container/ch flex flex-col gap-3.5" x-data="{ open: '', first() { const f = this.$root.querySelector('[aria-invalid=true]'); if (! f) { return } const row = f.closest('[data-ch-row]'); if (row) { this.open = row.dataset.chRow } this.$nextTick(() => { f.focus(); f.scrollIntoView({ block: 'center' }) }) } }"
-         x-on:chrome-first-error.window="$nextTick(() => first())"
-         x-on:chrome-branch-added.window="open = $event.detail.id; $nextTick(() => document.getElementById('ch-' + $event.detail.id + '-title')?.focus())">
+    {{-- The first field in error gets the focus after a refused save, and from the save bar. --}}
+    <div class="@container/ch flex flex-col gap-3.5" x-data="{ first() { const f = this.$root.querySelector('[aria-invalid=true]'); if (! f) { return } f.focus(); f.scrollIntoView({ block: 'center' }) } }"
+         x-on:chrome-first-error.window="$nextTick(() => first())">
         @if ($failed)
             <x-bs-admin::state-card state="error" icon="ri-wifi-off" align="start" :title="__('admin.chrome.error_title')">
                 <p>{{ __('admin.chrome.error_body') }}</p>
@@ -81,16 +78,16 @@
                 <div class="flex flex-wrap items-center gap-2">
                     <x-bs-admin::icon name="ri-layout-top" class="size-5 shrink-0 text-primary-text" />
                     <h2 id="ch-top-h" class="{{ $h2 }}">{{ __('admin.chrome.top_h') }}</h2>
-                    <x-bs-admin::badge soft>{{ __('admin.chrome.top_count', ['n' => count($order['top']), 'max' => StorefrontChrome::MAX_TOP_BAR_ITEMS]) }}</x-bs-admin::badge>
+                    <x-bs-admin::badge soft>{{ __('admin.chrome.top_count', ['n' => count($order), 'max' => StorefrontChrome::MAX_TOP_BAR_ITEMS]) }}</x-bs-admin::badge>
                     @if (in_array('top', $dirty, true))<x-bs-admin::badge color="warning" soft><x-bs-admin::icon name="ri-edit-2" class="size-3.5" />{{ __('admin.chrome.unsaved') }}</x-bs-admin::badge>@endif
                     <p class="m-0 w-full text-small text-text-muted">{{ __('admin.chrome.top_desc') }}</p>
                 </div>
                 <div class="flex flex-col gap-3">
                     @error('top')<x-bs-admin::field-error>{{ $message }}</x-bs-admin::field-error>@enderror
-                    @if ($order['top'] === [])
+                    @if ($order === [])
                         <div class="{{ $empty }}"><b class="text-text-strong">{{ __('admin.chrome.top_empty') }}</b><span class="text-text-muted">{{ __('admin.chrome.top_empty_body') }}</span></div>
                     @endif
-                    @foreach ($order['top'] as $i => $id)
+                    @foreach ($order as $i => $id)
                         @php
                             $t = $top[$id];
                             $kind = $t['kind'];
@@ -107,9 +104,9 @@
                                 <x-bs-admin::icon :name="$kindIcons[$kind] ?? 'ri-information'" class="size-5 shrink-0 text-primary-text" />
                                 <span class="min-w-0 flex-[1_1_12rem] font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $i + 1 }}. {{ $kindName }}@if ($synced) · {{ __('admin.chrome.from_company') }}@elseif ($words !== '') · {{ $words }}@endif</span>
                                 <div class="flex gap-2">
-                                    <button type="button" class="{{ $act }}" wire:click="move('top', '{{ $id }}', -1)" @disabled($i === 0) title="{{ __('admin.chrome.up') }}" aria-label="{{ __('admin.chrome.up_aria', ['name' => ($i + 1).' ('.$kindName.')']) }}"><x-bs-admin::icon name="ri-arrow-up" class="size-5" /></button>
-                                    <button type="button" class="{{ $act }}" wire:click="move('top', '{{ $id }}', 1)" @disabled($loop->last) title="{{ __('admin.chrome.down') }}" aria-label="{{ __('admin.chrome.down_aria', ['name' => ($i + 1).' ('.$kindName.')']) }}"><x-bs-admin::icon name="ri-arrow-down" class="size-5" /></button>
-                                    <button type="button" class="{{ $act }} text-danger-text" wire:click="remove('top', '{{ $id }}')" title="{{ __('admin.chrome.top_remove') }}" aria-label="{{ __('admin.chrome.remove_aria', ['name' => ($i + 1).' ('.$kindName.')']) }}"><x-bs-admin::icon name="ri-delete-bin" class="size-5" /></button>
+                                    <button type="button" class="{{ $act }}" wire:click="move('{{ $id }}', -1)" @disabled($i === 0) title="{{ __('admin.chrome.up') }}" aria-label="{{ __('admin.chrome.up_aria', ['name' => ($i + 1).' ('.$kindName.')']) }}"><x-bs-admin::icon name="ri-arrow-up" class="size-5" /></button>
+                                    <button type="button" class="{{ $act }}" wire:click="move('{{ $id }}', 1)" @disabled($loop->last) title="{{ __('admin.chrome.down') }}" aria-label="{{ __('admin.chrome.down_aria', ['name' => ($i + 1).' ('.$kindName.')']) }}"><x-bs-admin::icon name="ri-arrow-down" class="size-5" /></button>
+                                    <button type="button" class="{{ $act }} text-danger-text" wire:click="remove('{{ $id }}')" title="{{ __('admin.chrome.top_remove') }}" aria-label="{{ __('admin.chrome.remove_aria', ['name' => ($i + 1).' ('.$kindName.')']) }}"><x-bs-admin::icon name="ri-delete-bin" class="size-5" /></button>
                                 </div>
                             </div>
                             <div class="{{ $three }}">
@@ -159,7 +156,7 @@
                             @if ($errors->has("top.$id.kind"))<x-bs-admin::field-error>{{ $errors->first("top.$id.kind") }}</x-bs-admin::field-error>@endif
                         </div>
                     @endforeach
-                    @php $topFull = count($order['top']) >= StorefrontChrome::MAX_TOP_BAR_ITEMS; @endphp
+                    @php $topFull = count($order) >= StorefrontChrome::MAX_TOP_BAR_ITEMS; @endphp
                     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
                         <x-bs-admin::button variant="outline" color="primary" wire:click="addTop" :disabled="$topFull" wire:loading.attr="disabled" wire:target="addTop"><x-bs-admin::icon name="ri-add" :class="$glyph" /><span>{{ __('admin.chrome.top_add') }}</span></x-bs-admin::button>
                         @if ($topFull)<span class="text-small text-text-muted">{{ __('admin.chrome.top_full', ['max' => StorefrontChrome::MAX_TOP_BAR_ITEMS]) }}</span>@endif
@@ -232,36 +229,11 @@
                     </div>
                     <div class="{{ $preview }}"><span class="mb-0.5 block text-caption font-semibold text-text-muted">{{ __('admin.chrome.last_line') }}</span>{!! $bold($line, $holder) !!}@if ($own('credit') !== '') - {!! $bold(__('storefront.credit', ['name' => '§'], $locale), $own('credit')) !!}@endif</div>
                     <p class="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-text-muted"><span>{{ __($mainMenuLinks ? 'admin.chrome.menu_note' : 'admin.chrome.menu_note_own') }}</span>@if ($canMenus)<a class="{{ $link }}" href="{{ route('admin.menus.index') }}" wire:navigate>{{ __('admin.chrome.menu_link') }}<x-bs-admin::icon name="ri-arrow-right" :class="$glyph" /></a>@endif</p>
+                    <p class="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-text-muted"><span>{{ __('admin.chrome.places_note') }}</span><a class="{{ $link }}" href="{{ route('admin.settings.places') }}" wire:navigate>{{ __('admin.places.title') }}<x-bs-admin::icon name="ri-arrow-right" :class="$glyph" /></a></p>
                 </div>
             </section>
 
-            {{-- 4. Chi nhánh / Nhà máy --}}
-            <section class="{{ $cardBox }} p-4" aria-labelledby="ch-br-h">
-                <div class="flex flex-wrap items-center gap-2">
-                    <x-bs-admin::icon name="ri-building-4" class="size-5 shrink-0 text-primary-text" />
-                    <h2 id="ch-br-h" class="{{ $h2 }}">{{ __('admin.chrome.br_h') }}</h2>
-                    <x-bs-admin::badge soft>{{ __('admin.chrome.br_count', ['n' => count($order['branches']), 'max' => BranchList::MAX_ITEMS]) }}</x-bs-admin::badge>
-                    @if (in_array('branches', $dirty, true))<x-bs-admin::badge color="warning" soft><x-bs-admin::icon name="ri-edit-2" class="size-3.5" />{{ __('admin.chrome.unsaved') }}</x-bs-admin::badge>@endif
-                    <p class="m-0 w-full text-small text-text-muted">{{ __('admin.chrome.br_desc', ['max' => BranchList::MAX_ITEMS, 'footer' => StorefrontChrome::MAX_FACTORIES]) }}</p>
-                </div>
-                @error('branches')<x-bs-admin::field-error>{{ $message }}</x-bs-admin::field-error>@enderror
-                @if ($order['branches'] === [])
-                    <div class="{{ $empty }}"><b class="text-text-strong">{{ __('admin.chrome.br_empty') }}</b><span class="text-text-muted">{{ __('admin.chrome.br_empty_body') }}</span></div>
-                @else
-                    <div class="flex flex-col divide-y divide-border overflow-hidden rounded-md border border-border">
-                        @foreach ($order['branches'] as $i => $id)
-                            @include('admin::livewire.settings.chrome-branch', ['b' => $branches[$id]])
-                        @endforeach
-                    </div>
-                @endif
-                @php $brFull = count($order['branches']) >= BranchList::MAX_ITEMS; @endphp
-                <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-                    <x-bs-admin::button variant="outline" color="primary" wire:click="addBranch" :disabled="$brFull" wire:loading.attr="disabled" wire:target="addBranch"><x-bs-admin::icon name="ri-add" :class="$glyph" /><span>{{ __('admin.chrome.br_add') }}</span></x-bs-admin::button>
-                    @if ($brFull)<span class="text-small text-text-muted">{{ __('admin.chrome.br_full', ['max' => BranchList::MAX_ITEMS]) }}</span>@endif
-                </div>
-            </section>
-
-            <x-bs-admin::saved-note>@if ($savedAt !== '' && $dirty === []){{ __('admin.chrome.saved_at', ['time' => $savedAt]) }}@endif</x-bs-admin::saved-note>
+            <x-bs-admin::saved-note>{{ $savedAt !== '' && $dirty === [] ? __('admin.chrome.saved_at', ['time' => $savedAt]) : '' }}</x-bs-admin::saved-note>
         @endif
     </div>
     </x-bs-admin::settings-shell>
@@ -273,8 +245,5 @@
         @endforeach
         <x-bs-admin::confirm-line icon="ri-information">{{ __('admin.chrome.first_back') }}</x-bs-admin::confirm-line>
     </x-bs-admin::confirm-dialog>
-    @if (! $failed && $canPick)
-        @include('admin::partials.media-picker-modal', ['pickedIds' => []])
-    @endif
     @endif
 </div>

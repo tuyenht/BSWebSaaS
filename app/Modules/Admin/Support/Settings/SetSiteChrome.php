@@ -18,14 +18,14 @@ use Illuminate\Auth\Access\AuthorizationException;
 /**
  * The one write of the «Đầu trang & chân trang» screen into `storefront.header` and
  * `storefront.footer`. Only what the member changed is written, into the row as it is now (locked),
- * so keys the screen does not show, and keys another save changed meanwhile, stay. The two lists
- * (the top bar's items, the branches) are replaced whole, and only while the stored list is still
- * the one the screen opened with; otherwise the save is refused (conflict) and nothing is written.
+ * so keys the screen does not show, and keys another save changed meanwhile, stay. The top bar's items
+ * are replaced whole, and only while the stored list is still the one the screen opened with; otherwise
+ * the save is refused (conflict) and nothing is written. The places in the footer's row are SetPlaces' to write.
  * A footer text is written language by language, so two people saving two languages both keep theirs.
  *
  * Only who may open the screen writes (SiteChromeAccess), whatever calls this. Refusals of a value are
  * SettingsChangeRejected: `field` names the input ("header.mobile_corner",
- * "footer.copyright.start_year", "top_bar.N.text", "factories.N.lat"…).
+ * "footer.copyright.start_year", "top_bar.N.text"…).
  */
 final class SetSiteChrome
 {
@@ -46,23 +46,22 @@ final class SetSiteChrome
      * @param  array<string, mixed>  $header  changed keys of sticky, text_size, mobile_corner
      * @param  array<string, mixed>  $footer  changed dotted paths; null removes the key; a text is {locale: words} of the changed languages, '' removes one
      * @param  list<array<string, mixed>>|null  $topBar  the whole new list, null when unchanged
-     * @param  list<array<string, mixed>>|null  $factories  the whole new list, null when unchanged
-     * @param  array{top_bar: string, factories: string}  $seen  fingerprint() of each list when the screen opened
+     * @param  string  $seen  fingerprint() of the top bar's list when the screen opened
      *
      * @throws AuthorizationException
      * @throws SettingsChangeRejected
      */
-    public function handle(array $header, array $footer, ?array $topBar, ?array $factories, array $seen): void
+    public function handle(array $header, array $footer, ?array $topBar, string $seen): void
     {
         app(SiteChromeAccess::class)->authorize();
         self::checkHeader($header);
         self::checkFooter($footer);
-        if ($header === [] && $footer === [] && $topBar === null && $factories === null) {
+        if ($header === [] && $footer === [] && $topBar === null) {
             return;
         }
 
         $default = app(SiteLocale::class)->default();
-        SettingsWrite::run('chrome', function () use ($header, $footer, $topBar, $factories, $seen, $default): void {
+        SettingsWrite::run('chrome', function () use ($header, $footer, $topBar, $seen, $default): void {
             $parts = [];
             if ($header !== [] || $topBar !== null) {
                 $row = self::row('header');
@@ -71,7 +70,7 @@ final class SetSiteChrome
                 if ($topBar !== null) {
                     $bar = Cast::arr($value['top_bar'] ?? null);
                     $stored = Cast::arr($bar['items'] ?? null);
-                    if (self::fingerprint($stored) !== $seen['top_bar']) {
+                    if (self::fingerprint($stored) !== $seen) {
                         throw new SettingsChangeRejected('conflict', 'top_bar');
                     }
                     self::checkTopBar($topBar, $stored, $default);
@@ -82,7 +81,7 @@ final class SetSiteChrome
                 }
             }
 
-            if ($footer !== [] || $factories !== null) {
+            if ($footer !== []) {
                 $row = self::row('footer');
                 $value = Cast::arr($row->getAttribute('value'));
                 $next = $value;
@@ -92,21 +91,13 @@ final class SetSiteChrome
                     }
                     $next = self::put($next, $path, $new);
                 }
-                if ($factories !== null) {
-                    if (self::fingerprint($value['factories'] ?? null) !== $seen['factories']) {
-                        throw new SettingsChangeRejected('conflict', 'factories');
-                    }
-                    $next['factories'] = BranchList::stored($factories, $default);
-                }
-                // A footer first created here keeps showing the main menu's links while its area has no menu.
-                if (! $row->exists && $next !== $value) {
+                // A footer first saved here keeps showing the main menu's links while its area has no menu.
+                if (! StorefrontChrome::hasFooter($row->getAttribute('value')) && $next !== $value) {
+                    unset($next[StorefrontChrome::PLACES_ONLY]);
                     $next['columns_fallback'] = 'primary';
                 }
                 if (self::save($row, $value, $next)) {
                     $parts[] = 'footer';
-                    if ($factories !== null) {
-                        BranchList::syncUsage(Cast::int($row->getKey()), $next['factories']);
-                    }
                 }
             }
 
@@ -117,17 +108,20 @@ final class SetSiteChrome
         });
     }
 
-    private static function row(string $key): SiteSetting
+    /** The setting's row, locked until the save ends; a new one where there is none. */
+    public static function row(string $key): SiteSetting
     {
         return SiteSetting::query()->where('group_name', 'storefront')->where('key', $key)->lockForUpdate()->first()
             ?? new SiteSetting(['group_name' => 'storefront', 'key' => $key]);
     }
 
     /**
+     * Whether anything differed, and so was written.
+     *
      * @param  array<array-key, mixed>  $old
      * @param  array<array-key, mixed>  $next
      */
-    private static function save(SiteSetting $row, array $old, array $next): bool
+    public static function save(SiteSetting $row, array $old, array $next): bool
     {
         if (self::sorted($next) === self::sorted($old)) {
             return false;
