@@ -114,6 +114,7 @@ it('reads every template and block preset of the library, each with blocks', fun
 });
 
 it('names the items picked most often once each, in order, and a frame every part of which a page may have', function (): void {
+    config()->set('storefront.page_frame', ['head' => PageFrame::HEADS, 'foot' => PageFrame::FOOTS]);
     $library = app(PageTemplateLibrary::class);
     foreach ([$library->templates(), $library->presets()] as $cards) {
         $hot = array_values(array_filter(array_column($cards, 'hot')));

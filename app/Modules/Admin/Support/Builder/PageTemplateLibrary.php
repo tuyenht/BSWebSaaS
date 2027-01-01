@@ -20,8 +20,8 @@ use RuntimeException;
  * when a template is read. The files never change while the application runs, so they are read once
  * per process and kept (no request state). The search ignores Vietnamese marks and ranks a template by
  * how well its name matches, as the board does. `hot` is the place of an item among the ones most often
- * picked (1 first); `frame` is the «Khung trang» a template brings (PageFrame), null when it leaves the
- * page's own.
+ * picked (1 first); `frame` is the «Khung trang» a template brings (PageFrame), a header or a footer the
+ * website does not draw yet left out of it, and null when it leaves the page's own.
  *
  * @phpstan-import-type Frame from PageFrame
  */
@@ -198,6 +198,7 @@ final class PageTemplateLibrary
     private function card(array $item): array
     {
         $note = $item['note'] ?? null;
+        $frame = is_array($item['frame'] ?? null) ? PageFrame::asDrawn(PageFrame::read($item['frame'])) : PageFrame::SITE;
 
         return [
             'key' => Cast::string($item['key'] ?? ''),
@@ -207,7 +208,7 @@ final class PageTemplateLibrary
             'icon' => Cast::string($item['icon'] ?? ''),
             'note' => is_string($note) && $note !== '' ? $note : null,
             'hot' => is_int($item['hot'] ?? null) ? $item['hot'] : null,
-            'frame' => is_array($item['frame'] ?? null) ? PageFrame::read($item['frame']) : null,
+            'frame' => $frame === PageFrame::SITE ? null : $frame,
         ];
     }
 

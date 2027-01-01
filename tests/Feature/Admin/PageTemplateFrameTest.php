@@ -10,6 +10,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale as SiteLocaleRow;
+use App\Modules\Theme\Rendering\PageFrame;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
@@ -27,6 +28,7 @@ beforeEach(function (): void {
     app()->setLocale('vi');
     Storage::fake('r2');
     config(['media.storage_enforce' => false]);
+    config()->set('storefront.page_frame', ['head' => PageFrame::HEADS, 'foot' => PageFrame::FOOTS]);
 });
 
 function tplFrMember(): User
@@ -67,6 +69,23 @@ it('gives an empty page the frame of its template, and saves it', function (): v
         expect(tplFrOwn($form))->toBe(['head' => 'mini', 'foot' => 'mini']);
         $form->call('save')->assertHasNoErrors();
         expect($page->fresh()->meta['frame'])->toEqual(['head' => 'mini', 'foot' => 'mini']);
+    });
+});
+
+it('leaves out a header or a footer the website does not draw yet, and never names it', function (): void {
+    config()->set('storefront.page_frame', ['head' => ['site', 'none'], 'foot' => ['site', 'none']]);
+    $library = app(PageTemplateLibrary::class);
+
+    expect($library->template('template:landing')['frame'])->toBeNull()
+        ->and($library->template('template:links')['frame'])->toMatchArray(['head' => 'none', 'foot' => 'none']);
+    app(Tenancy::class)->enter(1, function (): void {
+        $page = tplFrPage();
+        $form = tplFrForm(tplFrMember(), $page)->call('openBuilder')
+            ->assertDontSee(__('entries.tpl.frame_badge', ['name' => __('entries.fr.p_ads')]))
+            ->assertSee(__('entries.tpl.frame_badge', ['name' => __('entries.fr.p_blank')]))
+            ->call('applyPageTemplate', 'template:landing')->assertHasNoErrors()->call('save')->assertHasNoErrors();
+
+        expect(tplFrOwn($form))->toBe([])->and($page->fresh()->meta['frame'] ?? null)->toBeNull();
     });
 });
 
