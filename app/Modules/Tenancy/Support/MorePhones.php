@@ -23,6 +23,9 @@ final class MorePhones
 
     public const int MAX_LABEL = 60;
 
+    /** The longest number there is, its country code included (E.164). */
+    private const int MAX_DIGITS = 15;
+
     /** What a header or footer part says for the main number, and for every number: never the key of one. */
     public const array RESERVED_KEYS = ['main', 'all'];
 
@@ -79,8 +82,18 @@ final class MorePhones
         return 'p'.Str::lower(Str::random(9));
     }
 
-    /** Digits with the usual separators, long enough to dial, a short service number (1900…) too; no letters: tel: would silently drop them. */
+    /** One number somebody can dial: of a phone number's shape, and no longer than any number in the world (two typed in one field would dial neither). */
     public static function isNumber(mixed $value): bool
+    {
+        return self::hasPhoneShape($value) && strlen((string) preg_replace('/\D/', '', $value)) <= self::MAX_DIGITS;
+    }
+
+    /**
+     * Digits with the usual separators, a short service number (1900…) too; no letters: tel: would silently drop them.
+     *
+     * @phpstan-assert-if-true =string $value
+     */
+    public static function hasPhoneShape(mixed $value): bool
     {
         return is_string($value) && preg_match('/\A\+?[0-9 .()\-]{3,30}\z/', trim($value)) === 1 && SafeLink::tel($value) !== null;
     }

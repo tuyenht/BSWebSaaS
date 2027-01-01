@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
 use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
 use App\Modules\Admin\Support\GeneralSettingsStore;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
+use App\Modules\Admin\Support\Settings\SettingsWrite;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -43,6 +44,9 @@ final class GeneralSettings extends Component
 
     /** Longest value a text column takes. */
     public const int MAX = GeneralSettingsStore::MAX;
+
+    /** Fields that only make sense with one another: one of them changed, all are saved as this screen shows them. */
+    private const array TOGETHER = [['provinceId', 'wardId'], ['days', 'opens', 'closes'], ['moitOn', 'moitUrl']];
 
     /** The timezones offered (the design's list), IANA name → label key. */
     public const array ZONES = ['Asia/Ho_Chi_Minh', 'Asia/Bangkok', 'Asia/Singapore', 'Asia/Shanghai', 'Asia/Tokyo',
@@ -152,11 +156,15 @@ final class GeneralSettings extends Component
             return false;
         }
 
-        $shared = $this->sharedDraft();
-        $date = DateTimeImmutable::createFromFormat('!d/m/Y', Cast::string($shared['licenseDate']));
-        $shared['licenseDate'] = $date === false ? '' : $date->format('Y-m-d');
         try {
-            app(GeneralSettingsStore::class)->save($this->i18nDraft(), $shared);
+            // the values are read again under the lock the save takes: nothing is written between the two
+            SettingsWrite::run('general', function (): void {
+                $store = app(GeneralSettingsStore::class);
+                ['i18n' => $i18n, 'shared' => $shared] = $this->overStored($store->load());
+                $date = DateTimeImmutable::createFromFormat('!d/m/Y', Cast::string($shared['licenseDate'] ?? null));
+                $shared['licenseDate'] = $date === false ? '' : $date->format('Y-m-d');
+                $store->save($i18n, $shared);
+            });
         } catch (SettingsChangeRejected $e) {
             if ($e->reason !== 'busy') {
                 throw $e;
@@ -300,6 +308,33 @@ final class GeneralSettings extends Component
         }
 
         return $out;
+    }
+
+    /**
+     * The draft over what is stored now: a field nobody touched here keeps what another screen or another person
+     * has saved since this one opened. Fields that only make sense together go together.
+     *
+     * @param  array{i18n: array<string, array<string, string>>, shared: array<string, string|bool>}  $now
+     * @return array{i18n: array<string, array<string, string>>, shared: array<string, string|bool>}
+     */
+    private function overStored(array $now): array
+    {
+        $draft = $this->sharedDraft();
+        $touched = array_keys(array_filter($draft, fn (string|bool $value, string $key): bool => $value !== ($this->saved['shared'][$key] ?? null), ARRAY_FILTER_USE_BOTH));
+        foreach (self::TOGETHER as $fields) {
+            if (array_intersect($fields, $touched) !== []) {
+                $touched = [...$touched, ...$fields];
+            }
+        }
+        foreach ($this->i18nDraft() as $locale => $row) {
+            foreach ($row as $field => $value) {
+                if ($value !== ($this->saved['i18n'][$locale][$field] ?? '')) {
+                    $now['i18n'][$locale][$field] = $value;
+                }
+            }
+        }
+
+        return ['i18n' => $now['i18n'], 'shared' => [...$now['shared'], ...array_intersect_key($draft, array_flip($touched))]];
     }
 
     /** How many fields differ from the saved values. */

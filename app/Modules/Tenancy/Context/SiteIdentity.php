@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Tenancy\Context;
 
-use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Models\SiteProfile;
+use App\Modules\Tenancy\Support\AppLinks;
 use App\Modules\Tenancy\Support\BusinessHours;
 use App\Modules\Tenancy\Support\MorePhones;
 use Illuminate\Database\Query\Builder;
@@ -140,7 +140,7 @@ final readonly class SiteIdentity
         $identity['address'] ??= $this->address($identity);
         $identity['more_phones'] = MorePhones::in($this->decode($first['more_phones'] ?? null), $locale, $default) ?: null;
         $identity['apps'] = array_filter([
-            'app_store' => SafeLink::externalHttps($first['app_store_url'] ?? null), 'google_play' => SafeLink::externalHttps($first['google_play_url'] ?? null),
+            'app_store' => AppLinks::link($first['app_store_url'] ?? null, 'app_store'), 'google_play' => AppLinks::link($first['google_play_url'] ?? null, 'google_play'),
         ]) ?: null;
         $identity['media_ids'] = $mediaIds === [] ? null : $mediaIds;
         $identity = array_filter($identity, fn (mixed $value): bool => $value !== null);

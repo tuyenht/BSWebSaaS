@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Livewire\GeneralSettings;
 use App\Modules\Admin\Support\Settings\ContactDetails;
 use App\Modules\Admin\Support\Settings\SetContactDetails;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
@@ -13,9 +14,11 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteProfileTranslation;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Support\MorePhones;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
 
 /*
  * The contact details another settings screen edits in place: one write, over the same values «Thông tin
@@ -120,14 +123,60 @@ it('takes an emptied value away', function (): void {
     expect(array_intersect_key(contactShown('vi'), ['phone_label' => 1, 'more_phones' => 1, 'apps' => 1, 'phone' => 1]))->toBe([]);
 });
 
+it('keeps the lines of a text, and takes a name nobody can see as none', function (): void {
+    $this->actingAs(contactAdmin());
+    contactSave(['description' => ['vi' => "Dòng một\r\nDòng hai"], 'phone_label' => ['vi' => " \u{200B} "]]);
+
+    expect(contactRead()['description']['vi'])->toBe("Dòng một\nDòng hai")->and(contactShown('vi'))->not->toHaveKey('phone_label');
+});
+
+it('does not print a stored link that opens anything but the store', function (): void {
+    contactIn(fn () => SiteProfile::query()->firstOrFail()->update(['app_store_url' => 'https://example.com/app', 'google_play_url' => 'https://play.google.com/store/apps/details?id=vn.mau']));
+
+    expect(contactShown('vi')['apps'])->toBe(['google_play' => 'https://play.google.com/store/apps/details?id=vn.mau']);
+});
+
+it('keeps a hotline as «Thông tin chung» does: it is the number shown where there is no main one', function (): void {
+    $this->actingAs(contactAdmin());
+    $numbers = fn (): array => contactIn(fn () => SiteProfile::query()->firstOrFail()->only(['phone', 'hotline']));
+    contactSave(['phone' => '']);
+    expect($numbers())->toBe(['phone' => null, 'hotline' => '1900 1234'])->and(contactRead()['phone'])->toBe('1900 1234');
+
+    // saved with another value: both hold the number the pages and the screens already showed
+    contactSave(['email' => 'moi@mau.test']);
+    expect($numbers())->toBe(['phone' => '1900 1234', 'hotline' => '1900 1234']);
+    contactSave(['phone' => '']);
+    expect(contactRead()['phone'])->toBe('')->and($numbers())->toBe(['phone' => null, 'hotline' => null]);
+});
+
+it('takes over what a website still has in its older brand setting', function (): void {
+    $this->actingAs(contactAdmin());
+    contactIn(fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'brand'], ['value' => ['phone' => '0905 555 555', 'email' => 'xua@mau.test']]));
+    contactSave(['more_phones' => [contactPhone('kho', '0902 222 222')]]);
+    expect(contactShown('vi')['phone'])->toBe('0905 555 555');
+
+    contactSave(['email' => 'moi@mau.test']);
+    expect(contactShown('vi'))->toMatchArray(['phone' => '0905 555 555', 'email' => 'moi@mau.test']);
+});
+
+it('leaves a stored entry it does not understand alone while another value is saved', function (): void {
+    $this->actingAs(contactAdmin());
+    $odd = [contactPhone('kho', '0902 222 222'), ['key' => 'x', 'number' => 'gọi tôi']];
+    contactIn(fn () => SiteProfile::query()->firstOrFail()->update(['more_phones' => $odd]));
+    contactSave(['email' => 'moi@mau.test']);
+
+    expect(contactIn(fn () => SiteProfile::query()->firstOrFail()->more_phones))->toEqual($odd);
+});
+
 it('keeps the name a number has in a language the website switched off', function (): void {
     $this->actingAs(contactAdmin());
-    contactSave(['more_phones' => [contactPhone('kho', '0902 222 222', ['vi' => 'Kho', 'en' => 'Warehouse'])]]);
+    contactSave(['phone_label' => ['en' => 'Sales'], 'more_phones' => [contactPhone('kho', '0902 222 222', ['vi' => 'Kho', 'en' => 'Warehouse'])]]);
     contactIn(fn () => SiteLocale::query()->where('locale', 'en')->update(['enabled' => false, 'is_public' => false]));
     app()->forgetScopedInstances();
     expect(contactRead()['more_phones'][0]['label'])->toBe(['vi' => 'Kho']);
 
-    contactSave(['more_phones' => [contactPhone('kho', '0903 333 333', ['vi' => 'Kho hàng'])]]);
+    contactSave(['phone_label' => ['vi' => 'Bán hàng'], 'more_phones' => [contactPhone('kho', '0903 333 333', ['vi' => 'Kho hàng'])]]);
+    expect(contactIn(fn () => SiteProfileTranslation::query()->where('locale', 'en')->value('phone_label')))->toBe('Sales');
     expect(contactIn(fn () => SiteProfile::query()->firstOrFail()->more_phones)[0])->toEqual(contactPhone('kho', '0903 333 333', ['vi' => 'Kho hàng', 'en' => 'Warehouse']));
 });
 
@@ -149,6 +198,14 @@ it('refuses a value it cannot keep, naming its place, and writes nothing', funct
     'a name too long' => [['phone_label' => ['vi' => str_repeat('a', MorePhones::MAX_LABEL + 1)]], 'label_long', 'phone_label.vi'],
     'a language the website does not have' => [['phone_label' => ['ja' => 'x']], 'text_invalid', 'phone_label'],
     'a street too long' => [['address_line' => ['vi' => str_repeat('a', 256)]], 'text_long', 'address_line.vi'],
+    'a control character in a name' => [['more_phones' => [contactPhone('a', '0902 222 222', ['vi' => "Kho\0hàng"])]], 'text_invalid', 'more_phones.0.label.vi'],
+    'a name on two lines' => [['phone_label' => ['vi' => "Bán\nhàng"]], 'text_invalid', 'phone_label.vi'],
+    'a character that turns the words round' => [['description' => ['en' => "Steel\u{202E}works"]], 'text_invalid', 'description.en'],
+    'an app link to another host' => [['app_store' => 'https://example.com/app'], 'link_invalid', 'app_store'],
+    'a host that begins like the store' => [['app_store' => 'https://apps.apple.com.example.com/app'], 'link_invalid', 'app_store'],
+    'the link of the other store' => [['google_play' => 'https://apps.apple.com/vn/app/mau/id1'], 'link_invalid', 'google_play'],
+    'two numbers in one field' => [['more_phones' => [contactPhone('a', '0902 222 222 0903 333 333')]], 'number_invalid', 'more_phones.0.number'],
+    'a main number on two lines' => [['phone' => "0902\n222222"], 'phone_invalid', 'phone'],
     'an app link that is not https' => [['app_store' => 'http://apps.apple.com/a'], 'link_invalid', 'app_store'],
     'an app link too long' => [['google_play' => 'https://play.google.com/'.str_repeat('a', 240)], 'link_invalid', 'google_play'],
     'no number' => [['more_phones' => [contactPhone('a', '0902 222 222'), contactPhone('b', ' ')]], 'number_required', 'more_phones.1.number'],
@@ -167,6 +224,22 @@ it('refuses a save over values somebody changed since the screen opened', functi
 
     expect(fn () => contactSave(['more_phones' => []], $seen))->toThrow(SettingsChangeRejected::class, 'conflict');
     expect(contactRead()['email'])->toBe('nguoikhac@mau.test');
+});
+
+it('is not undone by «Thông tin chung» that was open meanwhile, which saves what was changed there', function (): void {
+    $admin = contactAdmin();
+    $this->actingAs($admin);
+    contactSave(['phone_label' => ['vi' => 'Bán hàng']]);
+    contactIn(function () use ($admin): void {
+        $screen = Livewire::actingAs($admin)->test(GeneralSettings::class);
+        app(SetContactDetails::class)->handle(['phone' => '0911 111 111', 'email' => 'moi@mau.test', 'description' => ['vi' => 'Mô tả mới'], 'more_phones' => [contactPhone('kho', '0902 222 222')]], ContactDetails::fingerprint(app(ContactDetails::class)->read()));
+        $screen->set('i18n.vi.tagline', 'Khẩu hiệu mới')->set('form.email', 'toi@mau.test')->call('save')->assertHasNoErrors()->assertReturned(true)
+            ->assertSet('form.phone', '0911 111 111')->assertSet('i18n.vi.description', 'Mô tả mới');
+    });
+
+    expect(contactShown('vi'))->toMatchArray([
+        'phone' => '0911 111 111', 'email' => 'toi@mau.test', 'description' => 'Mô tả mới', 'tagline' => 'Khẩu hiệu mới', 'phone_label' => 'Bán hàng',
+    ])->and(contactRead()['more_phones'][0]['number'])->toBe('0902 222 222');
 });
 
 it('records a change once, and nothing when nothing changed', function (): void {
