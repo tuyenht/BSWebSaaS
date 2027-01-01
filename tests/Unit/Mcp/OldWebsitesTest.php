@@ -293,8 +293,8 @@ it('says an hour when the day\'s counter of drafts outlives its timer, and else 
 
         return null;
     };
-    $limits->takeDrafts($connection, 1);
-    $limits->giveBackDrafts($connection, 1);
+    $endsBy = $limits->takeDrafts($connection, 1);
+    $limits->giveBackDrafts($connection, 1, $endsBy);
     Carbon::setTestNow('2030-01-01 12:00:00');
     $limits->takeDrafts($connection, CallLimits::DRAFTS_A_DAY);
 
@@ -308,16 +308,16 @@ it('says an hour when the day\'s counter of drafts outlives its timer, and else 
 it('never leaves the day\'s counter of drafts below nothing when it ended before the drafts came back', function (): void {
     $connection = mcpOldConnection();
     $limits = new CallLimits;
-    $limits->takeDrafts($connection, 25);
+    $endsBy = $limits->takeDrafts($connection, 25);
     RateLimiter::clear('mcp-drafts-website:1');
-    $limits->giveBackDrafts($connection, 25);
+    $limits->giveBackDrafts($connection, 25, $endsBy);
     expect((int) RateLimiter::attempts('mcp-drafts-website:1'))->toBe(0);
 
-    $limits->takeDrafts($connection, 3);
-    $limits->giveBackDrafts($connection, 5);
+    $endsBy = $limits->takeDrafts($connection, 3);
+    $limits->giveBackDrafts($connection, 5, $endsBy);
     expect((int) RateLimiter::attempts('mcp-drafts-website:1'))->toBe(0);
-    $limits->takeDrafts($connection, 5);
-    $limits->giveBackDrafts($connection, 2);
+    $endsBy = $limits->takeDrafts($connection, 5);
+    $limits->giveBackDrafts($connection, 2, $endsBy);
     expect((int) RateLimiter::attempts('mcp-drafts-website:1'))->toBe(3);
 });
 
