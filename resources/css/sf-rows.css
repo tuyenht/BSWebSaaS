@@ -975,7 +975,7 @@ html:has(.sf-rw__stick.sf-rw--l) {
 }
 
 /* No line of text around an item, so all of them stand on one middle line; an item some screens hide stays hidden. */
-:where(.sf-rw__it) {
+.sf-rw__it {
     display: flex;
 }
 
@@ -1020,8 +1020,17 @@ html:has(.sf-rw__stick.sf-rw--l) {
     }
 }
 
-/* The rows with the logo or the menu, and the phone row in their place below the menu's width. */
-.sf-rw__main {
+/*
+ * The rows with the logo or the menu, and the phone row in their place below the menu's width. Each of them is
+ * measured against its own letters, a scroll bar taken off: with letters twice as large a screen of 1280px is
+ * a narrow one, and the phone row stays. Without container queries the phone row is the header.
+ */
+.sf-rw__main,
+.sf-rw__mob {
+    container-type: inline-size;
+}
+
+.sf-rw__main > .sf-rw__line {
     display: none;
 }
 
@@ -1042,22 +1051,118 @@ html:has(.sf-rw__stick.sf-rw--l) {
 }
 
 @media (min-width: 1024px) {
-    .sf-rw__head:not(.sf-header--menu-xl) > .sf-rw__main {
+    @container (min-width: 62.9rem) {
+        .sf-rw__head:not(.sf-header--menu-xl) > .sf-rw__main > .sf-rw__line {
+            display: flex;
+        }
+
+        .sf-rw__head:not(.sf-header--menu-xl) > .sf-rw__main > .sf-rw__line:is(.sf-rw__line--all, .sf-rw__line--lg) {
+            display: grid;
+        }
+
+        .sf-rw__head:not(.sf-header--menu-xl) > .sf-rw__mob > .sf-rw__line {
+            display: none;
+        }
+    }
+
+    @container (min-width: 78.9rem) {
+        .sf-rw__head:not(.sf-rw__head--mob) > .sf-rw__main > .sf-rw__line {
+            display: flex;
+        }
+
+        .sf-rw__head:not(.sf-rw__head--mob) > .sf-rw__main > .sf-rw__line:is(.sf-rw__line--all, .sf-rw__line--lg, .sf-rw__line--xl) {
+            display: grid;
+        }
+
+        .sf-rw__head:not(.sf-rw__head--mob) > .sf-rw__mob > .sf-rw__line {
+            display: none;
+        }
+    }
+
+    .sf-header.sf-rw__head .sf-drawer:not([hidden]) {
         display: block;
     }
 
-    .sf-rw__head:not(.sf-header--menu-xl) > .sf-rw__mob {
+    .sf-header.sf-rw__head .sf-nav--mob {
+        visibility: visible;
+    }
+}
+
+/* Where the phone row stays on a wide screen, so does its menu button. */
+@media (min-width: 1024px) and (scripting: enabled) {
+    .sf-header.sf-rw__head .sf-burger {
+        display: inline-flex;
+    }
+}
+
+/* A link, or a «Thêm», that only the wide or only the narrow screen has room for (RowsHeader::menus). */
+@container (max-width: 78.89rem) {
+    .sf-rw__nav .sf-rw__xl {
         display: none;
     }
 }
 
-@media (min-width: 1280px) {
-    .sf-rw__head > .sf-rw__main {
-        display: block;
+@container (min-width: 78.9rem) {
+    .sf-rw__nav .sf-rw__lg {
+        display: none;
+    }
+}
+
+/* «Thêm» is the last of its line: its list opens toward the links before it, and scrolls when it is long. */
+.sf-rw__nav .sf-rw__rest > .sf-nav__panel {
+    right: 0;
+    left: auto;
+    translate: 50% 0;
+}
+
+.sf-rw__rest > .sf-nav__panel > .sf-nav__list {
+    max-height: calc(100vh - 10rem);
+    overflow-y: auto;
+}
+
+/*
+ * Over the page's first picture: the row takes no room, and its line lies on what follows, as wide as the page, on
+ * a dark veil (RowTones). One that stays while the page scrolls has a thicker one: it then lies on words too.
+ */
+.sf-rw__over {
+    background: none;
+}
+
+.sf-rw__over > .sf-rw__line {
+    max-width: none;
+    padding-inline: max(1rem, 50% - 39rem);
+    background: var(--rw-bg);
+}
+
+.sf-rw__over.sf-rw__stick > .sf-rw__line {
+    background: linear-gradient(180deg, rgb(13 21 38 / 0.95), rgb(34 49 79 / 0.92));
+}
+
+.sf-rw__over:is(.sf-rw__main, .sf-rw__mob) {
+    height: 0;
+}
+
+.sf-rw__head:has(> .sf-rw__over) ~ main > section:first-of-type :is(.hero__content, .page-band__content, .sf-slide__content) {
+    padding-top: 6rem;
+}
+
+@media (min-width: 640px) {
+    .sf-rw__over > .sf-rw__line {
+        padding-inline: max(1.5rem, 50% - 38.5rem);
+    }
+}
+
+@media (min-width: 1024px) {
+    .sf-rw__over {
+        height: 0;
     }
 
-    .sf-rw__head > .sf-rw__mob {
-        display: none;
+    .sf-rw__over > .sf-rw__line {
+        padding-inline: max(2rem, 50% - 38rem);
+    }
+
+    .sf-rw__head:has(> .sf-rw__over) ~ main > section:first-of-type :is(.hero__content, .page-band__content, .sf-slide__content) {
+        padding-top: 8rem;
     }
 }
 
@@ -1074,16 +1179,18 @@ html:has(.sf-rw__stick.sf-rw--l) {
 
 /* What was drawn for the dark bar of the plain header takes the row's ink. */
 .sf-header.sf-rw__head .sf-nav--desk.sf-rw__nav {
+    display: flex;
+    align-items: center;
     margin: 0;
     padding: 0;
 }
 
 /* The first word of a menu at the left, and the last one of a menu at the right, stand on the edge of the page's column. */
-.sf-header.sf-rw__head .sf-rw__side--l > :first-child > .sf-nav--desk:not(.sf-rw__nav--pill) {
+.sf-header.sf-rw__head .sf-rw__side--l > :first-child > .sf-nav--desk {
     margin-inline-start: -0.75rem;
 }
 
-.sf-header.sf-rw__head .sf-rw__side--r > :last-child > .sf-nav--desk:not(.sf-rw__nav--pill) {
+.sf-header.sf-rw__head .sf-rw__side--r > :last-child > .sf-nav--desk {
     margin-inline-end: -0.75rem;
 }
 
@@ -1104,11 +1211,11 @@ html:has(.sf-rw__stick.sf-rw--l) {
 }
 
 @media (min-width: 1024px) {
-    html[data-fs="l"]:has(.sf-rw__side .sf-fs) {
+    :root[data-fs="l"]:has(.sf-rw__side .sf-fs) {
         font-size: calc(var(--sf-root, var(--text-base, 1rem)) * 1.125);
     }
 
-    html[data-fs="xl"]:has(.sf-rw__side .sf-fs) {
+    :root[data-fs="xl"]:has(.sf-rw__side .sf-fs) {
         font-size: calc(var(--sf-root, var(--text-base, 1rem)) * 1.25);
     }
 }

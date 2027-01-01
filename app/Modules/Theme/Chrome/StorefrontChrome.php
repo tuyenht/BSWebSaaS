@@ -742,7 +742,7 @@ final class StorefrontChrome
 
     /**
      * The classes a menu item adds to its list row: " sf-only-desk" / " sf-only-mob" for an item
-     * shown only on a computer or only on a phone ("Hiện trên"), else nothing.
+     * shown only on a computer or only on a phone ("Hiện trên"), and the class a header row gives it, else nothing.
      *
      * @param  array<mixed>  $item  a resolved menu node
      */
@@ -752,7 +752,19 @@ final class StorefrontChrome
             'desktop' => ' sf-only-desk',
             'phone' => ' sf-only-mob',
             default => '',
-        };
+        }.(is_string($item['row_class'] ?? null) ? ' '.$item['row_class'] : '');
+    }
+
+    /**
+     * Whether a page opens with a large picture, so a header row may lie over it: its first block is a band
+     * that draws one (a hero, a slider, a title band) and its picture is there.
+     *
+     * @param  string|null  $lead  the type of the page's first block
+     * @param  string  $html  that block as it is printed, with what follows it
+     */
+    public static function opensWithPicture(?string $lead, string $html): bool
+    {
+        return in_array($lead, ['hero', 'hero_slider', 'page_header'], true) && str_contains((string) strstr($html, '</section>', true), '<img');
     }
 
     /**

@@ -12,7 +12,7 @@
 @if (! empty($preview))
     <p class="sf-preview" role="note">{{ __(! empty($previewLive) ? 'storefront.preview_band_live' : 'storefront.preview_band') }}</p>
 @endif
-    @include('theme::partials.header', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
+    @include('theme::partials.header', ['menu' => $menu ?? [], 'brand' => $brand ?? null, 'firstBlock' => $sections])
     {{--
         Single h1 per page (a11y + SEO invariant). For pages whose first section is a hero
         block, the CSS rule `main:has(.hero) .page__title` makes this h1 screen-reader-only

@@ -25,13 +25,26 @@ use App\Modules\Theme\Chrome\StorefrontChrome;
  * @phpstan-type HeaderItem array{view: string, dev: string, bar: bool, data: array<string, mixed>}
  * @phpstan-type HeaderCell array{at: string, items: list<HeaderItem>}
  * @phpstan-type HeaderRow array{style: string, height: string, dev: string, main: bool, sticky: bool, bar: bool, middle: string, cells: list<HeaderCell>}
+ * @phpstan-type HeaderLook array{row: HeaderRow, phone: HeaderRow|null}
  */
 final readonly class RowsHeader
 {
     private const array SIDES = ['l', 'm', 'r'];
 
-    /** What a row has for its cells on a laptop of 1024px and on a screen of 1280px. */
-    private const array ROOM = ['lg' => 960, 'xl' => 1200];
+    /** What a row has for its cells on a laptop of 1024px and on a screen of 1280px, a scroll bar taken off. */
+    private const array ROOM = ['lg' => 940, 'xl' => 1200];
+
+    /** So many links of the menu stay in the row at least; with room for fewer, the phone row takes over. */
+    private const int LINKS = 3;
+
+    /** A letter of the menu, in pixels, and a capital one (measured in the storefront's font). */
+    private const array LETTER = ['plain' => 7.7, 'caps' => 9.2];
+
+    /** The arrow of a link with a list stands this much closer to its word than in the plain header. */
+    private const int ARROW = 12;
+
+    /** And a link is this much narrower than it is counted there. */
+    private const int LINK = 2;
 
     private const int GAP = 24;
 
@@ -77,26 +90,36 @@ final readonly class RowsHeader
     ) {}
 
     /**
-     * `wide`: the menu needs a screen of 1280px, and the phone row stays up to there. `drawerLanguages`:
+     * `wide`: the menu needs a screen of 1280px, and the phone row stays up to there; `narrow`: it has no room
+     * there either, and the phone row stays at every width. `over`: the last row and the phone row as they are
+     * drawn over the page's first picture (null = the saved header asks for no such row). `drawerLanguages`:
      * the phone menu lists the languages the way it does on a website without rows. `size`: the text size is offered
      * somewhere, so a page opens in the one the visitor chose.
      *
-     * @return array{notice: array{style: string, text: string, to: array<string, mixed>|null}|null, rows: list<HeaderRow>, phone: HeaderRow|null, drawer: list<HeaderItem>, drawerLanguages: bool, wide: bool, sticky: bool, opens: bool, panel: bool, size: bool}
+     * @return array{notice: array{style: string, text: string, to: array<string, mixed>|null}|null, rows: list<HeaderRow>, phone: HeaderRow|null, drawer: list<HeaderItem>, drawerLanguages: bool, wide: bool, narrow: bool, over: HeaderLook|null, sticky: bool, opens: bool, panel: bool, size: bool}
      */
     public function print(ChromeRows $rows, ?ChromeNotice $notice): array
     {
         $drawer = $this->drawer($rows);
         $opens = $this->hasMenu || $drawer !== [];
         $printed = [];
-        $wide = false;
+        $over = null;
+        $from = 'lg';
         foreach ($rows->rows as $row) {
-            [$one, $width] = $this->row($row, 'header', $rows, $opens);
+            [$one, $fits] = $this->row($row, 'header', $rows, $opens);
             if ($one !== null) {
                 $printed[] = $one;
-                $wide = $wide || ($one['main'] && $width > self::ROOM['lg']);
+                // a logo may be wider over the picture (on a plate): the menu changes at one width on every page
+                [$over, $also] = $row->over ? $this->row(self::overPicture($row), 'header', $rows, $opens) : [null, 'lg'];
+                foreach ($one['main'] ? [$fits, $also] : [] as $screen) {
+                    $from = $screen === 'lg' || $from === null ? $from : $screen;
+                }
             }
         }
         $phone = $rows->phoneRow === null ? null : $this->row($rows->phoneRow, 'phone', $rows, $opens)[0];
+        if ($over !== null) {
+            $over = ['row' => $over, 'phone' => $phone === null ? null : $this->row(self::overPicture($rows->phoneRow), 'phone', $rows, $opens)[0]];
+        }
         $all = [...$printed, ...($phone === null ? [] : [$phone])];
         $views = array_column([...array_merge(...array_column(array_merge(...array_column($all, 'cells')), 'items')), ...$drawer], 'view');
 
@@ -106,7 +129,9 @@ final readonly class RowsHeader
             'phone' => $phone,
             'drawer' => $drawer,
             'drawerLanguages' => in_array('theme::partials.drawer-langs', array_column($drawer, 'view'), true),
-            'wide' => $wide,
+            'wide' => $from !== 'lg',
+            'narrow' => $from === null && $phone !== null,
+            'over' => $over,
             'sticky' => in_array(true, array_column($all, 'sticky'), true),
             'opens' => $opens,
             'panel' => $this->search !== null && in_array('theme::partials.sf-search-button', $views, true),
@@ -114,7 +139,13 @@ final readonly class RowsHeader
         ];
     }
 
-    /** @return array{0: HeaderRow|null, 1: float} the row, and how wide it is on one line */
+    /** The same row in the colours it has over a picture. */
+    private static function overPicture(ChromeRow $row): ChromeRow
+    {
+        return new ChromeRow($row->id, 'over', $row->height, $row->dev, $row->sticky, true, $row->columns, $row->titles, $row->cells);
+    }
+
+    /** @return array{0: HeaderRow|null, 1: 'lg'|'xl'|null} the row, and the screen from which it stands on one line (null = none) */
     private function row(ChromeRow $row, string $place, ChromeRows $rows, bool $opens): array
     {
         $dark = RowTones::for($row->bg, $this->roles)['dark'];
@@ -122,6 +153,7 @@ final readonly class RowsHeader
         $cells = [];
         $widths = [0.0, 0.0, 0.0];
         $logo = false;
+        $nav = null;
         foreach ($row->cells as $index => $stored) {
             $items = [];
             foreach ($stored as $item) {
@@ -134,7 +166,11 @@ final readonly class RowsHeader
                     continue;
                 }
                 $logo = $logo || ($index === 1 && $item->type === ItemType::Logo);
-                $widths[$index] += $this->width($item, $one) + ($items === [] ? 0 : self::ITEM_GAP);
+                $cuts = $nav === null && isset($one['data']['rwMenu']);
+                if ($cuts) {
+                    $nav = ['cell' => $index, 'at' => count($cells), 'item' => count($items), 'data' => $one['data']];
+                }
+                $widths[$index] += ($cuts ? 0 : $this->width($item, $one)) + ($items === [] ? 0 : self::ITEM_GAP);
                 $items[] = [...$one, 'dev' => $main || $place === 'phone' ? 'all' : $item->dev];
             }
             if ($items !== []) {
@@ -142,12 +178,38 @@ final readonly class RowsHeader
             }
         }
         if ($cells === []) {
-            return [null, 0.0];
+            return [null, 'lg'];
+        }
+
+        // the menu takes the room the other items leave it, screen by screen
+        $gaps = self::GAP * (count($cells) - 1);
+        $wide = ['lg' => $widths, 'xl' => $widths];
+        $fits = ['lg' => true, 'xl' => true];
+        if ($nav !== null) {
+            ['cell' => $index, 'at' => $at, 'item' => $place, 'data' => $data] = $nav;
+            $cut = ['lg' => null, 'xl' => null];
+            foreach (self::ROOM as $screen => $room) {
+                // a logo in the middle stays there: each side has half of what it leaves
+                $left = ! $logo ? $room - array_sum($widths) - $gaps : match ($index) {
+                    1 => $room - 2 * max($widths[0], $widths[2]) - 2 * self::GAP - $widths[1],
+                    default => ($room - $widths[1]) / 2 - self::GAP - $widths[$index],
+                };
+                $cut[$screen] = self::fit($data, $left);
+                $fits[$screen] = $cut[$screen] !== null;
+                $wide[$screen][$index] += $cut[$screen] === null ? 0 : self::menuWidth($cut[$screen], $data);
+            }
+            $data['rwMenu'] = self::menus($cut['lg'], $cut['xl'] ?? $cut['lg']) ?? $data['rwMenu'];
+            $items = $cells[$at]['items'];
+            array_splice($items, $place, 1, [[...$items[$place], 'data' => $data]]);
+            array_splice($cells, $at, 1, [['at' => $cells[$at]['at'], 'items' => $items]]);
+        }
+        foreach (self::ROOM as $screen => $room) {
+            $fits[$screen] = $fits[$screen] && ($nav !== null || array_sum($widths) + $gaps <= $room);
         }
 
         $items = array_merge(...array_column($cells, 'items'));
         $devs = array_unique(array_column($items, 'dev'));
-        $sides = 2 * max($widths[0], $widths[2]) + $widths[1] + 2 * self::GAP;
+        $sides = static fn (string $screen): bool => 2 * max($wide[$screen][0], $wide[$screen][2]) + $wide[$screen][1] + 2 * self::GAP <= self::ROOM[$screen];
 
         return [[
             'style' => RowTones::style($row->bg, $this->roles),
@@ -162,14 +224,100 @@ final readonly class RowsHeader
             'bar' => array_filter($items, static fn (array $item): bool => ! $item['bar'] && $item['dev'] !== 'desk') === [],
             // the middle stands in the true middle from the width where both sides leave it room; a logo always does
             'middle' => match (true) {
-                $widths[1] <= 0.0 => '',
+                $wide['xl'][1] <= 0.0 => '',
                 $logo || $place === 'phone' => 'all',
-                $sides <= self::ROOM['lg'] => 'lg',
-                $sides <= self::ROOM['xl'] => 'xl',
+                $sides('lg') && $sides('xl') => 'lg',
+                $sides('xl') => 'xl',
                 default => '',
             },
             'cells' => $cells,
-        ], array_sum($widths) + self::GAP * (count($cells) - 1)];
+        ], $fits['lg'] ? 'lg' : ($fits['xl'] || $nav === null ? 'xl' : null)];
+    }
+
+    /**
+     * The links that stand on one line of this width, the rest under «Thêm» as the last item; null = there is
+     * not even room for the first few. A large panel opens from the row only: an item that is nothing but its
+     * panel keeps its place.
+     *
+     * @param  array<string, mixed>  $data  the menu item's (see nav())
+     * @return list<array<string, mixed>>|null
+     */
+    private static function fit(array $data, float $room): ?array
+    {
+        $links = [];
+        foreach (Cast::arr($data['rwMenu'] ?? null) as $link) {
+            $link = Cast::arr($link);
+            if (($link['device'] ?? 'all') !== 'phone' && (($link['url'] ?? '#') !== '#' || ! empty($link['children']) || ! empty($link['panel']))) {
+                $links[] = $link;
+            }
+        }
+        if (self::menuWidth($links, $data) <= $room) {
+            return $links;
+        }
+        for ($keep = count($links) - 1; $keep >= self::LINKS; $keep--) {
+            $row = $rest = [];
+            foreach ($links as $at => $link) {
+                if ($at < $keep || (($link['url'] ?? '#') === '#' && empty($link['children']))) {
+                    $row[] = $link;
+                } else {
+                    $rest[] = $link;
+                }
+            }
+            $row[] = ['label' => Cast::string(__('storefront.fc_more')), 'url' => '#', 'children' => $rest, 'row_class' => 'sf-rw__rest'];
+            if ($rest !== [] && self::menuWidth($row, $data) <= $room) {
+                return $row;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * One menu for both screens: a link or a «Thêm» that only one of them has is hidden on the other, so each
+     * link is there once, for the eye and for a screen reader.
+     *
+     * @param  list<array<string, mixed>>|null  $laptop
+     * @param  list<array<string, mixed>>|null  $screen  never shorter than the laptop's
+     * @return list<array<string, mixed>>|null
+     */
+    private static function menus(?array $laptop, ?array $screen): ?array
+    {
+        if ($laptop === null || $screen === null || $laptop === $screen) {
+            return $screen;
+        }
+        $more = static fn (array $link): bool => ($link['row_class'] ?? null) === 'sf-rw__rest';
+        $menu = [];
+        foreach ($screen as $link) {
+            if ($more($link)) {
+                continue;
+            }
+            $menu[] = in_array($link, $laptop, true) ? $link : [...$link, 'row_class' => 'sf-rw__xl'];
+        }
+        foreach (array_filter($laptop, $more) as $link) {
+            $menu[] = [...$link, 'row_class' => 'sf-rw__rest sf-rw__lg'];
+        }
+        foreach (array_filter($screen, $more) as $link) {
+            $menu[] = [...$link, 'row_class' => 'sf-rw__rest sf-rw__xl'];
+        }
+
+        return $menu;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $links
+     * @param  array<string, mixed>  $data  the menu item's (see nav())
+     */
+    private static function menuWidth(array $links, array $data): float
+    {
+        if (($data['rwHome'] ?? false) === true && $links !== []) {
+            // the house is drawn without its name
+            $links[0] = [...$links[0], 'label' => ''];
+        }
+
+        $letters = array_sum(array_map(static fn (array $link): int => mb_strlen(Cast::string($link['label'] ?? null)), $links));
+        $arrows = count(array_filter($links, static fn (array $link): bool => ! empty($link['children']) && ($link['url'] ?? '#') !== '#'));
+
+        return StorefrontChrome::menuWidth($links) + $letters * (self::LETTER[($data['rwLook'] ?? null) === 'caps' ? 'caps' : 'plain'] - self::CHAR) - self::ARROW * $arrows - self::LINK * count($links);
     }
 
     /**
@@ -350,7 +498,8 @@ final readonly class RowsHeader
 
         return match ($item->type) {
             ItemType::Logo => $this->logoWidth($item, $data),
-            ItemType::Nav => isset($data['rwMenu']) ? StorefrontChrome::menuWidth($data['rwMenu']) * ($data['rwLook'] === 'caps' ? 1.15 : 1.0) : 280.0,
+            // without a menu: the call and the button that stand there
+            ItemType::Nav => isset($data['rwMenu']) ? self::menuWidth(array_map(Cast::arr(...), array_values(Cast::arr($data['rwMenu']))), $data) : 280.0,
             ItemType::Search => 44.0,
             ItemType::Burger => 52.0,
             ItemType::SearchBox => (float) self::BOX_WIDTHS[$item->size ?? 'm'],

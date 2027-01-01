@@ -2,6 +2,7 @@
 
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
@@ -221,15 +222,14 @@ it('keeps the marked row and the phone row at the top of the page', function ():
     expect(rhTop($site['host']))->not->toContain('sf-rw__stick')->not->toContain('sf-header--sticky');
 });
 
-it('keeps the phone row up to a wide screen when the menu is too long for a laptop', function (): void {
-    $header = rhHeader([['cells' => [[['t' => 'logo']], [], [['t' => 'nav']]]]]);
+it('keeps the phone row up to a wide screen when a laptop has no room for the first links', function (): void {
     $short = rhSite('ngan.platform.test', links: 3);
-    $long = rhSite('dai.platform.test', links: 11);
-    rhSave($short['id'], ['header' => $header]);
-    rhSave($long['id'], ['header' => $header]);
+    $tight = rhSite('chat.platform.test', links: 11);
+    rhSave($short['id'], ['header' => rhHeader([['cells' => [[['t' => 'logo']], [], [['t' => 'nav']]]]])]);
+    rhSave($tight['id'], ['header' => rhHeader([['cells' => [[['t' => 'logo']], [['t' => 'text', 'text' => ['vi' => str_repeat('Một câu dài ', 4)]]], [['t' => 'nav']]]]])]);
 
-    expect(rhTop($short['host']))->not->toContain('sf-header--menu-xl')->toContain('max-width:1023.98px')
-        ->and(rhTop($long['host']))->toContain('sf-header--menu-xl')->toContain('max-width:1279.98px');
+    expect(rhTop($short['host']))->not->toContain('sf-header--menu-xl')->not->toContain('sf-rw__rest')->toContain('max-width:1023.98px')
+        ->and(rhTop($tight['host']))->toContain('sf-header--menu-xl')->not->toContain('sf-rw__head--mob')->toContain('sf-rw__rest')->toContain('max-width:1279.98px');
 });
 
 it('draws the menu in its look, the home page as a house that is still read out', function (): void {
@@ -379,4 +379,136 @@ it('does not count an item no screen shows: the call and the quote button keep t
 
     expect(rhTop($site['host']))->not->toContain('Nút bị ẩn')
         ->toMatch('~sf-rw__side--r.*?href="tel:.*?sf-rw__btn~s');
+});
+
+/** The links of the main menu as they stand in the row: what a screen of 1280px shows, or a laptop ($laptop). */
+function rhShown(string $html, bool $laptop): array
+{
+    expect(preg_match('~<nav class="sf-nav sf-nav--desk sf-rw__nav[^>]*>(.*?)</nav>~s', $html, $nav))->toBe(1);
+    $dom = new DOMDocument;
+    @$dom->loadHTML('<?xml encoding="utf-8"?><div>'.$nav[1].'</div>');
+    $row = $rest = [];
+    foreach ((new DOMXPath($dom))->query('//div/ul/li') as $li) {
+        $classes = explode(' ', $li->getAttribute('class'));
+        if ($li->parentNode->parentNode->getAttribute('class') !== '' || in_array($laptop ? 'sf-rw__xl' : 'sf-rw__lg', $classes, true)) {
+            continue;
+        }
+        if (in_array('sf-rw__rest', $classes, true)) {
+            foreach ((new DOMXPath($dom))->query('.//a', $li) as $a) {
+                $rest[] = $a->getAttribute('href');
+            }
+        } else {
+            $row[] = $li->getElementsByTagName('a')->item(0)?->getAttribute('href');
+        }
+    }
+
+    return [$row, $rest];
+}
+
+it('keeps the menu on one line: what has no room goes under «Thêm», each link once on every screen', function (string $host, int $links, array $cells): void {
+    $site = rhSite($host, links: $links);
+    rhSave($site['id'], ['header' => rhHeader([['cells' => $cells]])]);
+    $html = rhTop($site['host']);
+    $all = array_map(static fn (int $n): string => 'https://example.com/muc-'.$n, range(1, $links));
+
+    $kept = [];
+    foreach ([true, false] as $laptop) {
+        [$row, $rest] = rhShown($html, $laptop);
+        expect([...$row, ...$rest])->toBe($all)->and(count($row))->toBeGreaterThanOrEqual(3);
+        $kept[] = count($row);
+    }
+    expect($kept[1])->toBeGreaterThanOrEqual($kept[0])->and($kept[0])->toBeLessThan($links)
+        ->and($html)->toContain('<span>'.__('storefront.fc_more').'</span>');
+})->with([
+    'eleven links beside a logo' => ['dai-mot.platform.test', 11, [[['t' => 'logo']], [], [['t' => 'nav']]]],
+    'fourteen beside a logo and a number' => ['dai-hai.platform.test', 14, [[['t' => 'logo']], [], [['t' => 'nav'], ['t' => 'search'], ['t' => 'phone']]]],
+]);
+
+it('gives each side of a centred logo half of the row, and the phone row to a menu with no room for three links', function (): void {
+    $site = rhSite('giua.platform.test', links: 7);
+    $long = ['t' => 'text', 'text' => ['vi' => str_repeat('Một câu rất dài ', 7)]];
+    rhSave($site['id'], ['header' => rhHeader([['cells' => [[['t' => 'logo']], [], [['t' => 'nav']]]]])]);
+    $free = count(rhShown(rhTop($site['host']), false)[0]);
+    rhSave($site['id'], ['header' => rhHeader([['cells' => [[['t' => 'nav']], [['t' => 'logo']], []]]])]);
+    $halved = count(rhShown(rhTop($site['host']), false)[0]);
+    rhSave($site['id'], ['header' => rhHeader([['cells' => [[['t' => 'logo']], [$long], [['t' => 'nav']]]]])]);
+    $crowded = rhTop($site['host']);
+
+    expect($halved)->toBeLessThan($free)
+        ->and($crowded)->toContain('sf-rw__head--mob')->toContain('max-width:99999px')->not->toContain('sf-rw__rest')
+        ->and(substr_count($crowded, 'https://example.com/muc-7'))->toBe(2);
+});
+
+/** Gives the sample page another body. */
+function rhBody(int $siteId, array $blocks): void
+{
+    app(Tenancy::class)->enter($siteId, fn () => EntryTranslation::query()->where('slug', 'lien-he-mau')->firstOrFail()->update(['body' => ['blocks' => $blocks]]));
+}
+
+it('lays the last row and the phone row over the picture a page opens with, and only over a picture', function (): void {
+    $site = rhSite('tren-hinh.platform.test');
+    $header = rhHeader([['cells' => [[['t' => 'address']], [], []]], ['bg' => 'light', 'sticky' => true, 'over' => true, 'cells' => [[['t' => 'logo']], [], [['t' => 'nav']]]]]);
+    rhSave($site['id'], ['header' => $header]);
+    $picture = app(Tenancy::class)->enter($site['id'], fn () => StorefrontCards::media('bia', 1600, 900)->id);
+    $text = ['type' => 'richtext', 'props' => ['heading' => 'Chữ', 'paragraphs' => ['Một đoạn.']]];
+
+    foreach ([['type' => 'hero', 'props' => ['heading' => 'Một', 'image_url' => $picture]], ['type' => 'page_header', 'props' => ['title' => 'Một', 'image_url' => $picture]]] as $lead) {
+        rhBody($site['id'], [$lead, $text]);
+        $page = (string) $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk()->getContent();
+        $html = rhTop($site['host']);
+        expect(substr_count($html, 'sf-rw__over'))->toBe(2)->and(substr_count($html, '--rw-bg:linear-gradient('))->toBe(2)
+            ->and($html)->toMatch('~sf-rw__main sf-rw__stick sf-rw__over" style="--rw-bg:linear-gradient~')
+            ->toMatch('~sf-rw__mob[^"]* sf-rw__over" style="--rw-bg:linear-gradient~')
+            // the picture keeps its own first paint: asked for at once, and the only one with the high priority
+            ->and(substr_count($page, 'fetchpriority="high"'))->toBe(1)
+            ->and($page)->toMatch('~<img[^>]*loading="eager" fetchpriority="high"~');
+    }
+    // the menu in the row over the picture is cut for its own logo, and never left whole on two lines
+    rhSave($site['id'], ['header' => rhHeader([['bg' => 'light', 'over' => true, 'cells' => [[['t' => 'nav', 'sty' => 'caps']], [['t' => 'logo', 'sz' => 'l']], [['t' => 'search']]]]])]);
+    $menu = rhShown(rhTop($site['host']), false);
+    expect($menu[1] !== [] || str_contains(rhTop($site['host']), 'sf-rw__head--mob'))->toBeTrue();
+    rhSave($site['id'], ['header' => $header]);
+
+    foreach ([[['type' => 'hero', 'props' => ['heading' => 'Một']], $text], [$text, ['type' => 'hero', 'props' => ['heading' => 'Một', 'image_url' => $picture]]]] as $blocks) {
+        rhBody($site['id'], $blocks);
+        expect(rhTop($site['host']))->not->toContain('sf-rw__over')->not->toContain('linear-gradient')->toContain('sf-rw__stick');
+    }
+});
+
+it('names the search box of the panel by what it is, also beside the text size', function (): void {
+    $site = rhSite('co-chu.platform.test', rich: false);
+    // the plain header: the text size and the search on, no menu
+    rhSave($site['id'], ['header' => ['top_bar' => true, 'text_size' => true, 'search' => true]]);
+    $plain = rhTop($site['host']);
+    preg_match('~id="sf-search-panel".*?</form>~s', $plain, $panel);
+
+    expect($plain)->toContain('data-fs-toggle')
+        ->and($panel[0] ?? '')->toContain('aria-label="'.__('storefront.search.field').'"')
+        ->not->toContain(__('storefront.text_size_xl'))->not->toContain('sf-sform__label');
+});
+
+it('prints the fullest header and footer within the page\'s number of queries', function (): void {
+    $site = rhSite('day-nhat.platform.test', links: 14);
+    rhProducts($site['id']);
+    $count = function () use ($site): int {
+        $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk();
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk();
+        $queries = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        return $queries;
+    };
+    $plain = $count();
+    rhSave($site['id'], [
+        'header' => rhHeader([
+            ['cells' => [[['t' => 'phone'], ['t' => 'email']], [['t' => 'text', 'text' => ['vi' => 'Chào']]], [['t' => 'lang'], ['t' => 'social'], ['t' => 'size']]]],
+            ['over' => true, 'sticky' => true, 'cells' => [[['t' => 'logo']], [], [['t' => 'nav'], ['t' => 'cats'], ['t' => 'search']]]],
+        ]),
+        'footer' => ['rows_version' => 1, 'rows' => [['id' => 'f', 'bg' => 'dark', 'cells' => [[['id' => 'a', 't' => 'logo']], [['id' => 'b', 't' => 'menu', 'pick' => 'g1']], [['id' => 'c', 't' => 'img', 'pics' => $site['pictures']]]]]]],
+    ]);
+
+    // what an item points at is looked up once for both: pages, pictures, product groups
+    expect($count() - $plain)->toBeLessThanOrEqual(6);
 });

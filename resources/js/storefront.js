@@ -98,6 +98,21 @@ document.addEventListener('click', (event) => {
     }
 });
 
+// A list of a row of the header or footer (<details>: more numbers, languages, product groups): Escape closes it and
+// gives the focus back to its button, and so does a click outside it or the focus moving on, without the focus.
+document.querySelectorAll('.sf-rw__pop').forEach((pop) => {
+    pop.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && pop.open) {
+            event.stopPropagation();
+            pop.open = false;
+            pop.firstElementChild.focus();
+        }
+    });
+    ['click', 'keyup'].forEach((type) => document.addEventListener(type, (event) => {
+        pop.open &&= pop.contains(event.target);
+    }));
+});
+
 // Mobile menu drawer: a dialog. Opening locks the page's scroll and moves focus in; Tab stays inside;
 // Esc, the dimmed area, the ✕ and a followed link close it, and focus goes back to the menu button.
 const burger = document.querySelector('[data-menu-toggle]');
@@ -443,7 +458,7 @@ if (searchPanel) {
     // history.back() from our own close settles later, as a popstate of its own; until then no new entry is pushed
     let pending = 0;
     // a header made of rows has no box of its own: its lowest row on the screen is its edge
-    const place = () => searchPanel.style.setProperty('--sf-spanel-top', `${Math.max(0, ...[header, ...header.querySelectorAll(':scope > .sf-rw')].map((el) => el.getBoundingClientRect().bottom))}px`);
+    const place = () => searchPanel.style.setProperty('--sf-spanel-top', `${Math.max(0, ...[header, ...header.querySelectorAll('.sf-rw__line')].map((el) => el.getBoundingClientRect().bottom))}px`);
     const setSearch = (open, from = null, returnFocus = true) => {
         if (open) {
             opener = from;

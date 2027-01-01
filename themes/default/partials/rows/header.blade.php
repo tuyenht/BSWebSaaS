@@ -12,6 +12,10 @@
     $sfSizes = ['m' => __('storefront.text_size_m'), 'l' => __('storefront.text_size_l'), 'xl' => __('storefront.text_size_xl')];
     $sfCallHref = \App\Modules\Shared\Support\SafeLink::tel($brand['phone'] ?? null);
     $rwNotice = $headerRows['notice'];
+    // the page that opens with a large picture has the last row, and the phone row, over it
+    $rwOver = $headerRows['over'] !== null && \App\Modules\Theme\Chrome\StorefrontChrome::opensWithPicture($leadBlock ?? null, $firstBlock ?? $band ?? '') ? $headerRows['over'] : null;
+    $rwRows = $rwOver === null ? $headerRows['rows'] : [...array_slice($headerRows['rows'], 0, -1), $rwOver['row']];
+    $rwPhone = $rwOver === null ? $headerRows['phone'] : $rwOver['phone'];
 @endphp
 @if ($rwNotice !== null)
 <div class="sf-rw sf-rw__notice" style="{{ $rwNotice['style'] }}">
@@ -20,12 +24,12 @@
     </div>
 </div>
 @endif
-<header class="sf-header sf-rw__head{{ $headerRows['sticky'] ? ' sf-header--sticky' : '' }}{{ $sfMenuXl ? ' sf-header--menu-xl' : '' }}" role="banner">
-@foreach ($headerRows['rows'] as $rwRow)
-@include('theme::partials.rows.head-row', ['rwPhoneRow' => false])
+<header class="sf-header sf-rw__head{{ $headerRows['sticky'] ? ' sf-header--sticky' : '' }}{{ $sfMenuXl ? ' sf-header--menu-xl' : '' }}{{ $headerRows['narrow'] ? ' sf-rw__head--mob' : '' }}" role="banner">
+@foreach ($rwRows as $rwRow)
+@include('theme::partials.rows.head-row', ['rwPhoneRow' => false, 'rwVeil' => $rwOver !== null && $loop->last])
 @endforeach
-@if ($headerRows['phone'] !== null)
-@include('theme::partials.rows.head-row', ['rwRow' => $headerRows['phone'], 'rwPhoneRow' => true])
+@if ($rwPhone !== null)
+@include('theme::partials.rows.head-row', ['rwRow' => $rwPhone, 'rwPhoneRow' => true, 'rwVeil' => $rwOver !== null])
 @endif
 @if ($headerRows['panel'])
 @include('theme::partials.search-panel')
