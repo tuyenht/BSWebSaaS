@@ -579,6 +579,7 @@ final class SiteSearch
         if ($groups === [] && ! $walk && $this->cutShort($plan['categories'], $filed)) {
             // the gathering left out a part of the matched categories: walked instead, which says when it did not read all
             // (in one pass, a window shorter than another walk's further pass: the gathering has taken its time already)
+            // (a product filed in both between two pages is gathered by the next one, which then ends with it: a new search starts over)
             return $this->products($q, $locale, $plan, $after, $overview, ['walk' => true] + $filed, self::GROUP_WINDOWS - 2);
         }
         $cursor = $groups[0]->cursor ?? null;
@@ -612,6 +613,7 @@ final class SiteSearch
 
     /**
      * Whether products() gathering for a group over GROUP_READ asked only a part of the matched categories outside it.
+     * A matched category inside the group is not asked about: as in the whole search, its GATHER newest-made products stand for it.
      *
      * @param  list<int>  $matched
      * @param  array{ids: list<int>, count: int, walk: bool}  $filed

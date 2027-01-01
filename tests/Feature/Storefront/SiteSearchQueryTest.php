@@ -575,6 +575,9 @@ it('finds a big group\'s products by every road, each once and in order, and non
         DB::table('products')->where('id', $hidden[2])->update(['published_at' => now()->addDay()]);
         DB::table('products')->where('id', $hidden[3])->update(['stock' => 0]);
         $newer = searchBulkProducts($all, 100, ['hang'], $shelves);
+        // four published at one moment, two on each side of the first window's end: the larger id comes first
+        DB::table('products')->whereIn('id', array_slice($newer, 997, 4))->update(['published_at' => DB::table('products')->where('id', $newer[997])->value('published_at')]);
+        $newer = DB::table('products')->whereIn('id', $newer)->orderByDesc('published_at')->orderByDesc('id')->pluck('id')->map(intval(...))->all();
         $others = searchBulkProducts(SiteSearch::GATHER + 5, $all + 200, ['hang', 'rong', 'thua', 'ngoai'], [$jigs]);
         $older = searchBulkProducts(12, $all + 5000, ['hang', 'rong', 'thua'], $shelves);
 
