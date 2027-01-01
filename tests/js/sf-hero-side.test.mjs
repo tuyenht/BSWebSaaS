@@ -17,9 +17,13 @@ const html = `<style>.sf-hc__row--more { display: none } .is-all .sf-hc__row--mo
 </nav><p id="out">x</p><button type="button" id="prev">Trước</button>`;
 
 async function start(wide, { hover = wide, more = '' } = {}) {
+    const limits = {};
     const dom = new JSDOM(`<!doctype html><body>${html}${more}</body>`);
     globalThis.window = dom.window;
-    dom.window.matchMedia = (query) => ({ matches: query.includes('hover') ? hover : wide });
+    dom.window.matchMedia = (query) => ({
+        matches: query.includes('hover') ? hover : wide,
+        addEventListener: (type, heard) => { limits[query.match(/\d+/)?.[0]] = heard; },
+    });
     globalThis.document = dom.window.document;
     await import(`../../resources/js/sf-hero-side.js?run=${++load}`);
     const $ = (q) => dom.window.document.querySelector(q);
@@ -29,7 +33,7 @@ async function start(wide, { hover = wide, more = '' } = {}) {
         el.dispatchEvent(event);
         return event;
     };
-    return { $, fire };
+    return { $, fire, limits };
 }
 
 test('the phone button folds and unfolds the list', async () => {
@@ -156,6 +160,33 @@ test('rows of the other kind of screen count for nothing: no panel, no focus', a
     assert.equal(document.activeElement, $('#d .sf-hc__link'));
 });
 
+test('a row opened from the keyboard is the only one shown, also over the one a mouse rests on', async () => {
+    const { $, fire } = await start(true);
+    fire($('[data-sf-side]'), 'mouseenter');
+    fire($('#a'), 'mouseenter');
+    const heading = $('#b .sf-hc__link');
+    fire(heading, 'click');
+    assert.equal($('#b').classList.contains('is-open'), true);
+    assert.equal($('#a').classList.contains('is-shut'), true);
+    assert.equal($('#a .sf-hc__link').getAttribute('aria-expanded'), 'false');
+    heading.focus();
+    fire(heading, 'keydown', { key: 'Escape' });
+    assert.equal($('#b').classList.contains('is-open'), false);
+    assert.equal($('#a').classList.contains('is-shut'), true);
+    fire($('#a'), 'mouseleave');
+    fire($('#a'), 'mouseenter');
+    assert.equal($('#a').classList.contains('is-shut'), false);
+    assert.equal($('#a .sf-hc__link').getAttribute('aria-expanded'), 'true');
+});
+
+test('the rows are told again where the website changes from phone to computer items', async () => {
+    const { $, limits } = await start(true, { more: '<style id="kind">#a li { display: none }</style>' });
+    assert.equal($('#a .sf-hc__link').hasAttribute('aria-expanded'), false);
+    $('#kind').remove();
+    limits['1024']();
+    assert.equal($('#a .sf-hc__link').getAttribute('aria-expanded'), 'false');
+});
+
 test('the focus skips a row that waits only on the other kind of screen: it was there already', async () => {
     const { $, fire } = await start(true);
     $('#c').classList.add('shown');
@@ -171,4 +202,42 @@ test('a panel closed with Esc under a resting mouse stays closed when the focus 
     fire($('#b .sf-hc__link'), 'keydown', { key: 'Escape' });
     $('#prev').focus();
     assert.equal($('#a').classList.contains('is-shut'), true);
+});
+
+test('a row kept shut under a resting mouse opens when the focus comes to it, not when the other row is folded', async () => {
+    const { $, fire } = await start(true);
+    fire($('[data-sf-side]'), 'mouseenter');
+    fire($('#a'), 'mouseenter');
+    const heading = $('#b .sf-hc__link');
+    heading.focus();
+    fire(heading, 'click');
+    fire(heading, 'click');
+    assert.equal($('#b').classList.contains('is-open'), false);
+    assert.equal($('#a').classList.contains('is-shut'), true);
+    fire(heading, 'click');
+    $('#a1').focus();
+    assert.equal($('#b').classList.contains('is-open'), false);
+    assert.equal($('#a').classList.contains('is-shut'), false);
+    assert.equal($('#a .sf-hc__link').getAttribute('aria-expanded'), 'true');
+});
+
+test('a resting mouse is not shut out of its row when another one is closed', async () => {
+    const { $, fire } = await start(true);
+    fire($('[data-sf-side]'), 'mouseenter');
+    fire($('#b .sf-hc__link'), 'click');
+    fire($('#a'), 'mouseenter');
+    assert.equal($('#b').classList.contains('is-open'), false);
+    assert.equal($('#a').classList.contains('is-shut'), false);
+});
+
+test('a panel closed with Esc stays closed when the mouse moves off it, while the focus is in its row', async () => {
+    const { $, fire } = await start(true);
+    $('#a .sf-hc__link').focus();
+    fire($('#a'), 'mouseenter');
+    fire($('#a .sf-hc__link'), 'keydown', { key: 'Escape' });
+    fire($('#a'), 'mouseleave');
+    assert.equal($('#a').classList.contains('is-shut'), true);
+    assert.equal($('#a .sf-hc__link').getAttribute('aria-expanded'), 'false');
+    fire($('#a'), 'mouseenter');
+    assert.equal($('#a').classList.contains('is-shut'), false);
 });
