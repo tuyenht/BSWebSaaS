@@ -63,6 +63,23 @@ test('the first entry is marked until a heading passes the line a third down the
     assert.equal(p.seen.options.rootMargin, '0px 0px -67% 0px');
 });
 
+test('a block this screen does not show is never the one being read, first, in between or last', async () => {
+    const none = { top: 0, width: 0, height: 0 };
+    for (const [boxes, scrolled, expected] of [
+        [{ 'muc-a': none, 'muc-b': { top: 600, width: 300, height: 40 }, 'muc-c': { top: 1500, width: 300, height: 40 } }, 0, '#muc-b'],
+        [{ 'muc-a': { top: 100, width: 300, height: 40 }, 'muc-b': none, 'muc-c': { top: 1500, width: 300, height: 40 } }, 0, '#muc-a'],
+        [{ 'muc-a': { top: 100, width: 300, height: 40 }, 'muc-b': { top: 600, width: 300, height: 40 }, 'muc-c': none }, 4100, '#muc-b'],
+    ]) {
+        const p = page({});
+        Object.defineProperty(p.doc.defaultView, 'scrollY', { value: scrolled, configurable: true });
+        for (const [id, box] of Object.entries(boxes)) {
+            p.doc.getElementById(id).getBoundingClientRect = () => box;
+        }
+        await p.start();
+        assert.deepEqual(p.current(), [expected]);
+    }
+});
+
 test('the entry is the last heading above the line, and only one is marked', async () => {
     const p = page({ 'muc-a': -900, 'muc-b': 100, 'muc-c': 1000 });
     await p.start();

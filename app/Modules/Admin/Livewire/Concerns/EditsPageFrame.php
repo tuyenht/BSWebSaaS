@@ -10,11 +10,13 @@ use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\Settings\SiteChromeAccess;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Support\PageGroup;
 use App\Modules\Storefront\Support\SlotContext;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\BlockReference;
+use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Rendering\PageContents;
 use App\Modules\Theme\Rendering\PageFrame;
@@ -93,14 +95,14 @@ trait EditsPageFrame
     /**
      * «Ẩn … khỏi mục lục» / «Hiện … trong mục lục» of one block, named by its place and its id: another
      * block there by now (the same press sent twice) is left as it is. This language's text, as the
-     * block's other fields.
+     * block's other fields. The place of a shared block has none: its own blocks carry their names.
      */
     public function toggleContentsEntry(mixed $index, mixed $id): void
     {
         $this->authorizeEditing();
         abort_unless($this->type === 'page', 404);
         $block = is_int($index) ? ($this->blocks[$index] ?? null) : null;
-        if (! is_int($index) || ! is_array($block) || ($block['id'] ?? null) !== $id) {
+        if (! is_int($index) || ! is_array($block) || ($block['id'] ?? null) !== $id || BlockReference::is($block)) {
             return;
         }
         $props = Cast::arr($block['props'] ?? null);
@@ -187,7 +189,7 @@ trait EditsPageFrame
     {
         $frame = PageFrame::read($this->pageFrame);
 
-        return $this->frameLegal() ? PageFrameNames::onLegal($frame) : $frame;
+        return $this->frameLegal() ? PageFrame::withoutBeside($frame) : $frame;
     }
 
     /**
@@ -212,8 +214,8 @@ trait EditsPageFrame
         }
 
         return match ($part) {
-            'head' => PageFrame::HEADS,
-            'foot' => $this->kindHome ? array_values(array_diff(PageFrame::FOOTS, ['none'])) : PageFrame::FOOTS,
+            'head' => PageFrame::drawn('head'),
+            'foot' => $this->kindHome ? array_values(array_diff(PageFrame::drawn('foot'), ['none'])) : PageFrame::drawn('foot'),
             'toc' => ['0', '1'],
             // the board's order: the usual side first
             'side' => ['none', 'right', 'left'],
@@ -234,7 +236,8 @@ trait EditsPageFrame
         }
         $value = PageFrame::presetOf($this->frameShown());
         $options = [];
-        foreach ([...$this->frameChoices(), ...($value === PageFrame::CUSTOM ? [$value] : [])] as $name) {
+        // the frame it has is named even where it is not offered: a custom one, or one no page is drawn with yet
+        foreach (array_unique([...$this->frameChoices(), $value]) as $name) {
             $options[$name] = PageFrameNames::preset($name);
         }
 
@@ -258,7 +261,9 @@ trait EditsPageFrame
         foreach ($frame as $part => $now) {
             $values = $part === 'side_from' && $frame['side'] === 'none' ? [] : $this->frameValues($part);
             if ($values !== []) {
-                $parts[] = ['part' => $part, 'label' => PageFrameNames::part($part), 'value' => (string) (is_bool($now) ? (int) $now : $now),
+                $now = (string) (is_bool($now) ? (int) $now : $now);
+                $values = array_values(array_unique([...$values, $now]));
+                $parts[] = ['part' => $part, 'label' => PageFrameNames::part($part), 'value' => $now,
                     'options' => array_combine($values, array_map(static fn (string $one): string => PageFrameNames::value($part, $one), $values))];
             }
         }
@@ -278,6 +283,9 @@ trait EditsPageFrame
     }
 
     /**
+     * The rows of «Tên trong mục lục». A shared block is no row: its place holds only which block it is, and
+     * what it holds is named in the shared block itself.
+     *
      * @param  array<array-key, array{heading: string, own: string, label: string, hide: bool}>  $entries
      * @return list<array{index: int, id: string, name: string, own: string, hidden: bool}>
      */
@@ -286,7 +294,7 @@ trait EditsPageFrame
         $rows = [];
         foreach ($entries as $index => $entry) {
             $block = $this->blocks[$index] ?? null;
-            if (is_array($block) && is_int($index)) {
+            if (is_array($block) && is_int($index) && ! BlockReference::is($block)) {
                 $rows[] = ['index' => $index, 'id' => Cast::string($block['id'] ?? null), 'name' => $entry['heading'] !== '' ? $entry['heading'] : BlockKinds::of(Cast::string($block['type'] ?? null))['label'],
                     'own' => $entry['own'], 'hidden' => $entry['hide']];
             }
@@ -312,45 +320,70 @@ trait EditsPageFrame
         if ($frame['head'] === 'over' && ! PageFrame::liesUnder(is_array($first) ? $first : null) && ! BlockReference::is($first ?? [])) {
             $warnings[] = Cast::string(__($first === null ? 'entries.fr.w_over_empty' : 'entries.fr.w_over'));
         }
-        if ($frame['head'] === 'none' && $frame['foot'] === 'none' && ! array_any($shown, self::leadsOn(...))) {
-            $warnings[] = Cast::string(__('entries.fr.w_dead_end'));
-        }
         $named = count(array_filter($entries, static fn (array $entry): bool => ! $entry['hide'] && $entry['label'] !== ''));
         if ($frame['toc'] && $named < PageFrame::TOC_MIN && ! array_any($shown, BlockReference::is(...))) {
             $warnings[] = Cast::string(__('entries.fr.w_toc', ['min' => PageFrame::TOC_MIN, 'n' => $named]));
         }
-        if ($frame['side'] !== 'none' && $this->sideIsEmpty($frame['side_from'])) {
+        $side = $frame['side'] === 'none' ? null : $this->sideBlocks($frame['side_from']);
+        if ($side === []) {
             $warnings[] = Cast::string(__($frame['side_from'] === 'group' ? 'entries.fr.w_side_group' : 'entries.fr.w_side_shared'));
+        }
+        // the links of the side column lead on as well: the pages of the group, or what its blocks hold
+        $beside = $side !== null && $side !== [] && ($frame['side_from'] === 'group' || array_any($side, self::leadsOn(...)));
+        if ($frame['head'] === 'none' && $frame['foot'] === 'none' && ! $beside && ! array_any($shown, self::leadsOn(...))) {
+            $warnings[] = Cast::string(__('entries.fr.w_dead_end'));
         }
 
         return $warnings;
     }
 
-    /** Whether the side column has nothing to show on the page as it is stored: the website's own two sources. */
-    private function sideIsEmpty(string $from): bool
+    /**
+     * What the side column shows beside the page as it is stored: the pages of its group, or the website's own
+     * blocks a page can draw, its shared blocks opened as on the website. Null on a page not saved yet.
+     *
+     * @return array<array-key, mixed>|null
+     */
+    private function sideBlocks(string $from): ?array
     {
         $page = $this->ulid === null ? null : Entry::query()->where('ulid', $this->ulid)->first(['id', 'site_id', 'parent_id']);
+        if ($page === null) {
+            return null;
+        }
+        if ($from === 'group') {
+            return app(PageGroup::class)->of($page, $this->locale);
+        }
+        $slots = app(ReusableBlockExpander::class)->expand([], app(SlotContext::class)->blocks(['post_aside'], $this->locale, null), $this->locale)['slots'];
 
-        return $page !== null && ($from === 'group'
-            ? app(PageGroup::class)->of($page, $this->locale) === []
-            : app(SlotContext::class)->blocks(['post_aside'], $this->locale, null) === []);
+        return SlotContext::besideAPage($slots['post_aside'] ?? []);
     }
 
-    /** Whether a block gives the visitor somewhere to go: a call, a form, a list of links, a button of its own or of a slide. */
+    /**
+     * Whether a block gives the visitor somewhere to go: a call, a form, a list of links, a shared block (not
+     * read here), or a button or link of its own or of one of its items, an older address or a typed one.
+     */
     private static function leadsOn(mixed $block): bool
     {
         if (! is_array($block)) {
             return false;
         }
-        if (in_array($block['type'] ?? null, ['cta', 'contact', 'quick_links'], true) || BlockReference::is($block)) {
-            return true;
-        }
-        $found = false;
-        $props = Cast::arr($block['props'] ?? null);
-        array_walk_recursive($props, static function (mixed $value, int|string $key) use (&$found): void {
-            $found = $found || (in_array($key, ['cta_url', 'cta2_url', 'button_url', 'button2_url'], true) && is_string($value) && trim($value) !== '');
-        });
 
-        return $found;
+        return in_array($block['type'] ?? null, ['cta', 'contact', 'consult', 'form', 'quick_links'], true) || BlockReference::is($block)
+            || self::holdsLink(Cast::arr($block['props'] ?? null));
+    }
+
+    /** @param  array<array-key, mixed>  $props */
+    private static function holdsLink(array $props): bool
+    {
+        foreach ($props as $key => $value) {
+            $key = (string) $key;
+            if (is_string($value) && ($key === 'url' || str_ends_with($key, '_url')) && ButtonLink::legacy($value) !== null) {
+                return true;
+            }
+            if (is_array($value) && (str_ends_with($key, ButtonLink::SUFFIX) ? ButtonLink::isSet($value) : self::holdsLink($value))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

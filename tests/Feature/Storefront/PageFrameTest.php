@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Storefront\Support\PageGroup;
@@ -90,6 +91,28 @@ it('leaves out the header and the footer of a blank page, never the content', fu
         ->not->toContain('sf-page-end');
 });
 
+it('draws every header and footer the editor offers differently from the website’s own', function () use ($features): void {
+    $site = pageFrameSite(null, [$features]);
+    $clean = static fn (string $html): string => (string) preg_replace(['~nonce="[^"]*"~', '~name="_token" value="[^"]*"~'], '', $html);
+    $own = $clean(pageFrameHtml());
+    expect(PageFrame::drawn('head'))->toContain('site')->and(PageFrame::drawn('foot'))->toContain('site');
+    foreach (['head', 'foot'] as $part) {
+        foreach (PageFrame::drawn($part) as $value) {
+            app(Tenancy::class)->enter($site, fn () => SiteRoute::query()->where('path', '/rieng')->firstOrFail()->entry->update(['meta' => ['frame' => [$part => $value]]]));
+            expect($clean(pageFrameHtml()) === $own)->toBe($value === 'site', "{$part} {$value}");
+        }
+    }
+});
+
+it('reads no side column for a legal text, which has room for none: what it holds is not said of the page', function () use ($faq, $features): void {
+    pageFrameSite(['side' => 'right', 'side_from' => 'shared'], [$features], '/rieng', function (Entry $page) use ($faq): void {
+        $page->update(['page_kind' => PageKind::Legal]);
+        SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'layout_blocks', 'value' => ['post_aside' => ['vi' => ['blocks' => [$faq]]]]]);
+    });
+
+    expect(pageFrameHtml())->not->toContain('Hỏi?')->not->toContain('FAQPage')->not->toContain('sf-beside');
+});
+
 it('keeps the links to the terms at the end of a page without a footer', function () use ($features): void {
     pageFrameSite(['foot' => 'none'], [$features], '/rieng', function (): void {
         $terms = pageFrameChild(null, 'dieu-khoan', 'Điều khoản', 0);
@@ -122,6 +145,17 @@ it('links to each named section from a bar, past the opening photo', function ()
     foreach ($links[1] as $id) {
         expect(substr_count($html, 'id="'.$id.'"'))->toBe(1);
     }
+});
+
+it('prints a heading in the bar as it is written, and hides an entry on the screens that do not show its block', function () use ($features, $faq, $steps): void {
+    $features['props']['heading'] = 'Ống <50mm';
+    $faq['props']['hide_on'] = 'mobile';
+    pageFrameSite(['toc' => true], [$features, $faq, $steps]);
+    preg_match('~<nav class="sf-ptoc".*?</nav>~s', pageFrameHtml(), $bar);
+
+    expect($bar[0] ?? '')->toContain('>Ống &lt;50mm<')
+        ->toMatch('~<li class="sf-s--hide-mobile">\s*<a[^>]*>Câu hỏi<~')
+        ->and(substr_count($bar[0] ?? '', '<li class='))->toBe(1);
 });
 
 it('has no bar with fewer than three named sections', function () use ($features, $faq, $steps): void {

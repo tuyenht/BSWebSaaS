@@ -8,6 +8,7 @@ use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Actions\RestoreEntryRevision;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
@@ -21,6 +22,7 @@ use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale as SiteLocaleRow;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Rendering\PageFrame;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
@@ -39,6 +41,8 @@ beforeEach(function (): void {
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app()->setLocale('vi');
+    // every header and footer the frame knows, as once the website's pages are drawn with each of them
+    config()->set('storefront.page_frame', ['head' => PageFrame::HEADS, 'foot' => PageFrame::FOOTS]);
 });
 
 function pgFrEdMember(array $permissions = ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish'], string $role = 'frame-editor'): User
@@ -97,6 +101,32 @@ it('offers the six frames on a page and stores each one\'s own parts only, every
     ['site', []], ['over', ['head' => 'over']], ['ads', ['head' => 'mini', 'foot' => 'mini']],
     ['blank', ['head' => 'none', 'foot' => 'none']], ['one', ['toc' => true]], ['side', ['side' => 'right']],
 ]);
+
+it('offers only the headers and footers the website is really drawn with, and still names the one a page holds', function (): void {
+    config()->set('storefront.page_frame', (require config_path('storefront.php'))['page_frame']);
+    $user = pgFrEdMember();
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $form = pgFrEdForm($user, pgFrEdPage(pgFrEdBlocks('Một')))->call('openBuilder');
+        foreach (PageFrame::PRESETS as $name => $own) {
+$frame = PageFrame::read($own);
+            $drawn = in_array($frame['head'], PageFrame::drawn('head'), true) && in_array($frame['foot'], PageFrame::drawn('foot'), true);
+            $drawn ? $form->assertSeeHtml('data-frame-pick="'.$name.'"')->assertSeeHtml('<option value="'.$name.'"') : $form->assertDontSeeHtml('data-frame-pick="'.$name.'"')->assertDontSeeHtml('<option value="'.$name.'"');
+            $before = $form->get('pageFrame');
+            $drawn ? $form->call('pickPageFrame', $name)->assertHasNoErrors() : $form->call('pickPageFrame', $name)->assertHasErrors('pageFrame')->assertSet('pageFrame', $before);
+        }
+        foreach (['head' => PageFrame::HEADS, 'foot' => PageFrame::FOOTS] as $part => $values) {
+            foreach ($values as $value) {
+                in_array($value, PageFrame::drawn($part), true)
+                    ? $form->call('setPageFrame', $part, $value)->assertHasNoErrors()
+                    : $form->call('setPageFrame', $part, $value)->assertHasErrors('pageFrame');
+            }
+        }
+
+        config()->set('storefront.page_frame', ['head' => ['site'], 'foot' => ['site']]);
+        $form = pgFrEdForm($user, pgFrEdPage(pgFrEdBlocks('Một'), ['frame' => ['head' => 'mini', 'foot' => 'mini']], slug: 'da-co'))->call('openBuilder');
+        expect($form->html())->toMatch('~<option value="ads"[^>]*selected~')->toMatch('~data-frame-part="head"(?:(?!</select>).)*value="mini"[^>]*selected~s');
+    });
+});
 
 it('counts a pick as one unsaved change, none on a form just opened, and none once picked back', function (): void {
     $user = pgFrEdMember();
@@ -214,6 +244,13 @@ it('leaves the frame to the website\'s default language, and stores nothing from
         expect($form->html())->toMatch('~<select id="entry-frame"[^>]*\sdisabled~');
         $form->set('title', 'Big sale')->call('save')->assertHasNoErrors();
         expect($page->fresh()->meta['frame'])->toBe(['toc' => true]);
+
+        // changed meanwhile in the default language, its kind too: a save here writes neither, so it asks nothing
+        $form = pgFrEdForm($user, $page, ['locale' => 'en']);
+        $page->fresh()->update(['meta' => ['frame' => ['side' => 'left']], 'page_kind' => PageKind::Legal]);
+        $form->set('title', 'Bigger sale')->call('save')->assertHasNoErrors()->assertSet('stale', null);
+        expect($page->fresh()->meta['frame'])->toBe(['side' => 'left'])
+            ->and($page->fresh()->page_kind)->toBe(PageKind::Legal);
     });
 });
 
@@ -405,6 +442,33 @@ it('says what a visitor would not get from the frame with the page\'s own blocks
     });
 });
 
+it('calls a page with neither header nor footer a dead end only when no block of it leads on', function (array $block, bool $deadEnd): void {
+    $user = pgFrEdMember();
+    app(Tenancy::class)->enter(1, function () use ($user, $block, $deadEnd): void {
+        $dead = 'khách vào sẽ không có lối đi tiếp';
+        $form = pgFrEdForm($user, pgFrEdPage([$block, ...pgFrEdBlocks('Một')]))->call('openBuilder')->call('pickPageFrame', 'blank');
+        $deadEnd ? $form->assertSee($dead) : $form->assertDontSee($dead);
+    });
+})->with([
+    'a form' => [['type' => 'form', 'props' => ['heading' => 'Liên hệ']], false],
+    'a button to a page' => [['type' => 'hero', 'props' => ['heading' => 'H', 'cta_label' => 'Xem', 'cta_url_do' => ['k' => 'page', 'page' => '01HZZZZZZZZZZZZZZZZZZZZZZZ']]], false],
+    'a button that calls' => [['type' => 'hero', 'props' => ['heading' => 'H', 'cta_label' => 'Gọi', 'cta_url_do' => ['k' => 'tel', 'phone' => '0900000000']]], false],
+    'a button in a column' => [['type' => 'columns', 'props' => ['items' => [['kind' => 'button', 'col' => '1', 'label' => 'Xem', 'url' => '/x']]]], false],
+    'a card that links' => [['type' => 'features', 'props' => ['heading' => 'F', 'items' => [['title' => 'X', 'url' => '/x']]]], false],
+    'a button that names nothing yet' => [['type' => 'hero', 'props' => ['heading' => 'H', 'cta_label' => 'Xem', 'cta_url_do' => ['k' => 'page', 'page' => '']]], true],
+    'a card without a link' => [['type' => 'features', 'props' => ['heading' => 'F', 'items' => [['title' => 'X', 'url' => '']]]], true],
+]);
+
+it('counts the side column as a way on', function (): void {
+    $user = pgFrEdMember();
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'layout_blocks', 'value' => ['post_aside' => ['vi' => ['blocks' => [['type' => 'consult', 'props' => ['heading' => 'Cần tư vấn?']]]]]]]);
+        pgFrEdForm($user, pgFrEdPage(pgFrEdBlocks('Một')))->call('openBuilder')
+            ->call('pickPageFrame', 'blank')->assertSee('khách vào sẽ không có lối đi tiếp')
+            ->call('setPageFrame', 'side', 'right')->call('setPageFrame', 'side_from', 'shared')->assertDontSee('khách vào sẽ không có lối đi tiếp');
+    });
+});
+
 it('says when the side column has nothing to show, and no longer once it has', function (): void {
     $user = pgFrEdMember();
     app(Tenancy::class)->enter(1, function () use ($user): void {
@@ -420,6 +484,40 @@ it('says when the side column has nothing to show, and no longer once it has', f
         $child->translations()->update(['status' => 'published']);
         SiteRoute::query()->create(['locale' => 'vi', 'path' => '/khuyen-mai/trang-con', 'entry_id' => $child->id]);
         $form->call('setPageFrame', 'side_from', 'group')->assertDontSee($group)->assertDontSee($shared);
+    });
+});
+
+it('reads the website\'s own side column as a visitor gets it beside a page', function (array $blocks, bool $empty): void {
+    $user = pgFrEdMember();
+    app(Tenancy::class)->enter(1, function () use ($user, $blocks, $empty): void {
+        $held = ContentBlock::query()->create(['key' => 'cot-ben', 'name' => 'Cột bên', 'region' => 'inline', 'status' => in_array('draft', $blocks, true) ? 'draft' : 'published']);
+        $held->translations()->create(['locale' => 'vi', 'body' => ['blocks' => [['type' => 'consult', 'props' => ['heading' => 'Cần tư vấn?']]]]]);
+        $list = array_map(static fn (string $type): array => in_array($type, ['draft', 'published'], true)
+            ? ['type' => 'reusable_ref', 'props' => ['block' => $held->ulid]] : ['type' => $type, 'props' => ['heading' => 'Khối']], $blocks);
+        SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'layout_blocks', 'value' => ['post_aside' => ['vi' => ['blocks' => $list]]]]);
+
+        $shared = 'Khối dùng chung «Cột tư vấn» chưa có nội dung';
+        $form = pgFrEdForm($user, pgFrEdPage(pgFrEdBlocks('Một')))->call('openBuilder')->call('pickPageFrame', 'side')->call('setPageFrame', 'side_from', 'shared');
+        $empty ? $form->assertSee($shared) : $form->assertDontSee($shared);
+    });
+})->with([
+    'only the newest posts, which a page has none of' => [['recent_posts', 'category_list'], true],
+    'a shared block still a draft' => [['draft'], true],
+    'a shared block' => [['published'], false],
+    'a box to ask for advice' => [['recent_posts', 'consult'], false],
+]);
+
+it('gives a shared block no row in the names of the contents bar, and its place keeps only which block it is', function (): void {
+    $user = pgFrEdMember();
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $held = ContentBlock::query()->create(['key' => 'chung', 'name' => 'Khối chung', 'region' => 'inline', 'status' => 'published']);
+        $held->translations()->create(['locale' => 'vi', 'body' => ['blocks' => pgFrEdBlocks('Trong khối')]]);
+        $page = pgFrEdPage([...pgFrEdBlocks('Một'), ['type' => 'reusable_ref', 'props' => ['block' => $held->ulid]], ...pgFrEdBlocks('Hai')]);
+        $form = pgFrEdForm($user, $page)->call('openBuilder')->call('pickPageFrame', 'one')
+            ->assertSeeHtml('wire:model="blocks.0.props.nav_label"')->assertDontSeeHtml('wire:model="blocks.1.props.nav_label"')->assertSeeHtml('wire:model="blocks.2.props.nav_label"');
+        $form->call('toggleContentsEntry', 1, $form->get('blocks')[1]['id']);
+        expect($form->get('blocks')[1]['props'])->toBe(['block' => $held->ulid]);
+        $form->call('save')->assertHasNoErrors();
     });
 });
 

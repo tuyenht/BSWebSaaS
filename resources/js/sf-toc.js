@@ -25,18 +25,19 @@ if (pairs.length && 'IntersectionObserver' in window) {
     const mark = () => {
         const line = window.innerHeight * 0.33;
         const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
-        let next = pairs[0][0];
+        let next = null;
         for (const [link, heading] of pairs) {
-            if (atEnd) {
-                next = link;
+            const box = heading.getBoundingClientRect();
+            // a block this screen does not show has no box, and its entry is not shown either
+            if (box.width === 0 && box.height === 0) {
                 continue;
             }
-            if (heading.getBoundingClientRect().top > line) {
+            if (next && !atEnd && box.top > line) {
                 break;
             }
             next = link;
         }
-        if (next !== current) {
+        if (next && next !== current) {
             current?.removeAttribute('aria-current');
             next.setAttribute('aria-current', 'true');
             current = next;

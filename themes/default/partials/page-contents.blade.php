@@ -8,7 +8,12 @@
         <button type="button" class="sf-ptoc__arrow" data-toc-prev hidden aria-label="{{ __('storefront.rail_prev') }}" title="{{ __('storefront.rail_prev') }}">@include('theme::partials.sf-icon', ['name' => 'chevron-left', 'size' => 20])</button>
         <ul class="sf-ptoc__list">
 @foreach ($pageContents as $item)
-            <li><a class="sf-ptoc__link" href="#{{ $item['id'] }}">{{ $item['label'] }}</a></li>
+@if ($item['class'] !== '')
+            <li class="{{ $item['class'] }}">
+@else
+            <li>
+@endif
+                <a class="sf-ptoc__link" href="#{{ $item['id'] }}">{{ $item['label'] }}</a></li>
 @endforeach
         </ul>
         <button type="button" class="sf-ptoc__arrow" data-toc-next hidden aria-label="{{ __('storefront.rail_next') }}" title="{{ __('storefront.rail_next') }}">@include('theme::partials.sf-icon', ['name' => 'chevron-right', 'size' => 20])</button>

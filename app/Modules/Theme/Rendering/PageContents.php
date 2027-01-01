@@ -10,8 +10,8 @@ use App\Modules\Theme\Components\StyleProps;
 /**
  * The bar of links to a page's sections («Thanh mục lục», PageFrame): one entry for each block with a
  * name, in the page's order. The name is the block's own short one (nav_label), else its heading. The
- * opening photo or title band, a hidden block and a block left out (nav_hide) have none. Pure data, no
- * state, no query.
+ * opening photo or title band, a hidden block and a block left out (nav_hide) have none; the entry of a
+ * block shown on some screens only goes with it (StyleProps::hideClass). Pure data, no state, no query.
  */
 final class PageContents
 {
@@ -23,7 +23,7 @@ final class PageContents
      * was) under PageFrame::TOC_MIN entries.
      *
      * @param  array<string, mixed>  $body
-     * @return array{body: array<string, mixed>, items: list<array{id: string, label: string}>}
+     * @return array{body: array<string, mixed>, items: list<array{id: string, label: string, class: string}>}
      */
     public static function of(array $body): array
     {
@@ -50,7 +50,7 @@ final class PageContents
                 $blocks[$key]['props'] = ['anchor_id' => $id] + (is_array($blocks[$key]['props'] ?? null) ? $blocks[$key]['props'] : []);
             }
             $seen[$id] = true;
-            $items[] = ['id' => $id, 'label' => $entry['label']];
+            $items[] = ['id' => $id, 'label' => $entry['label'], 'class' => StyleProps::hideClass(is_array($blocks[$key]['props'] ?? null) ? $blocks[$key]['props'] : [])];
         }
 
         return count($items) < PageFrame::TOC_MIN
@@ -96,8 +96,9 @@ final class PageContents
         return is_string($anchor) && preg_match(StyleProps::ANCHOR_PATTERN, $anchor) === 1 && ! in_array($anchor, StyleProps::LAYOUT_IDS, true) ? $anchor : null;
     }
 
+    /** A heading is plain text (the section escapes it): a «<» in it is a character, never a tag. */
     private static function text(mixed $value): string
     {
-        return is_string($value) ? trim((string) preg_replace('/\s+/u', ' ', strip_tags($value))) : '';
+        return is_string($value) ? trim((string) preg_replace('/\s+/u', ' ', $value)) : '';
     }
 }
