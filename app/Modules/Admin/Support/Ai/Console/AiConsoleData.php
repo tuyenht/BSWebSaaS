@@ -69,9 +69,9 @@ final readonly class AiConsoleData
         return $this->bounded->run(function () use ($forRoutes): AiConsoleCatalog {
             $now = now();
             [$keys, $callable] = $this->keysInUse();
-            $price = ['channel_id', 'input_micro_usd_per_mtok', 'output_micro_usd_per_mtok', 'image_micro_usd', 'search_micro_usd', 'effective_from'];
+            $price = ['channel_id', ...array_values(AiPriceEditor::COLUMNS), 'effective_from'];
             $channels = AiModelChannel::query()->with('model:id,display_name,lab,capabilities,quality_tier,status')
-                ->where('status', '<>', 'retired')->orderBy('id')->get(['id', 'model_id', 'provider_id', 'model_ref', 'status']);
+                ->where('status', '<>', 'retired')->orderBy('id')->get(['id', 'ulid', 'model_id', 'provider_id', 'model_ref', 'status']);
 
             return new AiConsoleCatalog(
                 AiProvider::query()->where('status', '<>', 'retired')->orderBy('id')
@@ -80,7 +80,8 @@ final readonly class AiConsoleData
                 AiModelPrice::query()->selectRaw('DISTINCT ON (channel_id) '.implode(', ', $price))
                     ->where('effective_from', '<=', $now)->orderBy('channel_id')->orderByDesc('effective_from')->get()->keyBy('channel_id'),
                 AiModelPrice::query()->selectRaw('DISTINCT ON (channel_id) '.implode(', ', $price))
-                    ->where('effective_from', '>', $now)->orderBy('channel_id')->orderBy('effective_from')->get()->keyBy('channel_id'),
+                    ->where('effective_from', '>', $now)->notCorrected()
+                    ->orderBy('channel_id')->orderBy('effective_from')->get()->keyBy('channel_id'),
                 AiTaskRoute::query()->when($forRoutes, fn (Builder $q): Builder => $q->with('model:id,display_name'))
                     ->whereNull('plan_id')->orderBy('task')->orderBy('position')->get(['task', 'position', 'model_id']),
                 $keys,

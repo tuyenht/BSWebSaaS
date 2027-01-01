@@ -46,6 +46,9 @@
         $parts = [];
         if ($p->input_micro_usd_per_mtok > 0 || $p->output_micro_usd_per_mtok > 0) {
             $parts[] = __('admin.aic.price_tokens', ['in' => AiMoney::exact($p->input_micro_usd_per_mtok), 'out' => AiMoney::exact($p->output_micro_usd_per_mtok)]);
+            $cache = fn (int $micro): string => $micro === 0 ? __('admin.aic.price_cache_guess') : AiMoney::exact($micro);
+            $parts[] = $p->cache_write_micro_usd_per_mtok === 0 && $p->cache_read_micro_usd_per_mtok === 0 ? __('admin.aic.price_cache_none')
+                : __('admin.aic.price_cache', ['write' => $cache($p->cache_write_micro_usd_per_mtok), 'read' => $cache($p->cache_read_micro_usd_per_mtok)]);
         }
         if ($p->image_micro_usd > 0) {
             $parts[] = __('admin.aic.price_image', ['n' => AiMoney::exact($p->image_micro_usd)]);
@@ -371,10 +374,17 @@
                                     @endforeach
                                 </div>
                                 <div class="@min-[64rem]/ai:w-[9.375rem]"><x-bs-admin::badge :color="$high ? 'primary' : 'info'" soft pill>{{ __($high ? 'admin.aic.tier_high' : 'admin.aic.tier_even') }}</x-bs-admin::badge></div>
-                                <div class="min-w-0 flex-[1_1_15rem] tabular-nums">{{ $priceText($price) }}@if ($price !== null)<p class="{{ $sub }}">{{ __('admin.aic.price_from', ['date' => $date($price->effective_from)]) }}</p>@endif</div>
-                                @if ($next !== null)
-                                    <x-bs-admin::badge color="warning" soft pill><x-bs-admin::icon name="ri-calendar-event" />{{ __('admin.aic.price_next', ['date' => $date($next->effective_from)]) }}</x-bs-admin::badge>
-                                @endif
+                                <div class="min-w-0 flex-[1_1_15rem] tabular-nums">{{ $priceText($price) }}@if ($price !== null)<p class="{{ $sub }}">{{ __('admin.aic.price_from', ['date' => $date($price->effective_from)]) }}</p>@endif
+                                    {{-- in the price's own cell: beside the button it made the columns of its row narrower than the others' --}}
+                                    @if ($next !== null)
+                                        <x-bs-admin::badge class="mt-1" color="warning" soft pill><x-bs-admin::icon name="ri-calendar-event" />{{ __('admin.aic.price_next', ['date' => $date($next->effective_from)]) }}</x-bs-admin::badge>
+                                    @endif
+                                </div>
+                                <div>
+                                    @if ($manages)
+                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="openPrice('{{ $channel->ulid }}')" :aria-label="__('admin.aic.pr_open').' '.$channel->model->display_name.' · '.$provider->name"><x-bs-admin::icon name="ri-price-tag-3" :class="$glyph" />{{ __('admin.aic.pr_open') }}</x-bs-admin::button>
+                                    @endif
+                                </div>
                             </div>
                         @endforeach
                     @endforeach
@@ -426,7 +436,8 @@
             @endif
         </div>
     @endif
-    @if ($manages && $tab === Access::PROVIDERS && ! $failed && ! $empty)
-        @include('admin::livewire.platform.ai.partials.provider-dialog')
+    @if ($manages && in_array($tab, [Access::PROVIDERS, Access::MODELS], true) && ! $failed && ! $empty)
+        @include('admin::livewire.platform.ai.partials.'.($tab === Access::PROVIDERS ? 'provider' : 'price').'-dialog')
+        <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :undo="$undo !== null ? 'undoPause' : null" :seq="$toastSeq" :sticky="$toastTone === 'warn'" />
     @endif
 </div>

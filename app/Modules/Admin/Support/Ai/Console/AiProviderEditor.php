@@ -11,6 +11,8 @@ use App\Modules\Admin\Support\Ai\AiKeyVault;
 use App\Modules\Admin\Support\Ai\StoredAiKeys;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\ConfiguredAiKeys;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -108,6 +110,40 @@ final readonly class AiProviderEditor
     {
         return $this->server->mayCall($provider->driver)
             && ! AiKeyVault::stored(AiProviderKey::query()->where('provider_id', $provider->id))->exists();
+    }
+
+    /**
+     * Whether a daily ceiling of the provider would miss calls: a job that goes to it is switched on, its calls are made
+     * with the server configuration's key and name no channel, so their cost counts toward no ceiling (AiProviderSpend).
+     * When that key is used, StoredAiKeys tells: every account at the vendor runs and none ever had a key in use. The
+     * tables are read, not its kept answer, in which a provider stopped by its ceiling would look like a paused one.
+     *
+     * @param  bool  $running  the provider runs, or will once the dialog is saved
+     */
+    public function ceilingMissesCalls(AiProvider $provider, bool $running): bool
+    {
+        if (! $running || ! $this->server->mayCall($provider->driver)) {
+            return false;
+        }
+        $accounts = AiProvider::query()->where('driver', $provider->driver)->get(['id', 'status']);
+        if ($accounts->where('id', '<>', $provider->id)->where('status', '<>', 'active')->isNotEmpty()
+            || AiKeyVault::stored(AiProviderKey::query()->whereIn('provider_id', $accounts->modelKeys()))->exists()) {
+            return false;
+        }
+
+        // a job that is not wired has no provider in the configuration, and one that has no switch is always on
+        return array_any(AiTask::cases(), static fn (AiTask $task): bool => config("bs-ai.{$task->value}.provider") === $provider->driver
+            && config("bs-ai.{$task->value}.enabled", true) === true && ! AiGateway::channelKnownOnServerKey($task));
+    }
+
+    /**
+     * Whether the provider, now running, makes calls that a daily ceiling set on an account at its vendor would miss.
+     * A ceiling of 0 misses none: it stops every call.
+     */
+    public function runsPastCeiling(AiProvider $provider): bool
+    {
+        return AiProvider::query()->where('driver', $provider->driver)->where('daily_budget_micro_usd', '>', 0)->exists()
+            && $this->ceilingMissesCalls($provider, running: true);
     }
 
     /** Stores a key that waits for save(); null when it is stored already. */
@@ -320,9 +356,9 @@ final readonly class AiProviderEditor
         $this->audit($actor, 'platform.ai_provider.key', ['provider' => $provider, 'key' => $key->label, 'key_id' => $key->id, 'last4' => $key->last4, 'change' => $change]);
     }
 
-    /** @param  array<string, mixed>  $meta */
+    /** @param  array<string, mixed>  $meta  `provider`, its name, is also what the log names as the thing changed */
     private function audit(User $actor, string $action, array $meta): void
     {
-        Audit::record($action, ['site_id' => null, 'actor_id' => $actor->id, 'meta' => $meta]);
+        Audit::record($action, ['site_id' => null, 'actor_id' => $actor->id, 'meta' => ['name' => $meta['provider'] ?? null, ...$meta]]);
     }
 }
