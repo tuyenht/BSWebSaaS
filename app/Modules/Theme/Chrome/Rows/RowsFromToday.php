@@ -7,6 +7,7 @@ namespace App\Modules\Theme\Chrome\Rows;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\SafeLink;
+use App\Modules\Shared\Support\ScriptSigns;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Components\ButtonLink;
 use IntlBreakIterator;
@@ -665,7 +666,7 @@ final class RowsFromToday
     {
         $letters = ltrim($word, ' ');
         // Only these scripts leave words unspaced: a word of any other is one word, whatever ICU would allow in it.
-        $unspaced = '[\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}]';
+        $unspaced = '['.ScriptSigns::HAN.ScriptSigns::KATAKANA.'\p{sc:Hiragana}\p{sc:Thai}\p{sc:Lao}\p{sc:Khmer}\p{sc:Myanmar}]';
         // A Korean word may carry Chinese characters or marks. Korean is spaced, so it stays whole.
         // (`sc=`: the letters of the script only, not the punctuation it shares with Chinese and Japanese.)
         if (preg_match('/'.$unspaced.'/u', $letters) !== 1 || preg_match('/\p{sc=Hangul}/u', $letters) === 1) {
