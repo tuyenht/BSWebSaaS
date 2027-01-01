@@ -29,6 +29,7 @@ import { Jodit } from 'jodit';
 import 'jodit/es2021/jodit.min.css';
 import { engines, formText, keepNewest } from './admin-area-words.js';
 import { clearText, countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, sameText, showBarOnAutoplay, simpleHtml, simplify, unquote, pointInside } from './admin-rich-editor-text.js';
+import { bindVideoCards, changeVideo, guardCards, holdVideos, leaveCards, videoCards, videoEvents, videoOf } from './admin-rich-editor-video.js';
 import { applyImage, buildImageSheet, fileName, imageHtml, linkOk as imageLinkOk, readImage, removeImage } from './admin-rich-editor-image.js';
 // The bare `jodit` entry (esm/index.js → esm/plugins/index.js) ships only the "essential"
 // plugins. Every tool whose command lives outside that set must import its plugin here, or the
@@ -83,6 +84,41 @@ function registerLanguages() {
 let activeFrame = null;
 let globalBound = false;
 const frames = new Set();
+// The video card whose dialog is open: its frame, the card, and what finds it again in a redrawn frame.
+let videoEdit = null;
+let videoEdits = 0;
+
+// That card, where it is now; or where the very same text puts it after the frame was redrawn. Never a guess.
+function pressedVideo(edit) {
+    if (edit.frame.wrap.isConnected && edit.frame.editor.editor.contains(edit.card)) {
+        return edit;
+    }
+    for (const frame of frames) {
+        if (frame.target === edit.frame.target && frame.wrap.isConnected && frame.editor.value === edit.value) {
+            const card = videoCards(frame.editor.editor)[edit.index];
+
+            return card ? { ...edit, frame, card } : null;
+        }
+    }
+
+    return null;
+}
+
+// «Lưu thay đổi» / «Xóa video»: the server's answer, applied to the card that was pressed.
+function answerVideo(params) {
+    const edit = videoEdit;
+    if (!edit || params?.edit !== edit.token) {
+        return;
+    }
+    videoEdit = null;
+    const at = pressedVideo(edit);
+    if (!at) {
+        toast(params.gone);
+
+        return;
+    }
+    at.frame.changeVideo(at.card, typeof params.html === 'string' ? params.html : null, params.saved);
+}
 
 // Livewire.on callbacks receive the PHP dispatch(...named args) as one params object.
 function onLivewire(name, handler) {
@@ -116,8 +152,18 @@ function bindGlobal() {
     onLivewire('admin-editor-insert-html', (params) => {
         const html = params?.html;
         if (typeof html === 'string' && html !== '' && activeFrame) {
+            activeFrame.insertEmbed(html);
+        }
+    });
+    onLivewire('admin-editor-replace-video', answerVideo);
+    // The dialog was closed without a change: back into the text, on the card it was opened from.
+    onLivewire('admin-editor-video-closed', () => {
+        const at = videoEdit && pressedVideo(videoEdit);
+        videoEdit = null;
+        if (at) {
+            at.card.focus();
+        } else if (activeFrame?.wrap.isConnected) {
             activeFrame.restore();
-            activeFrame.editor.s.insertHTML(html);
         }
     });
     // The server replaced a field's whole document (the editor took a newer saved version, or put
@@ -160,6 +206,7 @@ function bindGlobal() {
 // cross-version-safe way to call a Livewire action from third-party JS.
 function clickWireAction(frame, action) {
     activeFrame = frame;
+    videoEdit = null;
     frame.leaveFullscreen(); // the media and video dialogs open over the page, not over a full-screen frame
     frame.save();
     frame.wrap.closest('[wire\\:id]')?.querySelector(`[data-rich-action="${action}"]`)?.click();
@@ -260,8 +307,11 @@ function mountFrame(wrap) {
 
     // Frames saved with autoplay and a hidden bar show the bar, as the storefront builds them; set on the
     // field before the editor reads it, so the stored text stays as it is until the writer changes it.
-    el.value = showBarOnAutoplay(el.value);
-    const editor = Jodit.make(el, editorOptions(el.dataset.richPlaceholder));
+    const videoWords = words.video || {};
+    el.value = holdVideos(showBarOnAutoplay(el.value), videoWords);
+    // The cards are this frame's own: the builder's text areas take editorOptions as they are.
+    const editor = Jodit.make(el, { ...editorOptions(el.dataset.richPlaceholder), events: videoEvents(videoWords) });
+    guardCards(editor);
     const body = editor.editor;
     // The writing area is what a screen reader lands on: give it the field's name.
     const name = el.getAttribute('aria-label') || document.querySelector(`label[for="${el.id}"]`)?.textContent?.trim();
@@ -282,7 +332,7 @@ function mountFrame(wrap) {
     let imgNode = null;
     let img = null;
 
-    const frame = { wrap, target, editor };
+    const frame = { wrap, target, editor, videoWords };
     let quiet = false;
 
     const push = (raw) => {
@@ -356,6 +406,33 @@ function mountFrame(wrap) {
         editor.s.insertHTML(html);
         frame.save();
     };
+
+    // ── the video card (board 06) ──
+    // guardCards puts it between the lines and the caret on the text after it
+    frame.insertEmbed = (html) => insert(holdVideos(html, videoWords));
+    frame.changeVideo = (card, html, saved) => {
+        const next = changeVideo(editor, card, html, videoWords);
+        frame.save();
+        next?.focus();
+        toast(html === null ? videoWords.removed : saved);
+    };
+    const openVideo = (card) => {
+        const { src, className } = videoOf(card);
+        activeFrame = frame;
+        frame.leaveFullscreen();
+        frame.save();
+        push(editor.value);
+        videoEdit = { token: ++videoEdits, frame, card, value: editor.value, index: videoCards(body).indexOf(card) };
+        const host = wrap.closest('[wire\\:id]');
+        window.Livewire.find(host.getAttribute('wire:id')).openVideoEdit(videoEdit.token, src, className);
+    };
+    const unbindVideoCards = bindVideoCards(wrap, editor, {
+        open: openVideo,
+        remove: (card) => frame.changeVideo(card, null),
+        usable: () => editor.getMode() === Jodit.constants.MODE_WYSIWYG && !editor.getReadOnly?.() && !el.disabled,
+        range: liveRange,
+        words: videoWords,
+    });
 
     // ── footer: block under the caret + counts ──
     const counts = () => {
@@ -1012,6 +1089,9 @@ function mountFrame(wrap) {
     // browser can report a caret at the very start of the body, which would replace the kept one.
     const onSel = () => {
         if (document.activeElement === body && liveRange()) {
+            if (liveRange().collapsed) {
+                leaveCards(editor);
+            }
             frame.save();
             readTag();
         }
@@ -1110,6 +1190,7 @@ function mountFrame(wrap) {
         wrap.removeEventListener('mousedown', onMouseDown);
         wrap.removeEventListener('click', onClick);
         wrap.removeEventListener('keydown', onKeyDown);
+        unbindVideoCards();
         linkIn.removeEventListener('input', linkState);
         imgIn.link.removeEventListener('blur', onImgLinkBlur);
         imgIn.link.removeEventListener('input', onImgLinkInput);

@@ -27,13 +27,13 @@
          x-init="$nextTick(() => $refs.url.focus())"
          x-on:keydown.escape="$wire.closeVideoDialog()">
         <div role="dialog" aria-modal="true" aria-labelledby="video-embed-title" aria-describedby="video-embed-sub"
-             class="flex w-full max-w-130 flex-col overflow-hidden rounded-lg bg-surface shadow-card">
+             class="flex max-h-full w-full max-w-130 flex-col overflow-y-auto overscroll-contain rounded-lg bg-surface shadow-card">
             <div class="flex items-center gap-[11px] border-b border-border px-[18px] py-[15px]">
                 <span class="flex size-[34px] shrink-0 items-center justify-center rounded-lg bg-primary-soft text-[calc(1.0625rem+var(--user-text-boost))] text-primary-text" aria-hidden="true">
                     <x-bs-admin::icon name="ri-video-add" class="size-[1em]" />
                 </span>
                 <span class="flex min-w-0 flex-col gap-0.5">
-                    <h2 id="video-embed-title" class="m-0 text-[calc(0.90625rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('catalog.video_title') }}</h2>
+                    <h2 id="video-embed-title" class="m-0 text-[calc(0.90625rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __($videoEditing === null ? 'catalog.video_title' : 'catalog.video_edit_title') }}</h2>
                     <span id="video-embed-sub" class="text-[calc(0.75rem+var(--user-text-boost))] text-text-muted">{{ __('catalog.video_subtitle') }}</span>
                 </span>
                 {{-- kept from before the board: the visible way out at the top (the board closes from «Hủy» and Esc only) --}}
@@ -115,13 +115,20 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-2.5 border-t border-border bg-surface-muted px-[18px] py-[13px]">
-                {{-- the board's note about the editor's preview card waits for that card: until then it keeps the buttons to the right --}}
-                <span class="min-w-0 flex-[1_1_170px]" aria-hidden="true"></span>
-                <x-bs-admin::button variant="outline" color="secondary" wire:click="closeVideoDialog">{{ __('admin.cancel') }}</x-bs-admin::button>
-                <x-bs-admin::button color="primary" wire:click="insertVideo" wire:loading.attr="disabled"
-                                    :disabled="\App\Modules\Shared\Support\VideoEmbed::provider($videoUrl) === null" x-bind:disabled="! kind">
-                    <x-bs-admin::icon name="ri-check" class="size-[1em] shrink-0" />{{ __('catalog.video_insert') }}
-                </x-bs-admin::button>
+                <span class="min-w-0 flex-[1_1_170px] text-[calc(0.75rem+var(--user-text-boost))] leading-[1.45] text-text-muted">{{ __('catalog.video_card_note') }}</span>
+                {{-- the buttons stay together: where the note leaves no room beside it, they all go under it, at the end of the row --}}
+                <span class="ms-auto flex flex-wrap items-center justify-end gap-2.5">
+                    @if ($videoEditing !== null)
+                        <x-bs-admin::button variant="outline" color="danger" wire:click="removeEmbeddedVideo" wire:loading.attr="disabled">
+                            <x-bs-admin::icon name="ri-delete-bin" class="size-[1em] shrink-0" />{{ __('catalog.video_delete') }}
+                        </x-bs-admin::button>
+                    @endif
+                    <x-bs-admin::button variant="outline" color="secondary" wire:click="closeVideoDialog">{{ __('admin.cancel') }}</x-bs-admin::button>
+                    <x-bs-admin::button color="primary" wire:click="insertVideo" wire:loading.attr="disabled"
+                                        :disabled="\App\Modules\Shared\Support\VideoEmbed::provider($videoUrl) === null" x-bind:disabled="! kind">
+                        <x-bs-admin::icon name="ri-check" class="size-[1em] shrink-0" />{{ __($videoEditing === null ? 'catalog.video_insert' : 'catalog.video_save') }}
+                    </x-bs-admin::button>
+                </span>
             </div>
         </div>
     </div>
