@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MenuPath;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\SafeLink;
+use App\Modules\Shared\Support\Slugger;
 use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Tenancy\Support\BusinessHours;
 use Illuminate\Container\Container;
@@ -32,12 +33,18 @@ final class StorefrontChrome
     public const int MAX_FACTORIES = 6;
 
     /** The branches and factories a site may list (the footer shows the first MAX_FACTORIES). */
-    public const int MAX_BRANCHES = 12;
+    public const int MAX_BRANCHES = 200;
+
+    /** How many of them every page tells search engines about, in its structured data. */
+    public const int MAX_LINKED_PLACES = 12;
 
     public const int MAX_MAP_QUERY = 200;
 
     /** A branch's key: a short slug, unique in the list. */
     public const string BRANCH_KEY_PATTERN = '/\A[a-z0-9][a-z0-9-]{0,39}\z/';
+
+    /** What a footer item says to show every place, the head office alone or both: never the key of one place. */
+    public const array RESERVED_PLACE_KEYS = ['all', 'hq', 'allhq'];
 
     public const int MAX_FOOTER_TEXT = 300;
 
@@ -374,27 +381,85 @@ final class StorefrontChrome
     }
 
     /**
+     * The list of places with a key of its own on each: what names a place wherever it is chosen, so a page that
+     * shows «this place» still shows it after its name changed or the list was put in another order. A list
+     * written before places had keys gets them here, the same ones each time it is read, until the next write
+     * stores them (BranchList::stored). An item that is no place is left as it is. Pure.
+     *
+     * @param  array<array-key, mixed>  $items
+     * @return list<mixed>
+     */
+    public static function keyed(array $items): array
+    {
+        $items = array_values($items);
+        $taken = [];
+        $without = [];
+        foreach ($items as $i => $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $key = $item['key'] ?? null;
+            if (self::isPlaceKey($key) && ! isset($taken[$key])) {
+                $taken[$key] = true;
+            } else {
+                $without[] = $i;
+            }
+        }
+        foreach ($without as $i) {
+            $item = Cast::arr($items[$i]);
+            $title = $item['title'] ?? null;
+            $words = is_array($title) ? array_find(array_map(Cast::string(...), $title), static fn (string $text): bool => trim($text) !== '') : $title;
+            $item['key'] = self::placeKey(Cast::string($words), array_map(strval(...), array_keys($taken)));
+            $taken[$item['key']] = true;
+            $items[$i] = $item;
+        }
+
+        return $items;
+    }
+
+    /** @phpstan-assert-if-true string $key */
+    public static function isPlaceKey(mixed $key): bool
+    {
+        return is_string($key) && preg_match(self::BRANCH_KEY_PATTERN, $key) === 1 && ! in_array($key, self::RESERVED_PLACE_KEYS, true);
+    }
+
+    /**
+     * A key for a place: its name as a slug, made unique among $taken.
+     *
+     * @param  list<string>  $taken
+     */
+    public static function placeKey(string $name, array $taken): string
+    {
+        $base = Slugger::make($name, max: 36);
+        $base = preg_match(self::BRANCH_KEY_PATTERN, $base) === 1 ? $base : 'chi-nhanh';
+        $key = $base;
+        for ($n = 2; in_array($key, $taken, true) || ! self::isPlaceKey($key); $n++) {
+            $key = $base.'-'.$n;
+        }
+
+        return $key;
+    }
+
+    /**
      * The site's branches and factories with every field, for a branch map or card list: the same
      * `storefront.footer.factories` list the footer reads (the footer keeps its own shorter shape and
      * its first MAX_FACTORIES), up to MAX_BRANCHES, an item without a title left out as the footer
      * does. Each value is read defensively, as footer() does: texts in the page's language, a map
-     * link that passes SafeLink, a key that is a slug and not taken by an earlier item, a map search
+     * link that passes SafeLink, a key of the place's own (keyed()), a map search
      * text of at most MAX_MAP_QUERY characters, a phone number that can be dialled, coordinates only as an in-range pair, the picture as
      * the library id the settings check stored (resolved by the caller, in one query for the list).
      * Pure: no query.
      *
      * @param  mixed  $raw  the stored `storefront.footer` value (an array when set)
      * @param  list<string>  $mapHosts  hosts a map link may point at (empty = any web host)
-     * @return list<array{key: string|null, title: string, full_name: string|null, locality: string|null, area: int|null, name: string|null, address: string|null, phone: string|null, map_url: string|null, map_query: string|null, lat: float|null, lng: float|null, approximate: bool, image_media_id: int|null}>
+     * @param  int  $limit  the first places alone, for a caller that shows no more
+     * @return list<array{key: string, title: string, full_name: string|null, locality: string|null, area: int|null, name: string|null, address: string|null, phone: string|null, map_url: string|null, map_query: string|null, lat: float|null, lng: float|null, approximate: bool, image_media_id: int|null}>
      */
-    public static function branches(mixed $raw, string $locale, string $default, array $mapHosts = []): array
+    public static function branches(mixed $raw, string $locale, string $default, array $mapHosts = [], int $limit = self::MAX_BRANCHES): array
     {
-        $stored = is_array($raw) && is_array($raw['factories'] ?? null) ? $raw['factories'] : [];
-
         $branches = [];
-        $keys = [];
-        foreach ($stored as $item) {
-            if (count($branches) >= self::MAX_BRANCHES) {
+        foreach (self::keyed(is_array($raw) ? Cast::arr($raw['factories'] ?? null) : []) as $item) {
+            if (count($branches) >= min($limit, self::MAX_BRANCHES)) {
                 break;
             }
             if (! is_array($item)) {
@@ -405,11 +470,6 @@ final class StorefrontChrome
                 continue;
             }
 
-            $key = $item['key'] ?? null;
-            $key = is_string($key) && preg_match(self::BRANCH_KEY_PATTERN, $key) === 1 && ! isset($keys[$key]) ? $key : null;
-            if ($key !== null) {
-                $keys[$key] = true;
-            }
             $area = $item['area_m2'] ?? null;
             $query = $item['map_query'] ?? null;
             $query = is_string($query) && trim($query) !== '' && mb_strlen($query) <= self::MAX_MAP_QUERY && preg_match('/[\x00-\x1F\x7F]/u', $query) === 0 ? trim($query) : null;
@@ -419,7 +479,7 @@ final class StorefrontChrome
             $phone = $item['phone'] ?? null;
 
             $branches[] = [
-                'key' => $key,
+                'key' => Cast::string($item['key'] ?? null),
                 'title' => $title,
                 'full_name' => self::text($item['full_name'] ?? null, $locale, $default, self::MAX_FOOTER_TEXT),
                 'locality' => self::text($item['locality'] ?? null, $locale, $default, self::MAX_FOOTER_TEXT),
