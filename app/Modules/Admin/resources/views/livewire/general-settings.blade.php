@@ -221,7 +221,7 @@
                             <div class="col-span-full flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-lg border border-border bg-surface-muted px-[0.9375rem] py-[0.8125rem]" data-jump="other-places">
                                 <div class="min-w-0 flex-[1_1_16rem]">
                                     <span id="gs-places-l" class="block text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('admin.places.h') }}</span>
-                                    <span id="gs-places-d" class="mt-0.5 block text-caption leading-relaxed text-text-muted">{{ $places > 0 ? __('admin.gs.places_some', ['count' => $places]) : __('admin.gs.places_none') }}</span>
+                                    <span id="gs-places-d" class="mt-0.5 block text-caption leading-relaxed text-text-muted">{{ $places > 0 ? __('admin.gs.places_some', ['count' => $places]).($placesInFooter ? ' '.__('admin.gs.places_used') : '') : __('admin.gs.places_none') }}</span>
                                 </div>
                                 <x-bs-admin::button variant="outline" color="neutral" :href="route('admin.settings.places')" data-jump-focus aria-describedby="gs-places-l gs-places-d">
                                     <x-bs-admin::icon :name="$places > 0 ? 'ri-arrow-right' : 'ri-add'" :class="$glyph" /><span>{{ __($places > 0 ? 'admin.places.manage' : 'admin.places.add') }}</span>

@@ -348,6 +348,9 @@ final class Places extends Component
             'mapHosts' => implode(', ', Cast::strings(config('cms.map_hosts'))),
             'sitePhone' => $phone,
             'canPick' => Gate::allows('media.view'),
+            'wrongLocales' => $this->wrongLocales(...),
+            // the classic footer lists no place: nothing here may say that it does
+            'inFooter' => ! $this->failed && StorefrontChrome::hasFooter(app(SettingsRepository::class)->get('storefront', 'footer')),
         ]);
         $view->title(__('admin.places.title'));
 
@@ -508,23 +511,31 @@ final class Places extends Component
     /** A field in error is shown in the language its words are wrong in, not in one where they look right. */
     private function showLanguageOf(string $key): void
     {
-        $parts = explode('.', $key);
-        $field = $parts[2] ?? '';
-        if (! in_array($field, PlaceDraft::TEXTS, true)) {
-            return;
-        }
-        $texts = array_map(static fn (mixed $text): string => trim(Cast::string($text)), Cast::arr(Cast::arr($this->places[$parts[1]] ?? null)[$field] ?? null));
-        $locales = app(SiteLocale::class);
-        $default = $locales->default();
-        if ($field === 'title' && ($texts[$default] ?? '') === '') {
-            $this->locale = $default;   // the name that is missing is the main language's
-
-            return;
-        }
-        $wrong = array_values(array_filter($locales->enabled(), static fn (string $code): bool => mb_strlen($texts[$code] ?? '') > StorefrontChrome::MAX_FOOTER_TEXT));
+        [, $id, $field] = [...explode('.', $key), '', ''];
+        $wrong = $this->wrongLocales($id, $field);
         if ($wrong !== [] && ! in_array($this->locale, $wrong, true)) {
             $this->locale = $wrong[0];
         }
+    }
+
+    /**
+     * The languages in which a text of a place is wrong: the main one for a name that is missing, else each one
+     * it is too long in. None for a field that has no languages.
+     *
+     * @return list<string>
+     */
+    private function wrongLocales(string $id, string $field): array
+    {
+        if (! in_array($field, PlaceDraft::TEXTS, true)) {
+            return [];
+        }
+        $texts = array_map(static fn (mixed $text): string => trim(Cast::string($text)), Cast::arr(Cast::arr($this->places[$id] ?? null)[$field] ?? null));
+        $locales = app(SiteLocale::class);
+        if ($field === 'title' && ($texts[$locales->default()] ?? '') === '') {
+            return [$locales->default()];
+        }
+
+        return array_values(array_filter($locales->enabled(), static fn (string $code): bool => mb_strlen($texts[$code] ?? '') > StorefrontChrome::MAX_FOOTER_TEXT));
     }
 
     /** @return list<string> the fields that show an error */

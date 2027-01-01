@@ -53,7 +53,7 @@
                     <h2 id="pl-h" class="m-0 text-[calc(0.9375rem+var(--user-text-boost))] leading-[1.4] font-semibold text-text-strong">{{ __('admin.places.h') }}</h2>
                     <x-bs-admin::badge soft>{{ __('admin.places.count', ['count' => count($order)]) }}</x-bs-admin::badge>
                     @if ($changes > 0)<x-bs-admin::badge color="warning" soft><x-bs-admin::icon name="ri-edit-2" class="size-3.5" />{{ __('admin.places.unsaved') }}</x-bs-admin::badge>@endif
-                    <p class="m-0 w-full text-small text-text-muted [text-wrap:pretty]">{{ __('admin.places.desc') }}</p>
+                    <p class="m-0 w-full text-small text-text-muted [text-wrap:pretty]">{{ __('admin.places.desc').($inFooter ? ' '.__('admin.places.used') : '') }}</p>
                 </div>
                 <div class="flex flex-col gap-3.5 px-4 pb-4 pt-3.5">
                     @error('places')<x-bs-admin::field-error>{{ $message }}</x-bs-admin::field-error>@enderror

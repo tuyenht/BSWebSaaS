@@ -58,7 +58,11 @@
         <div id="pl-{{ $id }}-ed" class="flex flex-col gap-3 border-t border-border px-3 pb-4 pt-3.5">
             <div class="{{ $two }}">
                 @foreach ($words as $field => $hinted)
-                    @php $err = $errors->first("places.$id.$field"); @endphp
+                    @php
+                        // an error is said in the language it is in; in another one the words on the page are right
+                        $wrong = $errors->has("places.$id.$field") ? $wrongLocales($id, $field) : [];
+                        $err = $wrong === [] || in_array($locale, $wrong, true) ? $errors->first("places.$id.$field") : '';
+                    @endphp
                     <div @class(['col-span-full' => $field === 'address'])>
                         <label class="{{ $lab }}" for="pl-{{ $id }}-{{ $field }}"><span>{{ __('admin.places.f.'.$field) }}</span>@if ($field === 'title')<span class="text-danger-text" aria-hidden="true">*</span>@endif @if ($many)<span class="rounded border border-border-strong px-1.5 py-0.5 text-caption leading-[1.3] font-semibold text-text" title="{{ __('admin.places.per_lang') }}">{{ LangName::short($locale) }}</span>@endif</label>
                         <input id="pl-{{ $id }}-{{ $field }}" type="text" class="field {{ $input }}" wire:key="pl-{{ $id }}-{{ $field }}-{{ $locale }}" wire:model.blur.live.blur="places.{{ $id }}.{{ $field }}.{{ $locale }}" @if ($field === 'title') aria-required="true" @endif placeholder="{{ __('admin.places.ph.'.$field) }}" @if ($err !== '') aria-invalid="true" @endif @if ($err !== '' || $hinted) aria-describedby="pl-{{ $id }}-{{ $field }}-d" @endif>

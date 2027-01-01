@@ -347,7 +347,8 @@ it('shows a text that is too long in the language it is too long in', function (
         $lw->set("places.{$a}.address", ['vi' => 'Số 5 Lê Lợi', 'en' => str_repeat('a', StorefrontChrome::MAX_FOOTER_TEXT + 1)])
             ->call('save')->assertReturned(false)->assertHasErrors("places.{$a}.address")->assertSet('open', $a)->assertSet('locale', 'en');
         if ($how === 'later') {
-            $lw->call('setLocale', 'vi')->call('close')->call('showError')->assertSet('open', $a)->assertSet('locale', 'en');
+            expect(substr_count($lw->html(), 'aria-invalid="true"'))->toBe(1);
+            $lw->call('setLocale', 'vi')->assertHasErrors("places.{$a}.address")->assertDontSeeHtml('aria-invalid="true"')->call('close')->call('showError')->assertSet('open', $a)->assertSet('locale', 'en');
         }
     });
 })->with(['at the save' => 'save', 'when its row is opened again' => 'later']);
@@ -449,6 +450,18 @@ it('is a screen under the general information: a step of the trail, the way back
     placesScreenPut(['factories' => placesScreenMany(2)]);
     $this->get('http://a.test/admin/settings/general')->assertOk()->assertSee('Đang có 2 nơi.');
 });
+
+it('says that the footer shows the places only where it does', function (array $footer, bool $shown): void {
+    placesScreenPut($footer + ['factories' => placesScreenMany(1)]);
+    $this->actingAs(placesScreenMember());
+    foreach (['places' => 'Chân trang, bản đồ và trang Liên hệ đều lấy từ đây.', 'general' => 'Chân trang, bản đồ và trang Liên hệ đều lấy từ danh sách này.'] as $screen => $sentence) {
+        $page = $this->get("http://a.test/admin/settings/{$screen}")->assertOk();
+        $shown ? $page->assertSee($sentence) : $page->assertDontSee($sentence)->assertDontSee('Ở chân trang');
+    }
+})->with([
+    'the footer was saved' => [['about' => ['vi' => 'Giới thiệu']], true],
+    'only the places were saved' => [[StorefrontChrome::PLACES_ONLY => true], false],
+]);
 
 it('is found in the settings search by every word for a place', function (string $word): void {
     DB::connection('pgsql_admin')->table('site_modules')->insertOrIgnore(['site_id' => 1, 'module_key' => 'settings', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);

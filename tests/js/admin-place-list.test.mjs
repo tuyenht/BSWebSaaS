@@ -20,6 +20,20 @@ dom.window.Alpine = { data: (name, make) => { parts[name] = make; } };
 await import('../../resources/js/admin-settings-nav.js');
 doc.dispatchEvent(new dom.window.Event('alpine:init'));
 
+// the server's redraw, as Livewire tells it
+const hooks = new Set();
+dom.window.Livewire = {
+    hook(name, run) {
+        assert.equal(name, 'morphed');
+        hooks.add(run);
+
+        return () => hooks.delete(run);
+    },
+};
+const redrawn = (el) => hooks.forEach((run) => run({ el }));
+// what Alpine shows a frame later is there by then
+const settled = () => new Promise((then) => { setTimeout(then, 5); });
+
 function list(html) {
     doc.body.innerHTML = `<div id="root">${html}</div>`;
     const asked = [];
@@ -28,6 +42,7 @@ function list(html) {
     it.$root = doc.getElementById('root');
     it.$nextTick = (then) => then();
     it.$wire = { showError: () => asked.push('showError') };
+    it.init();
 
     return { it, asked, rows: [...doc.querySelectorAll('[data-find]')] };
 }
@@ -50,22 +65,36 @@ test('finds a place by any of its words, accents and case aside', () => {
     assert.deepEqual(found('   '), [[true, true], false]);
 });
 
-test('the first named control that can be used takes the focus', () => {
+test('the first named control that can be used takes the focus', async () => {
     const { it } = list('<button id="up" disabled>a</button><button id="down">b</button>');
     it.focusOn(['gone', 'up', 'down']);
+    await settled();
     assert.equal(doc.activeElement.id, 'down');
     it.focusOn(['gone']);
+    await settled();
     assert.equal(doc.activeElement.id, 'down');
 });
 
-test('a control of a row the search leaves out is passed over', () => {
+test('a control of a row the search leaves out is passed over', async () => {
     const { it } = list('<div style="display: none"><button id="next">a</button></div><button id="add">b</button>');
     it.focusOn(['next', 'add']);
+    await settled();
     assert.equal(doc.activeElement.id, 'add');
 });
 
-test('«nothing found» is worked out again once the only match is removed', () => {
-    const { it, rows } = list(`${ROWS}<button id="add">b</button>`);
+test('a control that is shown by the same action takes the focus once it is there', async () => {
+    const { it } = list('<div id="rows" style="display: none"><button id="back">a</button></div><button id="add">b</button>');
+    it.$nextTick = (then) => {
+        setTimeout(() => doc.getElementById('rows').removeAttribute('style')); // Alpine's x-show
+        then();
+    };
+    it.focusOn(['back', 'add']);
+    await settled();
+    assert.equal(doc.activeElement.id, 'back');
+});
+
+test('«nothing found» is worked out again when the server draws the list anew, and only for this list', () => {
+    const { it, rows } = list(ROWS);
     it.q = 'da nang';
     const reads = [];
     const watched = new Proxy(it, { get: (on, name, self) => (reads.push(name), Reflect.get(on, name, self)) });
@@ -73,22 +102,31 @@ test('«nothing found» is worked out again once the only match is removed', () 
     assert.ok(reads.includes('turn'), 'Alpine redraws only what was read');
     const before = it.turn;
     rows[1].remove();
-    it.focusOn(['add']);
+    redrawn(doc.createElement('div'));
+    assert.equal(it.turn, before);
+    redrawn(doc.body);
     assert.notEqual(it.turn, before);
     assert.equal(it.none, true);
+
+    const held = hooks.size;
+    it.destroy();
+    assert.equal(hooks.size, held - 1, 'a page left behind is not told any more');
 });
 
-test('the first field in error takes the focus; with none on the page the server is asked once', () => {
+test('the first field in error takes the focus; with none on the page the server is asked once', async () => {
     const open = list(`${ROWS}<input id="a"><input id="b" aria-invalid="true">`);
     open.it.q = 'kho';
     open.it.firstError(false);
+    await settled();
     assert.equal(doc.activeElement.id, 'b');
     assert.equal(open.it.q, '', 'no row stays filtered away');
     assert.deepEqual(open.asked, []);
 
     const closed = list(ROWS);
     closed.it.firstError(false);
+    await settled();
     assert.deepEqual(closed.asked, ['showError']);
     closed.it.firstError(true);
+    await settled();
     assert.deepEqual(closed.asked, ['showError'], 'its answer does not ask again');
 });

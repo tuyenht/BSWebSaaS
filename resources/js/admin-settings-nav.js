@@ -129,10 +129,26 @@ function bsSetNav() {
 
 // The list of «Địa điểm & chi nhánh» (livewire/settings/places.blade.php): the box above a long list keeps the
 // rows whose words hold what is typed, and the server names what takes the focus after an action.
+// Alpine shows an element in the frame after the change that reveals it, and a hidden one takes no focus.
+const onceShown = (then) => (document.visibilityState === 'visible' ? window.requestAnimationFrame(then) : setTimeout(then));
+
 function bsPlaceList() {
     return {
         q: '',
-        turn: 0, // counts the changes of the list, so `none` is worked out again after one
+        turn: 0, // counts the server's redraws, so `none` is worked out again when rows came or went
+        unhook: null,
+
+        init() {
+            this.unhook = window.Livewire?.hook('morphed', ({ el }) => {
+                if (el.contains(this.$root)) {
+                    this.turn++;
+                }
+            });
+        },
+
+        destroy() {
+            this.unhook?.();
+        },
 
         hit(el) {
             const q = fold(this.q);
@@ -146,18 +162,17 @@ function bsPlaceList() {
 
         // The first of the named controls that is shown and can be used (a row the search leaves out is hidden).
         focusOn(ids) {
-            this.$nextTick(() => {
-                this.turn++;
+            this.$nextTick(() => onceShown(() => {
                 const el = ids.map((id) => document.getElementById(id)).find((one) => one && !one.disabled && one.offsetParent !== null);
                 el?.focus();
                 el?.scrollIntoView({ block: 'nearest' });
-            });
+            }));
         },
 
         // The first field in error; the server opens its row when none is on the page.
         firstError(asked) {
             this.q = '';
-            this.$nextTick(() => {
+            this.$nextTick(() => onceShown(() => {
                 const el = this.$root.querySelector('[aria-invalid=true]');
                 if (el) {
                     el.focus();
@@ -165,7 +180,7 @@ function bsPlaceList() {
                 } else if (!asked) {
                     this.$wire.showError();
                 }
-            });
+            }));
         },
     };
 }

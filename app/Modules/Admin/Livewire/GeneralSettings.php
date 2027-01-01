@@ -208,6 +208,8 @@ final class GeneralSettings extends Component
             $groupErrors[$group] = ($groupErrors[$group] ?? 0) + 1;
         }
 
+        $footer = app(SettingsRepository::class)->get('storefront', 'footer');
+
         $view = view('admin::livewire.general-settings', [
             'groupErrors' => $groupErrors,
             'form' => $form,
@@ -220,7 +222,8 @@ final class GeneralSettings extends Component
             'wards' => $wards,
             'zones' => $zones,
             'stamp' => $this->stampText(),
-            'places' => count(Cast::arr(app(SettingsRepository::class)->get('storefront', 'footer')['factories'] ?? null)),
+            'places' => count(Cast::arr($footer['factories'] ?? null)),
+            'placesInFooter' => StorefrontChrome::hasFooter($footer),
         ]);
         $view->title(__('admin.gs.title'));
 
