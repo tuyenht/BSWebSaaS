@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Actions\Permalinks;
 
+use App\Modules\Cms\Exceptions\PermalinkChunkBusyException;
 use App\Modules\Cms\Exceptions\PermalinkMoveFailedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\Entry;
@@ -14,13 +15,18 @@ use App\Modules\Cms\Routing\PermalinkItem;
 use App\Modules\Cms\Routing\PermalinkKinds;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Shared\Support\Slugger;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Sleep;
 use LogicException;
 use RuntimeException;
 use Throwable;
@@ -49,10 +55,18 @@ use Throwable;
  *     reason, not tried), until the chunk goes through. Every attempt reads its items afresh, so
  *     nothing a rolled-back attempt changed in memory (a «-2» slug) reaches the next.
  *     Runs inside the caller's Tenancy::enter() (an explicit transaction with SET LOCAL, RLS-scoped).
+ *     What a chunk reads stays as it is until its transaction ends: it takes the lock of the category tree
+ *     (TaxonomyTree::lock), as every change of a category does, and then the rows of its items and of the pages above
+ *     them, by id, which a save of a live item holds too. So it reads what such a change left, and the next one waits
+ *     for this chunk. The order is that of a category change: the tree, the posts, the addresses. A chunk that
+ *     holds something waits only briefly for the rest: what is not free within HOLD_WAIT, an address to write too,
+ *     throws PermalinkChunkBusyException, and the caller runs the chunk again in a new transaction a little later.
  *   - handle(): the operator command (permalinks:reflow): every section back to flat, clashes
  *     reported, never suffixed. It opens its own transactions, one per chunk, each under the site's
  *     permalink lock; `dryRun` runs the same writes in one transaction (a preview must see every
- *     earlier chunk's moves to report the clashes a real run meets) and rolls it back.
+ *     earlier chunk's moves to report the clashes a real run meets) and rolls it back. It writes nothing that
+ *     stays, so it takes neither the tree nor the items. The permalink lock and the addresses it wrote it does hold
+ *     until the end: a save that changes one of those waits for it.
  */
 final readonly class ReflowSitePermalinks
 {
@@ -75,6 +89,18 @@ final readonly class ReflowSitePermalinks
 
     public const string ERROR = 'error';
 
+    /**
+     * How long a chunk waits for each thing someone else holds: the categories, an item, an address. Shorter than the
+     * time after which PostgreSQL looks for a deadlock (deadlock_timeout, 1 s): where a chunk and someone else wait for
+     * each other, it is nearly always the chunk that gives way.
+     */
+    private const string HOLD_WAIT = '900ms';
+
+    /** How often the operator command tries a chunk again that was not free, and the seconds between. */
+    private const int BUSY_TRIES = 10;
+
+    private const int BUSY_PAUSE = 6;
+
     /** The message that rolls a dry run back. */
     private const string DRY_RUN = self::class.':dry-run';
 
@@ -85,6 +111,7 @@ final readonly class ReflowSitePermalinks
         private SectionResolver $sections,
         private PermalinkKinds $kinds,
         private Tenancy $tenancy,
+        private CurrentSite $site,
     ) {}
 
     /**
@@ -151,17 +178,28 @@ final readonly class ReflowSitePermalinks
      * to the address its section's preset gives — the preset of $targets for the sections named
      * there. `last` is the cursor for the next chunk, null when this was the last one. No savepoint:
      * an address that fails throws PermalinkMoveFailedException for the caller to roll the whole
-     * transaction back and run the chunk again with that address in $skip.
+     * transaction back and run the chunk again with that address in $skip; categories or items that are being
+     * changed throw PermalinkChunkBusyException, for the same chunk to run again later.
      *
      * @param  list<string>|null  $sections  only items of these sections (null: every item)
      * @param  array<string, array{pattern: string, base: string|null}>  $targets
      * @param  array<string, string>  $skip  addresses (route()) an earlier attempt failed on => reason: reported failed, not tried
+     * @param  bool  $hold  false for a preview that is rolled back: categories and items may change meanwhile. Else
+     *                      the caller's transaction waits HOLD_WAIT at most for any lock from here to its end
      * @return array{last: int|null, rows: list<array{type: string, title: string, locale: string, old: string, new: string, status: string, reason: string|null, section: string|null}>}
      */
-    public function chunk(string $kind, ?array $sections, array $targets, int $after, int $limit = self::CHUNK, bool $suffix = true, array $skip = []): array
+    public function chunk(string $kind, ?array $sections, array $targets, int $after, int $limit = self::CHUNK, bool $suffix = true, array $skip = [], bool $hold = true): array
     {
         if ($sections !== null && ! $this->walks($kind, $sections)) {
             return ['last' => null, 'rows' => []];
+        }
+        if ($hold) {
+            DB::select("select set_config('lock_timeout', ?, true)", [self::HOLD_WAIT]);
+            try {
+                TaxonomyTree::lock($this->site->id());
+            } catch (Throwable $e) {
+                throw self::busyOr($e);
+            }
         }
         // a category may have moved to another section since the chunk before, which ran in a transaction of its own
         $this->sections->flush();
@@ -175,6 +213,13 @@ final readonly class ReflowSitePermalinks
 
         $rows = [];
         if ($ids !== []) {
+            if ($hold) {
+                try {
+                    $this->holdItems($column, $ids);
+                } catch (Throwable $e) {
+                    throw self::busyOr($e);
+                }
+            }
             $rows = $this->permalinks->withTargets($targets, function () use ($kind, $ids, $sections, $suffix, $skip): array {
                 $rows = [];
                 foreach ($this->items($kind, $ids) as ['section' => $section, 'item' => $item]) {
@@ -194,6 +239,54 @@ final readonly class ReflowSitePermalinks
         }
 
         return ['last' => count($ids) < $limit || $ids === [] ? null : $ids[count($ids) - 1], 'rows' => $rows];
+    }
+
+    /**
+     * Take the rows of these items and of every page above them, whose slugs a nested address holds, in id order.
+     *
+     * @param  non-empty-list<int>  $ids
+     *
+     * @throws PermalinkChunkBusyException a page was moved under another one meanwhile
+     */
+    private function holdItems(string $column, array $ids): void
+    {
+        $rows = $column === 'entry_id' ? $this->withPagesAbove($ids) : $ids;
+        DB::table($column === 'entry_id' ? 'entries' : 'products')->where('site_id', $this->site->id())
+            ->whereIntegerInRaw('id', $rows)->orderBy('id')->lock('for no key update')->pluck('id');
+        if ($column === 'entry_id' && array_diff($this->withPagesAbove($ids), $rows) !== []) {
+            throw new PermalinkChunkBusyException;
+        }
+    }
+
+    /**
+     * @param  non-empty-list<int>  $ids
+     * @return list<int>
+     */
+    private function withPagesAbove(array $ids): array
+    {
+        $site = $this->site->id();
+        // union, not union all: a loop in the pages ends the walk
+        $rows = DB::select('with recursive above as (
+                select e.id, e.parent_id from entries e where e.site_id = ? and e.id = any (cast(? as bigint[]))
+                union select p.id, p.parent_id from entries p join above on p.id = above.parent_id where p.site_id = ?
+            ) select id from above', [$site, '{'.implode(',', $ids).'}', $site]);
+
+        return array_map(Cast::int(...), array_column($rows, 'id'));
+    }
+
+    /**
+     * Whether a chunk's transaction ended because something was not free in time: said so by chunk(), or a wait of the
+     * caller's own under the same limit (the run's state, a table being changed). The caller runs the chunk again.
+     */
+    public static function busy(Throwable $e): bool
+    {
+        return $e instanceof PermalinkChunkBusyException || ConcurrencyError::lockNotFree($e);
+    }
+
+    /** What to throw for $e: «busy» when it says that someone else holds what the chunk needs, else $e itself. */
+    private static function busyOr(Throwable $e): Throwable
+    {
+        return ConcurrencyError::lockNotFree($e) || ConcurrencyError::is($e) ? new PermalinkChunkBusyException($e) : $e;
     }
 
     /**
@@ -241,7 +334,8 @@ final readonly class ReflowSitePermalinks
 
     /**
      * Move one route of $item, or report it failed when an earlier attempt at the chunk failed on it
-     * ($skip). Any failure while it moves throws PermalinkMoveFailedException naming it: with no
+     * ($skip). An address someone else is writing throws PermalinkChunkBusyException. Any other failure while it
+     * moves throws PermalinkMoveFailedException naming it: with no
      * savepoint, what it wrote can only go back with the caller's whole transaction. Null when its
      * language has no slug to compose from.
      *
@@ -261,6 +355,10 @@ final readonly class ReflowSitePermalinks
         try {
             return $this->move($item, $locale, $old, $suffix);
         } catch (Throwable $e) {
+            if (($busy = self::busyOr($e)) instanceof PermalinkChunkBusyException) {
+                throw $busy;   // nothing is wrong with this address: the whole chunk goes again
+            }
+
             // a sub-page following a renamed parent found its address taken (the parent stays too), or an error
             throw new PermalinkMoveFailedException($route, $e instanceof RouteConflictException ? self::TAKEN : self::ERROR, $e);
         }
@@ -429,7 +527,8 @@ final readonly class ReflowSitePermalinks
     /**
      * The real run of handle(): the presets go flat in a short transaction, then each chunk moves in
      * its own, under the site's permalink lock (never beside a chunk of a change's run, or a change
-     * being saved); a chunk that fails goes again without the address that failed.
+     * being saved); a chunk that fails goes again without the address that failed, and one whose categories or items
+     * are being changed goes again after a pause.
      *
      * @return list<array{type: string, title: string, locale: string, old: string, new: string, status: string, reason: string|null}>
      */
@@ -445,6 +544,7 @@ final readonly class ReflowSitePermalinks
             foreach ($this->kinds() as $kind) {
                 $after = 0;
                 $skip = [];
+                $busy = 0;
                 while ($after !== null) {
                     try {
                         $chunk = $this->tenancy->enter($siteId, function () use ($siteId, $kind, $after, $size, $skip): array {
@@ -457,9 +557,19 @@ final readonly class ReflowSitePermalinks
                         $skip = $this->skipping($skip, $e);
 
                         continue;
+                    } catch (PermalinkChunkBusyException|QueryException $e) {
+                        if (! self::busy($e)) {
+                            throw $e;
+                        }
+                        if (++$busy >= self::BUSY_TRIES) {
+                            throw $e instanceof PermalinkChunkBusyException ? $e : new PermalinkChunkBusyException($e);
+                        }
+                        Sleep::for(self::BUSY_PAUSE)->seconds();
+
+                        continue;
                     }
                     self::summarize($summary, $chunk['rows']);
-                    [$after, $skip] = [$chunk['last'], []];
+                    [$after, $skip, $busy] = [$chunk['last'], [], 0];
                 }
             }
         } finally {
@@ -487,7 +597,7 @@ final readonly class ReflowSitePermalinks
                     foreach ($this->kinds() as $kind) {
                         $after = 0;
                         do {
-                            $chunk = $this->chunk($kind, null, [], $after, $size, suffix: false, skip: $skip);
+                            $chunk = $this->chunk($kind, null, [], $after, $size, suffix: false, skip: $skip, hold: false);
                             self::summarize($summary, $chunk['rows']);
                             $after = $chunk['last'];
                         } while ($after !== null);

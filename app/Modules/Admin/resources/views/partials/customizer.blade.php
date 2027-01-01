@@ -12,7 +12,7 @@
 --}}
 @php
     $planeIsPlatform = \App\Modules\Admin\Support\AdminPlane::isPlatform();
-    // the captions the website's «Giao diện trang quản trị» page gives the same values
+    // the captions the website's «Giao diện mặc định cho thành viên» page gives the same values
     $named = static function (string $axis, array $values): array {
         $out = [];
         foreach ($values as $value) {

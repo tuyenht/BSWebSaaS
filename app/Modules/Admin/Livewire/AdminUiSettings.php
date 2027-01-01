@@ -17,7 +17,7 @@ use Livewire\Attributes\Layout;
 use Livewire\Component;
 
 /**
- * Site-default look of the admin panel (Settings → Giao diện trang quản trị): the per-site tier of the admin theme,
+ * Site-default look of the admin panel (Settings → Giao diện mặc định cho thành viên): the per-site tier of the admin theme,
  * stored as site_settings group `admin_theme` (NEVER the public `theme` group). Each axis
  * may also stay '' = inherit the app default — only explicitly chosen axes are persisted,
  * matching the resolver's per-field merge. Members' own Customizer picks still win over

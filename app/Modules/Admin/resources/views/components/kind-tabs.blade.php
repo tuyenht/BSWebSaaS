@@ -15,7 +15,7 @@
     // ← → Home End move between tabs and open the one reached. At most three; below 600 they share
     // the row evenly and their names wrap, never cut. Framed ones keep their own width, and the frame wraps.
     //
-    // $tabs: list<array{key: string, label: string, count?: int|null, cap?: int}>; a count above its cap reads "{cap}+"
+    // $tabs: list<array{key: string, label: string, icon?: string, count?: int|null, cap?: int}>; a count above its cap reads "{cap}+"
     $fmt = fn (?int $n, ?int $cap = null): ?string => $n === null ? null
         : ($cap !== null && $n > $cap ? \Illuminate\Support\Number::format($cap, locale: app()->getLocale()).'+' : \Illuminate\Support\Number::format($n, locale: app()->getLocale()));
     $setter = fn (string $key): string => '$set('.\Illuminate\Support\Js::from($model).', '.\Illuminate\Support\Js::from($key).')';
@@ -38,6 +38,9 @@
                     'border-primary-text' => ! $framed && $on,
                     'bg-primary-soft' => $framed && $on,
                 ])>
+            @isset($tab['icon'])
+                <x-bs-admin::icon :name="$tab['icon']" class="size-4 shrink-0" />
+            @endisset
             <span class="[overflow-wrap:anywhere]">{{ $tab['label'] }}</span>
             @if (($n = $fmt($tab['count'] ?? null, $tab['cap'] ?? null)) !== null)
                 <x-bs-admin::tab-count>{{ $n }}</x-bs-admin::tab-count>

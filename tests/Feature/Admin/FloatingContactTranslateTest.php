@@ -367,7 +367,7 @@ it('refuses while the same language is being translated for the website, sending
         $running = app(AiGateway::class)->acquire(AiTask::Translate, 1, 'floating-contact:en');
         fctrPress($c, 'en');
         $running?->release();
-        expect($c->get('toast'))->toContain('Đang có bản dịch AI khác chạy');
+        expect($c->get('toast'))->toContain('Hệ thống đang bận nên chưa dịch được');
     });
     expect($GLOBALS['fctr_asked'])->toBe([])->and(fctrUsed())->toBe(0)->and(fctrEvents())->toBe([]);
 });

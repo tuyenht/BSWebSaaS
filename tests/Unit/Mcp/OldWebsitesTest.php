@@ -59,7 +59,11 @@ beforeEach(function (): void {
     $db = new ConnectionResolver(['test' => $connection]);
     $db->setDefaultConnection('test');
     $app = new Container;
-    $app->instance('config', new Repository(['tenancy' => ['primary_base' => 'web.example']]));
+    $app->instance('config', new Repository([
+        'tenancy' => ['primary_base' => 'web.example'],
+        // The store below stands for one whose locks every worker shares, as production's are.
+        'cache' => ['default' => 'shared', 'stores' => ['shared' => ['driver' => 'redis']]],
+    ]));
     $app->instance(Factory::class, new Factory);
     $app->instance(ConnectionResolverInterface::class, $db);
     $app->instance(CurrentSite::class, new CurrentSite);

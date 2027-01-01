@@ -165,6 +165,46 @@ describe('saving', function (): void {
         });
     });
 
+    it('audits a real change only: once, with the slots that changed', function (): void {
+        $this->actingAs(lsSettingsAdmin());
+        $rows = fn () => DB::connection('pgsql_admin')->table('audit_logs')->where('site_id', 1)->where('action', 'settings.layout_blocks.changed');
+        $button = ['type' => 'cta', 'props' => ['heading' => 'Đăng ký ngay', 'text' => 'Ở đây', 'button_label' => 'Gọi']];
+
+        app(Tenancy::class)->enter(1, function () use ($button): void {
+            // nothing stored, nothing to remove: no row, no line
+            app(SetLayoutBlocks::class)->handle(['after_list' => null]);
+            expect(SiteSetting::query()->where('group_name', 'storefront')->where('key', 'layout_blocks')->exists())->toBeFalse();
+
+            app(SetLayoutBlocks::class)->handle(['post_aside' => ['vi' => ['blocks' => [$button]]], 'after_list' => null]);
+        });
+        expect($rows()->count())->toBe(1)
+            ->and(json_decode((string) $rows()->value('meta'), true))->toMatchArray(['slots' => ['post_aside']]);
+
+        // the same value, its keys in another order
+        app(Tenancy::class)->enter(1, fn () => app(SetLayoutBlocks::class)->handle(['post_aside' => ['vi' => ['blocks' => [
+            ['props' => array_reverse($button['props'], true), 'type' => 'cta'],
+        ]]]]));
+        expect($rows()->count())->toBe(1);
+    });
+
+    it('reads what is stored only once it holds the settings lock', function (): void {
+        $this->actingAs(lsSettingsAdmin());
+        app(Tenancy::class)->enter(1, function (): void {
+            app(SetLayoutBlocks::class)->handle(['post_aside' => lsCta('Ứng dụng thực tế')]);
+            $seen = [];
+            DB::listen(function ($query) use (&$seen): void {
+                if (str_contains($query->sql, 'set local lock_timeout')) {
+                    $seen[] = 'lock';
+                } elseif (str_contains($query->sql, '"site_settings"') && in_array('layout_blocks', $query->bindings, true)) {
+                    $seen[] = str_contains($query->sql, 'for update') ? 'read for update' : 'read';
+                }
+            });
+            app(SetLayoutBlocks::class)->handle(['post_aside' => lsCta('Đồ gá cơ khí')]);
+
+            expect(array_slice($seen, 0, 2))->toBe(['lock', 'read for update']);
+        });
+    });
+
     it('stores every slot of a category, and "none" for one', function (): void {
         $category = lsCategory(1, 'Đồ gá cơ khí');
         app(Tenancy::class)->enter(1, function () use ($category): void {

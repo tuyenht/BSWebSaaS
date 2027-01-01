@@ -1,10 +1,15 @@
 <?php
 
 use App\Modules\Admin\Livewire\IntegrationsSettings;
+use App\Modules\Admin\Support\Ai\AiSeoRun;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\SeoSource;
 use App\Modules\Shared\Contracts\SecretBox;
+use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Storefront\Tracking\TestEvent;
@@ -341,7 +346,7 @@ it('lets at most two webhook tests wait on a receiver at once across the platfor
 
     // both slots taken (tests of other websites): nothing is sent, try again later
     expect(iwhPage(fn (Testable $page) => [$page->call('sendTest', 'webhook')->get('toast'), $page->get('toastTone')]))
-        ->toBe(['Chưa gửi được tới địa chỉ nhận dữ liệu (không trả lời kịp hoặc đang lỗi). Hãy thử lại sau ít phút.', 'error']);
+        ->toBe(['Hệ thống đang bận nên chưa gửi thử. Hãy thử lại sau ít phút.', 'error']);
     Http::assertNothingSent();
 
     // one slot free: the test sends, then gives the slot back
@@ -363,7 +368,7 @@ it('lets a website keep only one webhook test waiting, so it never holds both pl
 
     // a test of this website is still waiting (another tab, another member): nothing is sent
     expect(iwhPage(fn (Testable $page) => [$page->call('sendTest', 'webhook')->get('toast'), $page->get('toastTone')]))
-        ->toBe(['Chưa gửi được tới địa chỉ nhận dữ liệu (không trả lời kịp hoặc đang lỗi). Hãy thử lại sau ít phút.', 'error']);
+        ->toBe(['Hệ thống đang bận nên chưa gửi thử. Hãy thử lại sau ít phút.', 'error']);
     Http::assertNothingSent();
     expect(iwhFree(TestEvent::WEBHOOK_SLOT_KEY.'0'))->toBeTrue()
         ->and(iwhFree(TestEvent::WEBHOOK_SLOT_KEY.'1'))->toBeTrue();
@@ -393,7 +398,92 @@ it('gives back the website turn and the platform slot when a webhook test breaks
     Http::assertNothingSent();
     expect(Cache::lock(TestEvent::WEBHOOK_SITE_KEY.'1', 1)->get())->toBeTrue()
         ->and(Cache::lock(TestEvent::WEBHOOK_SLOT_KEY.'0', 1)->get())->toBeTrue()
-        ->and(Cache::lock(TestEvent::WEBHOOK_SLOT_KEY.'1', 1)->get())->toBeTrue();
+        ->and(Cache::lock(TestEvent::WEBHOOK_SLOT_KEY.'1', 1)->get())->toBeTrue()
+        ->and(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES);
+});
+
+it('sends no webhook test while every place of the long waits is taken, and one as soon as a place is free', function (): void {
+    iwhSave();
+    iwhServer();
+    $free = null;
+    Http::fake(function () use (&$free) {
+        $free = freeWaitingPlaces();
+
+        return Http::response('', 200);
+    });
+    $held = holdWaitingPlaces(WaitingPlaces::PLACES);
+
+    expect(iwhPage(fn (Testable $page) => [$page->call('sendTest', 'webhook')->get('toast'), $page->get('toastTone')]))
+        ->toBe(['Hệ thống đang bận nên chưa gửi thử. Hãy thử lại sau ít phút.', 'error']);
+    Http::assertNothingSent();
+    // the refusal kept nothing of the website's nor of the platform's
+    expect(iwhFree(TestEvent::WEBHOOK_SITE_KEY.'1'))->toBeTrue()->and(iwhFree(TestEvent::WEBHOOK_SLOT_KEY.'0'))->toBeTrue();
+
+    WaitingPlaces::giveBack($held[2]);
+    expect(iwhPage(fn (Testable $page) => $page->call('sendTest', 'webhook')->get('toastTone')))->not->toBe('error');
+    Http::assertSentCount(1);
+    // the place was the test's while it waited, and came back with its end
+    expect($free)->toBe(0)->and(freeWaitingPlaces())->toBe(1);
+});
+
+it('sends no webhook test for a website whose other long waits hold its most places', function (): void {
+    iwhSave();
+    iwhServer();
+    Http::fake(['*' => Http::response('', 200)]);
+    $own = array_map(fn (): ?array => WaitingPlaces::take(1, 3600), range(1, WaitingPlaces::PER_SITE));
+
+    expect(iwhPage(fn (Testable $page) => $page->call('sendTest', 'webhook')->get('toast')))->toBe(__('admin.int.test_wh.busy'));
+    Http::assertNothingSent();
+    WaitingPlaces::giveBack($own[0]);
+    expect(iwhPage(fn (Testable $page) => $page->call('sendTest', 'webhook')->get('toastTone')))->not->toBe('error');
+    Http::assertSentCount(1);
+});
+
+it('asks for a place only once a webhook test is within its own limits', function (): void {
+    iwhSave();
+    iwhServer();
+    Http::fake(['*' => Http::response('', 200)]);
+    holdWaitingPlaces(WaitingPlaces::PLACES);
+    $slots = [Cache::lock(TestEvent::WEBHOOK_SLOT_KEY.'0', 30), Cache::lock(TestEvent::WEBHOOK_SLOT_KEY.'1', 30)];
+    expect($slots[0]->get())->toBeTrue()->and($slots[1]->get())->toBeTrue();
+
+    $send = fn (): string => implode("\n", iwhLogs(fn () => iwhPage(fn (Testable $page) => $page->call('sendTest', 'webhook'))));
+    expect($send())->toContain('every test slot was taken')->not->toContain('no place for a long wait');
+    $slots[0]->release();
+    expect($send())->toContain('no place for a long wait was free');
+    Http::assertNothingSent();
+});
+
+it('counts long waits of different kinds together: two translations and a webhook test leave no place for a title suggestion', function (): void {
+    resetAiLedger();
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
+    iwhSave();
+    iwhServer();
+    $ai = app(AiGateway::class);
+    $translations = [$ai->acquire(AiTask::Translate, 2, 'a'), $ai->acquire(AiTask::Translate, AiGateway::PLATFORM, 'b')];
+    expect($translations)->each->not->toBeNull();
+
+    $seen = null;
+    $suggest = fn (): array => app(AiSeoRun::class)->run(new SeoSource('page', 'Gia công CNC', body: 'Nhận chi tiết mẫu'), 'vi', 'page:vi', 'Chưa có nội dung.');
+    Http::fake(function () use (&$seen, $suggest, $ai) {
+        $result = $suggest();
+        $seen = [
+            'pair' => $result['pair'], 'failed' => $result['failed'], 'message' => $result['message'], 'words' => $result['words'],
+            'pause' => $ai->pausedFor(AiTask::SeoPair, 1),
+            'rows' => array_map(fn (string $table): int => DB::table($table)->count() + DB::connection('pgsql_admin')->table($table)->count(), ['ai_usage_holds', 'ai_usage_events']),
+            'locks free' => array_map(iwhFree(...), ['ai-seo_pair:job:1:page:vi', 'ai-seo_pair:site:1:0', 'ai-seo_pair:slot:0']),
+        ];
+
+        return Http::response('', 200);
+    });
+    expect(iwhPage(fn (Testable $page) => $page->call('sendTest', 'webhook')->get('toastTone')))->not->toBe('error');
+
+    expect($seen)->toBe([
+        'pair' => null, 'failed' => false, 'message' => __('entries.seo_ai.err_busy'), 'words' => 0, 'pause' => 0, 'rows' => [0, 0], 'locks free' => [true, true, true],
+    ])->and((int) DB::connection('pgsql_admin')->table('ai_usage_monthly')->sum('words_used'))->toBe(0);
+
+    // the webhook test ended: its place is the next one's, whatever it waits for
+    expect($ai->acquire(AiTask::SeoPair, 1, 'page:vi'))->not->toBeNull()->and(freeWaitingPlaces())->toBe(0);
 });
 
 it('asks to save a new address before testing it', function (): void {
