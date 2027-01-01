@@ -50,12 +50,23 @@ final readonly class HeroSliderComponent implements Component
     }
 
     /**
+     * Whether the block asks for something beside its photos, a list or advertising photos: it then keeps to the
+     * page's width instead of the whole screen's.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function hasColumns(array $props): bool
+    {
+        return self::wantsList($props) || (is_array($props['ads'] ?? null) && $props['ads'] !== []);
+    }
+
+    /**
      * The list as the view draws it, or null for none: the rows, how many show at first, how many there are in
      * all, the address of them all, and whether each row has a small picture. A category without a picture of its own shows a tinted
      * square only when another one has a picture.
      *
      * @param  array<string, mixed>  $props
-     * @return array{from: string, rows: list<array{label: string, url: string, blank: bool, children: list<array{label: string, url: string, blank: bool}>, image: string|null}>, max: int, total: int, all: string|null, pictures: bool}|null
+     * @return array{from: string, rows: list<array{label: string, url: string, blank: bool, device: string, children: list<array{label: string, url: string, blank: bool, device: string}>, image: string|null}>, max: int, total: int, all: string|null, pictures: bool}|null
      */
     private function side(array $props): ?array
     {
@@ -89,6 +100,7 @@ final readonly class HeroSliderComponent implements Component
                 'label' => $row['label'],
                 'url' => $row['url'],
                 'blank' => $row['blank'],
+                'device' => $row['device'],
                 'children' => $row['children'],
                 'image' => $row['cover'] === null ? null : ($found['urls'][$row['cover']] ?? null),
             ], $rows),

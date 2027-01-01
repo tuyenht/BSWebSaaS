@@ -1,9 +1,13 @@
 <?php
 
+use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuItem;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
+use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Foundation\Vite;
 use Illuminate\Support\Facades\DB;
@@ -170,6 +174,52 @@ it('lists the rows of the chosen menu and opens the rest of a long one in place'
         ->toContain('<p class="sf-hc__name">Mục 1</p>')->toContain('href="/muc-con"')
         ->toContain('data-sf-side-all')->toContain('Xem tất cả 5 mục')
         ->and(substr_count($list, 'sf-hc__row--more'))->toBe(2);
+});
+
+it('draws a menu in the page\'s own language, with the rows that call or write and the screens each row is for', function (): void {
+    $siteId = sideSite([]);
+    app(Tenancy::class)->enter($siteId, function (): void {
+        SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+        SiteProfile::query()->firstOrCreate([], [])->update(['hotline' => '0915 66 83 83', 'social_links' => ['zalo' => 'https://zalo.me/0915668383']]);
+        $menu = Menu::query()->create(['name' => 'Bên cạnh', 'handle' => 'ben-canh']);
+        foreach ([
+            ['Giới thiệu', 'About us', ['link_type' => 'url', 'url' => '/gioi-thieu', 'meta' => ['device' => 'desktop']]],
+            ['Gọi ngay', 'Call us', ['link_type' => 'dynamic', 'dynamic_key' => 'call', 'meta' => ['device' => 'phone']]],
+            ['Nhắn Zalo', 'Zalo', ['link_type' => 'dynamic', 'dynamic_key' => 'zalo']],
+        ] as $at => [$vi, $en, $link]) {
+            $item = MenuItem::query()->create(['menu_id' => $menu->id, 'position' => $at] + $link);
+            $item->translations()->create(['locale' => 'vi', 'label' => $vi]);
+            $item->translations()->create(['locale' => 'en', 'label' => $en]);
+        }
+        $body = ['blocks' => [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Một']], 'cat_from' => 'menu', 'cat_menu' => $menu->ulid]]]];
+        $page = EntryTranslation::query()->where('slug', 'khoi')->firstOrFail();
+        $page->update(['body' => $body]);
+        EntryTranslation::query()->create(['entry_id' => $page->entry_id, 'locale' => 'en', 'title' => 'Blocks', 'slug' => 'blocks', 'status' => 'published', 'body' => $body]);
+        SiteRoute::query()->create(['locale' => 'en', 'path' => '/blocks', 'entry_id' => $page->entry_id]);
+    });
+    $vi = sideList(sidePage());
+    $en = sideList((string) test()->get('http://mau.platform.test/en/blocks')->assertOk()->getContent());
+
+    expect($vi)->toContain('Gọi ngay')->toContain('href="tel:0915668383"')->toContain('href="https://zalo.me/0915668383"')
+        // a row for one kind of screen keeps to it, as in the website's own menus
+        ->toMatch('~<li class="sf-hc__row sf-only-desk">\s*<a class="sf-hc__link" href="/gioi-thieu"~')
+        ->toMatch('~<li class="sf-hc__row sf-only-mob">\s*<a class="sf-hc__link" href="tel:~')
+        ->and($en)->toContain('About us')->toContain('Call us')->toContain('href="tel:0915668383"')->not->toContain('Gọi ngay');
+});
+
+it('names a linked advertising photo by its own words, else the library\'s, else its number', function (): void {
+    $siteId = sideSite([]);
+    app(Tenancy::class)->enter($siteId, function (): void {
+        $described = StorefrontCards::media('qc-1', 800, 800);
+        $described->update(['alt' => ['vi' => 'Tủ bếp gỗ sồi']]);
+        DB::table('entry_translations')->where('slug', 'khoi')->update(['body' => json_encode(['blocks' => [['type' => 'hero_slider', 'props' => [
+            'slides' => [['heading' => 'Một']],
+            'ads' => [['image_url' => $described->id, 'url' => '/a'], ['image_url' => StorefrontCards::media('qc-2', 800, 800)->id, 'url' => 'https://khac.example/b', 'url_target' => '_blank']],
+        ]]]])]);
+    });
+
+    expect(sidePage())->toMatch('~href="/a">\s*<img class="sf-ha__img"[^>]*alt="Tủ bếp gỗ sồi"~')
+        ->toMatch('~<img class="sf-ha__img"[^>]*alt="Ảnh quảng cáo 2"~');
 });
 
 it('reads only its own website: another website\'s menu shows nothing', function (): void {

@@ -7,6 +7,7 @@ namespace App\Modules\Cms\Actions\Menus;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Exceptions\MenuChangeRejectedException;
 use App\Modules\Cms\Models\Menu;
+use App\Modules\Cms\Support\MenuBlockPlaces;
 use App\Modules\Identity\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -14,12 +15,15 @@ use Illuminate\Support\Facades\Gate;
 
 /**
  * Delete a menu with its items and assignments (foreign keys cascade). A menu the website still
- * shows somewhere is kept unless the caller confirms — the region would otherwise fall back to the
- * default-language menu or show nothing, which should never happen by accident. The website's last
+ * shows somewhere, in an area or in a block (MenuBlockPlaces), is kept unless the caller confirms — the
+ * region would otherwise fall back to the default-language menu or show nothing, and the block lose its
+ * list, which should never happen by accident. The website's last
  * menu is never deleted, confirmed or not.
  */
 final readonly class DeleteMenu
 {
+    public function __construct(private MenuBlockPlaces $blocks) {}
+
     /**
      * @throws AuthorizationException
      * @throws MenuChangeRejectedException
@@ -35,7 +39,7 @@ final readonly class DeleteMenu
             if ($others->isEmpty()) {
                 throw new MenuChangeRejectedException('menu_last');
             }
-            if (! $evenIfAssigned && $menu->assignments()->exists()) {
+            if (! $evenIfAssigned && ($menu->assignments()->exists() || $this->blocks->shown($menu->ulid))) {
                 throw new MenuChangeRejectedException('menu_in_use');
             }
 

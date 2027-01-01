@@ -1387,7 +1387,7 @@ if (typeof window !== 'undefined' && window.Alpine) {
                         }
                     });
                 });
-                return out;
+                return [...out, ...(m.blocks || [])]; // the home sliders that list it beside their photos
             },
             menuCount(m) {
                 return m.on ? this.items.length : null;

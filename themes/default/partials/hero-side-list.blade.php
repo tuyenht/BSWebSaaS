@@ -20,10 +20,10 @@
     <ul class="sf-hc__list">
 @foreach ($side['rows'] as $sfRow)
 @php
-    $sfRowHref = $sfRow['url'] === '#' ? null : \App\Modules\Shared\Support\SafeLink::href($sfRow['url']);
+    $sfRowHref = $sfRow['url'] === '#' ? null : \App\Modules\Shared\Support\SafeLink::plain($sfRow['url']);
     $sfRowTag = $sfRowHref !== null ? 'a' : 'button';
 @endphp
-        <li class="sf-hc__row{{ $sfMore && $loop->index >= $side['max'] ? ' sf-hc__row--more' : '' }}"@if ($sfRow['children'] !== []) data-sf-side-row @endif>
+        <li class="sf-hc__row{{ $sfMore && $loop->index >= $side['max'] ? ' sf-hc__row--more' : '' }}{{ \App\Modules\Theme\Chrome\StorefrontChrome::menuItemClass($sfRow) }}"@if ($sfRow['children'] !== []) data-sf-side-row @endif>
             <{{ $sfRowTag }} class="sf-hc__link"@if ($sfRowHref === null) type="button"@elseif ($sfRow['blank']) href="{{ $sfRowHref }}" target="_blank" rel="noopener"@else href="{{ $sfRowHref }}"@endif>
 @if ($side['pictures'])
                 <span class="sf-hc__pic">@if ($sfRow['image'] !== null)@include('theme::partials.sf-img', ['src' => $sfRow['image'], 'w' => 60, 'h' => 60, 'class' => 'sf-hc__img'])@else @include('theme::partials.sf-icon', ['name' => 'box', 'size' => 18]) @endif</span>
@@ -42,9 +42,9 @@
 @endif
                 <ul class="sf-hc__subs">
 @foreach ($sfRow['children'] as $sfChild)
-@php($sfChildHref = \App\Modules\Shared\Support\SafeLink::href($sfChild['url']))
+@php($sfChildHref = \App\Modules\Shared\Support\SafeLink::plain($sfChild['url']))
 @if ($sfChildHref !== null)
-                    <li><a class="sf-hc__sublink" href="{{ $sfChildHref }}"@if ($sfChild['blank']) target="_blank" rel="noopener"@endif>{{ $sfChild['label'] }}@if ($sfChild['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a></li>
+                    <li @if ($sfChild['device'] !== 'all') class="{{ trim(\App\Modules\Theme\Chrome\StorefrontChrome::menuItemClass($sfChild)) }}"@endif><a class="sf-hc__sublink" href="{{ $sfChildHref }}"@if ($sfChild['blank']) target="_blank" rel="noopener"@endif>{{ $sfChild['label'] }}@if ($sfChild['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a></li>
 @endif
 @endforeach
                 </ul>
@@ -62,7 +62,7 @@
         </li>
 @endif
 @if ($side['rows'] === [])
-        <li class="sf-hc__empty">{{ __('storefront.side_empty') }}</li>
+        <li class="sf-hc__empty">{{ __($sfCats ? 'storefront.side_empty_cats' : 'storefront.side_empty') }}</li>
 @endif
     </ul>
 </nav>

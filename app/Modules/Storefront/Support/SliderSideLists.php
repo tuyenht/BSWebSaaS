@@ -39,7 +39,7 @@ final readonly class SliderSideLists implements SideLists
 
     /**
      * @param  array<mixed>  $nodes
-     * @return list<array{label: string, url: string, blank: bool, cover: int|null, children: list<array{label: string, url: string, blank: bool}>}>
+     * @return list<array{label: string, url: string, blank: bool, device: string, cover: int|null, children: list<array{label: string, url: string, blank: bool, device: string}>}>
      */
     private static function rows(array $nodes): array
     {
@@ -71,7 +71,7 @@ final readonly class SliderSideLists implements SideLists
 
     /**
      * @param  array<mixed>  $node
-     * @return array{label: string, url: string, blank: bool}
+     * @return array{label: string, url: string, blank: bool, device: string}
      */
     private static function link(array $node): array
     {
@@ -79,6 +79,7 @@ final readonly class SliderSideLists implements SideLists
             'label' => Cast::string($node['label'] ?? ''),
             'url' => Cast::string($node['url'] ?? '#'),
             'blank' => data_get($node, 'attrs.target') === '_blank',
+            'device' => Cast::string($node['device'] ?? 'all'),
         ];
     }
 }

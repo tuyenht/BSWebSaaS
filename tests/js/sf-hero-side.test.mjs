@@ -69,6 +69,42 @@ test('a mouse click follows the link at once', async () => {
     assert.equal(fire($('#a .sf-hc__link'), 'click').defaultPrevented, false);
 });
 
+test('a heading opened with a click gives way to the row the mouse or the keyboard goes to', async () => {
+    const { $, fire } = await start(true);
+    const heading = $('#b .sf-hc__link');
+    for (const [type, row] of [['mouseenter', '#a'], ['mouseenter', '#c'], ['focusin', '#a']]) {
+        fire(heading, 'pointerdown', { pointerType: 'mouse' });
+        fire(heading, 'click');
+        fire($('#b'), type);
+        assert.equal($('#b').classList.contains('is-open'), true);
+        fire($(row), type);
+        assert.equal($('#b').classList.contains('is-open'), false);
+        assert.equal($('[data-sf-side]').classList.contains('has-open'), false);
+    }
+});
+
+test('a row says whether its panel is open, and which panel it is', async () => {
+    const { $, fire } = await start(true);
+    const link = $('#a .sf-hc__link');
+    assert.equal(link.getAttribute('aria-expanded'), 'false');
+    assert.equal(document.getElementById(link.getAttribute('aria-controls')), $('#a .sf-hc__sub'));
+    assert.notEqual(link.getAttribute('aria-controls'), $('#b .sf-hc__link').getAttribute('aria-controls'));
+    fire($('#a'), 'mouseenter');
+    assert.equal(link.getAttribute('aria-expanded'), 'true');
+    fire($('#a'), 'mouseleave');
+    assert.equal(link.getAttribute('aria-expanded'), 'false');
+    $('#a1').focus();
+    assert.equal(link.getAttribute('aria-expanded'), 'true');
+    fire($('#a1'), 'keydown', { key: 'Escape' });
+    assert.equal(link.getAttribute('aria-expanded'), 'false');
+});
+
+test('on a phone only a heading folds, so only it says so', async () => {
+    const { $ } = await start(false);
+    assert.equal($('#a .sf-hc__link').hasAttribute('aria-expanded'), false);
+    assert.equal($('#b .sf-hc__link').getAttribute('aria-expanded'), 'true');
+});
+
 test('Esc closes the panel and gives the focus back to its row', async () => {
     const { $, fire } = await start(true);
     $('#a1').focus();

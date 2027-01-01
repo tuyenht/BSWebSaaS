@@ -12,6 +12,7 @@ use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Navigation\MenuItemOptions;
 use App\Modules\Cms\Navigation\MenuLimits;
 use App\Modules\Cms\Support\BlockUsageIndex;
+use App\Modules\Cms\Support\MenuBlockPlaces;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Theming\MenuAreas;
 use Illuminate\Support\Collection;
@@ -32,7 +33,7 @@ use Illuminate\Support\Str;
  * source's kind, public slug and ulid for "Mở trang / sản phẩm / chuyên mục", the area, the
  * languages. Never an id. A fixed number of queries whatever the menu's size: the assignments,
  * the items and their labels, two per kind of source, one for the shared blocks panels show (none
- * when no panel shows one), and the footer's setting when its area has no menu but the main one has.
+ * when no panel shows one), one for the blocks that show a menu no area shows, and the footer's setting when its area has no menu but the main one has.
  */
 final readonly class MenuSelfCheck
 {
@@ -42,6 +43,7 @@ final readonly class MenuSelfCheck
         private MenuSources $sources,
         private MenuScreen $screen,
         private SettingsRepository $settings,
+        private MenuBlockPlaces $blockPlaces,
     ) {}
 
     /**
@@ -123,7 +125,7 @@ final readonly class MenuSelfCheck
             ];
         }
 
-        if (MenuLimits::areasShowing($menu->id, $assignments) === []) {
+        if (MenuLimits::areasShowing($menu->id, $assignments) === [] && ! $this->blockPlaces->shown($menu->ulid)) {
             $issues[] = [
                 'code' => 'menu_unplaced',
                 'level' => 'problem',

@@ -1,17 +1,31 @@
 // The list beside the home slider, loaded only on a page whose slider has one. The styles open a row's panel
 // for a mouse and for keyboard focus; this file adds what they cannot do: the phone's button, a touch screen
-// wide enough for panels (the first tap opens the row, its name in the panel is the way in), Esc, and the
-// rest of a long menu.
+// wide enough for panels (the first tap opens the row, its name in the panel is the way in), Esc, the rest of a
+// long menu, and telling a screen reader whether a row's panel is open.
 const wide = window.matchMedia('(min-width: 768px)');
+let panels = 0;
 
 for (const list of document.querySelectorAll('[data-sf-side]')) {
     const rows = [...list.querySelectorAll('[data-sf-side-row]')];
+    let over = null;
+    let mouse = false; // in the list: then the row under it shows its panel, not the one with the focus
+    const tell = () => rows.forEach((row) => {
+        const link = row.querySelector('.sf-hc__link');
+        if (!wide.matches && link.tagName !== 'BUTTON') {
+            link.removeAttribute('aria-expanded'); // a phone always lists the level under a link
+            return;
+        }
+        link.setAttribute('aria-expanded', String(wide.matches
+            ? row.classList.contains('is-open') || (!row.classList.contains('is-shut') && (row === over || (!mouse && row.contains(document.activeElement))))
+            : !row.classList.contains('is-folded')));
+    });
     const open = (row) => {
         rows.forEach((other) => {
             other.classList.toggle('is-open', other === row);
             other.classList.remove('is-shut');
         });
         list.classList.toggle('has-open', row !== null);
+        tell();
     };
     const toggle = list.querySelector('[data-sf-side-toggle]');
     toggle?.addEventListener('click', () => {
@@ -24,17 +38,29 @@ for (const list of document.querySelectorAll('[data-sf-side]')) {
         next?.focus();
     });
 
+    list.addEventListener('mouseenter', () => { mouse = true; tell(); });
+    list.addEventListener('mouseleave', () => { mouse = false; tell(); });
     let touch = false;
     list.addEventListener('pointerdown', (event) => { touch = event.pointerType !== 'mouse'; }, true);
     list.addEventListener('keydown', () => { touch = false; }, true);
+    // a row opened with a click stays open only until the mouse or the focus goes to another one
+    list.querySelectorAll('.sf-hc__row').forEach((row) => ['mouseenter', 'focusin'].forEach((type) => row.addEventListener(type, () => {
+        if (rows.some((other) => other !== row && other.classList.contains('is-open'))) {
+            open(null);
+        }
+    })));
     rows.forEach((row) => {
         const link = row.querySelector('.sf-hc__link');
+        const panel = row.querySelector('.sf-hc__sub');
+        panel.id ||= `sf-hc-sub-${++panels}`;
+        link.setAttribute('aria-controls', panel.id);
         link.addEventListener('click', (event) => {
             const button = link.tagName === 'BUTTON';
             if (!wide.matches) {
                 // a phone lists the level under each row; a heading with no page of its own folds its rows
                 if (button) {
-                    link.setAttribute('aria-expanded', row.classList.toggle('is-folded') ? 'false' : 'true');
+                    row.classList.toggle('is-folded');
+                    tell();
                 }
                 return;
             }
@@ -48,13 +74,22 @@ for (const list of document.querySelectorAll('[data-sf-side]')) {
                 open(null);
             }
         });
-        row.addEventListener('mouseleave', () => row.classList.remove('is-shut'));
+        row.addEventListener('mouseenter', () => { over = row; tell(); });
+        row.addEventListener('mouseleave', () => {
+            over = null;
+            row.classList.remove('is-shut');
+            tell();
+        });
+        row.addEventListener('focusin', tell);
         row.addEventListener('focusout', (event) => {
             if (!row.contains(event.relatedTarget)) {
                 row.classList.remove('is-shut');
             }
+            setTimeout(tell); // once the focus is where it goes
         });
     });
+    wide.addEventListener?.('change', tell);
+    tell();
     document.addEventListener('pointerdown', (event) => {
         if (!list.contains(event.target)) {
             open(null);
@@ -66,7 +101,7 @@ for (const list of document.querySelectorAll('[data-sf-side]')) {
         }
         open(null);
         rows.forEach((row) => {
-            if (!row.contains(document.activeElement) && !row.matches(':hover')) {
+            if (!row.contains(document.activeElement) && row !== over) {
                 return;
             }
             if (row.querySelector('.sf-hc__sub').contains(document.activeElement)) {
@@ -74,5 +109,6 @@ for (const list of document.querySelectorAll('[data-sf-side]')) {
             }
             row.classList.add('is-shut');
         });
+        tell();
     });
 }
