@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Provisioning\Console;
 
 use App\Modules\Cms\Actions\Permalinks\ReflowSitePermalinks;
+use App\Modules\Cms\Exceptions\PermalinkChunkBusyException;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Console\Command;
@@ -65,8 +66,14 @@ final class ReflowSitePermalinksCommand extends Command
             return self::FAILURE;
         }
 
-        /** @var list<array{type: string, title: string, locale: string, old: string, new: string, status: string}> $summary */
-        $summary = $action->handle($resolved->siteId, $dryRun);
+        try {
+            $summary = $action->handle($resolved->siteId, $dryRun);
+        } catch (PermalinkChunkBusyException) {
+            $this->error('A category, a post or an address of this site is being changed and was not free in time. '
+                .($dryRun ? 'Nothing was changed.' : 'What was moved so far stays.').' Run the command again.');
+
+            return self::FAILURE;
+        }
 
         $this->table(
             ['Type', 'Title', 'Locale', 'Old path', 'New path', 'Status'],
