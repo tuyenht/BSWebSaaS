@@ -17,7 +17,10 @@ use App\Modules\Storefront\Support\SlotContext;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ButtonLink;
+use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\SchemaHtml;
+use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Rendering\PageContents;
 use App\Modules\Theme\Rendering\PageFrame;
 use App\Modules\Theme\Rendering\TemplateCatalog;
@@ -35,6 +38,9 @@ use Livewire\Attributes\Locked;
  */
 trait EditsPageFrame
 {
+    /** Blocks that lead on by what they are: a form, a way to call, or a list whose cards are links. */
+    private const array LEADING = ['contact', 'consult', 'form', 'branches', 'recent_posts', 'category_list', 'latest_posts', 'entry_grid', 'product_grid'];
+
     /**
      * Every part of the frame, always in PageFrame's order; [] on a post, and on a form opened before the
      * field existed: a save then leaves the stored frame as it is.
@@ -317,7 +323,12 @@ trait EditsPageFrame
         $shown = array_values(array_filter($blocks, static fn (mixed $block): bool => is_array($block) && ! HiddenBlocks::is($block)));
         $first = $shown[0] ?? null;
         $warnings = [];
-        if ($frame['head'] === 'over' && ! PageFrame::liesUnder(is_array($first) ? $first : null) && ! BlockReference::is($first ?? [])) {
+        foreach (['head', 'foot'] as $part) {
+            if (! in_array($frame[$part], PageFrame::drawn($part), true)) {
+                $warnings[] = Cast::string(__('entries.fr.w_later', ['part' => PageFrameNames::part($part), 'value' => PageFrameNames::value($part, $frame[$part])]));
+            }
+        }
+        if ($frame['head'] === 'over' && in_array('over', PageFrame::drawn('head'), true) && ! PageFrame::liesUnder(is_array($first) ? $first : null) && ! BlockReference::is($first ?? [])) {
             $warnings[] = Cast::string(__($first === null ? 'entries.fr.w_over_empty' : 'entries.fr.w_over'));
         }
         $named = count(array_filter($entries, static fn (array $entry): bool => ! $entry['hide'] && $entry['label'] !== ''));
@@ -329,8 +340,8 @@ trait EditsPageFrame
             $warnings[] = Cast::string(__($frame['side_from'] === 'group' ? 'entries.fr.w_side_group' : 'entries.fr.w_side_shared'));
         }
         // the links of the side column lead on as well: the pages of the group, or what its blocks hold
-        $beside = $side !== null && $side !== [] && ($frame['side_from'] === 'group' || array_any($side, self::leadsOn(...)));
-        if ($frame['head'] === 'none' && $frame['foot'] === 'none' && ! $beside && ! array_any($shown, self::leadsOn(...))) {
+        $beside = $side !== null && $side !== [] && ($frame['side_from'] === 'group' || array_any($side, $this->leadsOn(...)));
+        if ($frame['head'] === 'none' && $frame['foot'] === 'none' && ! $beside && ! array_any($shown, $this->leadsOn(...))) {
             $warnings[] = Cast::string(__('entries.fr.w_dead_end'));
         }
 
@@ -354,36 +365,43 @@ trait EditsPageFrame
         }
         $slots = app(ReusableBlockExpander::class)->expand([], app(SlotContext::class)->blocks(['post_aside'], $this->locale, null), $this->locale)['slots'];
 
-        return SlotContext::besideAPage($slots['post_aside'] ?? []);
+        // a document card is drawn with its title and its link only
+        return array_values(array_filter(SlotContext::besideAPage($slots['post_aside'] ?? []), fn (array $block): bool => ($block['type'] ?? null) !== 'file_card'
+            || (trim(Cast::string(data_get($block, 'props.title'))) !== '' && $this->leadsOn($block))));
     }
 
     /**
-     * Whether a block gives the visitor somewhere to go: a call, a form, a list of links, a shared block (not
-     * read here), or a button or link of its own or of one of its items, an older address or a typed one.
+     * Whether a block gives the visitor somewhere to go: a form or a way to call, a list whose cards are links, a
+     * shared block (not read here), a link in its formatted text, or a button or link the block's own schema
+     * names as one. A picture's or a video's address is none.
      */
-    private static function leadsOn(mixed $block): bool
+    private function leadsOn(mixed $block): bool
     {
         if (! is_array($block)) {
             return false;
         }
-
-        return in_array($block['type'] ?? null, ['cta', 'contact', 'consult', 'form', 'quick_links'], true) || BlockReference::is($block)
-            || self::holdsLink(Cast::arr($block['props'] ?? null));
-    }
-
-    /** @param  array<array-key, mixed>  $props */
-    private static function holdsLink(array $props): bool
-    {
-        foreach ($props as $key => $value) {
-            $key = (string) $key;
-            if (is_string($value) && ($key === 'url' || str_ends_with($key, '_url')) && ButtonLink::legacy($value) !== null) {
-                return true;
-            }
-            if (is_array($value) && (str_ends_with($key, ButtonLink::SUFFIX) ? ButtonLink::isSet($value) : self::holdsLink($value))) {
-                return true;
-            }
+        $type = Cast::string($block['type'] ?? null);
+        $props = Cast::arr($block['props'] ?? null);
+        if (BlockReference::is($block) || in_array($type, self::LEADING, true) || ($type === 'hero_slider' && SectionProps::choice($props, 'cat_from', SectionProps::SLIDER_LISTS) !== 'none')) {
+            return true;
         }
+        $registry = app(ComponentRegistry::class);
+        if (! $registry->has($type)) {
+            return false;
+        }
+        $schema = $registry->schemaFor($type);
+        $found = array_any(SchemaHtml::values($props, $schema), static fn (string $html): bool => preg_match('/<a\s[^>]*href=/i', $html) === 1);
+        // the button as it was set, else the older address: as the page reads it (ButtonLink::of)
+        ButtonLink::walk($props, $schema, static function (array $do) use (&$found): array {
+            $found = $found || ButtonLink::isSet($do);
 
-        return false;
+            return $do;
+        }, static function (string $raw) use (&$found): string {
+            $found = $found || ButtonLink::legacy($raw) !== null;
+
+            return $raw;
+        });
+
+        return $found;
     }
 }

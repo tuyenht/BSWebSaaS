@@ -29,10 +29,17 @@ final class PageFrameNames
         return Cast::string(__('entries.fr.c_'.$name));
     }
 
-    /** What the choice draws, as the select of «Thuộc tính trang» says it. */
+    /** What the choice draws, as the select of «Thuộc tính trang» says it; one the website does not draw yet says so. */
     public static function text(string $name): string
     {
-        return Cast::string(__('entries.fr.t_'.$name));
+        return Cast::string(__('entries.fr.t_'.(isset(PageFrame::PRESETS[$name]) && ! self::drawn($name) ? 'later' : $name)));
+    }
+
+    private static function drawn(string $name): bool
+    {
+        $frame = PageFrame::read(PageFrame::PRESETS[$name]);
+
+        return in_array($frame['head'], PageFrame::drawn('head'), true) && in_array($frame['foot'], PageFrame::drawn('foot'), true);
     }
 
     public static function part(string $part): string
@@ -80,8 +87,7 @@ final class PageFrameNames
         return array_values(array_filter(array_keys(PageFrame::PRESETS), static function (string $name) use ($legal): bool {
             $frame = PageFrame::read(PageFrame::PRESETS[$name]);
 
-            return in_array($frame['head'], PageFrame::drawn('head'), true) && in_array($frame['foot'], PageFrame::drawn('foot'), true)
-                && (! $legal || PageFrame::withoutBeside($frame) === $frame);
+            return self::drawn($name) && (! $legal || PageFrame::withoutBeside($frame) === $frame);
         }));
     }
 }

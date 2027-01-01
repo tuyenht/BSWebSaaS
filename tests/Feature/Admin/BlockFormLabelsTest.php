@@ -48,7 +48,8 @@ it('has a label in every language for every field the form draws', function (): 
             continue; // a shared block draws its own panel (builder/ref-panel), not this form
         }
         foreach ($registry->schemaFor($type) as $prop => $spec) {
-            if (in_array($spec['group'] ?? null, ['style', 'display'], true) || ($spec['type'] ?? null) === 'video') {
+            // the frame's fields are drawn in the card «Khung trang», with words of their own (entries.fr)
+            if (in_array($spec['group'] ?? null, ['style', 'display', 'frame'], true) || ($spec['type'] ?? null) === 'video') {
                 continue;
             }
             $keys[$prop] = true;
