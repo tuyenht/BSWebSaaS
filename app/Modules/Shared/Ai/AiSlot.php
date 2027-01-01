@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai;
 
 use App\Modules\Shared\Contracts\AiUsageBook;
+use App\Modules\Shared\Support\WaitingPlaces;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Str;
@@ -12,7 +13,8 @@ use Throwable;
 
 /**
  * One running part of an AI job (AiGateway::acquire()): the website's slot it holds (its index among
- * the website's `concurrent` ones) and the platform's, as cache locks, and the hold it takes on the
+ * the website's `concurrent` ones), the platform's and, for a job that runs inside a web request, its place
+ * among all long waits (WaitingPlaces), as cache locks, and the hold it takes on the
  * subscription's book while it runs (AiGateway::reserve(), a database row that expires by itself).
  * Released once, by the caller: at once when the part fails, after the request commits when it wrote
  * (so the job's lock covers the charge until other requests can see it). The hold is let go unless
@@ -119,15 +121,13 @@ final class AiSlot
         self::releaseAll($this->locks);
     }
 
-    /** @param  list<Lock>  $locks */
+    /**
+     * The last one taken first; a release that fails is reported.
+     *
+     * @param  list<Lock>  $locks
+     */
     public static function releaseAll(array $locks): void
     {
-        foreach ($locks as $lock) {
-            try {
-                $lock->release();
-            } catch (Throwable $e) {
-                report($e);
-            }
-        }
+        WaitingPlaces::giveBack($locks);
     }
 }

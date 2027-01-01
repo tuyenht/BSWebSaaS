@@ -25,6 +25,7 @@ use App\Modules\Shared\Contracts\TextEditor;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Contracts\VoiceLearner;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\WaitingPlaces;
 use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Contracts\Cache\Lock;
@@ -52,9 +53,11 @@ use Throwable;
  *  - Parts at once (acquire()): one job split in parts (one per target language) runs its parts in
  *    separate requests, at most `bs-ai.<job>.concurrent` per website and `bs-ai.<job>.platform`
  *    across the platform (cache locks, held at most lockSeconds(): budget + timeout + 25 s). One
- *    website never takes every slot of the platform: while the platform has more than one, a website gets one fewer at most. Each part holds an Octane worker
- *    for up to `budget` seconds, so a busy moment is refused in plain words by the caller, as is a
- *    moment the cache store is down; a store whose locks are not shared by every worker (database,
+ *    website never takes every slot of the platform: while the platform has more than one, a website gets one fewer at most. A part that runs inside a web
+ *    request (AiTask::waitsInRequest()) holds its Octane worker for up to `budget` seconds, so it also
+ *    takes one of the places these waits share (Shared\Support\WaitingPlaces), last: together they leave
+ *    one worker for pages, and one website never holds every place. A part on the queue takes none. A busy moment is refused in plain words by the
+ *    caller, as is a moment the cache store is down; a store whose locks are not shared by every worker (database,
  *    file, a failover chain…) refuses every call and is reported.
  *  - Holding (reserve()): a part holds its units in the subscription's book before it calls, beside
  *    what every running part of the subscription's websites holds, so two parts never both pass on
@@ -96,9 +99,6 @@ final readonly class AiGateway
 {
     /** The number the platform's own calls go under, in place of a website's id (those start at 1). */
     public const int PLATFORM = 0;
-
-    /** Cache drivers whose locks every worker shares (an array store is one worker's own: tests only). */
-    private const array LOCK_DRIVERS = ['redis', 'memcached', 'dynamodb'];
 
     /** The most parts of one website that may run at once, whatever the configuration says. */
     private const int MAX_PARALLEL = 8;
@@ -191,22 +191,15 @@ final readonly class AiGateway
         return self::lockSeconds($task) + self::HOLD_MARGIN;
     }
 
-    /** Whether the cache store's locks are seen at once by every worker (else every call is refused). */
-    private static function sharedLocks(): bool
-    {
-        $driver = config('cache.stores.'.Cast::string(config('cache.default')).'.driver');
-
-        return in_array($driver, self::LOCK_DRIVERS, true) || ($driver === 'array' && app()->runningUnitTests());
-    }
-
     /**
-     * A free slot of the website's and one of the platform's, held; null when either is taken, when
-     * $job (one piece of work of the website, such as an entry's language) is already running, when the
-     * cache store is down or its locks are not shared (nothing is held then).
+     * A free slot of the website's and one of the platform's, held, and for a job that runs inside a web
+     * request one of the places all long waits share; null when any of them is taken, when $job (one piece
+     * of work of the website, such as an entry's language) is already running, when the cache store is down
+     * or its locks are not shared (nothing is held then).
      */
     public function acquire(AiTask $task, int $siteId, ?string $job = null): ?AiSlot
     {
-        if (! self::sharedLocks()) {
+        if (! WaitingPlaces::sharedLocks()) {
             report(new RuntimeException('AI calls need a cache store whose locks every worker shares (Valkey)'));
 
             return null;
@@ -237,11 +230,19 @@ final readonly class AiGateway
             if ($index !== null) {
                 for ($i = 0; $i < self::platform($task); $i++) {
                     $lock = Cache::lock("{$prefix}:slot:{$i}", $seconds);
-                    if ($lock->get()) {
-                        $held[] = $lock;
-
-                        return new AiSlot($task, $siteId, $index, $held, $this->book);
+                    if (! $lock->get()) {
+                        continue;
                     }
+                    $held[] = $lock;
+                    if ($task->waitsInRequest()) {
+                        $place = WaitingPlaces::take($siteId, $seconds);
+                        if ($place === null) {
+                            break;
+                        }
+                        array_push($held, ...$place);
+                    }
+
+                    return new AiSlot($task, $siteId, $index, $held, $this->book);
                 }
             }
         } catch (Throwable $e) {
