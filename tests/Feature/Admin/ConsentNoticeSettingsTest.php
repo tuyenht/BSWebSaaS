@@ -1046,7 +1046,7 @@ it('refuses before the call, sending nothing, when too few words are left, the l
 it('says the month\'s last AI words are in use elsewhere while another website of the customer holds them, sending nothing', function (): void {
     cnsetEnglish();
     cnsetAi();
-    // all but one of the month's words: what is left fits nothing, though none is used yet
+    // all but one of the month's words: the one left is too few for the title, though none is used yet
     DB::connection('pgsql_admin')->table('ai_usage_holds')->insert(['ulid' => (string) Str::ulid(), 'site_id' => 2, 'period' => app(AiQuotaBook::class)->period(),
         'book' => 'words', 'units' => 999, 'expires_at' => now()->addMinutes(5), 'created_at' => now()->subSecond()]);
     cnsetOpen(cnsetAdmin(), function (Testable $c): void {

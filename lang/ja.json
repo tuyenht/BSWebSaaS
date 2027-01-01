@@ -13661,7 +13661,7 @@
     "entries.ai.cancel_some": "取り消しました — 完了した:done件の版を残し、その分の:words AI語のみ差し引きました。",
     "entries.ai.cancel_none": "翻訳を取り消しました — AI語数は使われていません。",
     "entries.ai.done_many": ":count件の版を翻訳しました。AI語数:words語を使用、残り:left語。",
-    "entries.ai.err_held": "今月の残りの AI の語数は別の処理で使用中です。AI の語数は使用していません。数分後にもう一度お試しください。",
+    "entries.ai.err_held": "今月最後のAI語数は別の処理で使用中です — AI語数は使われていません。数分後に再度お試しください。",
     "admin.platform_pricing": "料金と販売",
     "admin.pricing_desc": "プランの料金、追加パック、言語別のプラン名、公開料金ページ。価格は税抜きで、支払い時に10%のVATが加算されます。",
     "admin.pricing_noperm_title": "「料金と販売」画面を開く権限がありません",
