@@ -387,3 +387,129 @@ it('searches at most eight words and nothing shorter than two characters', funct
             ->and(countQueries(fn () => app(SiteSearch::class)->overview(SearchText::from('a'), 'vi')))->toBe(0);
     });
 });
+
+/** The products found within a category: [ids in order, count, capped, more]; null when there is no group. */
+function searchWithin(string $typed, int $category, ?string $after = null, bool $next = false): ?array
+{
+    $search = app(SiteSearch::class);
+    $q = SearchText::from($typed);
+    $result = $next ? $search->more($q, 'vi', SiteSearch::PRODUCTS, $after, $category) : $search->overview($q, 'vi', $category);
+    expect(array_diff(array_column($result->groups, 'key'), [SiteSearch::PRODUCTS]))->toBe([]);
+    $group = $result->groups[0] ?? null;
+
+    return $group === null ? null : [array_map(static fn (SearchHit $hit): int => $hit->id, $group->hits), $group->count, $group->capped, $group->more, $group->cursor ?? array_last($group->hits)?->ulid];
+}
+
+/**
+ * $count published products of site 1, one minute apart, the newest $minutes minutes old, each with the words
+ * $words and filed under every one of $categories; their ids newest first.
+ *
+ * @param  list<string>  $words
+ * @param  list<int>  $categories
+ * @return list<int>
+ */
+function searchBulkProducts(int $count, int $minutes, array $words, array $categories): array
+{
+    $ids = array_map(intval(...), array_column(DB::select(
+        "insert into products (site_id, ulid, status, published_at, meta, created_at, updated_at)
+         select 1, upper(substr(md5(random()::text || n), 1, 26)), 'published', now() - (? + n) * interval '1 minute', '{}', now(), now() from generate_series(1, ?) n returning id",
+        [$minutes - 1, $count],
+    ), 'id'));
+    $list = '{'.implode(',', $ids).'}';
+    if ($words !== []) {
+        DB::statement("insert into product_translations (site_id, product_id, locale, name, slug, created_at, updated_at) select 1, i, 'vi', 'Hàng', 'hang-' || i, now(), now() from unnest(?::bigint[]) i", [$list]);
+        DB::statement("insert into product_site_words (site_id, locale, word, product_id, weight) select 1, 'vi', w, i, 1 from unnest(?::bigint[]) i cross join unnest(?::text[]) w", [$list, '{'.implode(',', $words).'}']);
+    }
+    if ($categories !== []) {
+        DB::statement('insert into product_taxonomies (site_id, product_id, taxonomy_id, position, created_at, updated_at) select 1, i, c.id, c.n - 1, now(), now() from unnest(?::bigint[]) i cross join unnest(?::bigint[]) with ordinality c(id, n)', [$list, '{'.implode(',', $categories).'}']);
+    }
+
+    return DB::table('products')->whereIn('id', $ids)->orderByDesc('published_at')->pluck('id')->map(intval(...))->all();
+}
+
+it('keeps a search within a product group to its products and its sub-groups\' products, whatever else matches', function (): void {
+    $theirs = app(Tenancy::class)->enter(2, function (): int {
+        $group = searchCategory('Khuôn', vocabulary: 'product_cat');
+        searchProduct('Khuôn bên kia', null, null, [$group->id]);
+
+        return $group->id;
+    });
+    app(Tenancy::class)->enter(1, function () use ($theirs): void {
+        $root = searchCategory('Sản phẩm', vocabulary: 'product_cat');
+        $moulds = searchCategory('Dụng cụ', $root->id, 'product_cat');
+        $deep = searchCategory('Dụng cụ nhỏ', $moulds->id, 'product_cat');
+        $jigs = searchCategory('Đồ gá', $root->id, 'product_cat');
+        $own = searchProduct('Khuôn ép', null, null, [$moulds->id], ['published_at' => now()->subMinutes(1)]);
+        $below = searchProduct('Khuôn dập', null, null, [$deep->id], ['published_at' => now()->subMinutes(2)]);
+        $also = searchProduct('Khuôn hàn', null, null, [$jigs->id, $deep->id], ['published_at' => now()->subMinutes(3)]);
+        $other = searchProduct('Khuôn khoan', null, null, [$jigs->id], ['published_at' => now()->subMinutes(4)]);
+        searchProduct('Khuôn lẻ');
+        searchProduct('Khuôn nháp', null, null, [$moulds->id], ['status' => 'draft']);
+        searchProduct('Khuôn hẹn giờ', null, null, [$moulds->id], ['published_at' => now()->addDay()]);
+        searchEntry('Khuôn trong tin');
+
+        expect(searchWithin('khuon', $moulds->id))->toBe([[$own->id, $below->id, $also->id], 3, false, false, $also->ulid])
+            ->and(searchWithin('khuon', $deep->id)[0])->toBe([$below->id, $also->id])
+            ->and(searchWithin('khuon', $jigs->id)[0])->toBe([$also->id, $other->id])
+            ->and(searchWithin('khuon', $root->id)[1])->toBe(4)
+            ->and(searchWithin('khoan', $moulds->id))->toBeNull()
+            // a category matched by its own words brings only what is in the group too
+            ->and(searchWithin('do ga', $moulds->id)[0])->toBe([$also->id])
+            ->and(searchWithin('do ga', $jigs->id)[1])->toBe(2)
+            // another website's category holds nothing here
+            ->and(searchWithin('khuon', $theirs))->toBeNull();
+    });
+});
+
+it('ranks a small group\'s own products when every word is common, with an exact count', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $group = searchCategory('Kệ', vocabulary: 'product_cat');
+        $inside = searchBulkProducts(14, 5000, ['hang', 'chung'], [$group->id]);
+        searchBulkProducts(SiteSearch::GATHER + 5, 1, ['hang', 'chung'], []);
+
+        [$ids, $count, $capped, $more, $after] = searchWithin('hang chung', $group->id);
+        expect([$ids, $count, $capped, $more])->toBe([array_slice($inside, 0, 3), 14, false, true]);
+        [$ids, , , $more, $after] = searchWithin('hang chung', $group->id, $after, true);
+        expect([$ids, $more])->toBe([array_slice($inside, 3, 10), true]);
+        expect(array_slice(searchWithin('hang chung', $group->id, $after, true), 0, 4))->toBe([[$inside[13]], 14, false, false]);
+    });
+});
+
+it('walks a large group\'s own products, past a window that held no match, and says nothing was found only at its end', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $group = searchCategory('Kệ', vocabulary: 'product_cat');
+        searchBulkProducts(SiteSearch::GATHER + 5, 1, ['rong', 'le'], []);
+        searchBulkProducts(SiteSearch::EXAMINE, 2000, ['hang'], [$group->id]);
+        $oldest = searchBulkProducts(5, 9000, ['hang', 'rong'], [$group->id]);
+
+        // the group's newest window holds none of the word's products, the next one does
+        [$ids, $count, $capped, $more, $after] = searchWithin('rong', $group->id);
+        expect([$ids, $count, $capped, $more])->toBe([array_slice($oldest, 0, 3), 5, true, true])
+            ->and(array_slice(searchWithin('rong', $group->id, $after, true), 0, 4))->toBe([array_slice($oldest, 3), 2, true, false])
+            // read to the end: none of the group's has the word
+            ->and(searchWithin('le', $group->id))->toBeNull();
+    });
+});
+
+it('looks for a very large group\'s products among the site\'s newest, a bounded number per window, and passes none over', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        // a product filed under many of the group's categories counts once for each: a few products make it large
+        $root = searchCategory('Kệ', vocabulary: 'product_cat');
+        $shelves = array_map(fn (int $n): int => searchCategory('Ngăn '.$n, $root->id, 'product_cat')->id, range(1, 20));
+        $between = searchBulkProducts(2, 1, ['hang'], $shelves);
+        searchBulkProducts(SiteSearch::GROUP_READ, 10, [], []);
+        $inside = [...$between, ...searchBulkProducts(SiteSearch::GATHER + 5, 30000, ['hang'], $shelves)];
+
+        // two in the first window, then one of other products alone is passed
+        [$ids, $count, $capped, $more, $after] = searchWithin('hang', $root->id);
+        expect([$ids, $count, $capped, $more])->toBe([$between, 2, true, true]);
+        $sent = countQueries(function () use ($root, $after, $inside): void {
+            [$ids, , , $more] = searchWithin('hang', $root->id, $after, true);
+            expect([$ids, $more])->toBe([array_slice($inside, 2, 10), true]);
+        });
+        expect($sent)->toBeLessThanOrEqual(5);
+
+        $near = (string) DB::table('products')->where('id', $inside[SiteSearch::GATHER])->value('ulid');
+        expect(array_slice(searchWithin('hang', $root->id, $near, true), 0, 4))->toBe([array_slice($inside, SiteSearch::GATHER + 1), 6, true, false]);
+    });
+});
