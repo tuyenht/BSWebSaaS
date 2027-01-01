@@ -19,7 +19,8 @@ use Illuminate\Support\Facades\DB;
  * a DeleteTaxonomy with the items reassigned and the sub-categories lifted to $source's parent, so
  * every rule of a delete holds (same vocabulary, section-bound roots kept, a section change
  * confirmed, workflow-governed posts kept in their section, member limits moved onto the target,
- * 301s from every address that stops existing). The target must lie outside $source's branch:
+ * 301s from every address that stops existing, the posts being published waited for where the lifted
+ * sub-categories' posts get other addresses). The target must lie outside $source's branch:
  * a sub-category would be lifted while it receives the items (target_invalid).
  *
  * Who may manage categories is checked through TaxonomyPolicy for the person signed in. Runs inside

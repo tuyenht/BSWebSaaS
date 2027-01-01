@@ -322,7 +322,7 @@ it('tells a call that met a category being moved to come again later, not that i
         'next' => 'send the same call again later; after three times, stop and tell the person.', 'entry' => null,
         'old' => ['url' => $ask['items'][$position - 1]['old_url']],
     ];
-    expect($answer['items'])->toBe([$row(1, 'failed', 'entries.conflict_again'), $row(2, 'not_reached', 'import.not_reached'), $row(3, 'not_reached', 'import.not_reached')])
+    expect($answer['items'])->toBe([$row(1, 'failed', $trial ? 'import.trial_conflict' : 'entries.conflict_again'), $row(2, 'not_reached', 'import.not_reached'), $row(3, 'not_reached', 'import.not_reached')])
         ->and(array_diff_key($answer, ['items' => 0, 'run' => 0]))->toBe(['trial' => $trial, 'created' => 0, 'skipped' => 0, 'failed' => 1, 'not_reached' => 2, 'ended' => null, 'rows_cut' => []])
         ->and((int) RateLimiter::attempts('mcp-drafts-website:1'))->toBe($trial ? 0 : 1)   // those not reached are given back
         ->and(mcpDrfSaid(mcpAnswer(mcpTool($this->token, 'import_drafts', $ask))))->toBe(['created', 'created', 'created']);

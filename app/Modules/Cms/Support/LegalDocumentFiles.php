@@ -256,19 +256,37 @@ final readonly class LegalDocumentFiles
     /**
      * holdPublished() for a change that goes on to lock every post filed under these categories, in the order of
      * their ids: all of them are locked here, in that same order, then the files of theirs. (A post filed there
-     * after this read is locked by the change itself, as before.)
+     * after this read is locked by the change itself.) The published posts filed first under $liveUnder, whose
+     * addresses the change writes again, are locked among them: two rounds, each in order, could cross a run over
+     * many posts.
      *
      * @param  list<int>  $categories
+     * @param  list<int>  $liveUnder
      */
-    public static function holdFiled(array $categories): void
+    public static function holdFiled(array $categories, array $liveUnder = []): void
     {
         $held = false;
-        foreach (array_chunk(self::filed($categories), self::LOT) as $posts) {
+        foreach (self::lots(self::filedOrLive($categories, $liveUnder)) as $posts) {
             $held = Entry::query()->withTrashed()->whereIntegerInRaw('id', $posts)->orderBy('id')->lockForUpdate()->pluck('id')->all() !== [] || $held;
         }
         if ($held) {
-            self::holdFilesOf(self::filed($categories));   // asked again, as holdPublished() does
+            self::holdFilesOf(self::filedOrLive($categories, $liveUnder));   // asked again, as holdPublished() does
         }
+    }
+
+    /**
+     * @param  list<int>  $categories
+     * @param  list<int>  $liveUnder
+     * @return list<int> the ids of the posts filed under $categories, then of the published ones (in the Trash too) filed first under $liveUnder
+     */
+    private static function filedOrLive(array $categories, array $liveUnder): array
+    {
+        $posts = self::filed($categories);
+        foreach ($liveUnder === [] ? [] : array_chunk(self::filed($liveUnder, first: true), self::LOT) as $lot) {
+            array_push($posts, ...self::ids(self::published($lot)->pluck('id')));
+        }
+
+        return $posts;
     }
 
     /**

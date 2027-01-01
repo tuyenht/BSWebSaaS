@@ -31,10 +31,14 @@ use App\Modules\Cms\Actions\SaveEntrySeo;
 use App\Modules\Cms\Actions\Taxonomies\DeleteTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\MergeTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\MoveTaxonomy;
+use App\Modules\Cms\Actions\Taxonomies\UpdateTaxonomy;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\Data\EntryLanguageDraftData;
+use App\Modules\Cms\Data\TaxonomyData;
+use App\Modules\Cms\Enums\CategoryChildrenOnDelete;
 use App\Modules\Cms\Enums\CategoryItemsOnDelete;
 use App\Modules\Cms\Enums\EntryStatus;
+use App\Modules\Cms\Exceptions\CategoryMoveUnderWayException;
 use App\Modules\Cms\Exceptions\EntryMoveRejectedException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\LegalDocumentRejectedException;
@@ -1962,6 +1966,261 @@ it('puts a post live at the address of now when a category higher up than its ow
             ->and(dlbAddress($made['draft'], $made['was']))->toBe([$made['becomes'], null]);
     });
 })->with(['the category above its own', 'the root of the section'])->with(['published', 'approved']);
+
+/**
+ * A draft whose category is about to give its posts another address without moving: by a new slug, or as the category
+ * above its own goes, which lifts it. The addresses hold every category above the post, in Vietnamese and in English.
+ *
+ * @return array{user: User, draft: Entry, home: Taxonomy, category: Taxonomy, to: Taxonomy, was: string, becomes: string, change: string}
+ */
+function dlbReaddressing(string $change): array
+{
+    $made = [...dlbMoving('to another place in its section'), 'change' => $change];
+    SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+    app(SiteLanguages::class)->forget();
+    if ($change === 'renamed') {
+        return [...$made, 'home' => $made['category'], 'becomes' => "/posts/nhom-moi/tl-{$made['draft']->id}"];
+    }
+    $home = dlbUnder($made['category'], 'con', 0);
+    $home->translations()->create(['locale' => 'en', 'name' => 'EN', 'slug' => 'en-con']);
+    $draft = dlbPost($home);
+    $draft->translations()->create(['locale' => 'en', 'title' => 'Catalogue', 'slug' => 'en-tl-'.$draft->id, 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+    return [...$made, 'home' => $home, 'draft' => $draft, 'was' => "/posts/nhom-posts/con/tl-{$draft->id}", 'becomes' => "/posts/con/tl-{$draft->id}"];
+}
+
+/** The change dlbReaddressing() is about, on the connection of whoever runs it. */
+function dlbReaddress(array $made): void
+{
+    $category = Taxonomy::query()->findOrFail($made['category']->id);
+    $to = Taxonomy::query()->findOrFail($made['to']->id);
+    match ($made['change']) {
+        'renamed' => app(UpdateTaxonomy::class)->handle($category, new TaxonomyData(slugs: ['vi' => 'nhom-moi', 'en' => 'en-nhom-moi'])),
+        'lifted' => app(DeleteTaxonomy::class)->handle($category, CategoryItemsOnDelete::Reassign, $to, CategoryChildrenOnDelete::Lift),
+        'merged' => app(MergeTaxonomy::class)->handle($category, $to),
+    };
+}
+
+it('leaves no post at the address its category had before a new slug or a lift, while the post was being put on the website', function (string $change): void {
+    $made = app(Tenancy::class)->enter(1, static fn (): array => dlbReaddressing($change));
+    $this->actingAs($made['user']);
+    $stopped = null;
+    // the post has just been given the address of before, and nobody else can see it yet
+    dlbOnce('insert into "routes"', static function () use ($made, &$stopped): void {
+        $stopped = dlbStopped(static fn () => dlbReaddress($made));
+    }, $made['was']);
+
+    app(Tenancy::class)->enter(1, static fn () => app(PublishEntry::class)->handle($made['draft']->fresh(), 'vi', $made['user']));
+    if ($stopped !== 'nothing') {
+        app(Tenancy::class)->enter(1, static fn () => dlbReaddress($made));   // it waited until the post was live
+    }
+
+    app(Tenancy::class)->enter(1, static fn () => expect(dlbAddress($made['draft'], $made['was']))->toBe([$made['becomes'], $made['becomes']]));
+    expect($stopped)->toContain('lock timeout')->toContain('pg_advisory_xact_lock(');
+})->with(['renamed', 'lifted', 'merged']);
+
+it('gives a post that went live while its category waited for a new slug or a lift the new address, in every language', function (string $change): void {
+    $made = app(Tenancy::class)->enter(1, static function () use ($change): array {
+        $made = dlbReaddressing($change);
+        dlbPost($made['home'], ['status' => 'published', 'published_at' => now()->subDay()]);
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    // the posts of before are held, the lock of the sections is not asked for yet
+    dlbOnce('for update', static fn () => dlbBeside(static function () use ($made): void {
+        foreach (['vi', 'en'] as $locale) {
+            app(PublishEntry::class)->handle(Entry::query()->findOrFail($made['draft']->id), $locale, $made['user']);
+        }
+    }));
+
+    app(Tenancy::class)->enter(1, static fn () => dlbReaddress($made));
+
+    app(Tenancy::class)->enter(1, function () use ($made): void {
+        $english = static fn (string $path): string => str_replace('/', '/en-', $path);
+        expect($made['draft']->fresh()->status)->toBe('published')
+            ->and(dlbAddress($made['draft'], $made['was']))->toBe([$made['becomes'], $made['becomes']])
+            ->and(dlbAddress($made['draft'], $english($made['was']), 'en'))->toBe([$english($made['becomes']), $english($made['becomes'])]);
+    });
+})->with(['renamed', 'lifted', 'merged']);
+
+it('tells a post to try again that goes live during a new slug or a lift, and gives it the new address then', function (string $change): void {
+    $made = app(Tenancy::class)->enter(1, static fn (): array => dlbReaddressing($change));
+    $this->actingAs($made['user']);
+    $publish = static fn () => app(PublishEntry::class)->handle(Entry::query()->findOrFail($made['draft']->id), 'vi', $made['user']);
+    $stopped = null;
+    dlbOnce($change === 'renamed' ? 'update "taxonomy_translations"' : 'update "taxonomies"', static function () use ($publish, &$stopped): void {
+        $stopped = dlbStopped($publish);
+    });
+
+    app(Tenancy::class)->enter(1, static fn () => dlbReaddress($made));
+    expect($stopped)->toStartWith(CategoryMoveUnderWayException::class);
+
+    app(Tenancy::class)->enter(1, function () use ($made, $publish): void {
+        $publish();
+        expect(dlbAddress($made['draft'], $made['was']))->toBe([$made['becomes'], null]);
+    });
+})->with(['renamed', 'lifted', 'merged']);
+
+it('writes the address of now for a post whose category got a new slug or was lifted after the post was read', function (string $change, string $road): void {
+    $made = app(Tenancy::class)->enter(1, static function () use ($change, $road): array {
+        $made = dlbReaddressing($change);
+        match ($road) {
+            'published at its time' => $made['draft']->update(['status' => 'scheduled', 'published_at' => now()->subMinute()]),
+            'approved' => $made['draft']->update(['status' => 'pending', 'workflow_state' => 'pending']),
+            'filed there while live' => $made['draft']->assignCategories([$made['to']->id]),
+            default => null,
+        };
+        in_array($road, ['filed there while live', 'another link while live'], true) && app(PublishEntry::class)->handle($made['draft']->fresh(), 'vi', $made['user']);
+        $road === 'approved' && app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+
+    app(Tenancy::class)->enter(1, function () use ($made, $road): void {
+        $post = $made['draft'];
+        $guarded = ! str_ends_with($road, 'while live');
+        $page = $guarded ? null : Livewire::actingAs($made['user'])->test(EntryEditor::class, ['ulid' => $post->ulid])->set('title', 'Tên mới');
+        $road === 'filed there while live' && $page->set('categoryId', $made['home']->id);
+        $road === 'another link while live' && $page->set('slug', 'moi');
+        app(SectionResolver::class)->flush();
+        // the change is done between the read of the post's category and the lock
+        dlbOnce(match ($road) {
+            'approved' => 'insert into "workflow_log"',
+            'filed there while live' => 'insert into "entry_taxonomies"',
+            default => 'from "workflows"',
+        }, static fn () => dlbBeside(static fn () => dlbReaddress($made)));
+        $write = static fn () => match ($road) {
+            'published' => app(PublishEntry::class)->handle($post->fresh(), 'vi', $made['user']),
+            'published at its time' => app(PublishScheduledEntry::class)->handle($post->fresh()),
+            'approved' => app(ApplyEntryWorkflowTransition::class)->handle($post->fresh(), 'vi', $made['user'], 'approve'),
+            default => $page->call('publish')->assertHasNoErrors(),
+        };
+        if ($guarded && $made['change'] !== 'renamed') {
+            // its category stands directly under another one now
+            expect(static fn () => DB::transaction($write))->toThrow(SectionChangedMeanwhileException::class);
+        }
+        DB::transaction($write);
+
+        $becomes = $road === 'another link while live' ? str_replace('tl-'.$post->id, 'moi', $made['becomes']) : $made['becomes'];
+        $before = $road === 'filed there while live' ? "/posts/nhom-khac/tl-{$post->id}" : $made['was'];
+        expect($post->fresh()->status)->toBe('published')
+            ->and(dlbAddress($post, $before))->toBe([$becomes, $guarded ? null : $becomes]);
+    });
+})->with(['renamed', 'lifted'])->with(['published', 'published at its time', 'approved', 'filed there while live', 'another link while live']);
+
+it('locks the posts whose address follows a new slug or a lift in one order, then the sections, then writes', function (string $change): void {
+    app(Tenancy::class)->enter(1, function () use ($change): void {
+        $made = dlbReaddressing($change);
+        $this->actingAs($made['user']);
+        app(PublishEntry::class)->handle($made['draft']->fresh(), 'vi', $made['user']);
+        $held = [$made['draft']->id];
+        if ($change !== 'renamed') {
+            // a draft in the category that goes, older than the live post of the lifted one, and one younger
+            $held = [Entry::query()->where('type', 'post')->min('id'), ...$held, dlbPost($made['category'])->id];
+        }
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        dlbReaddress($made);
+        DB::disableQueryLog();
+        $log = DB::getQueryLog();
+        $locks = array_filter($log, static fn (array $query): bool => str_contains($query['query'], 'from "entries"') && str_contains($query['query'], 'for update'));
+        $first = static fn (Closure $is): ?int => array_key_first(array_filter($log, $is));
+        $posts = array_key_first($locks);
+        $sections = $first(static fn (array $query): bool => $query['bindings'] === ['document_sections:1']);
+        $write = $first(static fn (array $query): bool => preg_match('/^\s*(update|insert into) "?(taxonom|routes|redirects|entry_taxonomies)/i', $query['query']) === 1);
+        $ids = static function (array $query): array {
+            preg_match('/"id" in \(([\d, ?]+)\)/', $query['query'], $in);
+
+            return str_contains($in[1] ?? '?', '?') ? array_values(array_filter($query['bindings'], is_int(...))) : array_map(intval(...), explode(',', $in[1]));
+        };
+
+        expect($posts)->not->toBeNull()
+            ->and($first(static fn (array $query): bool => $query['bindings'] === ['taxonomies:1']))->toBeLessThan($posts)
+            ->and($ids($log[$posts]))->toBe($held)
+            ->and($sections)->toBeGreaterThan($posts)
+            ->and($write)->toBeGreaterThan($sections);
+        // once it holds the sections, the change locks no post it did not hold before
+        foreach ($locks as $at => $query) {
+            $at > $sections && expect(array_diff(array_filter($query['bindings'], static fn (mixed $bound): bool => $bound !== 1), $held))->toBe([]);
+        }
+        expect(dlbAddress($made['draft'], $made['was']))->toBe([$made['becomes'], $made['becomes']]);
+    });
+})->with(['renamed', 'lifted', 'merged']);
+
+it('asks again about a post filed under the category that goes while its sub-categories waited to be lifted', function (bool $governed, string $reason, bool $placed = true): void {
+    $made = app(Tenancy::class)->enter(1, static function () use ($governed): array {
+        $made = dlbMoving('to another section');
+        dlbUnder($made['category'], 'con', 0);
+        $made['draft']->assignCategories([$made['to']->id]);   // no post in the category yet
+        $governed && app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    dlbOnce('select distinct "entry_id" from "entry_taxonomies"', static fn () => dlbBeside(static fn () => app(EntryCategoryWriter::class)->assign(Entry::query()->findOrFail($made['draft']->id), [$made['category']->id], null)));
+
+    app(Tenancy::class)->enter(1, function () use ($made, $governed, $reason, $placed): void {
+        expect(dlbReason(static fn () => app(DeleteTaxonomy::class)->handle($made['category']->fresh(), $placed ? CategoryItemsOnDelete::Reassign : null, $placed ? $made['to']->fresh() : null, CategoryChildrenOnDelete::Lift, $governed)))->toBe($reason)
+            ->and($made['category']->fresh())->not->toBeNull();
+    });
+})->with(['its section is left' => [false, 'section_changed'], 'the approval of its section is left' => [true, 'workflow_governed'],
+    'nobody was asked where it goes' => [false, 'has_items', false]]);
+
+it('waits for no post and locks none for a new name, or for a slug or a lift that no address of a post holds', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $this->actingAs(dlbUser());
+        $news = dlbGroup('posts');
+        $root = Taxonomy::query()->findOrFail($news->parent_id);
+        dlbPost($news, ['status' => 'published', 'published_at' => now()->subDay()]);
+        $product = static function (?int $under, string $slug): Taxonomy {
+            $made = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 1, 'parent_id' => $under]);
+            $made->translations()->create(['locale' => 'vi', 'name' => $slug, 'slug' => $slug]);
+
+            return $made->fresh();
+        };
+        $waits = static function (Closure $change): array {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $change();
+            DB::disableQueryLog();
+            $log = DB::getQueryLog();
+
+            return [array_filter($log, static fn (array $query): bool => $query['bindings'] === ['document_sections:1']) !== [],
+                array_filter($log, static fn (array $query): bool => str_contains($query['query'], 'from "entries"') && str_contains($query['query'], 'for update')) !== []];
+        };
+        $save = static fn (Taxonomy $category, TaxonomyData $data): array => $waits(static fn () => app(UpdateTaxonomy::class)->handle($category->fresh(), $data));
+        // a category with one below it, which holds a live post, goes
+        $lift = static function (bool $below = true) use ($root, $waits): array {
+            $middle = dlbUnder($root, 'giua');
+            $below && dlbPost(dlbUnder($middle, 'duoi-'.$middle->id), ['status' => 'published', 'published_at' => now()->subDay()]);
+
+            return $waits(static fn () => app(DeleteTaxonomy::class)->handle($middle, children: $below ? CategoryChildrenOnDelete::Lift : null));
+        };
+        $products = static function () use ($product, $waits): array {
+            $above = $product(null, 'may');
+            $product($above->id, 'phu-tung-'.$above->id);
+
+            return $waits(static fn () => app(DeleteTaxonomy::class)->handle($above, children: CategoryChildrenOnDelete::Lift));
+        };
+        [$none, $both] = [[false, false], [true, true]];
+
+        expect($save($news, new TaxonomyData(slugs: ['vi' => 'mot'])))->toBe($none)->and($lift())->toBe($none);
+
+        dlbPatterns(['posts' => 'base']);   // holds no category, but may change as a post changes section
+        expect($save($news, new TaxonomyData(slugs: ['vi' => 'hai'])))->toBe($none);
+
+        dlbPatterns(['posts' => 'category_path', 'products' => 'category_path']);
+        $machines = $product(null, 'thiet-bi');
+        expect($save($news, new TaxonomyData(names: ['vi' => 'Tên mới'], slugs: ['vi' => 'hai'], descriptions: ['vi' => 'Lời'])))->toBe($none)
+            ->and($save($machines, new TaxonomyData(slugs: ['vi' => 'thiet-bi-moi'])))->toBe($none)
+            ->and($products())->toBe($none)
+            ->and($lift(below: false))->toBe($none)
+            ->and($save($news, new TaxonomyData(slugs: ['vi' => 'ba'])))->toBe($both)
+            ->and($lift())->toBe($both);
+    });
+});
 
 it('takes the live posts along when the root of their section moves, and waits for the posts being published', function (): void {
     $made = app(Tenancy::class)->enter(1, static function (): array {

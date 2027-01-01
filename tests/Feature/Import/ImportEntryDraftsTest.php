@@ -770,7 +770,8 @@ describe('a category being moved', function (): void {
 
         $report = iedImport($batch, $this->writer, trial: $trial);
         $left = ['not_reached', __('import.not_reached')];
-        expect(iedSaid($report))->toBe([['created', null], ['failed', __('entries.conflict_again')], $left, $left])
+        // in a trial nothing was saved, so it does not say that something was kept
+        expect(iedSaid($report))->toBe([['created', null], ['failed', __($trial ? 'import.trial_conflict' : 'entries.conflict_again')], $left, $left])
             ->and(iedCodes($report))->toBe([null, 'fault', 'fault', 'fault'])   // never that the time was up
             ->and($this->waits)->toBe(2);
         Exceptions::assertNothingReported();
