@@ -54,8 +54,8 @@ use Throwable;
  *    that a live place names (bare or as an address on the media host) while the website holds no row
  *    for it, nor one copied from it, is adopted: EnsureMediaFromKey::fromSeedSource() copies it to
  *    `{code}/{file}` and makes the row with `meta.seed_source`, the seeder's own path, so step 4
- *    reports the reference like any other. History (a revision snapshot)
- *    is never a reason to adopt; a seed file under a folder with an owner other than this website
+ *    reports the reference like any other. History (a revision snapshot,
+ *    an earlier header or footer) is never a reason to adopt; a seed file under a folder with an owner other than this website
  *    (another website's, or one several share), missing from storage, with the name of another one
  *    adopted, or whose new key is taken, is left as it is and reported, and so is one whose copy fails
  *    or whose key another writer took (the rest are still adopted). Any other error stops the run.

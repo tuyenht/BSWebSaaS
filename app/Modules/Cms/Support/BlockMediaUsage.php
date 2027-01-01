@@ -16,7 +16,8 @@ use Illuminate\Database\Eloquent\Builder;
 
 /**
  * The library's "in use" rows (`mediables`, collection `content`) of one owner of blocks: an entry
- * (its bodies in every language), the site's block slots setting, or a category's own slot blocks.
+ * (its bodies in every language), the site's block slots setting, a category's own slot blocks, or the
+ * rows of the site's header or footer.
  * A media id buried in blocks[].props cannot be found by an indexed query, so each save writes it
  * here, and "where is this used" and the unused filter read only this table — the anti-scan
  * contract at tenant scale.
@@ -40,11 +41,12 @@ final readonly class BlockMediaUsage
     /**
      * @param  string  $ownerType  the morph alias (entry, taxonomy, site_setting)
      * @param  iterable<mixed>  $blockLists  each a list of blocks ([{type, props}, …])
+     * @param  list<string>  $files  upper-case ulids of files the owner names itself, outside any block (ChromeRowUsage)
      */
-    public function sync(string $ownerType, int $ownerId, iterable $blockLists): void
+    public function sync(string $ownerType, int $ownerId, iterable $blockLists, array $files = []): void
     {
         [$ids, $ulids] = $this->referenced($blockLists);
-        $mediaIds = $this->visibleMediaIds($ids, $ulids);
+        $mediaIds = $this->visibleMediaIds($ids, [...$ulids, ...$files]);
 
         $rows = fn (): Builder => Mediable::query()
             ->where('mediable_type', $ownerType)

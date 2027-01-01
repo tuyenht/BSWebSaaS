@@ -6,18 +6,21 @@ namespace App\Modules\Cms\Routing;
 
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Forms\Models\FormPlacement;
+use App\Modules\Forms\Models\FormSettingPlacement;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
 
 /**
  * Where a visitor sees each form: for «Xem trang có biểu mẫu» on the «Biểu mẫu» list and «Đang có
  * trên trang» in the form's editor. Reads `form_placements` (kept by the page save), never page
- * bodies, in one query for the whole list. Only a switched-on form, and only a page a visitor can open, counts — published, not a
+ * bodies, in one statement for the whole list. Only a switched-on form, and only a page a visitor can open, counts — published, not a
  * post the website's plan hides, its translation in that language published, not in the Trash, with its route, in a language visitors
  * can open (public) — the same test as
- * EntryPageLinks; the locale prefix comes from PathBuilder. Every table is site-scoped (the
+ * EntryPageLinks. A form no such page shows but the website's header or footer does is seen on every page:
+ * the home page stands for them (`form_setting_placements`, read in the same statement). The locale prefix comes from PathBuilder. Every table is site-scoped (the
  * placement's global scope, the joins on site_id, RLS behind them), so another site's page is never
  * named.
  */
@@ -63,14 +66,42 @@ final readonly class FormPagePaths
             ->orderByRaw('(form_placements.locale = ?) desc', [$preferredLocale])
             ->orderBy('form_placements.id')
             ->toBase()
+            ->unionAll($this->onEveryPage($formIds))
             ->get();
 
-        $found = [];
+        $found = $everywhere = [];
         foreach ($rows as $row) {
             $row = (array) $row;
-            $found[Cast::int($row['form_id'] ?? 0)] = $this->paths->publicUrl(Cast::string($row['path'] ?? ''), Cast::string($row['locale'] ?? ''));
+            $formId = Cast::int($row['form_id'] ?? 0);
+            $path = $row['path'] ?? null;
+            if ($path === null) {
+                $everywhere[] = $formId;
+            } else {
+                $found[$formId] = $this->paths->publicUrl(Cast::string($path), Cast::string($row['locale'] ?? ''));
+            }
         }
 
-        return $found;
+        if ($everywhere === []) {
+            return $found;
+        }
+        $locale = in_array($preferredLocale, $this->locales->public(), true) ? $preferredLocale : $this->locales->default();
+
+        return $found + array_fill_keys($everywhere, $this->paths->publicUrl('/', $locale));
+    }
+
+    /**
+     * The switched-on forms of these that the website's header or footer shows, as rows with no path.
+     *
+     * @param  list<int>  $formIds
+     */
+    private function onEveryPage(array $formIds): QueryBuilder
+    {
+        return FormSettingPlacement::query()
+            ->join('forms', fn (JoinClause $join) => $join->on('forms.id', '=', 'form_setting_placements.form_id')
+                ->whereColumn('forms.site_id', 'form_setting_placements.site_id'))
+            ->where('forms.status', 'active')
+            ->whereIn('form_setting_placements.form_id', $formIds)
+            ->selectRaw('form_setting_placements.form_id, null as locale, null as path')
+            ->toBase();
     }
 }

@@ -50,6 +50,8 @@ it('gives every foreign key an index that its parent-delete lookup can use', fun
             'consent_notices.published_by',
             // who asked for more AI words or images, and the staff who handled it
             'ai_topup_requests.handled_by', 'ai_topup_requests.requested_by',
+            // whose content an earlier version of the header and footer is
+            'site_chrome_versions.saved_by',
             // who started an import run
             'import_runs.started_by_id',
             // who let an outside application work in a website, and who stopped it; whose one-time code it is
