@@ -131,6 +131,7 @@
 }
 
 .product__thumb {
+    --nopic-glyph: 1.5rem;
     display: block;
     overflow: hidden;
     aspect-ratio: 4 / 3;

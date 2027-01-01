@@ -48,21 +48,51 @@ test('the glyph reads at least 3:1 on the mixed tint of a browser that cannot ta
     }
 });
 
-// The two lines of the script, run on pictures of their own.
+test('the fixed grey of a picture that has no frame reads at least 3:1 on the tint of any brand colour', () => {
+    const bg = part('bg');
+    const ink = light(hex(css.match(/img\.sf-nopic-self\.sf-nopic-self \{[^}]*fill='%23([0-9a-f]{6})'/)[1].replace(/^/, '#')).map(linear));
+    for (let hue = 0; hue < 360; hue += 3) {
+        for (const chroma of [0, 0.03, 0.06, 0.1, 0.2, 0.3]) {
+            assert.ok(ratio(ink, light(oklch(bg.l, Math.min(bg.c, chroma), hue))) >= 3, `hue ${hue}, chroma ${chroma}`);
+        }
+    }
+});
+
+test('white words read at least 4.5:1 on the calm ground of a large picture', () => {
+    const ground = css.match(/img\.sf-nopic-ground\.sf-nopic-ground \{[^}]*no-repeat (#[0-9a-f]{6});/)[1];
+    assert.ok(ratio(1, light(hex(ground).map(linear))) >= 4.5);
+});
+
+// The script's own lines, run on pictures of their own.
+const lines = js.match(/const FRAMES = [\s\S]*?noPicture\(img\)\);\n/)[0];
+
+function classes() {
+    const marks = [];
+
+    return { marks, add: (name) => marks.push(name), remove: (name) => marks.splice(0, marks.length, ...marks.filter((mark) => mark !== name)) };
+}
+
+// `is` is the picture's own class, `in` the class of the box around it.
 function pictures(list) {
-    const lines = js.match(/const noPicture = [\s\S]*?noPicture\(img\)\);\n/)[0];
-    let heard = null;
+    const heard = {};
     const page = list.map((img) => {
-        const frame = { marks: [], classList: { add: (name) => frame.marks.push(name) } };
+        const frame = { classList: classes() };
+        const parentElement = { closest: (selectors) => (selectors.split(', ').includes(`.${img.in ?? 'sf-card__frame'}`) ? frame : null) };
+        const one = {
+            tagName: 'IMG', currentSrc: 'https://files.test/a.webp', complete: true, naturalWidth: 10, alt: '', parentElement, frame,
+            classList: classes(), matches: (selectors) => selectors.split(', ').includes(`.${img.is}`), replaceWith: (other) => (one.now = other), ...img,
+        };
 
-        return { tagName: 'IMG', currentSrc: 'https://files.test/a.webp', complete: true, naturalWidth: 10, parentElement: { closest: () => (img.loose ? null : frame) }, frame, ...img };
+        return one;
     });
-    new Function('document', 'addEventListener', lines)({ querySelectorAll: () => page }, (kind, run, capture) => {
-        assert.deepEqual([kind, capture], ['error', true]);
-        heard = run;
-    });
+    // An <img> says nothing to the page as it fails or loads: the document hears it on the way down (capture).
+    const addEventListener = (kind, run, capture) => {
+        assert.equal(capture, true);
+        heard[kind] = run;
+    };
+    new Function('document', lines)({ querySelectorAll: () => page, createElement: (tag) => ({ tag }), addEventListener });
 
-    return { page, fail: (target) => heard({ target }) };
+    return { page, fail: (target) => heard.error({ target }), load: (target) => heard.load({ target }) };
 }
 
 test('a picture that fails marks its frame, before or after the script runs, and nothing else does', () => {
@@ -71,12 +101,45 @@ test('a picture that fails marks its frame, before or after the script runs, and
         { naturalWidth: 0 }, // failed before the script
         { naturalWidth: 0, currentSrc: 'https://files.test/logo.svg' }, // an SVG without a size
         { complete: false, naturalWidth: 0 }, // still to come
-        { naturalWidth: 0, loose: true }, // no frame around it
+        { naturalWidth: 0, in: 'nothing' }, // no frame around it
     ]);
 
-    assert.deepEqual(page.map((img) => img.frame.marks), [[], ['sf-nopic'], [], [], []]);
+    assert.deepEqual(page.map((img) => img.frame.classList.marks), [[], ['sf-nopic'], [], [], []]);
     fail(page[3]);
-    assert.deepEqual(page[3].frame.marks, ['sf-nopic']);
+    assert.deepEqual(page[3].frame.classList.marks, ['sf-nopic']);
     fail({ tagName: 'SCRIPT' });
     assert.ok(css.includes('.sf-nopic.sf-nopic {'));
+});
+
+test('every picture frame of the blocks and layouts is marked', () => {
+    const frames = ['sf-card__frame', 'sf-gallery__zoom', 'about__media', 'sf-zigzag__media', 'sf-cols__picture', 'sf-ha__item', 'entry-grid__photo',
+        'sf-hc__pic', 'sf-branch__photo', 'sf-cap__photo', 'product__main', 'product__thumb', 'post-cover__frame', 'post-band__media'];
+    const { page } = pictures(frames.map((name) => ({ naturalWidth: 0, in: name })));
+
+    page.forEach((img, i) => assert.deepEqual([img.frame.classList.marks, img.classList.marks], [['sf-nopic'], []], frames[i]));
+});
+
+test('a picture with words on it takes the calm ground, one with no frame takes the tint itself', () => {
+    const grounds = ['hero__bg', 'sf-slide__img', 'sf-s__img', 'page-band__bg', 'sf-video__poster'];
+    const bare = ['sf-member__photo', 'sf-quote__avatar', 'slot-recent__img', 'sf-search__img'];
+    const { page } = pictures([...grounds, ...bare].map((name) => ({ naturalWidth: 0, is: name })));
+
+    assert.deepEqual(page.map((img) => img.classList.marks), [...grounds.map(() => ['sf-nopic-ground']), ...bare.map(() => ['sf-nopic-self'])]);
+    assert.deepEqual(page.map((img) => img.frame.classList.marks), page.map(() => []));
+});
+
+test('a partner logo that fails gives way to the partner name, and with no name is hidden in its place', () => {
+    const long = 'Công ty trách nhiệm hữu hạn Một';
+    const { page } = pictures(['Đối tác A', long, ' '].map((alt) => ({ naturalWidth: 0, is: 'partners__logo', alt })));
+
+    assert.deepEqual(page[0].now, { tag: 'span', className: 'partners__name', textContent: 'Đối tác A' });
+    assert.deepEqual(page[1].now, { tag: 'span', className: 'partners__name partners__name--long', textContent: long });
+    assert.deepEqual([page[2].now, page[2].classList.marks], [undefined, ['sf-nopic-gone']]);
+});
+
+test('the product photo that loads after one that failed takes the mark away', () => {
+    const { page, load } = pictures([{ naturalWidth: 0, in: 'product__main' }]);
+    assert.deepEqual(page[0].frame.classList.marks, ['sf-nopic']);
+    load(page[0]);
+    assert.deepEqual(page[0].frame.classList.marks, []);
 });

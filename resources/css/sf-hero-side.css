@@ -159,6 +159,7 @@
 /* A row whose category has no picture keeps its words in line with the others: a sign on a square in the brand's
    tint. The sign is the brand's colour mixed into the text's, so a light brand colour still shows (3:1). */
 .sf-hc__pic {
+    --nopic-glyph: 1.25rem;
     display: grid;
     flex: none;
     place-items: center;

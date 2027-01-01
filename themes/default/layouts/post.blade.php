@@ -83,7 +83,9 @@
         <article class="post">
 @if ($sfOwnBand && $sfHero)
             <figure class="post-cover post-cover--hero">
+                <div class="post-cover__frame">
                 @include('theme::partials.sf-img', ['src' => $sfCover['src'], 'srcset' => $sfCover['srcset'], 'sizes' => '100vw', 'alt' => $sfCover['alt'], 'w' => $sfCover['width'], 'h' => $sfCover['height'], 'priority' => $sfCoverPriority, 'class' => 'post-cover__img'])
+                </div>
 @if ($sfCover['caption'] !== '')
                 <figcaption class="post-cover__caption">{{ $sfCover['caption'] }}</figcaption>
 @endif
@@ -140,7 +142,9 @@
             </header>
 @if ($sfCover !== null && ! $sfHero)
             <figure class="post-cover">
+                <div class="post-cover__frame">
                 @include('theme::partials.sf-img', ['src' => $sfCover['src'], 'srcset' => $sfCover['srcset'], 'sizes' => '(min-width:80rem) 76rem, (min-width:64rem) calc(100vw - 4rem), calc(100vw - 2rem)', 'alt' => $sfCover['alt'], 'w' => $sfCover['width'], 'h' => $sfCover['height'], 'priority' => $sfCoverPriority, 'class' => 'post-cover__img'])
+                </div>
 @if ($sfCover['caption'] !== '')
                 <figcaption class="post-cover__caption">{{ $sfCover['caption'] }}</figcaption>
 @endif

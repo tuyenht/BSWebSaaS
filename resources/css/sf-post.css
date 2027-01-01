@@ -125,6 +125,10 @@
     min-width: 0;
 }
 
+.post-band__media {
+    border-radius: var(--rl, 1rem);
+}
+
 .post-band__img {
     display: block;
     width: 100%;
@@ -159,6 +163,11 @@
     max-width: 80rem;
     margin: 0 auto;
     padding-inline: 1rem;
+}
+
+/* Its corners are the photo's, for when the photo cannot be loaded and the frame shows its tint (sf-nopic). */
+.post-cover__frame {
+    border-radius: 0 0 var(--rb, 0.5rem) var(--rb, 0.5rem);
 }
 
 .post-cover__img {
@@ -202,6 +211,10 @@
 .post-cover.post-cover--hero {
     max-width: none;
     padding-inline: 0;
+}
+
+.post-cover--hero .post-cover__frame {
+    border-radius: 0;
 }
 
 .post-cover--hero .post-cover__img {

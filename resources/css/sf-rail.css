@@ -57,6 +57,11 @@
     transition: filter 0.25s;
 }
 
+/* A logo that cannot be loaded and has no name to show instead: hidden, its place kept. */
+.partners__logo.sf-nopic-gone {
+    visibility: hidden;
+}
+
 /* In the plain list a cell takes its content's width, where a percentage cap does not count. */
 .partners__list .partners__logo {
     max-width: 8.5rem;
