@@ -149,7 +149,7 @@ final readonly class AccessRequests
         $asked = RateLimiter::hit($dayKey, self::WINDOW);
         $endsBy = LimiterGiveBack::endsBy(self::WINDOW);
         if ($asked > self::PER_DAY) {
-            self::giveBack($dayKey, $screenKey); // lost the race for the last request: its count goes back too
+            self::giveBack($dayKey, $screenKey, $endsBy); // lost the race for the last request: its count goes back too
 
             return 'limited';
         }
@@ -161,12 +161,12 @@ final readonly class AccessRequests
                 $told = $this->tell($user, $this->ownerRoles($user), $facts);
             }
         } catch (Throwable $e) {
-            self::giveBack($dayKey, $screenKey);
+            self::giveBack($dayKey, $screenKey, $endsBy);
 
             throw $e;
         }
         if ($told === 0) { // nobody left to tell since the page was drawn: nothing was sent
-            self::giveBack($dayKey, $screenKey);
+            self::giveBack($dayKey, $screenKey, $endsBy);
 
             return 'ready';
         }
@@ -178,10 +178,10 @@ final readonly class AccessRequests
     }
 
     /** Gives back the screen and the day's count when nothing went out (the insert failed, or nobody to tell). */
-    private static function giveBack(string $dayKey, string $screenKey): void
+    private static function giveBack(string $dayKey, string $screenKey, int $endsBy): void
     {
         Cache::forget($screenKey);
-        LimiterGiveBack::apply($dayKey, 1);
+        LimiterGiveBack::apply($dayKey, 1, $endsBy);
     }
 
     /**

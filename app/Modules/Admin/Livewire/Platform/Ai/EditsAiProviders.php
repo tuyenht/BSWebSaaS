@@ -15,7 +15,7 @@ use App\Modules\Admin\Support\Ai\Console\AiProviderProbe;
 use App\Modules\Admin\Support\Ai\Console\AiProviderResult;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
-use Illuminate\Support\Facades\RateLimiter;
+use App\Modules\Shared\Support\LimiterTake;
 use Illuminate\Support\Number;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
@@ -379,7 +379,7 @@ trait EditsAiProviders
             return [__('admin.aic.pv_test_no_key'), 'info'];
         }
         $limit = 'ai-provider-test:'.$this->member()->id;
-        if (! RateLimiter::attempt($limit, self::TESTS_PER_MINUTE, static fn (): bool => true)) {
+        if (! LimiterTake::one($limit, self::TESTS_PER_MINUTE, 60)) {
             return [__('admin.aic.pv_test_often'), 'error'];
         }
         $ms = app(AiProviderProbe::class)->answers($provider, $keys);

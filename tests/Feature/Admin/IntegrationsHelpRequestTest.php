@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Attributes\Authorize;
 use Livewire\Livewire;
+use Tests\Fixtures\LastPlaceTaken;
 
 /*
  * «Nhờ cài giúp» on «Tích hợp & Theo dõi» (board c-integrations-panel): the card under the tool
@@ -111,6 +112,17 @@ it('holds back a flood: a few requests an hour per website, each website its own
 
     Notification::assertSentOnDemandTimes(TrackingHelpRequestNotification::class, 4);
     expect(ihrTrail())->toHaveCount(3)->and(ihrTrail(2))->toHaveCount(1);
+});
+
+it('sends no request when another one at the same moment took the last of the hour', function (): void {
+    $admin = ihrAdmin();
+    LastPlaceTaken::on('tracking-help:1', 3);
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+        ->call('requestHelp')->assertSet('toastTone', 'error'));
+
+    Notification::assertNothingSent();
+    expect(ihrTrail())->toBe([]);
 });
 
 it('is an endpoint that needs settings.manage', function (): void {

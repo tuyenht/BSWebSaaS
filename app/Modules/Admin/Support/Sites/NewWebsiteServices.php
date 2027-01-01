@@ -10,6 +10,8 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Billing\Support\PublicPriceList;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterGiveBack;
+use App\Modules\Shared\Support\LimiterTake;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -17,7 +19,6 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
-use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
 
 /**
@@ -119,20 +120,19 @@ final readonly class NewWebsiteServices
                 return;
             }
             $sent = false;
+            $endsBy = null;
+            $hour = 'new-website-services:'.$site;
             try {
-                RateLimiter::attempt('new-website-services:'.$site, Cast::int(config('support.help_requests_per_hour'), 3), static function () use ($mail, &$sent): bool {
+                if (LimiterTake::one($hour, Cast::int(config('support.help_requests_per_hour'), 3), 3600)) {
+                    $endsBy = LimiterGiveBack::endsBy(3600);
                     Notification::route('mail', app(PlatformBrand::class)->helpMailbox())->notify($mail);
-
-                    // known here: the limiter still counts it, and a fault of the cache then unsends nothing
-                    return $sent = true;
-                }, 3600);
-            } catch (Throwable $e) {
-                if (! $sent) {
-                    throw $e;
+                    $sent = true;
                 }
-                Log::warning('A request for a quote of services was sent, but not counted.', ['exception' => $e::class]);
             } finally {
                 if (! $sent) {
+                    if ($endsBy !== null) {
+                        rescue(static fn () => LimiterGiveBack::apply($hour, 1, $endsBy)); // not queued: the website keeps its place
+                    }
                     Cache::forget($claim);
                 }
             }

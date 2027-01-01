@@ -6,8 +6,11 @@ use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\ClientAddress;
+use App\Modules\Shared\Support\LimiterGiveBack;
 use App\Modules\Shared\Support\LimiterTake;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Tests\Fixtures\LastPlaceTaken;
@@ -95,3 +98,37 @@ it('mails no reset link when another request takes the last place of a ceiling, 
     'the email\'s' => [0, 'MAX_PER_EMAIL', [null, 0]],
     'the address\'s' => [1, 'MAX_PER_IP', [0, null]],
 ]);
+
+it('opens no hour of the account for a code the network address refuses', function (): void {
+    $user = limTakeMember();
+    [$account, $address] = limTakeCodeKeys($user);
+    RateLimiter::increment($address, 3600, 20);
+
+    expect(app(Tenancy::class)->enter(1, fn (): bool => app(EmailOtp::class)->send($user)))->toBeFalse()
+        ->and(limTakeCounts([$account, $address]))->toBe([0, 20])
+        ->and(LimiterGiveBack::windowEnd($account))->toBeNull();
+});
+
+it('holds the page that sends a link to its number when another request takes the last place', function (): void {
+    LastPlaceTaken::on(ForgotPassword::fastKey('lt-fast:'), ForgotPassword::FLOORS_PER_IP_MINUTE, 60);
+
+    expect(ForgotPassword::tooFast('lt-fast:'))->toBeTrue();
+});
+
+it('takes nothing off a new hour when a link counted in the one before is not sent', function (): void {
+    $user = limTakeMember();
+    $hour = 'admin-forgot-account:'.sha1('user|'.$user->id);
+    $over = false;
+    DB::listen(function (QueryExecuted $query) use (&$over, $hour): void {
+        if (! $over && str_contains($query->sql, 'password_reset_tokens')) {
+            $over = true;
+            $this->travel(3601)->seconds();
+            RateLimiter::hit($hour, 3600); // the first link of the new hour
+            throw new RuntimeException('no token');
+        }
+    });
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => ForgotPassword::sendLink($user->email)))->toThrow(RuntimeException::class)
+        ->and($over)->toBeTrue()
+        ->and(limTakeCounts([$hour]))->toBe([1]);
+});

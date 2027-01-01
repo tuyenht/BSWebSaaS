@@ -282,6 +282,7 @@ it('ends an older chain when the check is pressed again, or when the setup chang
 });
 
 it('starts no check when another press at the same moment took the last one', function (): void {
+    $this->freezeTime();
     Queue::fake();
     edcStore(1, 'congty.vn');
     LastPlaceTaken::on('mail-dns-check:1', MailDnsCheck::PRESSES, 600);

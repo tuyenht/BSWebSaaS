@@ -52,6 +52,7 @@ use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyExceptio
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Fixtures\FakeBillingGateway;
+use Tests\Fixtures\LastPlaceTaken;
 
 /*
  * «Tạo website mới» (Livewire\Websites\Create): the account owner orders a further website on a ready paid plan.
@@ -1493,7 +1494,9 @@ it('keeps the order when the request cannot be queued, says nothing was sent and
     nwIn(fn () => $page->call('press')->assertSet('refusal', ''));
     Queue::assertPushed(MakePaidWebsite::class, 1);
     Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $words, array $context): bool => $context === ['exception' => RuntimeException::class]);
-    expect(nwAudited(NewWebsiteServices::ACTION))->toBe([]);
+    expect(nwAudited(NewWebsiteServices::ACTION))->toBe([])
+        // nothing went out, so the website keeps its place of the hour
+        ->and(RateLimiter::attempts('new-website-services:1'))->toBe(0);
     nwWork($page->get('run'));
     nwIn(fn () => $page->call('look')->assertSet('made', true)->assertDontSeeHtml('data-nw-services-sent')->assertSee('Chưa gửi được hết đề nghị báo giá dịch vụ thêm.'));
 });
@@ -1848,16 +1851,28 @@ it('logs that the hourly limit stopped a request', function (): void {
     expect(nwQuoteMails())->toBe([])->and(NewWebsiteServices::sent($page->get('run')))->toBeFalse();
 });
 
-it('tells a request as sent when the cache fails after the mail is queued, and does not send it again', function (): void {
+it('sends none when another request at the same moment took the last of the hour', function (): void {
     Notification::fake();
-    RateLimiter::shouldReceive('attempt')->once()->andReturnUsing(function (string $key, int $max, Closure $send): never {
-        $send();
-        throw new RuntimeException('cache gone');
-    });
+    config(['support.help_requests_per_hour' => 2]);
     $page = nwWithServices($this->owner);
+    LastPlaceTaken::on('new-website-services:1', 2);
+    nwIn(fn () => $page->call('press')->assertSet('refusal', ''));
+    expect(nwQuoteMails())->toBe([])->and(NewWebsiteServices::sent($page->get('run')))->toBeFalse();
+});
+
+it('sends a request it cannot count only once it can, and tells it as sent then, once', function (): void {
+    Notification::fake();
+    $page = nwWithServices($this->owner);
+    $real = RateLimiter::getFacadeRoot();
+    RateLimiter::shouldReceive('tooManyAttempts')->once()->andThrow(new RuntimeException('cache gone'));
     nwIn(fn () => $page->call('press')->assertSet('refusal', ''));
     $run = $page->get('run');
-    nwIn(fn () => app(NewWebsiteServices::class)->ask($this->owner, $run, 'Chi nhánh Đà Nẵng', 'chi-nhanh-da-nang.platform.test', NW_SERVICES));
+    expect(nwQuoteMails())->toBe([])->and(NewWebsiteServices::sent($run))->toBeFalse();
+
+    RateLimiter::swap($real);
+    foreach ([1, 2] as $ignored) {
+        nwIn(fn () => app(NewWebsiteServices::class)->ask($this->owner, $run, 'Chi nhánh Đà Nẵng', 'chi-nhanh-da-nang.platform.test', NW_SERVICES));
+    }
     expect(nwQuoteMails())->toHaveCount(1)->and(NewWebsiteServices::sent($run))->toBeTrue()->and(nwAudited(NewWebsiteServices::ACTION))->toHaveCount(1);
 });
 

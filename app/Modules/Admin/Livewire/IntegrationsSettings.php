@@ -510,7 +510,7 @@ final class IntegrationsSettings extends Component
         app(SupportSession::class)->forbid();
         $siteId = app(CurrentSite::class)->id();
         $limit = Cast::int(config('support.help_requests_per_hour'), 3);
-        if (! RateLimiter::attempt('tracking-help:'.$siteId, $limit, fn (): bool => true, 3600)) {
+        if (! LimiterTake::one('tracking-help:'.$siteId, $limit, 3600)) {
             $this->notify(__('admin.int.help_wait'), 'error');
 
             return;

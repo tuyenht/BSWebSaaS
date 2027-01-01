@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Livewire;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Fixtures\LastPlaceTaken;
 
 /*
  * The SEO settings side of the AI crawler check: opening the page starts a check when none is kept
@@ -149,6 +150,20 @@ it('says the check cannot run while the site has no working address', function (
     });
 
     Queue::assertNothingPushed();
+});
+
+it('starts no check when another press at the same moment took the minute', function (): void {
+    Queue::fake();
+    $admin = seoAiAdmin();
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $lw = Livewire::actingAs($admin)->test(SeoSettings::class);
+        app(AiCrawlerCheck::class)->clearRunning(1);
+        LastPlaceTaken::on((new ReflectionMethod(SeoSettings::class, 'recheckKey'))->invoke(null, 1), 1, 60);
+
+        $lw->call('recheck')->assertSet('toastTone', 'info');
+
+        expect(app(AiCrawlerCheck::class)->isRunning(1))->toBeFalse();
+    });
 });
 
 it('lets "Kiểm tra lại" run once a minute per site, and another site is not held up', function (): void {

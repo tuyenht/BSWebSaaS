@@ -23,6 +23,7 @@ use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyExceptio
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
+use Tests\Fixtures\LastPlaceTaken;
 
 /*
  * The reset page as the board «Đặt lại mật khẩu» draws it: a link that holds shows «Đặt mật khẩu
@@ -203,6 +204,17 @@ it('answers a wrong link for an account and one for no account with the same pag
 
     expect(rnBody($known, 'qu***@anvinh.test'))->toBe(rnBody($unknown, 'qu***@anvinh.test'))
         ->and($box->floors)->toBe([ForgotPassword::REPLY_FLOOR_US, ForgotPassword::REPLY_FLOOR_US]);
+});
+
+it('sends no new link when another press at the same moment took the wait\'s one send', function (): void {
+    $member = rnMember();
+    $page = rnOpen(rnExpired($member));
+    LastPlaceTaken::on((new ReflectionMethod(ResetPassword::class, 'resendKey'))->invoke(null, $member->email), 1, 600);
+
+    app(Tenancy::class)->enter(1, fn () => $page->call('resend'));
+
+    $page->assertSet('sent', false)->assertSet('resendWait', 10);
+    Notification::assertNotSentTo($member, ResetPasswordLinkNotification::class);
 });
 
 it('sends one new link to the link\'s own address, then shows the wait', function (): void {

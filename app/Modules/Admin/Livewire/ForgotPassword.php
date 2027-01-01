@@ -205,7 +205,7 @@ final class ForgotPassword extends Component
         $accountCount = RateLimiter::hit($accountKey, 3600);
         $accountEndsBy = LimiterGiveBack::endsBy(3600);
         if ($accountCount > self::MAX_PER_ACCOUNT) {
-            LimiterGiveBack::apply($accountKey, 1);
+            LimiterGiveBack::apply($accountKey, 1, $accountEndsBy);
             Audit::record('auth.password.forgot_throttled', ['actor_label' => $email]);
 
             return null;
@@ -221,24 +221,24 @@ final class ForgotPassword extends Component
                 $notification->actorId = $user->id;
                 $notification->locale(app()->getLocale()); // the language of the screen that asked
 
-                $queue = static function () use ($user, $notification, $accountKey): void {
+                $queue = static function () use ($user, $notification, $accountKey, $accountEndsBy): void {
                     try {
                         $user->notify($notification);
                     } catch (Throwable $e) {
                         // the same reply as for every other address; the failure is in the log
                         report($e);
-                        rescue(static fn () => LimiterGiveBack::apply($accountKey, 1));
+                        rescue(static fn () => LimiterGiveBack::apply($accountKey, 1, $accountEndsBy));
                     }
                 };
                 LimiterGiveBack::onRollBack($accountKey, $accountEndsBy);
             });
         } catch (Throwable $e) {
-            LimiterGiveBack::apply($accountKey, 1);
+            LimiterGiveBack::apply($accountKey, 1, $accountEndsBy);
 
             throw $e;
         }
         if ($status !== PasswordBroker::RESET_LINK_SENT) {
-            LimiterGiveBack::apply($accountKey, 1);
+            LimiterGiveBack::apply($accountKey, 1, $accountEndsBy);
 
             return null;
         }

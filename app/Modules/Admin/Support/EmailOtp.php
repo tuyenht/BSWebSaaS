@@ -10,7 +10,6 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Shared\Support\LimiterGiveBack;
-use App\Modules\Shared\Support\LimiterTake;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 
@@ -39,17 +38,25 @@ final class EmailOtp
     {
         [$idKey, $ipKey] = self::capKeys($user);
 
-        $accountCapped = ! LimiterTake::one($idKey, self::MAX_SENDS_PER_HOUR, 3600);
-        $endsBy = LimiterGiveBack::endsBy(3600);
-        if ($accountCapped || ! LimiterTake::one($ipKey, self::MAX_SENDS_PER_HOUR_PER_IP, 3600)) {
-            if (! $accountCapped) {
-                // refused for the address: no code goes out, so the account keeps its place
-                LimiterGiveBack::apply($idKey, 1, $endsBy);
+        // both looked at before either is counted: a request the address refuses opens no hour of the account
+        $full = array_keys(array_filter($this->caps($user), static fn (int $max, string $key): bool => RateLimiter::tooManyAttempts($key, $max), ARRAY_FILTER_USE_BOTH));
+        if ($full === []) {
+            // the count itself decides: of two requests at the same moment only the one within the number mails
+            if (RateLimiter::hit($idKey, 3600) > self::MAX_SENDS_PER_HOUR) {
+                $full = [$idKey];
+            } else {
+                $endsBy = LimiterGiveBack::endsBy(3600);
+                if (RateLimiter::hit($ipKey, 3600) > self::MAX_SENDS_PER_HOUR_PER_IP) {
+                    $full = [$ipKey];
+                    LimiterGiveBack::apply($idKey, 1, $endsBy); // no code goes out, so the account keeps its place
+                }
             }
+        }
+        if ($full !== []) {
             Audit::record('auth.otp.throttled', [
                 'actor_id' => $user->getAuthIdentifier(),
                 'actor_label' => $user->email,
-                'meta' => ['cap' => $accountCapped ? 'account' : 'ip'],
+                'meta' => ['cap' => $full[0] === $idKey ? 'account' : 'ip'],
             ]);
 
             return false;
