@@ -132,6 +132,7 @@
                 </label>
             @endforeach
         </fieldset>
+        <p class="m-0 mt-3 border-t border-border pt-3 text-small leading-relaxed text-text-muted">{{ __('blocks.places.pick_note') }}</p>
         <x-slot:footer>
             <x-bs-admin::button variant="outline" color="secondary" @click="hide()">{{ __('blocks.cancel') }}</x-bs-admin::button>
             <x-bs-admin::button color="primary" wire:click="savePick" wire:loading.attr="disabled" wire:target="savePick">

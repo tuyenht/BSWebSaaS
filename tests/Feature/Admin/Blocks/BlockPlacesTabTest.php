@@ -3,11 +3,14 @@
 use App\Modules\Admin\Livewire\Blocks\Library;
 use App\Modules\Admin\Livewire\Blocks\Places;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
+use App\Modules\Cms\Actions\Taxonomies\SetCategoryLayoutBlocks;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Models\BlockUsage;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Queries\ContentBlockUsages;
 use App\Modules\Cms\Support\BlockUsageIndex;
+use App\Modules\Cms\Support\LayoutSlotBlocks;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
@@ -16,13 +19,14 @@ use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Livewire\Livewire;
 
 /*
  * The «Vị trí đặt» tab of the block library: the whole website's shared blocks in each of
  * LayoutSlots::SLOTS, per language. It needs `settings.manage` on top of the library's gate, takes
  * only this website's blocks and enabled languages, keeps whatever else a place holds, and counts
- * the categories with shared blocks of their own from block_usages.
+ * the categories that show shared blocks of their own on the pages of the language on screen.
  */
 
 beforeEach(function (): void {
@@ -191,7 +195,7 @@ it('takes no other website\'s block, no menu panel\'s block and no place that ta
     expect(placesStored())->toBe([]);
 });
 
-it('counts the categories with shared blocks of their own, per place and language, with a link', function (): void {
+it('counts the categories that show shared blocks of their own, per place and language, with a link', function (): void {
     placesEnglish();
     $owner = blockLibraryUser(1, 'owner');
     $one = placesBlock(1, 'one');
@@ -207,8 +211,152 @@ it('counts the categories with shared blocks of their own, per place and languag
         Livewire::actingAs($owner)->test(Places::class)
             ->assertSee(trans_choice('blocks.places.overrides', 2, ['n' => 2]))
             ->assertSee(route('admin.taxonomies.index'))
-            ->set('lang', 'en')->assertDontSee(trans_choice('blocks.places.overrides', 2, ['n' => 2]));
+            // their pages in a language with no list of its own show the main language's list
+            ->set('lang', 'en')->assertSee(trans_choice('blocks.places.overrides', 2, ['n' => 2]));
     });
+});
+
+it('counts a category in the languages where the website shows its shared blocks, and only there', function (): void {
+    placesEnglish();
+    $owner = blockLibraryUser(1, 'owner');
+    $one = placesBlock(1, 'one');
+    $list = ['blocks' => [placesRef($one)]];
+    $inline = ['blocks' => [['type' => 'cta', 'props' => ['heading' => 'English only']]]];
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $list, $inline): void {
+        $this->actingAs($owner);
+        $values = ['Theo' => ['vi' => $list], 'Trống' => ['vi' => $list, 'en' => ['blocks' => []]], 'Riêng' => ['vi' => $list, 'en' => $inline],
+            'Anh' => ['en' => $list], 'Ẩn' => 'none'];
+        $shown = ['vi' => 0, 'en' => 0];
+        foreach ($values as $name => $value) {
+            $id = app(CreateTaxonomy::class)->handle('post_cat', null, new TaxonomyData(names: ['vi' => $name]))->id;
+            $category = app(SetCategoryLayoutBlocks::class)->handle(Taxonomy::query()->findOrFail($id), ['after_post' => $value]);
+            foreach (array_keys($shown) as $locale) {
+                $shown[$locale] += BlockReference::ulids(app(LayoutSlotBlocks::class)->blocks('after_post', $locale, $category)) === [] ? 0 : 1;
+            }
+        }
+        expect($shown)->toBe(['vi' => 3, 'en' => 2])
+            ->and(app(ContentBlockUsages::class)->categoryOverrides('vi'))->toBe(['after_post' => 3])
+            ->and(app(ContentBlockUsages::class)->categoryOverrides('en'))->toBe(['after_post' => 2]);
+        Livewire::actingAs($owner)->test(Places::class)
+            ->assertSee(trans_choice('blocks.places.overrides', 3, ['n' => 3]))
+            ->set('lang', 'en')->assertSee(trans_choice('blocks.places.overrides', 2, ['n' => 2]));
+    });
+});
+
+it('counts the categories once per view of the places, and not again to open the dialog or close a toast', function (): void {
+    placesEnglish();
+    $owner = blockLibraryUser(1, 'owner');
+    placesBlock(1, 'one');
+    $counts = 0;
+    DB::listen(function ($query) use (&$counts): void {
+        $counts += str_contains($query->sql, 'as categories') ? 1 : 0;
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($owner, &$counts): void {
+        $page = Livewire::actingAs($owner)->test(Places::class);
+        expect($counts)->toBe(1);
+        $page->call('openPick', 'after_post')->assertSee(__('blocks.places.no_overrides'))->call('closeToast');
+        expect($counts)->toBe(1);
+        $page->set('lang', 'en');
+        expect($counts)->toBe(2);
+        $page->call('$refresh');
+        expect($counts)->toBe(3);
+    });
+});
+
+it('refuses a save over a list that changed since the dialog opened, and keeps that list', function (): void {
+    placesEnglish();
+    $owner = blockLibraryUser(1, 'owner');
+    [$a, $b, $c] = [placesBlock(1, 'a'), placesBlock(1, 'b'), placesBlock(1, 'c')];
+    placesStore(['after_post' => ['vi' => ['blocks' => [placesRef($a)]]]]);
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $a, $b, $c): void {
+        $ulids = fn (ContentBlock ...$blocks): array => array_map(fn (ContentBlock $block): string => strtoupper($block->ulid), $blocks);
+        $mine = Livewire::actingAs($owner)->test(Places::class)->call('openPick', 'after_post');
+        $theirs = Livewire::actingAs($owner)->test(Places::class)->call('openPick', 'after_post');
+        $theirs->set('picked', $ulids($a, $b))->call('savePick')->assertSet('toastTone', 'success');
+
+        $mine->set('picked', $ulids($a, $c))->call('savePick')
+            ->assertSet('toastTone', 'error')->assertSet('toastMsg', __('blocks.places.err_stale'))->assertSet('pickOpen', false);
+        expect(SiteSetting::query()->where('key', LayoutSlots::SETTING_KEY)->firstOrFail()->value['after_post']['vi']['blocks'])->toEqual([placesRef($a), placesRef($b)]);
+
+        // opened again it starts from the new list; a save of another language in between is no clash
+        $mine->call('openPick', 'after_post')->assertSet('picked', $ulids($a, $b));
+        $theirs->set('lang', 'en')->call('openPick', 'after_post')->set('picked', $ulids($b))->call('savePick')->assertSet('toastTone', 'success');
+        $mine->set('picked', $ulids($a, $b, $c))->call('savePick')->assertSet('toastTone', 'success');
+    });
+    expect(placesStored()['after_post']['vi']['blocks'])->toEqual([placesRef($a), placesRef($b), placesRef($c)])
+        ->and(placesStored()['after_post']['en']['blocks'])->toEqual([placesRef($b)]);
+});
+
+it('shows nothing in a language whose blocks are all unticked, and says so', function (): void {
+    placesEnglish();
+    $owner = blockLibraryUser(1, 'owner');
+    [$a, $b] = [placesBlock(1, 'a'), placesBlock(1, 'b')];
+    placesStore(['after_post' => ['vi' => ['blocks' => [placesRef($a)]], 'en' => ['blocks' => [placesRef($b)]]]]);
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        Livewire::actingAs($owner)->test(Places::class)->set('lang', 'en')
+            ->call('openPick', 'after_post')->set('picked', [])->call('savePick')->assertSet('toastTone', 'success')
+            ->assertSee(__('blocks.places.left_empty', ['lang' => 'VI']))
+            ->assertDontSee(__('blocks.places.follows_main', ['lang' => 'VI']));
+    });
+    expect(placesStored()['after_post'])->toEqual(['vi' => ['blocks' => [placesRef($a)]], 'en' => ['blocks' => []]]);
+    app(Tenancy::class)->enter(1, function () use ($a): void {
+        expect(app(LayoutSlotBlocks::class)->blocks('after_post', 'en'))->toBe([])
+            ->and(app(LayoutSlotBlocks::class)->blocks('after_post', 'vi'))->toEqual([placesRef($a)]);
+    });
+});
+
+it('keeps the blocks in the order they were ticked, around the other content of the place', function (): void {
+    $owner = blockLibraryUser(1, 'owner');
+    [$a, $b, $c] = [placesBlock(1, 'a'), placesBlock(1, 'b'), placesBlock(1, 'c')];
+    $own = ['type' => 'cta', 'props' => ['heading' => 'Giữ nguyên']];
+    placesStore(['after_post' => ['vi' => ['blocks' => [placesRef($a), $own, placesRef($b)]]]]);
+    $save = function (ContentBlock ...$blocks) use ($owner): array {
+        app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(Places::class)
+            ->call('openPick', 'after_post')->assertSee(__('blocks.places.pick_note'))
+            ->set('picked', array_map(fn (ContentBlock $block): string => strtoupper($block->ulid), $blocks))
+            ->call('savePick')->assertSet('toastTone', 'success'));
+
+        return placesStored()['after_post']['vi']['blocks'];
+    };
+
+    expect($save($b, $a))->toEqual([placesRef($b), $own, placesRef($a)])
+        ->and($save($b, $c, $a))->toEqual([placesRef($b), $own, placesRef($c), placesRef($a)])
+        ->and($save($a))->toEqual([$own, placesRef($a)]);
+});
+
+it('writes one line in the activity log for a save that changes a place, and none for one that does not', function (): void {
+    $owner = blockLibraryUser(1, 'owner');
+    $one = placesBlock(1, 'one');
+    $rows = fn () => DB::connection('pgsql_admin')->table('audit_logs')->where('site_id', 1)->where('action', 'settings.layout_blocks.changed');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $one): void {
+        $page = Livewire::actingAs($owner)->test(Places::class);
+        $page->call('openPick', 'after_post')->set('picked', [strtoupper($one->ulid)])->call('savePick')->assertSet('toastTone', 'success');
+        $page->call('openPick', 'after_post')->call('savePick')->assertSet('toastTone', 'success');
+    });
+    expect($rows()->count())->toBe(1)
+        ->and(json_decode((string) $rows()->value('meta'), true))->toMatchArray(['slots' => ['after_post']]);
+});
+
+it('says where «Dưới danh sách» is as the theme draws it: after the page links', function (): void {
+    $checked = 0;
+    foreach (File::allFiles(base_path('themes/default')) as $file) {
+        $view = $file->getContents();
+        $band = strrpos($view, "\$slotHtml['after_list'] !!}");
+        $pages = strrpos($view, 'class="pagination"');
+        if ($band !== false && $pages !== false) {
+            expect($pages)->toBeLessThan($band, $file->getRelativePathname());
+            $checked++;
+        }
+    }
+    expect($checked)->toBeGreaterThan(1);
+    foreach (['vi' => 'sau các nút chuyển trang', 'en' => 'after the page links', 'ja' => 'ページ送りの後', 'zh' => '翻页链接之后'] as $locale => $words) {
+        expect(__('blocks.where.after_list', locale: $locale))->toContain($words);
+    }
 });
 
 it('names a deleted block as gone', function (): void {
