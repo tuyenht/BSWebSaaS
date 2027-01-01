@@ -108,8 +108,8 @@ function bareLines(el) {
             const line = el.ownerDocument.createElement('p');
             run[0].before(line);
             run.forEach((node) => line.append(node));
-        } else {
-            run.forEach((node) => node.nodeType === 3 && node.remove());
+        } else if ([run[0]?.previousSibling, run.at(-1)?.nextSibling].some((node) => !node || node.matches?.(LINE_ENDS))) {
+            run.forEach((node) => node.nodeType === 3 && node.remove()); // blanks beside a line's end; any other keep words apart
         }
         run = [];
     };
@@ -160,7 +160,7 @@ export function keepPostTags(root) {
             if (table && root.contains(table)) {
                 table.before(el); // words stand in no table outside its cells
             }
-            if (!/\S/.test(el.textContent) && !el.querySelector(`img,${HOLDS_LINES}`)) {
+            if (!/[^\s\u200B]/.test(el.textContent) && !el.querySelector(`img,${HOLDS_LINES}`)) {
                 // nothing to read in it: a space, without a look at what may be many more of them
                 if (![el.previousSibling, el.nextSibling].some((node) => node?.nodeType === 1 && node.matches(LINE_ENDS))) {
                     el.before(' ');

@@ -74,10 +74,13 @@ test('words of blocks inside a line stay apart, whatever stands between them', (
         // a block with nothing in it, in a line and outside one, and words left at the edge of a block that held others
         ['<b>Một<section></section>Hai</b>', '<b>Một Hai</b>'],
         ['<b><span>Một<section></section></span>Hai</b>', '<b><span>Một </span>Hai</b>'],
+        ['<b>Một<section>\u200B</section>Hai</b>', '<b>Một \u200BHai</b>'],
         ['Một<section></section>Hai', 'Một Hai'],
         ['<details>Một<section></section>Hai</details>', '<p>Một Hai</p>'],
         ['<p>Một</p><section></section><p>Hai</p>', '<p>Một</p><p>Hai</p>'],
         ['<header><b><h3>Một</h3><section>Hai</section></b></header>Ba', '<b><h3>Một</h3>Hai</b> Ba'],
+        ['<header><b><h3>1</h3><section>Hai</section></b><footer><b>Ba<h3>4</h3></b></footer></header>', '<b><h3>1</h3>Hai</b> <b>Ba<h3>4</h3></b>'],
+        ['<main><a><h3>1</h3>Hai</a>\n<a>Ba<h3>4</h3></a></main>', '<a><h3>1</h3>Hai</a>\n<a>Ba<h3>4</h3></a>'],
         // no word beside it in its line: nothing is added
         ['<ul><li><p>Một</p><a><section>Hai</section></a></li><li>Ba</li></ul>', '<ul><li><p>Một</p><a>Hai</a></li><li>Ba</li></ul>'],
         ['<b>Một<br><section>Hai</section><br>ba</b>', '<b>Một<br>Hai<br>ba</b>'],
