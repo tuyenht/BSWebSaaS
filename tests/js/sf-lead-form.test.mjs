@@ -308,18 +308,23 @@ test('a page back from the back/forward cache gives the button back', async () =
     assert.deepEqual(sent, ['lead-form__form', 'lead-form__form']);
 });
 
+// a key press leaves the focus on the button; a mouse or a finger leaves it nowhere in some browsers, as jsdom's click does
 test('a send the offline line holds does not say it is sending, and puts the server banner away', async () => {
-    const { doc, sent, submit } = await start({ value: false });
-    const failed = doc.getElementById('lf-contact--failed');
-    failed.hidden = false;
+    for (const focused of [true, false]) {
+        const { doc, sent, submit } = await start({ value: false });
+        const failed = doc.getElementById('lf-contact--failed');
+        failed.hidden = false;
 
-    doc.getElementById('retry').focus(); // as a key press leaves it; a click in jsdom moves no focus
-    submit('retry');
-    await settle();
-    assert.deepEqual(state(doc), idle);
-    assert.deepEqual(sent, []);
-    assert.equal(failed.hidden, true);
-    assert.equal(doc.activeElement.id, 'again');
+        if (focused) {
+            doc.getElementById('retry').focus();
+        }
+        submit('retry');
+        await settle();
+        assert.deepEqual(state(doc), idle);
+        assert.deepEqual(sent, []);
+        assert.equal(failed.hidden, true);
+        assert.equal(doc.activeElement.id, 'again');
+    }
 });
 
 test('a send the anti-spam check holds is not shown as going, and its resend goes out', async () => {
