@@ -32,8 +32,9 @@ final class SpreadsheetText
      *
      * @param  resource  $out
      * @param  list<string>  $cells
+     * @return bool whether the whole line was written
      */
-    public static function put($out, array $cells): void
+    public static function put($out, array $cells): bool
     {
         $buffer = fopen('php://memory', 'w+b');
         if ($buffer === false) {
@@ -44,6 +45,8 @@ final class SpreadsheetText
         $line = (string) stream_get_contents($buffer);
         fclose($buffer);
 
-        fwrite($out, mb_convert_encoding($line, 'UTF-16LE', 'UTF-8'));
+        $line = (string) mb_convert_encoding($line, 'UTF-16LE', 'UTF-8');
+
+        return fwrite($out, $line) === strlen($line);
     }
 }

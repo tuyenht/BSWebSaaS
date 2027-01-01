@@ -6,6 +6,7 @@ use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Livewire\Settings\AiVoice;
 use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
+use App\Modules\Admin\Models\SiteExport;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
@@ -20,6 +21,7 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
 use Dom\HTMLDocument;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -28,6 +30,27 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Tools\AdminPreview\Preview;
+
+/** «Dữ liệu & Phục hồi» of website 1 in the states of its action row, each to its file; no export stays. */
+function renderDataExportPreview(string $dir, User $owner): void
+{
+    $rows = fn (): Builder => DB::connection('pgsql_admin')->table('site_exports')->where('site_id', 1);
+    foreach (['none' => [], 'queued' => [], 'running' => ['started_at' => now()],
+        'ready' => ['finished_at' => now(), 'expires_at' => now()->addDay(), 'storage_key' => 'exports/preview', 'bytes' => 2048],
+        'failed' => ['finished_at' => now(), 'error_code' => 'size'],
+        'expired' => ['day' => now()->subDays(3)->toDateString(), 'requested_at' => now()->subDays(3), 'expires_at' => now()->subDays(2)]] as $state => $with) {
+        $rows()->delete();
+        if ($state !== 'none') {
+            app(Tenancy::class)->enter(1, fn () => SiteExport::query()->create(['scope' => 'content', 'format' => 'archive', 'status' => $state, 'locale' => 'vi',
+                'day' => now()->toDateString(), 'requested_at' => now(), ...$with]));
+        }
+        test()->flushSession();
+        $html = (string) test()->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/backup')->assertOk()->getContent();
+        expect($html)->toContain('data-export-state="'.$state.'"');
+        file_put_contents($dir.'/settings-backup'.($state === 'none' ? '' : '-'.$state).'.html', $html);
+    }
+    $rows()->delete();
+}
 
 /** «Văn phong thương hiệu» of website 1 in its states, each to its file; its posts, its row and the switch go back as they were. */
 function renderBrandVoicePreview(string $dir, User $owner): void
@@ -191,6 +214,7 @@ return function (Preview $preview): void {
     }
 
     renderBrandVoicePreview($dir, $owner);
+    renderDataExportPreview($dir, $owner);
 
     // "Google & mạng xã hội" with long default texts and a custom robots.txt (the Google
     // preview shows where it cuts), and again with the "hide from Google" question open.

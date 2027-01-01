@@ -1,0 +1,343 @@
+<?php
+
+use App\Modules\Admin\Jobs\MakeSiteExport;
+use App\Modules\Admin\Livewire\Settings\DataExport;
+use App\Modules\Admin\Models\SiteExport;
+use App\Modules\Admin\Navigation\SettingsMenu;
+use App\Modules\Admin\Support\SiteExport\SiteExportStorage;
+use App\Modules\Cms\Models\MemberCategoryScope;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\Tenancy;
+use Dom\HTMLDocument;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Lang;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+use Livewire\Livewire;
+
+/*
+ * «Dữ liệu & Phục hồi», group «Xuất dữ liệu»: the action row in each of its states, the press, and the
+ * download, which asks for the rights again, writes its audit row and only then hands out a signed address.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    DB::connection('pgsql_admin')->statement('truncate site_exports, audit_logs, users restart identity cascade');
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    Cache::flush();
+    Storage::fake('exports');
+    Queue::fake();
+    app()->setLocale('vi');
+    $this->travelTo('2027-01-01 03:00:00+00:00');
+});
+
+const DXS_RIGHTS = ['settings.manage', 'entries.view', 'entries.edit.any', 'catalog.view'];
+
+/** @param  list<string>  $rights */
+function dxsMember(int $site = 1, array $rights = DXS_RIGHTS): User
+{
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter($site, fn () => grantRole($user, 'dxs-'.md5(implode(',', $rights)), $rights));
+    app(TeamContext::class)->forget();
+
+    return $user->fresh();
+}
+
+/** @param  array<string, mixed>  $with */
+function dxsExport(string $status, array $with = [], int $site = 1): SiteExport
+{
+    return app(Tenancy::class)->enter($site, function () use ($status, $with): SiteExport {
+        $ulid = (string) Str::ulid();
+        $kept = in_array($status, ['ready', 'expired'], true);
+
+        return SiteExport::query()->create([
+            'ulid' => $ulid, 'scope' => 'content', 'format' => 'archive', 'status' => $status, 'locale' => 'vi', 'day' => '2027-01-01',
+            'requested_at' => now(), 'started_at' => $status === 'queued' ? null : now(),
+            'finished_at' => in_array($status, ['queued', 'running'], true) ? null : now(),
+            'expires_at' => $kept ? now()->addDay() : null, 'bytes' => $kept ? 2048 : null,
+            'storage_key' => $status === 'ready' ? SiteExportStorage::key((string) Str::ulid(), $ulid) : null,
+            'error_code' => $status === 'failed' ? 'size' : null,
+            ...$with,
+        ]);
+    });
+}
+
+/** @return array{state: string, says: string, act: string, button: string, polls: bool, off: bool} what the row shows */
+function dxsRow(User $user, string $host = 'a.test'): array
+{
+    app(TeamContext::class)->forget();
+    $html = (string) test()->actingAs($user)->withSession(['locale' => 'vi'])->get('http://'.$host.'/admin/settings/backup')->assertOk()->getContent();
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $words = fn (string $css): string => trim((string) preg_replace('/\s+/', ' ', (string) $dom->querySelector($css)?->textContent));
+
+    return [
+        'state' => (string) $dom->querySelector('[data-export-state]')?->getAttribute('data-export-state'),
+        'says' => $words('#dx-says'),
+        'act' => (string) $dom->querySelector('#dx-go')?->getAttribute('data-act'),
+        'button' => $words('#dx-go'),
+        'polls' => $dom->querySelector('[wire\\:key="dx-poll"]:not([hidden])')?->hasAttribute('wire:poll.5s.visible') === true,
+        'off' => $dom->querySelector('#dx-go')?->getAttribute('aria-disabled') === 'true' && $dom->querySelector('#dx-format')?->hasAttribute('disabled') === true,
+    ];
+}
+
+/** @return list<string> the audit actions written so far */
+function dxsAudits(): array
+{
+    return DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'like', 'settings.content_export.%')->orderBy('id')->pluck('action')->all();
+}
+
+function dxsDownload(User $user, SiteExport $export, string $host = 'a.test'): TestResponse
+{
+    app(TeamContext::class)->forget();
+
+    return test()->actingAs($user)->get('http://'.$host.'/admin/settings/backup/download/'.$export->ulid);
+}
+
+it('says in the action row how the newest export stands, and asks again by itself only while one is waited for', function (): void {
+    $user = dxsMember();
+
+    expect(dxsRow($user))->toBe(['state' => 'none', 'says' => __('site_export.screen.none'), 'act' => 'create', 'button' => 'Tạo bản xuất', 'polls' => false, 'off' => false]);
+
+    $export = dxsExport('queued');
+    expect(dxsRow($user))->toBe(['state' => 'queued', 'says' => __('site_export.screen.queued'), 'act' => 'none', 'button' => 'Đang tạo…', 'polls' => true, 'off' => true]);
+
+    app(Tenancy::class)->enter(1, fn () => $export->update(['status' => 'running', 'started_at' => now()]));
+    expect(dxsRow($user))->toBe(['state' => 'running', 'says' => __('site_export.screen.running'), 'act' => 'none', 'button' => 'Đang tạo…', 'polls' => true, 'off' => true]);
+
+    // the times are the website's own: 03:00 UTC is 10:00 there
+    app(Tenancy::class)->enter(1, fn () => $export->update(['status' => 'ready', 'finished_at' => now(), 'expires_at' => now()->addDay(), 'storage_key' => 'exports/x/y', 'bytes' => 2048]));
+    $row = dxsRow($user);
+    expect($row)->toMatchArray(['state' => 'ready', 'act' => 'download', 'button' => 'Tải về', 'polls' => false])
+        ->and($row['says'])->toContain('10:00', '01/01/2027', '02/01/2027');
+
+    // its time over, not swept yet: no longer offered
+    $this->travelTo('2027-01-02 03:00:01+00:00');
+    expect(dxsRow($user))->toMatchArray(['state' => 'expired', 'act' => 'create', 'button' => 'Tạo bản xuất', 'polls' => false, 'off' => false]);
+});
+
+it('gives the reason of a failed export in words, with a new press', function (string $code): void {
+    dxsExport('failed', ['error_code' => $code]);
+
+    $row = dxsRow(dxsMember());
+    expect($row)->toMatchArray(['state' => 'failed', 'act' => 'create', 'button' => 'Tạo bản xuất'])
+        ->and($row['says'])->toContain(__('site_export.error.'.$code), '10:00, ');
+})->with(['disk', 'size', 'time', 'storage', 'fault', 'busy', 'right']);
+
+it('says before the press that today is used up, when a file of today is gone already', function (): void {
+    dxsExport('expired', ['expires_at' => now()->subMinute()]);
+
+    expect(dxsRow(dxsMember()))->toMatchArray(['state' => 'used', 'says' => __('site_export.screen.used'), 'act' => 'none', 'button' => 'Tạo bản xuất']);
+});
+
+it('starts one export with the chosen format, and a second press says there is one already', function (): void {
+    $user = dxsMember();
+    $press = fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(DataExport::class)->set('format', 'csv')->call('createExport'));
+
+    $press()->assertSet('toast', __('site_export.screen.started'))->assertSee('Đang tạo…');
+    $press()->assertSet('toast', __('site_export.screen.already'));
+
+    $rows = DB::connection('pgsql_admin')->table('site_exports')->get(['site_id', 'format', 'status', 'requested_by']);
+    expect($rows)->toHaveCount(1)
+        ->and((array) $rows[0])->toBe(['site_id' => 1, 'format' => 'csv', 'status' => 'queued', 'requested_by' => $user->id])
+        ->and(dxsAudits())->toBe(['settings.content_export.created']);
+    Queue::assertPushed(MakeSiteExport::class, 1);
+});
+
+it('says it can be tried again tomorrow after three failed ones, and refuses the press', function (): void {
+    $user = dxsMember();
+    dxsExport('failed');
+    dxsExport('failed');
+    expect(dxsRow($user))->toMatchArray(['state' => 'failed', 'act' => 'create']);
+    dxsExport('failed');
+
+    expect(dxsRow($user))->toMatchArray(['state' => 'failed', 'says' => 'Website có nhiều nội dung hơn một tệp chứa được. Định dạng chỉ gồm các bảng nhẹ hơn nhiều. Hôm nay website đã thử 3 lần mà chưa thành công. Bạn có thể thử lại vào ngày mai.', 'act' => 'none', 'polls' => false, 'off' => true]);
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(DataExport::class)->call('createExport')
+        ->assertSet('toast', 'Website có nhiều nội dung hơn một tệp chứa được. Định dạng chỉ gồm các bảng nhẹ hơn nhiều. Hôm nay website đã thử 3 lần mà chưa thành công. Bạn có thể thử lại vào ngày mai.'));
+    expect(DB::connection('pgsql_admin')->table('site_exports')->count())->toBe(3);
+    Queue::assertNothingPushed();
+
+    $this->travelTo('2027-01-01 17:00:00+00:00');   // midnight there
+    expect(dxsRow($user))->toMatchArray(['state' => 'failed', 'act' => 'create', 'off' => false]);
+});
+
+it('starts none while the file of an earlier day is still kept', function (): void {
+    dxsExport('ready', ['day' => '2026-12-31', 'expires_at' => now()->addHours(3)]);
+    $user = dxsMember();
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(DataExport::class)->call('createExport')->assertSet('toast', __('site_export.screen.already')));
+    expect(DB::connection('pgsql_admin')->table('site_exports')->count())->toBe(1);
+});
+
+it('refuses a scope or a format sent by hand', function (string $field, mixed $value): void {
+    $user = dxsMember();
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(DataExport::class)->set($field, $value)->assertStatus(422));
+    expect(DB::connection('pgsql_admin')->table('site_exports')->count())->toBe(0);
+})->with([['format', 'pdf'], ['format', ['archive']], ['format', null], ['scope', 'everything'], ['scope', ['content']]]);
+
+it('lists the entry only for who may take the content out, and tells another settings manager what is missing', function (array $rights): void {
+    $user = dxsMember(1, $rights);
+    $this->actingAs($user);
+    $keys = app(Tenancy::class)->enter(1, fn (): array => array_column(SettingsMenu::sections(), 'key'));
+    expect($keys)->toContain('general')->not->toContain('backup');
+
+    dxsExport('ready');
+    $this->withSession(['locale' => 'vi'])->get('http://a.test/admin/settings/backup')->assertOk()
+        ->assertSee('<title>Dữ liệu &amp; Phục hồi — ', false)->assertSee(__('site_export.screen.noperm_title'))->assertDontSee('id="dx-go"', false);
+    app(TeamContext::class)->forget();
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(DataExport::class)->call('createExport')->assertForbidden());
+    expect(dxsAudits())->toBe([]);
+})->with([[['settings.manage', 'entries.view', 'entries.edit.any']], [['settings.manage', 'catalog.view']], [['settings.manage', 'entries.view', 'catalog.view']]]);
+
+it('gives the whole file to no member limited to some categories, and tells them why', function (string $vocabulary): void {
+    $user = dxsMember();
+    $export = dxsExport('ready');
+    app(Tenancy::class)->enter(1, function () use ($user, $vocabulary): void {
+        $category = Taxonomy::query()->create(['vocabulary' => $vocabulary, 'position' => 0]);
+        MemberCategoryScope::query()->create(['user_id' => $user->id, 'taxonomy_id' => $category->id]);
+    });
+
+    $this->actingAs($user)->withSession(['locale' => 'vi'])->get('http://a.test/admin/settings/backup')->assertOk()
+        ->assertSee(__('site_export.screen.noperm_limited'))->assertDontSee('id="dx-go"', false);
+    dxsDownload($user, $export)->assertForbidden();
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(DataExport::class)->call('createExport')->assertForbidden());
+    expect(dxsAudits())->toBe([]);
+})->with(['post_cat', 'product_cat']);
+
+it('stays closed to a member who does not manage the settings', function (): void {
+    $user = dxsMember(1, ['entries.view', 'catalog.view']);
+    $export = dxsExport('ready');
+
+    $this->actingAs($user)->get('http://a.test/admin/settings/backup')->assertForbidden();
+    dxsDownload($user, $export)->assertForbidden();
+    expect(dxsAudits())->toBe([]);
+});
+
+it('writes the audit row, then hands out a short signed address that saves the file under the website\'s name and the day', function (): void {
+    $user = dxsMember();
+    $export = dxsExport('ready');
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['name' => 'Nước sạch "Đo Đo" / Hà Nội']);
+    $asked = [];
+    Storage::disk('exports')->buildTemporaryUrlsUsing(function (string $path, DateTimeInterface $until, array $options) use (&$asked): string {
+        $asked = [$path, $until->getTimestamp() - now()->getTimestamp(), $options, dxsAuditsInRequest()];
+
+        return 'https://store.example.test/signed?X-Amz-Signature=abc';
+    });
+
+    $answer = dxsDownload($user, $export)->assertRedirect('https://store.example.test/signed?X-Amz-Signature=abc')
+        ->assertHeader('Referrer-Policy', 'no-referrer')->assertHeader('X-Content-Type-Options', 'nosniff');
+    expect((string) $answer->headers->get('Cache-Control'))->toContain('no-store')
+        ->and($asked)->toBe([$export->storage_key, 60, [
+            'ResponseContentType' => 'application/octet-stream',
+            'ResponseContentDisposition' => 'attachment; filename=nuoc-sach-do-do-ha-noi-2027-01-01.zip',
+            'ResponseCacheControl' => 'no-store, private',
+        ], 1])
+        ->and(dxsAudits())->toBe(['settings.content_export.downloaded']);
+
+    // the address is nowhere on the page
+    expect((string) $this->actingAs($user)->get('http://a.test/admin/settings/backup')->getContent())
+        ->not->toContain('X-Amz-Signature')->not->toContain($export->storage_key);
+});
+
+/** The download rows this request has written, seen from its own transaction. */
+function dxsAuditsInRequest(): int
+{
+    return DB::table('audit_logs')->where('action', 'settings.content_export.downloaded')->count();
+}
+
+it('gives nothing once a right is lost, though the screen showed the button', function (string $lost): void {
+    $user = dxsMember();
+    $export = dxsExport('ready');
+    expect(dxsRow($user)['act'])->toBe('download');
+
+    app(Tenancy::class)->enter(1, function () use ($user, $lost): void {
+        $user->fresh()?->roles()->detach();
+        grantRole($user->fresh() ?? $user, 'dxs-less-'.$lost, array_values(array_diff(DXS_RIGHTS, [$lost])));
+    });
+    dxsDownload($user->fresh() ?? $user, $export)->assertForbidden();
+    expect(dxsAudits())->toBe([]);
+})->with(DXS_RIGHTS);
+
+it('knows no export of another website, by its ulid or on its screen', function (): void {
+    $theirs = dxsExport('ready', [], 2);
+    $user = dxsMember();
+
+    dxsDownload($user, $theirs)->assertNotFound();
+    expect(dxsRow($user)['state'])->toBe('none')
+        ->and(dxsAudits())->toBe([]);
+    $this->actingAs($user)->get('http://a.test/admin/settings/backup/download/1')->assertNotFound();
+});
+
+it('leads a press on a file that is not offered back to the screen, which says so', function (string $status, array $with): void {
+    $export = dxsExport($status, $with);
+
+    $user = dxsMember();
+    dxsDownload($user, $export)->assertRedirect(route('admin.settings.backup'))->assertSessionHas('site_export.notice');
+    expect(dxsAudits())->toBe([]);
+    $this->actingAs($user)->withSession(['locale' => 'vi', 'site_export.notice' => __('site_export.screen.gone')])
+        ->get('http://a.test/admin/settings/backup')->assertSee(__('site_export.screen.gone'));
+})->with([
+    'running' => ['running', []],
+    'failed' => ['failed', []],
+    'swept' => ['expired', []],
+    'its time over' => ['ready', ['expires_at' => '2027-01-01 02:59:59+00:00']],
+]);
+
+it('answers no HEAD request, which would write a download that never was', function (): void {
+    $user = dxsMember();
+    $export = dxsExport('ready');
+    $this->actingAs($user)->call('HEAD', 'http://a.test/admin/settings/backup/download/'.$export->ulid)->assertStatus(405);
+    expect(dxsAudits())->toBe([]);
+});
+
+it('shows a support session how it stands, and lets it neither create nor download', function (): void {
+    $user = dxsMember();
+    $export = dxsExport('ready');
+    $staff = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
+    app(PlatformAccess::class)->forgetMemo();
+    $support = ['locale' => 'vi', 'support_session' => [
+        'staff_id' => $staff->getKey(), 'staff_label' => 'Hỗ trợ', 'member_id' => $user->getKey(), 'reason' => 'Kiểm tra',
+        'site_id' => 1, 'expires_at' => now()->addHour()->getTimestamp(), 'session_ulid' => null,
+    ]];
+
+    $html = (string) $this->actingAs($user)->withSession($support)->get('http://a.test/admin/settings/backup')->assertOk()
+        ->assertSeeHtml('data-export-state="ready"')->assertSeeHtml('data-act="none"')
+        ->assertSee(__('admin.support.locked'))->assertDontSee($export->ulid)->getContent();
+    $this->withSession($support)->get('http://a.test/admin/settings/backup/download/'.$export->ulid)->assertForbidden();
+
+    // the press sent by hand, with nothing kept any more: only the session stands in its way
+    DB::connection('pgsql_admin')->table('site_exports')->delete();
+    expect(preg_match('/wire:snapshot="([^"]*data-export[^"]*)"/', $html, $found))->toBe(1);
+    $refused = $this->withSession($support)->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
+        'snapshot' => html_entity_decode($found[1]), 'updates' => [], 'calls' => [['method' => 'createExport', 'params' => [], 'metadata' => []]],
+    ]]])->assertForbidden();
+    expect($refused->exception?->getMessage())->toBe(__('admin.support.locked'))
+        ->and(dxsAudits())->toBe([])
+        ->and(DB::connection('pgsql_admin')->table('site_exports')->count())->toBe(0);
+});
+
+it('names its browser tab', function (): void {
+    $this->actingAs(dxsMember())->withSession(['locale' => 'vi'])->get('http://a.test/admin/settings/backup')->assertOk()
+        ->assertSee('<title>Dữ liệu &amp; Phục hồi — ', false);
+});
+
+it('promises a mail only to a member it reaches', function (): void {
+    $user = dxsMember();
+    DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->update(['email' => User::unreachableEmail()]);
+
+    expect(dxsRow($user->fresh() ?? $user)['says'])->toBe(__('site_export.screen.none_no_mail'));
+});
+
+it('is named as its mail names it, in every language', function (string $locale): void {
+    $name = (string) Lang::get('site_export.screen.title', [], $locale);
+    expect((string) Lang::get('site_export.mail.where', [], $locale))->toContain($name)
+        ->and((string) Lang::get('site_export.mail.open', [], $locale))->toContain($name);
+})->with(['vi', 'en', 'zh', 'ja']);

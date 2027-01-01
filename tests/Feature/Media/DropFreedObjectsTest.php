@@ -412,6 +412,7 @@ it('searches every column that can hold a file’s address, or says why not', fu
         'billing_checkouts' => 'codes, states and the payment gateway\'s own pay link for one payment: never a file of the media library',
         'ai_post_drafts' => 'texts AI drafted for one person, gone after seven days: no page shows them, and no picture stands in them',
         'ai_text_runs' => 'a copy of a text for AI to edit, gone after seven days: a picture in it is one of the post itself, which holds it',
+        'site_exports' => 'private export files, another disk folder',
         'trial_claims' => 'a kind word and a keyed hash of an email or a phone number: never a file of the media library',
         'abuse_reports' => 'what a visitor wrote to the platform about a website: no page shows it as a picture or a link',
         'ai_topup_requests' => 'a customer\'s message and the staff\'s one line of answer, shown as plain text: never a file of the media library',

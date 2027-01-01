@@ -18,6 +18,7 @@ use App\Modules\Admin\Notifications\PausedSiteNotification;
 use App\Modules\Admin\Notifications\PlatformStaffInvitationNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\ServiceQuoteRequestedNotification;
+use App\Modules\Admin\Notifications\SiteExportNotification;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
 use App\Modules\Admin\Notifications\SocialLinkedNotification;
 use App\Modules\Admin\Notifications\StorageNearLimitNotification;
@@ -70,6 +71,7 @@ final class MailKinds
         NewWebsiteRequestedNotification::class => self::OTHER,
         ServiceQuoteRequestedNotification::class => self::OTHER,
         AiTopupDoneNotification::class => self::OTHER,
+        SiteExportNotification::class => self::OTHER,
     ];
 
     /** The kinds the daily limit may hold back to the next day. */
