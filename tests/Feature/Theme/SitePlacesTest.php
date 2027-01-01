@@ -53,12 +53,18 @@ it('names the head office as the website does, else in the words of the page’s
         ->and($title([], 'en'))->toBe(__('storefront.head_office', [], 'en'));
 });
 
-it('shows a head office that is also typed in the list once, and the same street elsewhere as its own place', function (array $place, bool $once): void {
-    expect(placeKeysOf('allhq', [['key' => 'vp', 'title' => 'Văn phòng'] + $place]))->toBe($once ? ['vp'] : ['hq', 'vp']);
+it('tells a head office typed a second time in the list from the same street elsewhere', function (array $place, bool $same): void {
+    $business = ['address' => 'Số 1 Đường Thử, Phường Một, Tỉnh Mẫu', 'address_line' => 'Số 1 Đường Thử', 'province' => 'Tỉnh Mẫu'];
+
+    expect(SitePlaces::isHeadOffice($place['address'] ?? '', $place['locality'] ?? '', $business))->toBe($same)
+        ->and(SitePlaces::isHeadOffice($place['address'] ?? '', '', []))->toBeFalse()
+        // a page leaves neither out
+        ->and(placeKeysOf('allhq', [['key' => 'vp', 'title' => 'Văn phòng'] + $place], $business))->toBe(['hq', 'vp']);
 })->with([
     'the whole address, written another way' => [['address' => 'số 1 đường thử - phường một - tỉnh mẫu'], true],
     'the street with its area beside it' => [['address' => 'Số 1 Đường Thử', 'locality' => 'Phường Một, Tỉnh Mẫu'], true],
     'the street with the province beside it' => [['address' => 'Số 1 Đường Thử', 'locality' => 'Tỉnh Mẫu'], true],
+    'the whole address, its marks written apart' => [['address' => Normalizer::normalize('Số 1 Đường Thử, Phường Một, Tỉnh Mẫu', Normalizer::FORM_D)], true],
     'the street alone' => [['address' => 'Số 1 Đường Thử'], true],
     'the same street in another province' => [['address' => 'Số 1 Đường Thử', 'locality' => 'Tỉnh Khác'], false],
     'another house on the street' => [['address' => 'Số 11 Đường Thử'], false],

@@ -253,6 +253,29 @@ it('shows the head office first, read only, with the way to where it is entered'
     expect(array_slice($row(), 0, 4))->toBe(['Trụ sở chính', 'Chưa nhập địa chỉ', 'Nhập ở Thông tin chung', $way]);
 });
 
+it('reminds of a place that has the head office’s address, and lets the customer decide', function (): void {
+    placesScreenEnglish();
+    app(Tenancy::class)->enter(1, fn () => SiteProfile::query()->updateOrCreate([], ['address_line' => 'Số 1 phố Mẫu', 'province' => 'TP Hà Nội']));
+    placesScreenPut(['factories' => [
+        ['key' => 'vp', 'title' => ['vi' => 'Văn phòng'], 'address' => ['vi' => 'số 1, phố mẫu'], 'locality' => ['vi' => 'TP. Hà Nội']],
+        ['key' => 'kho', 'title' => ['vi' => 'Kho'], 'address' => ['vi' => 'Số 11 phố Mẫu']],
+    ]]);
+
+    placesScreenOn(function (Testable $lw): void {
+        [$office, $store] = $lw->instance()->order;
+        expect(substr_count($lw->html(), 'Trùng địa chỉ trụ sở chính'))->toBe(1);
+        $lw->assertDontSee('Nơi này cùng địa chỉ với trụ sở chính.')
+            ->call('toggle', $store)->assertDontSee('Nơi này cùng địa chỉ với trụ sở chính.')
+            ->call('toggle', $office)->assertSee('Nơi này cùng địa chỉ với trụ sở chính.')->assertSee('Xoá nơi này')
+            // also while another language is edited, whose visitors read the main one's words
+            ->call('setLocale', 'en')->assertSee('Trùng địa chỉ trụ sở chính')->call('setLocale', 'vi')
+            // it stops no save, and goes by itself
+            ->set("places.$office.phone", '0901 234 567')->call('save')->assertHasNoErrors()->assertReturned(true)->assertSee('Trùng địa chỉ trụ sở chính')
+            ->call('toggle', $lw->instance()->order[0])->set('places.'.$lw->instance()->order[0].'.address.vi', 'Số 2 phố Mẫu')->assertDontSee('Trùng địa chỉ trụ sở chính');
+    });
+    expect(array_column(placesScreenFooter()['factories'], 'key'))->toBe(['vp', 'kho']);
+});
+
 it('counts and writes only the other places, the head office aside', function (): void {
     app(Tenancy::class)->enter(1, fn () => SiteProfile::query()->updateOrCreate([], ['address_line' => 'Số 1 phố Mẫu']));
     placesScreenOn(function (Testable $lw): void {
