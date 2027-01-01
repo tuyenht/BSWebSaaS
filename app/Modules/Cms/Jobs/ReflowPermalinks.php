@@ -48,7 +48,8 @@ use Throwable;
  * keeps the failed one for the screen. The skip is stored, so a hand-over never starts it over.
  *
  * A chunk whose categories or items are being changed at that moment is left as it was, and the run hands over to one
- * that starts BUSY_PAUSE seconds later: no worker waits for an editor.
+ * that starts BUSY_PAUSE seconds later: no worker waits for an editor. Something held for BUSY_REPORT of these in a row is
+ * reported once.
  */
 final class ReflowPermalinks implements ShouldBeUniqueUntilProcessing, ShouldQueue
 {
@@ -63,6 +64,12 @@ final class ReflowPermalinks implements ShouldBeUniqueUntilProcessing, ShouldQue
 
     /** Seconds before the next run tries a chunk again whose categories or items were being changed. */
     public const int BUSY_PAUSE = 5;
+
+    /** After so many runs in a row that met a change under way (ten minutes) the log says so, once. */
+    public const int BUSY_REPORT = 120;
+
+    /** Runs in a row before this one that met a change under way. */
+    public int $busy = 0;
 
     /** Items that could not move kept for the screen (the count goes on). */
     public const int FAILURES_KEPT = 50;
@@ -111,11 +118,17 @@ final class ReflowPermalinks implements ShouldBeUniqueUntilProcessing, ShouldQue
                 // the chunk rolled back whole: the next step, of this run or any later one, runs it again without that address
                 $tenancy->enter($this->siteId, fn () => $this->skip($engine, $permalinks, $e, $at));
                 $done = false;
-            } catch (PermalinkChunkBusyException) {
-                self::dispatch($this->siteId, $this->size, $this->seconds)->delay(self::BUSY_PAUSE);
+            } catch (PermalinkChunkBusyException $e) {
+                $next = new self($this->siteId, $this->size, $this->seconds);
+                $next->busy = $this->busy + 1;
+                if ($next->busy === self::BUSY_REPORT) {
+                    report($e);
+                }
+                dispatch($next)->delay(self::BUSY_PAUSE);
 
                 return false;
             }
+            $this->busy = 0;
             if ($done) {
                 return true;
             }

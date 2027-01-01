@@ -23,6 +23,7 @@ use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
 use Tests\Fixtures\TransactionProbe;
@@ -877,8 +878,59 @@ it('lets the operator command try a chunk again after a pause', function (): voi
     $summary = app(ReflowSitePermalinks::class)->handle(1);
 
     Sleep::assertSleptTimes(1);
-    expect(array_column($summary, 'status'))->toBe(['unchanged'])
-        ->and(plIn(fn (): string => (string) DB::scalar("select current_setting('lock_timeout')")))->toBe('0');
+    expect(array_column($summary, 'status'))->toBe(['unchanged']);
+});
+
+it('ends the operator command in plain words when a post is never free, and says so once in the log for a run', function (): void {
+    Sleep::fake();
+    Queue::fake();
+    Exceptions::fake();
+    $post = plIn(function (): int {
+        $post = plEntry('post', 'bai-mot', plSection('news', 'tin-tuc'));
+        app(ChangeSitePermalinks::class)->handle(['news' => ['pattern' => 'category', 'base' => null]]);
+
+        return $post->id;
+    });
+    $admin = DB::connection('pgsql_admin');
+    $admin->beginTransaction();
+    try {
+        $admin->table('entries')->where('id', $post)->lockForUpdate()->value('id');
+        foreach ([ReflowPermalinks::BUSY_REPORT - 2 => 0, ReflowPermalinks::BUSY_REPORT - 1 => 1, ReflowPermalinks::BUSY_REPORT => 1] as $before => $reports) {
+            plFreeQueue();
+            $job = new ReflowPermalinks(1);
+            $job->busy = $before;
+            expect(app()->call([$job, 'handle']))->toBeFalse();
+            Exceptions::assertReportedCount($reports);
+            Queue::assertPushed(ReflowPermalinks::class, fn (ReflowPermalinks $next): bool => $next->busy === $before + 1);
+        }
+        $this->artisan('permalinks:reflow', ['--host' => 'a.test', '--force' => true])
+            ->expectsOutputToContain('Run the command again')->assertFailed();
+        Sleep::assertSleptTimes(29);
+    } finally {
+        $admin->rollBack();
+    }
+});
+
+it('leaves a chunk whose address someone else is writing, and calls no address failed for it', function (): void {
+    Queue::fake();
+    plIn(function (): void {
+        plEntry('post', 'bai-mot', plSection('news', 'tin-tuc'));
+        app(ChangeSitePermalinks::class)->handle(['news' => ['pattern' => 'category', 'base' => null]]);
+    });
+    $admin = DB::connection('pgsql_admin');
+    $admin->beginTransaction();
+    try {
+        $admin->table('routes')->where('site_id', 1)->where('path', '/bai-mot')->lockForUpdate()->value('id');
+        plFreeQueue();
+        expect(plRun())->toBeFalse()->and(plDelayed())->toBeTrue();
+    } finally {
+        $admin->rollBack();
+    }
+
+    plFreeQueue();
+    expect(plRun())->toBeTrue()
+        ->and(plRoutes(1))->toHaveKey('/tin-tuc/bai-mot')
+        ->and(plState())->toBeNull();
 });
 
 it('holds no category and no item while it only shows what the operator command would do', function (bool $dryRun): void {

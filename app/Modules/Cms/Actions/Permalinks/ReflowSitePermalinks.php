@@ -22,10 +22,8 @@ use App\Modules\Shared\Support\Slugger;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\Tenancy;
-use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Sleep;
 use LogicException;
@@ -59,9 +57,9 @@ use Throwable;
  *     What a chunk reads stays as it is until its transaction ends: it takes the lock of the category tree
  *     (TaxonomyTree::lock), as every change of a category does, and then the rows of its items and of the pages above
  *     them, by id, which a save of a live item holds too. So it reads what such a change left, and the next one waits
- *     for this chunk. The order is that of a category change: the tree, the posts, the addresses. Nobody waits for a
- *     chunk that is itself waiting: what is not free within HOLD_WAIT throws PermalinkChunkBusyException, and the
- *     caller runs the chunk again in a new transaction a little later.
+ *     for this chunk. The order is that of a category change: the tree, the posts, the addresses. A chunk that
+ *     holds something waits only briefly for the rest: what is not free within HOLD_WAIT, an address to write too,
+ *     throws PermalinkChunkBusyException, and the caller runs the chunk again in a new transaction a little later.
  *   - handle(): the operator command (permalinks:reflow): every section back to flat, clashes
  *     reported, never suffixed. It opens its own transactions, one per chunk, each under the site's
  *     permalink lock; `dryRun` runs the same writes in one transaction (a preview must see every
@@ -91,9 +89,9 @@ final readonly class ReflowSitePermalinks
     public const string ERROR = 'error';
 
     /**
-     * How long a chunk waits for the categories, and for each of its items. Shorter than the time after which
-     * PostgreSQL looks for a deadlock (deadlock_timeout, 1 s): where a chunk and someone else wait for each other, it
-     * is the chunk that gives way.
+     * How long a chunk waits for each thing someone else holds: the categories, an item, an address. Shorter than the
+     * time after which PostgreSQL looks for a deadlock (deadlock_timeout, 1 s): where a chunk and someone else wait for
+     * each other, it is nearly always the chunk that gives way.
      */
     private const string HOLD_WAIT = '900ms';
 
@@ -185,7 +183,8 @@ final readonly class ReflowSitePermalinks
      * @param  list<string>|null  $sections  only items of these sections (null: every item)
      * @param  array<string, array{pattern: string, base: string|null}>  $targets
      * @param  array<string, string>  $skip  addresses (route()) an earlier attempt failed on => reason: reported failed, not tried
-     * @param  bool  $hold  false for a preview that is rolled back: categories and items may change meanwhile
+     * @param  bool  $hold  false for a preview that is rolled back: categories and items may change meanwhile. Else
+     *                      the caller's transaction waits HOLD_WAIT at most for any lock from here to its end
      * @return array{last: int|null, rows: list<array{type: string, title: string, locale: string, old: string, new: string, status: string, reason: string|null, section: string|null}>}
      */
     public function chunk(string $kind, ?array $sections, array $targets, int $after, int $limit = self::CHUNK, bool $suffix = true, array $skip = [], bool $hold = true): array
@@ -194,7 +193,12 @@ final readonly class ReflowSitePermalinks
             return ['last' => null, 'rows' => []];
         }
         if ($hold) {
-            $this->hold(fn () => TaxonomyTree::lock($this->site->id()));
+            DB::select("select set_config('lock_timeout', ?, true)", [self::HOLD_WAIT]);
+            try {
+                TaxonomyTree::lock($this->site->id());
+            } catch (Throwable $e) {
+                throw self::busyOr($e);
+            }
         }
         // a category may have moved to another section since the chunk before, which ran in a transaction of its own
         $this->sections->flush();
@@ -209,7 +213,11 @@ final readonly class ReflowSitePermalinks
         $rows = [];
         if ($ids !== []) {
             if ($hold) {
-                $this->hold(fn () => $this->holdItems($column, $ids));
+                try {
+                    $this->holdItems($column, $ids);
+                } catch (Throwable $e) {
+                    throw self::busyOr($e);
+                }
             }
             $rows = $this->permalinks->withTargets($targets, function () use ($kind, $ids, $sections, $suffix, $skip): array {
                 $rows = [];
@@ -233,43 +241,42 @@ final readonly class ReflowSitePermalinks
     }
 
     /**
-     * Take a lock of the chunk, waiting HOLD_WAIT at most; the transaction's own limit is back afterwards.
-     *
-     * @param  Closure(): mixed  $lock
-     *
-     * @throws PermalinkChunkBusyException
-     */
-    private function hold(Closure $lock): void
-    {
-        $limit = "select set_config('lock_timeout', ?, true)";
-        $was = Cast::string(DB::scalar("select current_setting('lock_timeout')"));
-        DB::select($limit, [self::HOLD_WAIT]);
-        try {
-            $lock();
-        } catch (QueryException $e) {
-            throw ConcurrencyError::lockNotFree($e) || ConcurrencyError::is($e) ? new PermalinkChunkBusyException($e) : $e;
-        }
-        DB::select($limit, [$was]);
-    }
-
-    /**
-     * The rows of these items and of every page above them, whose slugs a nested address holds, in id order.
+     * Take the rows of these items and of every page above them, whose slugs a nested address holds, in id order.
      *
      * @param  non-empty-list<int>  $ids
+     *
+     * @throws PermalinkChunkBusyException a page was moved under another one meanwhile
      */
     private function holdItems(string $column, array $ids): void
     {
-        $site = $this->site->id();
-        if ($column === 'entry_id') {
-            // union, not union all: a loop in the pages ends the walk
-            $above = DB::select('with recursive above as (
-                    select e.id, e.parent_id from entries e where e.site_id = ? and e.id = any (cast(? as bigint[]))
-                    union select p.id, p.parent_id from entries p join above on p.id = above.parent_id where p.site_id = ?
-                ) select id from above', [$site, '{'.implode(',', $ids).'}', $site]);
-            $ids = array_map(Cast::int(...), array_column($above, 'id'));
+        $rows = $column === 'entry_id' ? $this->withPagesAbove($ids) : $ids;
+        DB::table($column === 'entry_id' ? 'entries' : 'products')->where('site_id', $this->site->id())
+            ->whereIntegerInRaw('id', $rows)->orderBy('id')->lock('for no key update')->pluck('id');
+        if ($column === 'entry_id' && array_diff($this->withPagesAbove($ids), $rows) !== []) {
+            throw new PermalinkChunkBusyException;
         }
-        DB::table($column === 'entry_id' ? 'entries' : 'products')->where('site_id', $site)
-            ->whereIntegerInRaw('id', $ids)->orderBy('id')->lock('for no key update')->pluck('id');
+    }
+
+    /**
+     * @param  non-empty-list<int>  $ids
+     * @return list<int>
+     */
+    private function withPagesAbove(array $ids): array
+    {
+        $site = $this->site->id();
+        // union, not union all: a loop in the pages ends the walk
+        $rows = DB::select('with recursive above as (
+                select e.id, e.parent_id from entries e where e.site_id = ? and e.id = any (cast(? as bigint[]))
+                union select p.id, p.parent_id from entries p join above on p.id = above.parent_id where p.site_id = ?
+            ) select id from above', [$site, '{'.implode(',', $ids).'}', $site]);
+
+        return array_map(Cast::int(...), array_column($rows, 'id'));
+    }
+
+    /** What to throw for $e: «busy» when it says that someone else holds what the chunk needs, else $e itself. */
+    private static function busyOr(Throwable $e): Throwable
+    {
+        return ConcurrencyError::lockNotFree($e) || ConcurrencyError::is($e) ? new PermalinkChunkBusyException($e) : $e;
     }
 
     /**
@@ -317,7 +324,8 @@ final readonly class ReflowSitePermalinks
 
     /**
      * Move one route of $item, or report it failed when an earlier attempt at the chunk failed on it
-     * ($skip). Any failure while it moves throws PermalinkMoveFailedException naming it: with no
+     * ($skip). An address someone else is writing throws PermalinkChunkBusyException. Any other failure while it
+     * moves throws PermalinkMoveFailedException naming it: with no
      * savepoint, what it wrote can only go back with the caller's whole transaction. Null when its
      * language has no slug to compose from.
      *
@@ -337,6 +345,10 @@ final readonly class ReflowSitePermalinks
         try {
             return $this->move($item, $locale, $old, $suffix);
         } catch (Throwable $e) {
+            if (($busy = self::busyOr($e)) instanceof PermalinkChunkBusyException) {
+                throw $busy;   // nothing is wrong with this address: the whole chunk goes again
+            }
+
             // a sub-page following a renamed parent found its address taken (the parent stays too), or an error
             throw new PermalinkMoveFailedException($route, $e instanceof RouteConflictException ? self::TAKEN : self::ERROR, $e);
         }
