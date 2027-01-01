@@ -96,11 +96,11 @@ final readonly class RowsView
     {
         $dark = RowTones::for($row->bg, $this->roles)['dark'];
         // whether a cell has others beside it, and is the last of them, counts only the cells with something to show
-        $filled = array_keys(array_filter($row->cells, fn (array $cell): bool => $this->cell($cell, $row->bg, $dark, false, false) !== []));
+        $filled = array_keys(array_filter($row->cells, fn (array $cell): bool => $this->cell($row, $cell, $dark, false, false) !== []));
         $shared = count($filled) > 1;
         $cells = [];
         foreach ($row->cells as $place => $stored) {
-            $items = $this->cell($stored, $row->bg, $dark, $shared, $shared && $place === end($filled));
+            $items = $this->cell($row, $stored, $dark, $shared, $shared && $place === end($filled));
             if ($items !== []) {
                 $devs = array_unique(array_column($items, 'dev'));
                 $cells[] = ['dev' => count($devs) === 1 ? $devs[0] : 'all', 'strip' => array_filter($items, static fn (array $item): bool => $item['type'] !== ItemType::Image) === [], 'items' => $items];
@@ -167,16 +167,20 @@ final readonly class RowsView
      * @param  bool  $end  it is the last of them: a list opened in it opens toward the left
      * @return list<array{type: ItemType, view: string, dev: string, data: array<string, mixed>}>
      */
-    private function cell(array $stored, string $bg, bool $dark, bool $narrow, bool $end): array
+    private function cell(ChromeRow $row, array $stored, bool $dark, bool $narrow, bool $end): array
     {
         $items = [];
         $title = null;   // where the last title stands, while nothing under it has been printed
         $lost = false;
         foreach ($stored as $item) {
+            $shown = RowsNeeds::shown($row, $item);
+            if ($item->type === ItemType::Title && ! $shown) {
+                continue;   // on no screen: nothing of the title before it was lost
+            }
             if ($item->type === ItemType::Title && $title !== null && $lost) {
                 unset($items[$title]);
             }
-            $data = $this->item($item, $bg, $dark, $narrow, $end);
+            $data = $shown ? $this->item($item, $row->bg, $dark, $narrow, $end) : null;
             if ($data === null) {
                 $lost = true;
 
@@ -280,7 +284,8 @@ final readonly class RowsView
      */
     private function numbers(): array
     {
-        return RowItems::phones([['number' => self::text($this->brand['hotline'] ?? null) ?? self::text($this->brand['phone'] ?? null)]]);
+        // a hotline that cannot be dialled leaves the place to the phone
+        return array_slice(RowItems::phones([['number' => $this->brand['hotline'] ?? null], ['number' => $this->brand['phone'] ?? null]]), 0, 1);
     }
 
     /** @return array<string, mixed>|null */
@@ -334,7 +339,7 @@ final readonly class RowsView
     {
         foreach ($rows->rows as $row) {
             foreach (array_merge(...$row->cells) as $item) {
-                if ($item->type === ItemType::Map && $this->map($item, $row->bg) !== null) {
+                if ($item->type === ItemType::Map && RowsNeeds::shown($row, $item) && $this->map($item, $row->bg) !== null) {
                     return true;
                 }
             }

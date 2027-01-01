@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Support\Rows;
 
 use App\Modules\Theme\Chrome\Rows\ChromeItem;
+use App\Modules\Theme\Chrome\Rows\ChromeRow;
 use App\Modules\Theme\Chrome\Rows\ChromeRows;
 use App\Modules\Theme\Chrome\Rows\ItemType;
 use App\Modules\Theme\Components\ButtonLink;
@@ -76,13 +77,19 @@ final readonly class RowsNeeds
         );
     }
 
+    /** Whether any screen shows the item: one kept for phones in a row kept for computers (or the other way) is on none. */
+    public static function shown(ChromeRow $row, ChromeItem $item): bool
+    {
+        return $row->dev === 'all' || $item->dev === 'all' || $row->dev === $item->dev;
+    }
+
     /** @return list<ChromeItem> */
     private static function items(?ChromeRows ...$parts): array
     {
         $items = [];
         foreach ($parts as $part) {
             foreach ([...($part->rows ?? []), ...array_filter([$part?->phoneRow])] as $row) {
-                array_push($items, ...array_merge(...$row->cells));
+                array_push($items, ...array_filter(array_merge(...$row->cells), static fn (ChromeItem $item): bool => self::shown($row, $item)));
             }
             array_push($items, ...($part->drawer ?? []));
         }
