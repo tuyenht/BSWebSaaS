@@ -15,6 +15,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
+use App\Modules\Storefront\Support\TermsPageLink;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
@@ -424,6 +425,21 @@ it('puts on the map the places that can be found on one, and nothing without any
     $map('noi-2');
     expect(rfFooter($site['host']))->not->toContain('sf-rw__map')->not->toContain('sf-rw__item');
     $this->get('http://'.$site['host'].'/lien-he-mau')->assertDontSee('resources/js/sf-branch-map.js', false);
+});
+
+it('leaves the rows, their styles and their scripts out of a page without a footer, and keeps the link to the terms', function (): void {
+    rfSources();
+    $site = rfSite('khong-chan.platform.test');
+    rfSave($site['id'], [rfRow([[['t' => 'map', 'pick' => 'hq']]])]);
+    app(Tenancy::class)->enter($site['id'], function () use ($site): void {
+        SiteSetting::query()->create(['group_name' => TermsPageLink::SETTING_GROUP, 'key' => TermsPageLink::SETTING_KEY, 'value' => ['ulid' => $site['page']]]);
+    });
+    $html = fn (): string => (string) $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk()->getContent();
+    expect($html())->toContain('sf-rw__map')->toContain('resources/js/sf-branch-map.js')->toContain('resources/css/sf-rows.css');
+
+    app(Tenancy::class)->enter($site['id'], fn () => Entry::query()->where('ulid', $site['page'])->firstOrFail()->update(['meta' => ['frame' => ['foot' => 'none']]]));
+    expect($html())->not->toContain('sf-rw')->not->toContain('resources/js/sf-branch-map.js')->not->toContain('resources/css/sf-rows.css')
+        ->toMatch('~<footer class="sf-page-end">.*href="/lien-he-mau".*</footer>~s');
 });
 
 it('prints the published shared blocks of the website, in the colours of their row, with no second heading of the page', function (): void {
