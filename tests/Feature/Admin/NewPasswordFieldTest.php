@@ -181,6 +181,28 @@ it('takes ten sends a minute from one place, then says only how long to wait and
     });
 })->with([['reset', 'email'], ['member', 'invitation'], ['staff', 'invitation']]);
 
+it('counts a send before it looks the link up, and apart from the reset page\'s sends', function (string $page, string $table): void {
+    npfOn($page, function (Testable $form, string $send) use ($table): void {
+        for ($i = 0; $i < 10; $i++) {
+            ForgotPassword::tooFast('admin-reset-ip-minute:');
+        }
+        expect(ForgotPassword::tooFast('admin-reset-ip-minute:'))->toBeTrue()
+            ->and(DB::table($table)->update(['expires_at' => now()->subMinute()]))->toBe(1);
+
+        $said = function () use ($form, $send): string {
+            $form->call($send)->assertHasErrors('invitation');
+
+            return (string) $form->errors()->first('invitation');
+        };
+        $closed = $said();   // the first send is taken, however many the reset page had
+        expect($closed)->not->toMatch('/\d+ giây/u');
+        for ($i = 0; $i < 9; $i++) {
+            expect($said())->toBe($closed);
+        }
+        expect($said())->toMatch('/Quá nhiều lần thử.*\d+ giây/u');
+    });
+})->with([['member', 'invitations'], ['staff', 'platform_invitations']]);
+
 it('says a link that no longer holds before it looks at a password, on both invitation pages', function (string $page, string $table): void {
     npfOn($page, function (Testable $form, string $send) use ($table): void {
         // on the page's own connection: the website's invitation is not committed yet
@@ -210,7 +232,8 @@ it('counts ten sends from one place whoever asks at the same moment, and frees a
     expect($passed)->toBe(10)->and(RateLimiter::availableIn($key))->toBeGreaterThan(0)->toBeLessThanOrEqual(60);
 
     Cache::forget($key.':timer');   // a count left behind without its minute
-    expect(ForgotPassword::tooFast('npf-limit:'))->toBeFalse();
+    expect(ForgotPassword::fastWait('npf-limit:'))->toBe(1)   // never "0 seconds"
+        ->and(ForgotPassword::tooFast('npf-limit:'))->toBeFalse();
 
     // another send reached ten between this one's question and its count
     RateLimiter::shouldReceive('tooManyAttempts')->once()->andReturnFalse();

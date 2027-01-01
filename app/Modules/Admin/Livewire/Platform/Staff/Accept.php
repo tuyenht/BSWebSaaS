@@ -16,7 +16,6 @@ use App\Modules\Rbac\Exceptions\PlatformStaffRejectedException;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
 use Closure;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password as PasswordRule;
 use Illuminate\View\View;
@@ -86,7 +85,7 @@ final class Accept extends Component
         // First, before the checks: the new password's breach check calls out and holds a worker.
         if (ForgotPassword::tooFast('admin-invite-ip-minute:')) {
             $this->resetErrorBag();   // what the last send said of the password may not hold for this one
-            $this->addError('invitation', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(ForgotPassword::fastKey('admin-invite-ip-minute:'))]));
+            $this->addError('invitation', __('auth.too_many_attempts', ['seconds' => ForgotPassword::fastWait('admin-invite-ip-minute:')]));
 
             return null;
         }

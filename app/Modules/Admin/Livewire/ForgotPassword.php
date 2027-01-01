@@ -58,7 +58,7 @@ final class ForgotPassword extends Component
     /** Every ask also spends at least this long after its commit (microseconds); see sendLink(). */
     public const int QUEUE_FLOOR_US = 100_000;
 
-    /** Floored replies one source address may start per minute, on each of the two pages. */
+    /** Sends one source address may make per minute, for each count tooFast() is asked with. */
     public const int FLOORS_PER_IP_MINUTE = 10;
 
     private const int MAX_PER_IP = 20;     // reset requests per source IP per hour (spray guard)
@@ -86,7 +86,7 @@ final class ForgotPassword extends Component
         // slowest way (one Argon2id hash of the token, its row, and the broker's own 200 ms box); the
         // queue push waits for the commit, behind a floor of its own (sendLink).
         if (self::tooFast('admin-forgot-ip-minute:')) {
-            $this->addError('email', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(self::fastKey('admin-forgot-ip-minute:'))]));
+            $this->addError('email', __('auth.too_many_attempts', ['seconds' => self::fastWait('admin-forgot-ip-minute:')]));
 
             return;
         }
@@ -107,6 +107,12 @@ final class ForgotPassword extends Component
         // step, so that sends at the same moment cannot pass together.
         return RateLimiter::tooManyAttempts($key, self::FLOORS_PER_IP_MINUTE)
             || RateLimiter::hit($key, 60) > self::FLOORS_PER_IP_MINUTE;
+    }
+
+    /** Seconds until tooFast() lets this address on again; one at least, as the minute may end just after the refusal. */
+    public static function fastWait(string $prefix): int
+    {
+        return max(1, RateLimiter::availableIn(self::fastKey($prefix)));
     }
 
     public static function fastKey(string $prefix): string
