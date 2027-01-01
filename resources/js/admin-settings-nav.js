@@ -137,6 +137,7 @@ function bsPlaceList() {
         q: '',
         turn: 0, // counts the server's redraws, so `none` is worked out again when rows came or went
         unhook: null,
+        kept: new WeakMap(), // row → the search that last found it
 
         init() {
             this.unhook = window.Livewire?.hook('morphed', ({ el }) => {
@@ -150,10 +151,17 @@ function bsPlaceList() {
             this.unhook?.();
         },
 
+        // A row found stays for as long as the search is the same, also while its own words are being changed.
         hit(el) {
             const q = fold(this.q);
+            if (q === '') {
+                return true;
+            }
+            if (fold(el.dataset.find).includes(q)) {
+                this.kept.set(el, q);
+            }
 
-            return q === '' || fold(el.dataset.find).includes(q);
+            return this.kept.get(el) === q;
         },
 
         get none() {

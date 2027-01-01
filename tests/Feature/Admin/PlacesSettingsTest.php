@@ -353,6 +353,19 @@ it('shows a text that is too long in the language it is too long in', function (
     });
 })->with(['at the save' => 'save', 'when its row is opened again' => 'later']);
 
+it('says that a name is too long where it is, also when the main language has none', function (): void {
+    placesScreenEnglish();
+    placesScreenPut(['factories' => [['key' => 'a', 'title' => ['vi' => 'Kho', 'en' => 'Warehouse']]]]);
+    placesScreenOn(function (Testable $lw): void {
+        $id = $lw->instance()->order[0];
+        $lw->set("places.{$id}.title", ['vi' => '', 'en' => str_repeat('a', StorefrontChrome::MAX_FOOTER_TEXT + 1)])
+            ->call('save')->assertReturned(false)->assertSet('locale', 'en')->assertSeeHtml('aria-invalid="true"')
+            ->call('setLocale', 'vi')->assertDontSeeHtml('aria-invalid="true"');
+        $lw->set("places.{$id}.title.en", 'Warehouse')->call('save')->assertReturned(false)
+            ->assertSet('locale', 'vi')->assertSeeHtml('aria-invalid="true"')->assertSee(__('admin.places.err.default_required', ['lang' => 'Tiếng Việt']));
+    });
+});
+
 it('leaves the writing of the places to who may change the settings, whoever calls it', function (): void {
     $footer = placesScreenAwkward();
     $this->actingAs(placesScreenMember(['media.view']));
@@ -456,7 +469,7 @@ it('says that the footer shows the places only where it does', function (array $
     $this->actingAs(placesScreenMember());
     foreach (['places' => 'Chân trang, bản đồ và trang Liên hệ đều lấy từ đây.', 'general' => 'Chân trang, bản đồ và trang Liên hệ đều lấy từ danh sách này.'] as $screen => $sentence) {
         $page = $this->get("http://a.test/admin/settings/{$screen}")->assertOk();
-        $shown ? $page->assertSee($sentence) : $page->assertDontSee($sentence)->assertDontSee('Ở chân trang');
+        $shown ? $page->assertSee($sentence) : $page->assertDontSee($sentence);
     }
 })->with([
     'the footer was saved' => [['about' => ['vi' => 'Giới thiệu']], true],

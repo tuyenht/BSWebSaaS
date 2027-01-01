@@ -8065,7 +8065,7 @@
     "admin.set.sd.chrome": "顶部信息行和页脚。",
     "admin.set.sd.places": "各地点的地址、电话和地图。",
     "admin.set.desc.chrome": "顶部信息行、手机上的页眉以及页脚。",
-    "admin.set.desc.places": "总部以外的地点。页脚、地图和联系页面都使用此列表。",
+    "admin.set.desc.places": "总部以外的地点。",
     "admin.set.kw.places": "分支机构, 分店, 门店, 办公室, 仓库, 车间, 工厂, 展厅, 地图",
     "admin.chrome.title": "页眉与页脚",
     "admin.chrome.noperm_title": "此页面尚未向网站开放",

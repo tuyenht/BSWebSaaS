@@ -21,8 +21,9 @@
     $others = array_diff($mine, $drawn);
     $find = implode(' ', array_filter(array_merge(...array_map(static fn (string $field): array => array_values($b[$field]), ['title', 'full_name', 'address', 'locality']))));
 @endphp
-<div wire:key="pl-{{ $id }}" data-find="{{ $find }}" x-show="hit($el)">
-    <div @class(['flex flex-wrap items-start gap-x-3 gap-y-2 px-3 py-2.5', 'bg-primary-soft' => $isOpen])>
+{{-- The words of the search sit inside the element x-show is on: a redraw leaves that one's attributes as they were. --}}
+<div wire:key="pl-{{ $id }}" x-show="hit($el.firstElementChild)">
+    <div data-find="{{ $find }}" @class(['flex flex-wrap items-start gap-x-3 gap-y-2 px-3 py-2.5', 'bg-primary-soft' => $isOpen])>
         <span class="flex size-7 shrink-0 items-center justify-center rounded-full bg-surface-hover text-caption font-bold text-text-strong" aria-hidden="true">{{ $i + 1 }}</span>
         <div class="flex min-w-0 flex-[1_1_calc(100%-3.75rem)] flex-col gap-0.5 @min-[34rem]/pl:flex-1">
             <b class="text-text-strong [overflow-wrap:anywhere]">{{ $shown }}</b>

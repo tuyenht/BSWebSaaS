@@ -8065,7 +8065,7 @@
     "admin.set.sd.chrome": "Dòng thông tin trên cùng và chân trang.",
     "admin.set.sd.places": "Địa chỉ, điện thoại, bản đồ từng nơi.",
     "admin.set.desc.chrome": "Dòng thông tin trên cùng, cách đầu trang hiện trên điện thoại và chân trang.",
-    "admin.set.desc.places": "Các nơi khác ngoài trụ sở chính. Chân trang, bản đồ và trang Liên hệ đều lấy từ danh sách này.",
+    "admin.set.desc.places": "Các nơi khác ngoài trụ sở chính.",
     "admin.set.kw.places": "chi nhánh, cơ sở, cửa hàng, văn phòng, kho, xưởng, nhà máy, showroom, bản đồ",
     "admin.chrome.title": "Đầu trang & chân trang",
     "admin.chrome.noperm_title": "Màn này chưa mở cho website",

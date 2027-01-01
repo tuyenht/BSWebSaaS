@@ -519,8 +519,8 @@ final class Places extends Component
     }
 
     /**
-     * The languages in which a text of a place is wrong: the main one for a name that is missing, else each one
-     * it is too long in. None for a field that has no languages.
+     * The languages in which a text of a place is wrong, as its message says it: each one it is too long in,
+     * else the main one for a name that is missing. None for a field that has no languages.
      *
      * @return list<string>
      */
@@ -531,11 +531,9 @@ final class Places extends Component
         }
         $texts = array_map(static fn (mixed $text): string => trim(Cast::string($text)), Cast::arr(Cast::arr($this->places[$id] ?? null)[$field] ?? null));
         $locales = app(SiteLocale::class);
-        if ($field === 'title' && ($texts[$locales->default()] ?? '') === '') {
-            return [$locales->default()];
-        }
+        $long = array_values(array_filter($locales->enabled(), static fn (string $code): bool => mb_strlen($texts[$code] ?? '') > StorefrontChrome::MAX_FOOTER_TEXT));
 
-        return array_values(array_filter($locales->enabled(), static fn (string $code): bool => mb_strlen($texts[$code] ?? '') > StorefrontChrome::MAX_FOOTER_TEXT));
+        return $long === [] && $field === 'title' && ($texts[$locales->default()] ?? '') === '' ? [$locales->default()] : $long;
     }
 
     /** @return list<string> the fields that show an error */

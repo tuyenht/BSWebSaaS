@@ -8065,7 +8065,7 @@
     "admin.set.sd.chrome": "最上部の行とフッター。",
     "admin.set.sd.places": "拠点ごとの住所、電話、地図。",
     "admin.set.desc.chrome": "最上部の情報、スマートフォンでのヘッダー表示、フッター。",
-    "admin.set.desc.places": "本社以外の拠点です。フッター、地図、お問い合わせページはこの一覧を使います。",
+    "admin.set.desc.places": "本社以外の拠点です。",
     "admin.set.kw.places": "支店, 拠点, 店舗, オフィス, 倉庫, 工場, ショールーム, 地図",
     "admin.chrome.title": "ヘッダーとフッター",
     "admin.chrome.noperm_title": "この画面はまだウェブサイト向けに公開されていません",

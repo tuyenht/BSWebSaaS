@@ -65,6 +65,19 @@ test('finds a place by any of its words, accents and case aside', () => {
     assert.deepEqual(found('   '), [[true, true], false]);
 });
 
+test('a place found stays while it is renamed, and its new name is found next', () => {
+    const { it, rows } = list(ROWS);
+    it.q = 'da nang';
+    assert.deepEqual([rows.map((el) => it.hit(el)), it.none], [[false, true], false]);
+    rows[1].dataset.find = 'Văn phòng Huế';
+    redrawn(doc.body);
+    assert.deepEqual([rows.map((el) => it.hit(el)), it.none], [[false, true], false]);
+    it.q = 'hue';
+    assert.deepEqual([rows.map((el) => it.hit(el)), it.none], [[false, true], false]);
+    it.q = 'da nang';
+    assert.deepEqual([rows.map((el) => it.hit(el)), it.none], [[false, false], true]);
+});
+
 test('the first named control that can be used takes the focus', async () => {
     const { it } = list('<button id="up" disabled>a</button><button id="down">b</button>');
     it.focusOn(['gone', 'up', 'down']);

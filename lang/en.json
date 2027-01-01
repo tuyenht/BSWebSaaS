@@ -8065,7 +8065,7 @@
     "admin.set.sd.chrome": "The top line and the footer.",
     "admin.set.sd.places": "Address, phone and map of each location.",
     "admin.set.desc.chrome": "The top line of information, how the header looks on phones, and the footer.",
-    "admin.set.desc.places": "The locations other than the head office. The footer, the maps and the Contact page all read this list.",
+    "admin.set.desc.places": "The locations other than the head office.",
     "admin.set.kw.places": "branch, site, shop, store, office, warehouse, workshop, factory, showroom, map",
     "admin.chrome.title": "Header & footer",
     "admin.chrome.noperm_title": "This screen is not open to websites yet",
