@@ -1,0 +1,224 @@
+/*
+ * sf-frame.css — what stands around the content of a page with a frame of its own (Theme\Rendering\PageFrame):
+ * the bar of links to its sections, its side column and the end of a page with no footer.
+ * Linked in the <head> only on a page whose HTML has a class from: .sf-ptoc, .sf-beside, .sf-page-end
+ * (Theme\Rendering\BlockStyles, which lists the same roots), after storefront.css.
+ */
+
+/* ───── The bar of links to the page's sections ──────────────────────────── */
+.sf-ptoc {
+    --sf-ptoc-top: 0px;
+    display: flex;
+    align-items: center;
+    position: sticky;
+    top: var(--sf-ptoc-top);
+    z-index: 10;
+    border-bottom: 1px solid color-mix(in srgb, var(--color-text) 15%, transparent);
+    background: var(--color-surface);
+}
+
+/* The header's bar stays on top while scrolling: this one sits right under it. */
+html:has(.site-header) .sf-ptoc {
+    --sf-ptoc-top: 4.5rem;
+}
+
+html:has(.sf-header--sticky) .sf-ptoc {
+    --sf-ptoc-top: 5rem;
+}
+
+/* A section a link leads to lands below the bar (and the header above it). */
+html:has(.sf-ptoc) {
+    scroll-padding-top: 4rem;
+}
+
+html:has(.site-header):has(.sf-ptoc) {
+    scroll-padding-top: 8.5rem;
+}
+
+html:has(.sf-header--sticky):has(.sf-ptoc) {
+    scroll-padding-top: 9rem;
+}
+
+.sf-ptoc__list {
+    display: flex;
+    flex: 0 1 auto;
+    gap: 0.25rem;
+    min-width: 0;
+    margin: 0;
+    margin-inline: auto;
+    padding: 0 0.5rem;
+    overflow-x: auto;
+    list-style: none;
+    scrollbar-width: none;
+}
+
+.sf-ptoc__list::-webkit-scrollbar {
+    display: none;
+}
+
+.sf-ptoc__list > li {
+    flex: 0 0 auto;
+}
+
+.sf-ptoc__link {
+    display: flex;
+    align-items: center;
+    min-height: 3rem;
+    padding: 0.1875rem 0.875rem 0;
+    border-bottom: 3px solid transparent;
+    color: var(--color-text);
+    font-size: 0.875rem;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.sf-ptoc__link[aria-current="true"] {
+    border-bottom-color: var(--color-primary-text);
+    color: var(--color-text-strong);
+}
+
+/* The list scrolls sideways and would cut a ring drawn outside it. */
+.sf-ptoc__link:focus-visible,
+.sf-ptoc__arrow:focus-visible {
+    outline: 2px solid var(--color-primary-text);
+    outline-offset: -2px;
+}
+
+.sf-ptoc__arrow {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 3rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-text);
+    cursor: pointer;
+}
+
+.sf-ptoc__arrow[hidden] {
+    display: none;
+}
+
+@media (hover: hover) {
+    .sf-ptoc__link:hover {
+        color: var(--color-primary-text);
+    }
+}
+
+/* ───── The side column ──────────────────────────────────────────────────── */
+.sf-beside__main {
+    min-width: 0;
+}
+
+.sf-beside__side {
+    display: grid;
+    align-content: start;
+    gap: 1.5rem;
+    min-width: 0;
+    padding: 0 1rem 2.5rem;
+}
+
+.sf-beside__group {
+    padding: 1rem;
+    border: 1px solid color-mix(in srgb, var(--color-text) 15%, transparent);
+    border-radius: var(--rc, 0.625rem);
+    background: var(--color-surface);
+}
+
+.sf-beside__title {
+    margin: 0 0 0.5rem;
+    color: var(--color-text-strong);
+    font-size: 0.9375rem;
+    font-weight: 700;
+    line-height: 1.4;
+}
+
+.sf-beside__list {
+    display: grid;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.sf-beside__link {
+    display: flex;
+    align-items: center;
+    min-height: 2.5rem;
+    padding: 0.5rem 0.625rem;
+    border-radius: var(--rb, 0.375rem);
+    color: var(--color-text);
+    font-size: 0.875rem;
+    line-height: 1.4;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.sf-beside__link[aria-current="page"] {
+    background: var(--color-surface-tint, color-mix(in srgb, var(--color-surface) 94%, var(--color-dark)));
+    color: var(--color-text-strong);
+    font-weight: 700;
+}
+
+.sf-beside__link:focus-visible {
+    outline: 2px solid var(--color-primary-text);
+    outline-offset: 2px;
+}
+
+@media (hover: hover) {
+    .sf-beside__link:hover {
+        color: var(--color-primary-text);
+    }
+}
+
+@media (min-width: 640px) {
+    .sf-beside__side {
+        padding-inline: 1.5rem;
+    }
+}
+
+/* The blocks beside the column lay themselves out by the window's width, so the column waits for a
+   computer's: on a tablet it stands below the page's text. */
+@media (min-width: 1024px) {
+    .sf-beside {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 19.5rem;
+        max-width: 80rem;
+        margin-inline: auto;
+    }
+
+    .sf-beside--left {
+        grid-template-columns: 19.5rem minmax(0, 1fr);
+    }
+
+    .sf-beside--left > .sf-beside__side {
+        grid-column: 1;
+        grid-row: 1;
+    }
+
+    .sf-beside__side {
+        padding-block: 3rem;
+        padding-inline: 0 1.5rem;
+    }
+
+    .sf-beside--left > .sf-beside__side {
+        padding-inline: 1.5rem 0;
+    }
+}
+
+/* ───── The end of a page with no footer ─────────────────────────────────── */
+.sf-page-end {
+    padding: 0.5rem 1.5rem;
+    background: color-mix(in srgb, var(--color-dark) 88%, black);
+    color: color-mix(in srgb, var(--color-dark) 40%, white);
+    font-size: 0.8125rem;
+    text-align: center;
+}
+
+.sf-page-end .sf-cookie-links {
+    margin-inline-start: 0;
+}

@@ -12,7 +12,8 @@ use App\Modules\Theme\Components\SectionProps;
  * Only `text` and `textarea` fields that visitors read as they are written: formatted text, links,
  * numbers and their units, codes (a pattern) and names nobody reads (`translate` off) are never listed,
  * so the page's script never offers them (admin-builder-type.js fieldOf); nor is a list another prop has
- * taken the place of (`replaced`). Which of these fields a block
+ * taken the place of (`replaced`), nor the block's name in the contents bar (group `frame`), which is not
+ * drawn in the block. Which of these fields a block
  * really draws, the page says itself (WordMarks).
  */
 final class PageTexts
@@ -43,7 +44,7 @@ final class PageTexts
      */
     private static function fields(string $path, array $spec): array
     {
-        if (($spec['replaced'] ?? false) === true) {
+        if (($spec['replaced'] ?? false) === true || ($spec['group'] ?? null) === 'frame') {
             return [];
         }
         $type = $spec['type'] ?? null;
