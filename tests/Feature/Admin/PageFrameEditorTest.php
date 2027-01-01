@@ -11,6 +11,7 @@ use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Support\MediaRefs;
@@ -404,6 +405,24 @@ it('says what a visitor would not get from the frame with the page\'s own blocks
     });
 });
 
+it('says when the side column has nothing to show, and no longer once it has', function (): void {
+    $user = pgFrEdMember();
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $group = 'Chưa có trang nào cùng nhóm với trang này';
+        $shared = 'Khối dùng chung «Cột tư vấn» chưa có nội dung';
+        $page = pgFrEdPage(pgFrEdBlocks('Một'));
+        $form = pgFrEdForm($user, $page)->call('openBuilder')->assertDontSee($group)
+            ->call('pickPageFrame', 'side')->assertSee($group)->assertDontSee($shared)
+            ->call('setPageFrame', 'side_from', 'shared')->assertSee($shared)->assertDontSee($group);
+
+        $child = pgFrEdPage(pgFrEdBlocks('Hai'), slug: 'trang-con');
+        $child->update(['parent_id' => $page->id, 'status' => 'published', 'published_at' => now()]);
+        $child->translations()->update(['status' => 'published']);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/khuyen-mai/trang-con', 'entry_id' => $child->id]);
+        $form->call('setPageFrame', 'side_from', 'group')->assertDontSee($group)->assertDontSee($shared);
+    });
+});
+
 it('lists the sections of the contents bar with their short names, and hides and shows one by its id', function (): void {
     $user = pgFrEdMember();
     app(Tenancy::class)->enter(1, function () use ($user): void {
@@ -427,11 +446,12 @@ it('lists the sections of the contents bar with their short names, and hides and
     });
 });
 
-it('opens a page for the same number of queries with a frame and without, in the builder too', function (): void {
+it('opens a page for the same number of queries with a frame and without, a side column alone costing two more', function (): void {
     $user = pgFrEdMember();
     app(Tenancy::class)->enter(1, function () use ($user): void {
         $plain = pgFrEdPage(pgFrEdBlocks('Một'), slug: 'mot');
-        $framed = pgFrEdPage(pgFrEdBlocks('Một'), ['frame' => ['head' => 'none', 'foot' => 'none', 'toc' => true, 'side' => 'left']], slug: 'hai');
+        $framed = pgFrEdPage(pgFrEdBlocks('Một'), ['frame' => ['head' => 'none', 'foot' => 'none', 'toc' => true]], slug: 'hai');
+        $beside = pgFrEdPage(pgFrEdBlocks('Một'), ['frame' => ['side' => 'left']], slug: 'ba');
         $count = function (Entry $page) use ($user): int {
             DB::enableQueryLog();
             DB::flushQueryLog();
@@ -440,6 +460,7 @@ it('opens a page for the same number of queries with a frame and without, in the
             return count(DB::getQueryLog());
         };
         $count($plain);
-        expect($count($framed))->toBe($count($plain));
+        expect($count($framed))->toBe($count($plain))
+            ->and($count($beside))->toBe($count($plain) + 2); // the page's place in the tree, and its group
     });
 });

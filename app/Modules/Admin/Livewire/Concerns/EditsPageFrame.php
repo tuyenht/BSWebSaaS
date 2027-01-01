@@ -9,7 +9,10 @@ use App\Modules\Admin\Support\Entries\PageFrameNames;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\Settings\SiteChromeAccess;
 use App\Modules\Cms\Enums\PageKind;
+use App\Modules\Cms\Models\Entry;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Storefront\Support\PageGroup;
+use App\Modules\Storefront\Support\SlotContext;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\HiddenBlocks;
@@ -316,8 +319,21 @@ trait EditsPageFrame
         if ($frame['toc'] && $named < PageFrame::TOC_MIN && ! array_any($shown, BlockReference::is(...))) {
             $warnings[] = Cast::string(__('entries.fr.w_toc', ['min' => PageFrame::TOC_MIN, 'n' => $named]));
         }
+        if ($frame['side'] !== 'none' && $this->sideIsEmpty($frame['side_from'])) {
+            $warnings[] = Cast::string(__($frame['side_from'] === 'group' ? 'entries.fr.w_side_group' : 'entries.fr.w_side_shared'));
+        }
 
         return $warnings;
+    }
+
+    /** Whether the side column has nothing to show on the page as it is stored: the website's own two sources. */
+    private function sideIsEmpty(string $from): bool
+    {
+        $page = $this->ulid === null ? null : Entry::query()->where('ulid', $this->ulid)->first(['id', 'site_id', 'parent_id']);
+
+        return $page !== null && ($from === 'group'
+            ? app(PageGroup::class)->of($page, $this->locale) === []
+            : app(SlotContext::class)->blocks(['post_aside'], $this->locale, null) === []);
     }
 
     /** Whether a block gives the visitor somewhere to go: a call, a form, a list of links, a button of its own or of a slide. */

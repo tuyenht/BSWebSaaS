@@ -49,6 +49,7 @@ final class BlockStyles
         'resources/css/sf-footer-links.css' => ['sf-cookie-links'],
         'resources/css/sf-frame.css' => ['sf-ptoc', 'sf-beside', 'sf-page-end'],
         'resources/css/sf-trial.css' => ['sf-trl', 'sf-ad'],
+        'resources/css/sf-rows.css' => ['sf-rw'],
     ];
 
     /** Every block stylesheet between the markers (the head's default, before the page is narrowed). */

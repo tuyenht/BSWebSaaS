@@ -6,7 +6,7 @@ import { JSDOM } from 'jsdom';
 
 let load = 0;
 
-const html = `<nav data-sf-side>
+const html = `<style>.sf-hc__row--more { display: none } .is-all .sf-hc__row--more { display: flex } .sf-hc__row--more.shown { display: flex }</style><nav data-sf-side>
     <button type="button" data-sf-side-toggle aria-expanded="false">Danh mục</button>
     <ul>
         <li class="sf-hc__row" data-sf-side-row id="a"><a class="sf-hc__link" href="#a">A</a><div class="sf-hc__sub"><ul><li><a href="#a1" id="a1">Under A</a></li></ul></div></li>
@@ -146,7 +146,7 @@ test('on a touch screen a panel closed with a second tap is told closed', async 
 });
 
 test('rows of the other kind of screen count for nothing: no panel, no focus', async () => {
-    const { $, fire } = await start(true, { more: '<style>#a li, #c { display: none }</style>' });
+    const { $, fire } = await start(true, { more: '<style>#a li, [data-sf-side] #c { display: none }</style>' });
     const link = $('#a .sf-hc__link');
     assert.equal(link.hasAttribute('aria-expanded'), false);
     fire(link, 'pointerdown', { pointerType: 'touch' });
@@ -154,4 +154,21 @@ test('rows of the other kind of screen count for nothing: no panel, no focus', a
     $('#c').insertAdjacentHTML('afterend', '<li class="sf-hc__row sf-hc__row--more" id="d"><a class="sf-hc__link" href="#d">D</a></li>');
     fire($('[data-sf-side-all]'), 'click');
     assert.equal(document.activeElement, $('#d .sf-hc__link'));
+});
+
+test('the focus skips a row that waits only on the other kind of screen: it was there already', async () => {
+    const { $, fire } = await start(true);
+    $('#c').classList.add('shown');
+    $('#c').insertAdjacentHTML('afterend', '<li class="sf-hc__row sf-hc__row--more" id="d"><a class="sf-hc__link" href="#d">D</a></li>');
+    fire($('[data-sf-side-all]'), 'click');
+    assert.equal(document.activeElement, $('#d .sf-hc__link'));
+});
+
+test('a panel closed with Esc under a resting mouse stays closed when the focus leaves the list', async () => {
+    const { $, fire } = await start(true);
+    fire($('#a'), 'mouseenter');
+    $('#b .sf-hc__link').focus();
+    fire($('#b .sf-hc__link'), 'keydown', { key: 'Escape' });
+    $('#prev').focus();
+    assert.equal($('#a').classList.contains('is-shut'), true);
 });

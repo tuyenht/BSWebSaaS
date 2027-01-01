@@ -42,7 +42,7 @@ final readonly class BrandImages
 
     /**
      * @param  array<string, mixed>|null  $identity
-     * @return array{images: array{logo: string|null, logo_dark: string|null, favicon: string|null, og_image: string|null}, ogSize: array{0: int, 1: int}|null}
+     * @return array{images: array{logo: string|null, logo_dark: string|null, favicon: string|null, og_image: string|null}, ogSize: array{0: int, 1: int}|null, logos: array<string, array{src: string, width: int|null, height: int|null}|null>}
      */
     private function resolve(?array $identity): array
     {
@@ -59,6 +59,12 @@ final readonly class BrandImages
             $key = isset($ids[$slot]) ? ($keys[$ids[$slot]] ?? null) : null;
             $images[$slot] = is_string($key) && $key !== '' ? $this->urls->url($key, $width) : null;
         }
+        $logos = [];
+        foreach (['logo', 'logo_dark'] as $slot) {
+            $row = isset($ids[$slot]) ? ($rows[$ids[$slot]] ?? null) : null;
+            $logos[$slot] = $row === null || $images[$slot] === null ? null
+                : ['src' => $images[$slot], 'width' => is_int($row->width) && $row->width > 0 ? $row->width : null, 'height' => is_int($row->height) && $row->height > 0 ? $row->height : null];
+        }
         $images['logo_dark'] ??= $images['logo'];
 
         // The share image's shown size: the master's size, scaled down to the width the address asks for (never enlarged).
@@ -69,7 +75,7 @@ final readonly class BrandImages
             $ogSize = [$shown, max(1, (int) round($og->height * $shown / $og->width))];
         }
 
-        return ['images' => $images, 'ogSize' => $ogSize];
+        return ['images' => $images, 'ogSize' => $ogSize, 'logos' => $logos];
     }
 
     /**
@@ -95,7 +101,9 @@ final readonly class BrandImages
 
     /**
      * The identity with the four addresses under the keys the theme reads (`logo`, `logo_dark`,
-     * `favicon`, `og_image`), the ids taken out; null stays null.
+     * `favicon`, `og_image`), the ids taken out; null stays null. `logos` holds the two logos as the site
+     * set them, each with its picture's size and null for one it does not have (`logo_dark` alone
+     * cannot tell: it falls back to the normal logo).
      *
      * @param  array<string, mixed>|null  $identity
      * @return array<string, mixed>|null
@@ -106,10 +114,10 @@ final readonly class BrandImages
             return null;
         }
 
-        ['images' => $resolved, 'ogSize' => $ogSize] = $this->resolve($identity);
+        ['images' => $resolved, 'ogSize' => $ogSize, 'logos' => $logos] = $this->resolve($identity);
         $images = array_filter($resolved, fn (?string $url): bool => $url !== null);
         unset($identity['media_ids']);
 
-        return [...$identity, ...$images, ...($ogSize !== null && isset($images['og_image']) ? ['og_image_width' => $ogSize[0], 'og_image_height' => $ogSize[1]] : [])];
+        return [...$identity, ...$images, 'logos' => $logos, ...($ogSize !== null && isset($images['og_image']) ? ['og_image_width' => $ogSize[0], 'og_image_height' => $ogSize[1]] : [])];
     }
 }
