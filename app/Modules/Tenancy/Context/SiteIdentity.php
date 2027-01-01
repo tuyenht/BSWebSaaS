@@ -258,7 +258,8 @@ final readonly class SiteIdentity
     }
 
     /**
-     * Drop null and blank values, so a missing field never overrides one that is set.
+     * Drop null and blank values (a text of spaces alone too, which a content pack can store), so a missing field
+     * never overrides one that is set.
      *
      * @param  array<array-key, mixed>  $values
      * @return array<string, mixed>
@@ -267,7 +268,7 @@ final readonly class SiteIdentity
     {
         $filled = [];
         foreach ($values as $key => $value) {
-            if ($value !== null && $value !== '' && $value !== []) {
+            if ($value !== null && $value !== [] && ! (is_string($value) && trim($value) === '')) {
                 $filled[(string) $key] = $value;
             }
         }
