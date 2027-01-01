@@ -162,6 +162,12 @@ final class PageTemplateLibrary
         return array_map(static fn (array $group): array => ['group' => $group['group'], 'keys' => $group['keys']], $out);
     }
 
+    /** A group's name as the dialogs' chips and headings say it: «Ngành · Giáo dục» → «Giáo dục». */
+    public static function shortGroup(string $group): string
+    {
+        return explode(' · ', preg_replace('/^Ngành · /u', '', $group) ?? $group)[0];
+    }
+
     /** Lower case without Vietnamese marks: «Nhà hàng» and «nha hang» read the same. */
     public static function fold(string $text): string
     {

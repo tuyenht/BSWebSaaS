@@ -3099,6 +3099,96 @@ export function rankTemplates(rows, query) {
 }
 
 /**
+ * What the two dialogs of ready-made pages and blocks list (board 27), by the chip pressed or the search:
+ * `rows` maps each key, in the library's order, to [folded name, folded name + description + group,
+ * group index ('blank' for an empty block), place among the most picked (0: not one)]. Returns the
+ * sections in the order drawn, each under its heading (`head`: a group index, 'hot', 'results' or
+ * 'blank'), and how many cards they hold. A search looks through everything whatever chip is pressed: the
+ * templates ranked and by group (rankTemplates), the blocks (`flat`) in one list, the empty ones after.
+ */
+export function dialogSections(rows, chip, query, flat = false) {
+    const keys = Object.keys(rows);
+    const q = fold(query);
+    const out = (sections) => {
+        const kept = sections.filter((one) => one.keys.length > 0);
+
+        return { sections: kept, n: kept.reduce((n, one) => n + one.keys.length, 0) };
+    };
+    const blank = (k) => rows[k][2] === 'blank';
+    const groups = [...new Set(keys.filter((k) => !blank(k)).map((k) => rows[k][2]))];
+    const inGroup = (g, from = keys) => ({ head: String(g), keys: from.filter((k) => rows[k][2] === g) });
+
+    if (q !== '') {
+        const words = q.split(/\s+/);
+        if (flat) {
+            const hits = keys.filter((k) => words.every((w) => rows[k][1].includes(w)));
+
+            return out([{ head: 'results', keys: hits.filter((k) => !blank(k)) }, inGroup('blank', hits)]);
+        }
+        const { order, gorder } = rankTemplates(rows, q);
+        const ranked = Object.keys(order).sort((a, b) => order[a] - order[b]);
+
+        return out(Object.keys(gorder).sort((a, b) => gorder[a] - gorder[b]).map((g) => inGroup(Number(g), ranked)));
+    }
+    if (chip === 'hot') {
+        const hot = keys.filter((k) => rows[k][3] > 0).sort((a, b) => rows[a][3] - rows[b][3]);
+        if (hot.length > 0) {
+            return out([{ head: 'hot', keys: hot }]);
+        }
+        chip = 'all';
+    }
+    if (chip === 'all') {
+        return out([...groups.map((g) => inGroup(g)), inGroup('blank')]);
+    }
+
+    return out([inGroup(chip === 'blank' ? 'blank' : Number(chip))]);
+}
+
+/**
+ * Puts the headings (`data-head`) and cards (`data-key`) of a dialog's list in the order of `sections` and
+ * hides the rest: moved, not restyled, so the keyboard goes through them as they are seen.
+ */
+export function placeCards(grid, sections) {
+    const parts = [...grid.children];
+    const byId = new Map(parts.map((el) => [el.dataset.head !== undefined ? 'h:' + el.dataset.head : 'k:' + el.dataset.key, el]));
+    const shown = new Set();
+    sections.forEach(({ head, keys }) => ['h:' + head, ...keys.map((k) => 'k:' + k)].forEach((id) => {
+        const el = byId.get(id);
+        if (el) {
+            grid.appendChild(el);
+            el.hidden = false;
+            shown.add(el);
+        }
+    }));
+    parts.forEach((el) => {
+        if (!shown.has(el)) {
+            el.hidden = true;
+        }
+    });
+}
+
+// The small pictures: their drawing is fetched when a dialog first opens, and drawn then, never with the page.
+const pictures = (cfg, height) => ({
+    draw: null,
+
+    async paint() {
+        try {
+            this.draw ??= (await import('./builder-thumbs.js')).thumbStyle;
+        } catch {
+            // a lost download: the cards keep their words, the next opening tries again
+        }
+    },
+
+    pic(key) {
+        return this.draw && cfg.thumbs?.[key] ? this.draw(cfg.thumbs[key], height, cfg.colours) : '';
+    },
+
+    place(grid, sections) {
+        placeCards(grid, sections);
+    },
+});
+
+/**
  * A sentence with its :name, :page, :n and :m filled in one pass (a name holding ":n" stays as written).
  */
 export function fill(text, vars) {
@@ -3153,35 +3243,36 @@ export function lostKey(err) {
  */
 export function tplPick(cfg) {
     return {
+        ...pictures(cfg, 190),
         tp: false,
         q: '',
+        chip: 'hot',
         busy: null,
         error: '',
         ask: null,
-        v: { order: {}, gorder: {}, n: 0 },
+        v: { sections: [], n: 0 },
 
         init() {
             this.$watch('q', () => {
                 this.calc();
                 this.error = '';
             });
+            this.$watch('chip', () => this.calc());
             this.calc();
         },
 
         open() {
             this.q = '';
+            this.chip = 'hot';
             this.error = '';
             this.ask = null;
             this.calc();
             this.tp = true;
+            this.paint();
         },
 
         calc() {
-            this.v = rankTemplates(cfg.rows, this.q);
-        },
-
-        shown(k) {
-            return k in this.v.order;
+            this.v = dialogSections(cfg.rows, this.chip, this.q);
         },
 
         live() {
@@ -3406,18 +3497,54 @@ export function pageCode(cfg) {
  */
 export function insPick(cfg) {
     return {
+        ...pictures(cfg, 90),
         ip: false,
+        q: '',
+        chip: 'hot',
+        v: { sections: [], n: 0 },
         at: null,
         busy: null,
         error: '',
         why: '', // what a call that did not come back says
         say: cfg.say,
 
+        init() {
+            this.$watch('q', () => {
+                this.calc();
+                this.error = '';
+            });
+            this.$watch('chip', () => this.calc());
+            this.calc();
+        },
+
         open(detail) {
             const at = detail && detail.at;
             this.at = Number.isInteger(at) && at >= 0 ? at : null;
             this.error = '';
+            this.q = '';
+            this.chip = 'hot';
+            this.calc();
             this.ip = true;
+            this.paint();
+        },
+
+        calc() {
+            this.v = dialogSections(cfg.rows ?? {}, this.chip, this.q, true);
+        },
+
+        live() {
+            if (this.busy !== null) {
+                return this.say.going;
+            }
+            if (this.q.trim() === '') {
+                return '';
+            }
+
+            return this.v.n === 0 ? this.none() : this.say.hits.replace(':n', this.v.n);
+        },
+
+        none() {
+            return (this.say.none ?? '').replace(':q', this.q.trim());
         },
 
         shared() {

@@ -2,11 +2,11 @@
 
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\PageTemplateLibrary;
+use App\Modules\Admin\Support\Builder\PageThumbnails;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
-
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale as SiteLocaleRow;
@@ -157,4 +157,22 @@ it('offers the blocks that list product categories only once the website has one
             $form->assertSeeHtml('data-ins-preset="'.$key.'"');
         }
     });
+});
+
+it('draws both dialogs with their chips, the frame a template brings, and only the outline of each picture', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $html = tplFrForm(tplFrMember(), tplFrPage())->call('openBuilder')
+            ->assertSee(__('entries.tpl.chip_hot'))->assertSee(__('entries.tpl.quick'))->assertSee(__('entries.ins.chip_blank'))
+            ->assertSee(__('entries.tpl.frame_badge', ['name' => __('entries.fr.p_ads')]))
+            ->assertSeeHtml('data-ready-open')
+            ->html();
+
+        // no picture is drawn on the server: the browser draws them when a dialog opens
+        expect($html)->not->toContain('data:image/svg')->toContain('x-bind:style="pic(');
+    });
+
+    expect(PageThumbnails::outline([
+        ['type' => 'hero_slider', 'props' => ['heading' => 'Một', 'cat_from' => 'none', 'slides' => [[], []]]],
+        ['type' => 'features', 'props' => ['heading' => 'Hai', 'items' => [[], [], []], 'variant' => 'top-rule']],
+    ]))->toBe([['hero_slider', ['heading' => 1]], ['features', ['heading' => 1, 'items' => 3, 'variant' => 'top-rule']]]);
 });

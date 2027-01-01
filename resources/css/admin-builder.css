@@ -2624,41 +2624,82 @@ body.sorting .pb-rows__end {
     }
 }
 
-/* «Mẫu trang dựng sẵn» dialog (board 27:954-978, builder/templates): groups in caps, two cards a row
-   from 600px, each with a tinted 40px glyph square, its name and what it holds. The search reorders
-   groups and cards with `order`. */
-.tpl-pick__gh {
-    margin: 6px 0 0;
-    font-size: var(--text-caption);
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
-    color: var(--color-text-muted);
+/* «Mẫu trang dựng sẵn» and «Chọn khối để chèn» (board 27, builder/templates and builder/insert): a row
+   of chips, then one grid of headings and cards, each card its small picture over its name and what it
+   holds. Templates are 4 to a row, 3 under 900px; blocks 3; both 2 under 700px and 1 under 380px */
+.pick-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
 }
 
-.tpl-pick__grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+.pick-chip {
+    min-height: 2.25rem;
+    padding: 0 0.75rem;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 2rem;
+    background: var(--color-surface);
+    color: var(--color-text);
+    font: inherit;
+    font-size: var(--text-caption);
+    font-weight: 600;
+    cursor: pointer;
 
-    @media (min-width: 600px) {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+    &[aria-pressed='true'] {
+        border-color: var(--color-primary);
+        background: var(--color-primary);
+        color: var(--color-on-primary);
     }
 }
 
-.tpl-pick__card {
+.pick-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+
+    & > * {
+        min-width: 0;
+    }
+
+    /* the cards and headings left out of what is listed */
+    & > [hidden] {
+        display: none;
+    }
+
+    @media (max-width: 700px) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    @media (max-width: 380px) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.pick-grid--four {
+    @media (min-width: 900px) {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+.pick-grid__h {
+    grid-column: 1 / -1;
+    margin: 0.25rem 0 0;
+    font-size: var(--text-body);
+    font-weight: 700;
+    color: var(--color-text-strong);
+}
+
+.pick-card {
     display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    min-height: var(--spacing-hit);
-    padding: 14px;
-    border: 1px solid var(--color-border);
-    border-radius: 10px;
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 0.625rem;
     background: var(--color-surface);
     font: inherit;
     text-align: start;
     cursor: pointer;
-    transition: border-color 0.12s, background-color 0.12s;
 
     &:hover {
         border-color: var(--color-primary-text);
@@ -2670,91 +2711,66 @@ body.sorting .pb-rows__end {
     }
 }
 
-.tpl-pick__ic {
-    width: 40px;
-    height: 40px;
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 9px;
-    background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
-    color: var(--color-primary-text);
+/* the picture is drawn on white in either colour scheme, its edge kept by the border */
+.pick-card__th {
+    display: block;
+    width: 100%;
+    aspect-ratio: 160 / 90;
+    border-bottom: 1px solid var(--color-border);
+    background: #fff;
 }
 
-.tpl-pick__tx {
+.pick-card__th--page {
+    aspect-ratio: 160 / 190;
+
+    @media (max-width: 380px) {
+        aspect-ratio: 160 / 110;
+    }
+}
+
+.pick-card__tx {
     display: flex;
     flex-direction: column;
+    gap: 0.1875rem;
     min-width: 0;
+    padding: 0.625rem 0.75rem 0.75rem;
+    font-size: var(--text-caption);
+    line-height: 1.45;
+    color: var(--color-text-muted);
+    overflow-wrap: anywhere;
 }
 
-.tpl-pick__n {
-    font-size: var(--text-body);
+.pick-card__n {
     font-weight: 700;
+    line-height: 1.35;
     color: var(--color-text-strong);
 }
 
-.tpl-pick__d {
-    margin-top: 2px;
-    font-size: var(--text-caption);
-    line-height: 1.5;
-    color: var(--color-text-muted);
+.pick-card__fr {
+    align-self: flex-start;
+    margin-top: 0.25rem;
+    padding: 0.125rem 0.5rem;
+    border-radius: 1rem;
+    background: var(--color-surface-hover);
+    color: var(--color-text);
+    font-weight: 600;
 }
 
-.tpl-pick__go {
-    margin-top: 6px;
-    font-size: var(--text-caption);
+.pick-card__go {
     font-weight: 600;
     color: var(--color-primary-text);
 }
 
-/* «Chọn khối để chèn» (board 27:931-950, builder/insert): two cards a row at every width, as the board
-   draws it, each a 36px glyph square, its name and what it holds (both wrap, never cut); «Khối trống» and
-   each group of «Khối dựng sẵn» under a caps caption */
-.ins-pick__grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+.pick-card--blank {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+    padding-inline-start: 0.75rem;
 }
 
-.ins-pick__gh {
-    grid-column: 1 / -1;
-    margin: 6px 0 0;
-    font-size: var(--text-caption);
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
-    color: var(--color-text-muted);
-}
-
-.ins-pick__h {
-    grid-column: 1 / -1;
-    margin: 8px 0 0;
-    font-size: var(--text-body);
-    font-weight: 700;
-    color: var(--color-text-strong);
-}
-
-.pb-lib.pb-lib--box {
-    padding: 12px;
-    border-radius: 10px;
-
-    .pb-lib__ic {
-        width: 36px;
-        height: 36px;
-    }
-
-    &.pb-lib--ref {
-        border-style: solid;
-    }
-
-    &[aria-busy='true'] {
-        cursor: progress;
-    }
-}
-
-.pb-lib__ic.ins-pick__ic {
-    background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+.pick-card__ic {
+    display: inline-flex;
+    flex-shrink: 0;
     color: var(--color-primary-text);
 }
 
