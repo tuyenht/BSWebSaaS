@@ -10,6 +10,7 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLocaleContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
@@ -554,6 +555,17 @@ it('is found in the settings search by every word for a place', function (string
     $this->actingAs(placesScreenMember());
     expect((string) json_encode($this->getJson('http://a.test/admin/search/quick?q='.urlencode($word))->assertOk()->json(), JSON_UNESCAPED_SLASHES))->toContain('/admin/settings/places');
 })->with(['chi nhánh', 'cơ sở', 'cửa hàng', 'văn phòng', 'kho', 'xưởng', 'nhà máy', 'showroom', 'bản đồ']);
+
+it('keeps a stored map link of the longest length whole when another field is edited', function (): void {
+    config(['cms.map_hosts' => ['maps.app.goo.gl']]);
+    $url = str_pad('https://maps.app.goo.gl/', SafeLink::MAX_LENGTH, 'a');
+    placesScreenPut(['factories' => [['key' => 'kho', 'title' => ['vi' => 'Kho'], 'map_url' => $url]]]);
+    placesScreenOn(function (Testable $lw): void {
+        $id = $lw->instance()->order[0];
+        $lw->call('toggle', $id)->set("places.{$id}.phone", '0912 345 678')->call('save')->assertHasNoErrors()->assertReturned(true);
+    });
+    expect(placesScreenFooter()['factories'][0])->toMatchArray(['map_url' => $url, 'phone' => '0912 345 678']);
+});
 
 it('says which map links it takes, as the platform is set', function (array $hosts, string $url, bool $taken): void {
     config(['cms.map_hosts' => $hosts]);

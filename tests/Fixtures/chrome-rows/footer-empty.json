@@ -1,0 +1,25 @@
+{
+    "about": "Rows saved with none left: only the copyright line shows.",
+    "part": "footer",
+    "locale": "vi",
+    "default": "vi",
+    "saves": true,
+    "stored": {
+        "rows_version": 1,
+        "rows": []
+    },
+    "drawn": {
+        "rows": [],
+        "phoneRow": null,
+        "drawer": [],
+        "copyright": {
+            "holder": null,
+            "startYear": null,
+            "creditLabel": null,
+            "creditUrl": null,
+            "align": "l",
+            "bg": "dark",
+            "links": ""
+        }
+    }
+}

@@ -439,6 +439,13 @@ it('refuses a branch list the settings check refuses', function (array $change, 
     'a picture slot not in media.json' => [['image_media_id' => ['media' => 'nowhere']], "setting:storefront.footer: image slot 'nowhere' is not in media.json"],
 ]);
 
+it('refuses the mark of a website that only saved its places, and still checks the footer beside it', function (): void {
+    ContentPacks::edit($this->folder, 'settings.json', fn (array $data): array => ['items' => [...$data['items'], ['key' => 'setting:storefront.footer', 'value' => ['places_only' => true, 'copyright' => ['start_year' => 'năm nay']]]]]);
+
+    $problems = implode("\n", cpProblems());
+    expect($problems)->toContain("setting:storefront.footer: 'places_only' is the website's own mark")->and($problems)->toContain('copyright.start_year is not a year');
+});
+
 it('reports a bad picture and a bad branch list in the same run', function (): void {
     cpFooter($this->folder, [
         ['key' => 'nha-may-1', 'title' => ['vi' => 'Nhà máy 1'], 'image_media_id' => 12],

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Settings;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\SafeLink;
 
 /**
  * The «Đầu trang & chân trang» screen's form, to and from what `storefront.header` and
@@ -30,8 +31,8 @@ final class SiteChromeDraft
     /** The form's footer texts → where the setting keeps them. */
     public const array FOOTER_TEXTS = ['about' => 'about', 'issuer' => 'legal.license_issuer', 'holder' => 'copyright.holder', 'credit' => 'credit.label'];
 
-    /** Longer input than this is cut before it is checked (every limit is far below it). */
-    private const int MAX_INPUT = 2000;
+    /** Longer input than this is cut before it is checked: no field takes more, and a stored link of the longest length stays whole. */
+    private const int MAX_INPUT = SafeLink::MAX_LENGTH;
 
     /** @return array{sticky: bool, text_size: bool, mobile_corner: string} */
     public static function header(mixed $stored): array

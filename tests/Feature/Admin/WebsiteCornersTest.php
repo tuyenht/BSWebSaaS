@@ -258,6 +258,7 @@ it('has every storefront corner follow the choice, or says why it does not', fun
         'sf-product .product-toc__arrow' => $circle,
         'sf-rail .sf-rail__btn::before' => $circle,
         'sf-rail .sf-rail__dots > span' => 'a slider dot',
+        'sf-rows .sf-rw__lang img' => $mark,
         'sf-search .sf-ssug__bar' => $mark,
         'sf-search .sf-ssug__keys kbd' => $mark,
         'sf-slider .sf-slider__btn' => $circle,
