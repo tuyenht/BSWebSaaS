@@ -15885,7 +15885,7 @@
     "admin.aic.pr_cache_blank": "Ô để trống được tạm tính: dùng giá bộ nhớ đệm trong cấu hình máy chủ nếu giá đầu vào ở đó trùng giá đầu vào ở đây; không thì ghi đệm = 1,25 × giá đầu vào:write, đọc đệm = giá đầu vào:read. Tạm tính thường cao hơn giá thật, nên nhập ngay khi biết giá.",
     "admin.aic.pr_wrong_from": "Chọn ngày giá mới bắt đầu có hiệu lực: từ hôm nay, không quá hai năm tới.",
     "admin.aic.pr_wrong_seen": "Số tiền vừa thay đổi trong lúc bấm nên giá mới chưa được lưu. Xem lại các số rồi bấm «Thêm giá mới» lần nữa.",
-    "admin.aic.pr_wrong_stale": "Vừa có người khác thêm giá cho model này nên giá của bạn chưa được lưu. Danh sách giá và các ô chưa sửa đã được cập nhật: xem lại rồi bấm «Thêm giá mới» lần nữa.",
+    "admin.aic.pr_wrong_stale": "Model này vừa có thêm một giá khác nên giá của bạn chưa được lưu. Danh sách giá và các ô chưa sửa đã được cập nhật: xem lại rồi bấm «Thêm giá mới» lần nữa.",
     "admin.aic.pr_wrong_price": "Giá phải là số lớn hơn 0 và không quá 1000, ví dụ 0,75.",
     "admin.aic.pr_wrong_optional": "Giá phải là số lớn hơn 0 và không quá 1000, ví dụ 0,75. Để trống nếu nhà cung cấp không tính phí khoản này.",
     "admin.aic.pr_wrong_cache": "Giá bộ nhớ đệm phải là số lớn hơn 0, ví dụ 0,1. Để trống nếu chưa biết giá.",

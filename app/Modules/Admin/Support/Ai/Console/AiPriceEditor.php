@@ -254,6 +254,13 @@ final readonly class AiPriceEditor
         return $from;
     }
 
+    /** The moment the nearest price to come after $from begins, or null: from then on it takes the place of this one. */
+    public function nextAfter(string $ulid, CarbonImmutable $from): ?CarbonImmutable
+    {
+        return AiModelPrice::query()->where('channel_id', $this->find($ulid)->id)->where('effective_from', '>', $from)->notCorrected()
+            ->orderBy('effective_from')->first(['effective_from'])?->effective_from->toImmutable();
+    }
+
     /**
      * The moment, in UTC, a price for $day begins: today from now on, a later day as it starts. A price for a day that
      * has one is a correction: where that one would begin later or at the same moment, it begins a second after it, so

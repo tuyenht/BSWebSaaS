@@ -10,7 +10,6 @@ use App\Modules\Admin\Support\Ai\Console\AiPriceEditor;
 use App\Modules\Admin\Support\Ai\Console\AiPricesChanged;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
-use Carbon\CarbonImmutable;
 use Livewire\Attributes\Locked;
 
 /**
@@ -125,7 +124,8 @@ trait EditsAiPrices
         } catch (AiPricesChanged) {
             $channel = $prices->find($this->prUlid);
             $this->readPrices($channel);
-            if ($this->fillPrices($prices->before($channel, $this->prFrom) ?? [])) {
+            $before = $prices->before($channel, $this->prFrom);
+            if ($before !== null && $this->fillPrices($before)) {
                 $this->prRefilled = $this->prFrom;
             }
             $this->addError('prFrom', __('admin.aic.pr_wrong_stale'));
@@ -140,14 +140,14 @@ trait EditsAiPrices
         }
         $name = $this->prName;
         // the nearest price to come after this one: it counts whole, with amounts of its own
-        $next = array_find($this->prHistory, static fn (array $row): bool => $row['state'] === 'next' && CarbonImmutable::parse($row['from'])->gt($from));
+        $next = $prices->nextAfter($this->prUlid, $from);
         $this->closePrice();
         $time = app(SiteTime::class);
         // it waits for a price that begins later today: the day alone would say it counts already
         $later = $from->isAfter(now()->addSeconds(5)) && $time->forDisplay($from)?->isSameDay($time->now()) === true;
         $words = ['name' => $name, 'date' => $time->forDisplay($from)?->format($later ? 'H:i d/m/Y' : 'd/m/Y') ?? ''];
         $this->notify($next === null ? __('admin.aic.pr_added', $words)
-            : __('admin.aic.pr_added_until', [...$words, 'next' => $time->forDisplay(CarbonImmutable::parse($next['from']))?->format('d/m/Y') ?? '']));
+            : __('admin.aic.pr_added_until', [...$words, 'next' => $time->forDisplay($next)?->format('d/m/Y') ?? '']));
     }
 
     private function readPrices(AiModelChannel $channel): void

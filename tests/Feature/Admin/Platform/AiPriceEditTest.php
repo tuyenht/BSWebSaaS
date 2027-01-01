@@ -245,6 +245,11 @@ it('says from which day a price planned before takes the place of the one just a
         ->assertSet('toast', __('admin.aic.pr_added', ['name' => 'Claude Haiku 4.5', 'date' => '01/02/2027']));
     $words = ['name' => 'Claude Haiku 4.5', 'next' => '01/02/2027'];
     apxTyped($this->admin, $this->haiku, ['read' => '0,1'])->call('savePrice')->assertSet('toast', __('admin.aic.pr_added_until', [...$words, 'date' => '20/12/2026']));
+    // also where more are planned than the list holds
+    foreach (range(2, 8) as $day) {
+        apxTyped($this->admin, $this->haiku, ['in' => (string) $day], "2027-01-0{$day}")->call('savePrice')->assertHasNoErrors();
+    }
+    expect(apxTyped($this->admin, $this->haiku, ['in' => '9'], '2027-01-08')->call('savePrice')->get('toast'))->toContain('01/02/2027');
     // a correction of the planned one has none after it
     apxTyped($this->admin, $this->haiku, ['read' => '0,1'], '2027-02-01')->call('savePrice')
         ->assertSet('toast', __('admin.aic.pr_added', ['name' => 'Claude Haiku 4.5', 'date' => '01/02/2027']));
@@ -321,7 +326,7 @@ it('says that the amounts changed with the day, and saves none that was not on t
 
     // an amount typed on while the save was on its way, with no day changed
     apxTyped($this->admin, $this->haiku, ['in' => '25'])->call('savePrice', ['in' => '2', 'out' => '5', 'write' => '', 'read' => ''])
-        ->assertHasErrors('prFrom')->assertSet('prTyped.in', '25')->assertSeeHtml('wire:loading.attr="readonly"');
+        ->assertHasErrors('prFrom')->assertSet('prTyped.in', '25')->assertSeeHtml('wire:loading.attr="readonly" wire:target="prFrom,savePrice"');
     expect(apxPrices($this->haiku))->toHaveCount(1);
 });
 
@@ -426,6 +431,15 @@ it('asks the second of two people to look again at the prices the first one chan
     expect(array_slice(array_column(apxPrices($this->haiku), 1, 0), 1, null, true))->toBe([APX_NOW => 2_000_000, '2026-12-20 05:00:01' => 3_000_000]);
     $this->travel(1)->seconds();
     expect(apxInput())->toBe(3_000_000);
+});
+
+it('leaves the fields alone after a price added in the meantime, where none counts on the day chosen', function (): void {
+    $bedrock = apxChannel('global.anthropic.claude-sonnet-5-5');
+    expect(apxPrices($bedrock))->toBe([]);
+    apxTyped($this->admin, $bedrock, ['in' => '3', 'out' => '15'], '2027-02-01')->call('savePrice')->assertHasNoErrors();
+    $screen = apxScreen($this->admin)->call('openPrice', $bedrock->ulid)->set('prFrom', '2026-12-20')->assertSet('prTyped.in', '3');
+    apxTyped(apxPerson('super_admin'), $bedrock, ['in' => '4', 'out' => '20'], '2027-02-01')->call('savePrice')->assertHasNoErrors();
+    $screen->call('savePrice')->assertHasErrors('prFrom')->assertSet('prTyped.in', '3')->assertSet('prTyped.out', '15')->assertSet('prRefilled', '');
 });
 
 it('waits for a price of the same channel that is being added, then begins after it', function (): void {

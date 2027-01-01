@@ -15885,7 +15885,7 @@
     "admin.aic.pr_cache_blank": "An empty field is estimated: with the prompt cache price of the server configuration if the input price there is the same as here; otherwise a write = 1.25 × the input price:write and a read = the input price:read. An estimate is usually higher than the real price, so enter it as soon as you know it.",
     "admin.aic.pr_wrong_from": "Choose the day the new price takes effect: from today, no more than two years ahead.",
     "admin.aic.pr_wrong_seen": "The amounts changed as you pressed the button, so the new price was not saved. Check them, then press “Add a new price” again.",
-    "admin.aic.pr_wrong_stale": "Somebody else has just added a price for this model, so yours was not saved. The list and the fields you have not changed are up to date now: check them, then press “Add a new price” again.",
+    "admin.aic.pr_wrong_stale": "Another price for this model was added in the meantime, so yours was not saved. The list and the fields you have not changed are up to date now: check them, then press “Add a new price” again.",
     "admin.aic.pr_wrong_price": "A price must be a number above 0 and no more than 1000, for example 0.75.",
     "admin.aic.pr_wrong_optional": "A price must be a number above 0 and no more than 1000, for example 0.75. Leave it empty if the provider does not charge for this.",
     "admin.aic.pr_wrong_cache": "A prompt cache price must be a number above 0, for example 0.1. Leave it empty if you do not know it.",
