@@ -45,17 +45,19 @@ final readonly class SearchPage
     /**
      * @param  string  $base  the search page's address in this language (PathBuilder)
      * @param  string|null  $group  the group asked for ("nhom"), with $after its last row shown ("sau")
+     * @param  ProductGroup|null  $within  only the products of this category and those below it ("danh-muc")
      * @return array{total: int, capped: bool, groups: list<array{key: string, anchor: string, name: string, count: int, capped: bool, rows: list<array{url: string, title: list<array{0: string, 1: bool}>, text: list<array{0: string, 1: bool}>, image: string, srcset: string|null, meta: string}>, more: array{url: string, label: string}|null}>, continued: bool}
      */
-    public function build(SearchText $q, string $locale, string $base, ?string $group, ?string $after): array
+    public function build(SearchText $q, string $locale, string $base, ?string $group, ?string $after, ?ProductGroup $within = null): array
     {
         $continued = false;
         if ($group !== null) {
-            $key = $this->groupKey($group, $locale);
-            $result = $key === null ? new SearchResult([], true) : $this->search->more($q, $locale, $key, self::ulidOrNull($after));
+            // within a product group there are products alone: any other group asked for is none
+            $key = $within === null || $group === SiteSearch::PRODUCTS ? $this->groupKey($group, $locale) : null;
+            $result = $key === null ? new SearchResult([], true) : $this->search->more($q, $locale, $key, self::ulidOrNull($after), $within?->id);
             $continued = true;
         } else {
-            $result = $this->search->overview($q, $locale);
+            $result = $this->search->overview($q, $locale, $within?->id);
         }
 
         $productIds = [];
@@ -150,7 +152,7 @@ final readonly class SearchPage
             if ($found->more) {
                 $left = $found->capped ? null : max(0, $found->count - $lastPosition);
                 $more = [
-                    'url' => $base.'?'.http_build_query(['q' => $q->text, 'nhom' => $urlKey, 'sau' => $found->cursor ?? $lastUlid]),
+                    'url' => $base.'?'.http_build_query(['q' => $q->text, ProductGroup::PARAMETER => $within?->value, 'nhom' => $urlKey, 'sau' => $found->cursor ?? $lastUlid]),
                     'label' => $left === null || $left === 0
                         ? __('storefront.search.more')
                         : ($found->key === SiteSearch::PRODUCTS
