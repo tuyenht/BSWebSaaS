@@ -409,6 +409,8 @@ return function (Preview $preview): void {
     $driveNote->setAttribute('data-k', 'warn');
     $driveNote->setAttribute('role', 'alert');
     $driveNote->querySelector('[data-gd-note-text]')->textContent = $driveLabels['blocked'];
+    $driveNote->querySelector('[data-gd-note-icon]')->innerHTML = $drivePane->querySelector('template[data-icon="warn"]')->innerHTML;
+    expect($driveNote->querySelector('[data-gd-note-icon] svg'))->not->toBeNull();
     $drivePane->querySelector('[data-gd-head]')->textContent = strtr($driveLabels['headDone'], [':n' => '3', ':ok' => '2']);
     foreach ($drivePane->querySelectorAll('[hidden]') as $part) {
         // the start button shows one of its two icons at a time
@@ -419,7 +421,7 @@ return function (Preview $preview): void {
     expect($driveStates)->toBe(['start', 'wait', 'list'])
         ->and($drivePane->querySelectorAll('[hidden]')->length)->toBe(1);
     file_put_contents($dir.'/media-picker-drive.html', $driveDoc->saveHtml());
-    app(PlatformSettings::class)->put('picture_sources', 'google', ['drive' => false]);
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'picture_sources')->delete();
     $coverGone = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(Editor::class, ['ulid' => $post->ulid])
         ->call('clearCover')->html());
     expect($coverGone)->toContain(e(__('entries.ed.cover_removed')), 'wire:click="undoCoverRemoval"', 'border-dashed');
