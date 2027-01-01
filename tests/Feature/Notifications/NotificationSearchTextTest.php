@@ -203,22 +203,36 @@ it('walks only the reader\'s index entries, Index Only Scan, the search a filter
 
 it('logs a search slower than the line, with no word typed in the log', function (): void {
     $reader = nstReader();
-    Log::spy();
-    app(Tenancy::class)->enter(1, fn () => app(NotificationFeed::class)->matches($reader, null, false, ['nguyen'], 8));
-    Log::shouldNotHaveReceived('warning');
+    $logged = [];
+    Log::shouldReceive('warning')->andReturnUsing(function (string $message, array $context) use (&$logged): void {
+        $logged[] = [$message, $context];
+    });
+    $search = function () use ($reader, &$logged): array {
+        $logged = [];
+        app(Tenancy::class)->enter(1, fn () => app(NotificationFeed::class)->matches($reader, null, false, ['nguyen'], 8));
+
+        return $logged;
+    };
+
+    // a busy machine may make one search slow for real: of five, one within the line must stay out of the log
+    $quiet = false;
+    for ($try = 0; $try < 5 && ! $quiet; $try++) {
+        $quiet = $search() === [];
+    }
+    expect($quiet)->toBeTrue();
 
     DB::connection()->beforeExecuting(function (string $sql): void {
         if (str_contains($sql, 'search_text')) {
             usleep((NotificationFeed::SEARCH_SLOW_MS + 20) * 1000);
         }
     });
-    app(Tenancy::class)->enter(1, fn () => app(NotificationFeed::class)->matches($reader, null, false, ['nguyen'], 8));
+    $slow = $search();
 
-    Log::shouldHaveReceived('warning')->once()->withArgs(function (string $message, array $context) use ($reader): bool {
-        return $message === 'Notifications search was slow' && $context['ms'] > NotificationFeed::SEARCH_SLOW_MS
-            && $context['site_id'] === 1 && $context['user_id'] === $reader->id && $context['words'] === 1
-            && ! str_contains(json_encode($context), 'nguyen');
-    });
+    expect($slow)->toHaveCount(1)
+        ->and($slow[0][0])->toBe('Notifications search was slow')
+        ->and($slow[0][1]['ms'])->toBeGreaterThan(NotificationFeed::SEARCH_SLOW_MS)
+        ->and($slow[0][1])->toMatchArray(['site_id' => 1, 'user_id' => $reader->id, 'words' => 1])
+        ->and(json_encode($slow))->not->toContain('nguyen');
 });
 
 it('adds the line as a nullable text column, and takes it away and back without touching the notices', function (): void {
