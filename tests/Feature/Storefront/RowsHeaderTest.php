@@ -511,6 +511,28 @@ it('lays the last row and the phone row over the picture a page opens with, and 
     }
 });
 
+it('follows the frame of a page: over the photo above a side column, never over a bar of links, and gone with its styles', function (): void {
+    $site = rhSite('khung.platform.test');
+    rhSave($site['id'], ['header' => rhHeader([['sticky' => true, 'over' => true, 'cells' => [[['t' => 'logo']], [], [['t' => 'nav']]]]])]);
+    $picture = app(Tenancy::class)->enter($site['id'], fn () => StorefrontCards::media('bia', 1600, 900)->id);
+    $frame = fn (array $frame) => app(Tenancy::class)->enter($site['id'], fn () => Entry::query()->where('ulid', $site['page'])->firstOrFail()->update(['meta' => ['frame' => $frame]]));
+    rhBody($site['id'], [
+        ['type' => 'hero', 'props' => ['heading' => 'Một', 'image_url' => $picture]],
+        ...array_map(static fn (string $heading): array => ['type' => 'faq', 'props' => ['heading' => $heading, 'items' => [['q' => 'Hỏi?', 'a' => 'Đáp.']]]], ['Hai', 'Ba', 'Bốn']),
+    ]);
+    rhSave($site['id'], ['layout_blocks' => ['post_aside' => ['vi' => ['blocks' => [['type' => 'faq', 'props' => ['heading' => 'Bên', 'items' => [['q' => 'Gì?', 'a' => 'Đó.']]]]]]]]]);
+    $page = fn (): string => (string) $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk()->getContent();
+
+    $frame(['side' => 'right', 'side_from' => 'shared']);
+    expect($page())->toContain('sf-beside--right')->toContain('sf-rw__over');
+
+    $frame(['toc' => true]);
+    expect($page())->toContain('class="sf-ptoc')->toContain('sf-rw__head')->not->toContain('sf-rw__over');
+
+    $frame(['head' => 'none']);
+    expect($page())->not->toContain('<header')->not->toContain('sf-rw');
+});
+
 it('names the search box of the panel by what it is, also beside the text size', function (): void {
     $site = rhSite('co-chu.platform.test', rich: false);
     // the plain header: the text size and the search on, no menu
