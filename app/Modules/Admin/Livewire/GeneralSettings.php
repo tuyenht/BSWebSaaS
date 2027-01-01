@@ -224,6 +224,7 @@ final class GeneralSettings extends Component
             'stamp' => $this->stampText(),
             'places' => count(Cast::arr($footer['factories'] ?? null)),
             'placesInFooter' => StorefrontChrome::hasFooter($footer),
+            'addressInFooter' => StorefrontChrome::hasFooter($footer) && data_get($footer, 'legal.show_contact', true) !== false,
         ]);
         $view->title(__('admin.gs.title'));
 

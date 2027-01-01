@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Livewire\GeneralSettings;
+use App\Modules\Admin\Support\GeneralSettingsStore;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\SiteIdentity;
@@ -518,6 +519,25 @@ it('says where the name of the address shows only on a website whose footer prin
     $screen()->assertDontSee($hint);
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'footer', 'value' => ['about' => ['vi' => 'Giới thiệu']]]));
     $screen()->assertSee($hint);
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('key', 'footer')->firstOrFail()->update(['value' => ['legal' => ['show_contact' => false]]]));
+    $screen()->assertDontSee($hint);
+});
+
+it('says in another language that an empty name shows the main one, and counts it only once the main one has it', function (): void {
+    $admin = gsAdmin();
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        SiteLocaleModel::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+        app(SiteLocale::class)->forget();
+        SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'footer', 'value' => ['about' => ['vi' => 'Giới thiệu']]]);
+        $hint = 'Để trống thì ghi «Trụ sở chính».';
+        $note = 'Để trống thì khách xem bản';
+        $of = static fn (int $total): string => "/{$total} trường";
+        $fields = count(GeneralSettingsStore::LOCALIZED);
+        gsValid(Livewire::actingAs($admin)->test(GeneralSettings::class))
+            ->call('setLang', 'en')->assertSee($hint)->assertDontSee($note)->assertSee($of($fields - 1))->assertDontSee($of($fields))
+            ->call('setLang', 'vi')->set('i18n.vi.address_label', 'Cửa hàng Hà Nội')->assertSee($hint)
+            ->call('setLang', 'en')->assertDontSee($hint)->assertSee($note)->assertSee($of($fields));
+    });
 });
 
 it('puts Zalo in the contact group right after the phone, and keeps it out of the social group', function (): void {

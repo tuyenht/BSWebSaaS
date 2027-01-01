@@ -78,12 +78,14 @@ test('a place found stays while it is renamed, and its new name is found next', 
     assert.deepEqual([rows.map((el) => it.hit(el)), it.none], [[false, false], true]);
 });
 
-test('the head office is found like a place, and does not count as one found', () => {
+test('the head office is found like a place: the list is put away, and nobody says that nothing was found', () => {
     const { it, rows } = list(`<div data-hq data-find="Trụ sở chính Số 1 phố Mẫu"></div>${ROWS}`);
     it.q = 'tru so';
-    assert.deepEqual([rows.map((el) => it.hit(el)), it.none], [[true, false, false], true]);
+    assert.deepEqual([rows.map((el) => it.hit(el)), it.none, it.lost], [[true, false, false], true, false]);
     it.q = 'kho';
-    assert.deepEqual([rows.map((el) => it.hit(el)), it.none], [[false, true, false], false]);
+    assert.deepEqual([rows.map((el) => it.hit(el)), it.none, it.lost], [[false, true, false], false, false]);
+    it.q = 'can tho';
+    assert.deepEqual([rows.map((el) => it.hit(el)), it.none, it.lost], [[false, false, false], true, true]);
 });
 
 for (const between of ['', 'kho']) {

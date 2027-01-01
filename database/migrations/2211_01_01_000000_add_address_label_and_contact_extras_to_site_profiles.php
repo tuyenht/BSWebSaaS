@@ -40,6 +40,9 @@ return new class extends Migration
     public function up(): void
     {
         DB::statement("SET LOCAL lock_timeout = '5s'");
+        // Both tables in the order every page reads them (SiteIdentity): taken the other way round, a page opened
+        // between the two ALTERs would wait for this one while this one waits for it, and the page would fail.
+        DB::statement('LOCK TABLE public.site_profiles, public.site_profile_translations IN ACCESS EXCLUSIVE MODE');
         DB::statement('ALTER TABLE public.site_profile_translations
             ADD COLUMN IF NOT EXISTS address_label varchar(255) NULL,
             ADD COLUMN IF NOT EXISTS phone_label varchar(255) NULL');

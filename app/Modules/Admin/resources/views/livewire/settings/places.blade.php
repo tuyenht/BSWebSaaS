@@ -77,7 +77,7 @@
                         <div x-show="$wire.order.length > {{ Places::SEARCH_ABOVE }} || q !== ''" @if (count($order) <= Places::SEARCH_ABOVE) x-cloak @endif>
                             <x-bs-admin::search :label="__('admin.places.find')" :placeholder="__('admin.places.find_ph')" x-model="q" x-on:input="if ($wire.open !== '') { $wire.close() }" />
                         </div>
-                        <p role="status" class="m-0 text-small text-text-muted empty:hidden" x-text="none ? @js(__('admin.places.find_none')) : ''"></p>
+                        <p role="status" class="m-0 text-small text-text-muted empty:hidden" x-text="lost ? @js(__('admin.places.find_none')) : ''"></p>
                         <div class="flex flex-col divide-y divide-border overflow-hidden rounded-md border border-border" x-show="! none">
                             @foreach ($order as $i => $id)
                                 @include('admin::livewire.settings.place-row', ['b' => $places[$id]])
