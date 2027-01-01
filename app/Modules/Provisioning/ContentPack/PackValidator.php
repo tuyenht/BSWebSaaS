@@ -57,7 +57,7 @@ final readonly class PackValidator
     ];
 
     private const array PROFILE_LOCALIZED = [
-        'brand_name', 'short_description', 'description', 'address_line', 'legal_name', 'tagline',
+        'brand_name', 'short_description', 'description', 'address_line', 'address_label', 'legal_name', 'tagline',
         'representative', 'opening_hours_text',
     ];
 

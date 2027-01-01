@@ -49,6 +49,7 @@ final readonly class SiteIdentity
         'tagline' => 't_tagline',
         'description' => 't_description',
         'address_line' => 't_address_line',
+        'address_label' => 't_address_label',
         'representative' => 't_representative',
         'opening_hours' => 't_opening_hours',
         'license_text' => 't_license',
@@ -88,7 +89,7 @@ final readonly class SiteIdentity
                 'p.logo_media_id', 'p.logo_dark_media_id', 'p.favicon_media_id', 'p.og_image_media_id',
                 't.locale as t_locale', 't.brand_name as t_brand_name', 't.legal_name as t_legal_name',
                 't.tagline as t_tagline', 't.short_description as t_description', 't.address_line as t_address_line',
-                't.representative as t_representative', 't.opening_hours_text as t_opening_hours',
+                't.address_label as t_address_label', 't.representative as t_representative', 't.opening_hours_text as t_opening_hours',
                 't.license_text as t_license',
             ])
             ->selectSub(fn (Builder $setting) => $this->brandSetting($setting)->where('s.site_id', $siteId), 'brand_setting')
@@ -188,6 +189,9 @@ final readonly class SiteIdentity
         foreach (self::LOCALIZED as $key => $column) {
             $values[$key] = $row[$column] ?? null;
         }
+        if (is_string($values['address_label'])) {
+            $values['address_label'] = mb_trim($values['address_label']);   // printed right before «: address»
+        }
 
         return $values;
     }
@@ -246,7 +250,8 @@ final readonly class SiteIdentity
     }
 
     /**
-     * Drop null and blank values, so a missing field never overrides one that is set.
+     * Drop null and blank values (a text of spaces alone too, which a content pack can store), so a missing field
+     * never overrides one that is set.
      *
      * @param  array<array-key, mixed>  $values
      * @return array<string, mixed>
@@ -255,7 +260,7 @@ final readonly class SiteIdentity
     {
         $filled = [];
         foreach ($values as $key => $value) {
-            if ($value !== null && $value !== '' && $value !== []) {
+            if ($value !== null && $value !== [] && ! (is_string($value) && trim($value) === '')) {
                 $filled[(string) $key] = $value;
             }
         }

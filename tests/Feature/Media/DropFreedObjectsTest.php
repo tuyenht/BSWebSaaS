@@ -452,7 +452,8 @@ it('searches every column that can hold a file’s address, or says why not', fu
 
     // redirects.from_path is a page's own old address, menu_items.link_type a kind;
     // name and notify_emails of a form, and a menu's languages, are words in several languages or plain lists
-    expect(array_values(array_diff($unsaid, ['redirects.from_path', 'menu_items.link_type', 'forms.name', 'forms.notify_emails', 'menus.locales', 'site_profiles.business_hours'])))->toBe([]);
+    // more_phones of a business is numbers and their names; the links to its app lead to Apple's and Google's stores
+    expect(array_values(array_diff($unsaid, ['redirects.from_path', 'menu_items.link_type', 'forms.name', 'forms.notify_emails', 'menus.locales', 'site_profiles.business_hours', 'site_profiles.more_phones', 'site_profiles.app_store_url', 'site_profiles.google_play_url'])))->toBe([]);
     foreach ($searched as $table => $columns) {
         foreach ($columns as $column) {
             expect($there)->toHaveKey("{$table}.{$column}");
