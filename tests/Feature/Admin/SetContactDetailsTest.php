@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Livewire\GeneralSettings;
 use App\Modules\Admin\Support\Settings\ContactDetails;
+use App\Modules\Admin\Support\Settings\ResetSettingsSection;
 use App\Modules\Admin\Support\Settings\SetContactDetails;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Audit\Models\AuditLog;
@@ -125,9 +126,9 @@ it('takes an emptied value away', function (): void {
 
 it('keeps the lines of a text, and takes a name nobody can see as none', function (): void {
     $this->actingAs(contactAdmin());
-    contactSave(['description' => ['vi' => "Dòng một\r\nDòng hai"], 'phone_label' => ['vi' => " \u{200B} "]]);
+    contactSave(['description' => ['vi' => "Dòng một\r\nDòng hai\u{2028}Ba\tbốn"], 'phone_label' => ['vi' => " \u{200B} "]]);
 
-    expect(contactRead()['description']['vi'])->toBe("Dòng một\nDòng hai")->and(contactShown('vi'))->not->toHaveKey('phone_label');
+    expect(contactRead()['description']['vi'])->toBe("Dòng một\nDòng hai\nBa bốn")->and(contactShown('vi'))->not->toHaveKey('phone_label');
 });
 
 it('does not print a stored link that opens anything but the store', function (): void {
@@ -144,6 +145,10 @@ it('keeps a hotline as «Thông tin chung» does: it is the number shown where t
 
     // saved with another value: both hold the number the pages and the screens already showed
     contactSave(['email' => 'moi@mau.test']);
+    expect($numbers())->toBe(['phone' => '1900 1234', 'hotline' => '1900 1234']);
+    // «Thông tin chung» saves its other values beside it, and refuses it only where it is newly typed
+    contactIn(fn () => Livewire::actingAs(contactAdmin())->test(GeneralSettings::class)->set('i18n.vi.tagline', 'Khẩu hiệu mới')->call('save')->assertHasNoErrors()->assertReturned(true)
+        ->set('form.phone', '1900 5678')->call('save')->assertHasErrors(['form.phone']));
     expect($numbers())->toBe(['phone' => '1900 1234', 'hotline' => '1900 1234']);
     contactSave(['phone' => '']);
     expect(contactRead()['phone'])->toBe('')->and($numbers())->toBe(['phone' => null, 'hotline' => null]);
@@ -200,6 +205,8 @@ it('refuses a value it cannot keep, naming its place, and writes nothing', funct
     'a street too long' => [['address_line' => ['vi' => str_repeat('a', 256)]], 'text_long', 'address_line.vi'],
     'a control character in a name' => [['more_phones' => [contactPhone('a', '0902 222 222', ['vi' => "Kho\0hàng"])]], 'text_invalid', 'more_phones.0.label.vi'],
     'a name on two lines' => [['phone_label' => ['vi' => "Bán\nhàng"]], 'text_invalid', 'phone_label.vi'],
+    'a name on two lines, broken as a word processor does' => [['phone_label' => ['vi' => "Bán\u{2028}hàng"]], 'text_invalid', 'phone_label.vi'],
+    'an invisible mark that turns the words round' => [['phone_label' => ['vi' => "Kho\u{061C}hàng"]], 'text_invalid', 'phone_label.vi'],
     'a character that turns the words round' => [['description' => ['en' => "Steel\u{202E}works"]], 'text_invalid', 'description.en'],
     'an app link to another host' => [['app_store' => 'https://example.com/app'], 'link_invalid', 'app_store'],
     'a host that begins like the store' => [['app_store' => 'https://apps.apple.com.example.com/app'], 'link_invalid', 'app_store'],
@@ -211,6 +218,7 @@ it('refuses a value it cannot keep, naming its place, and writes nothing', funct
     'no number' => [['more_phones' => [contactPhone('a', '0902 222 222'), contactPhone('b', ' ')]], 'number_required', 'more_phones.1.number'],
     'letters in a number' => [['more_phones' => [contactPhone('a', '0902 abc')]], 'number_invalid', 'more_phones.0.number'],
     'a number as the name of another' => [['more_phones' => [contactPhone('a', '0902 222 222', ['vi' => '0902.222.222'])]], 'label_is_number', 'more_phones.0.label.vi'],
+    'two numbers where a name belongs' => [['phone_label' => ['vi' => '0901 234 567 - 0902 345 678']], 'label_is_number', 'phone_label.vi'],
     'one key twice' => [['more_phones' => [contactPhone('a', '0902 222 222'), contactPhone('a', '0903 333 333')]], 'key_duplicate', 'more_phones.1.key'],
     'the word for the main number as a key' => [['more_phones' => [contactPhone('main', '0902 222 222')]], 'key_invalid', 'more_phones.0.key'],
     'more numbers than it keeps' => [['more_phones' => array_map(fn (int $i): array => contactPhone('k'.$i, '0902 222 222'), range(0, MorePhones::MAX))], 'phones_too_many', 'more_phones'],
@@ -269,6 +277,31 @@ it('refuses a member without the settings permission', function (): void {
     $this->actingAs(contactAdmin(['menus.manage']));
     contactSave(['email' => 'moi@mau.test']);
 })->throws(AuthorizationException::class);
+
+it('writes nothing where no website is known', function (): void {
+    $this->actingAs(contactAdmin());
+    $before = contactRead();
+    $seen = ContactDetails::fingerprint($before);
+    $refused = false;
+    try {
+        app(SetContactDetails::class)->handle(['email' => 'moi@mau.test'], $seen);
+    } catch (Throwable) {
+        $refused = true;
+    }
+
+    expect($refused)->toBeTrue()->and(contactRead())->toBe($before);
+});
+
+it('goes back to the defaults with its section, and returns whole when that is undone', function (): void {
+    $this->actingAs(contactAdmin());
+    contactSave(['phone_label' => ['vi' => 'Bán hàng'], 'more_phones' => [contactPhone('kho', '0902 222 222', ['vi' => 'Kho'])], 'app_store' => 'https://apps.apple.com/vn/app/mau/id1']);
+    $before = contactRead();
+    $undo = contactIn(fn () => app(ResetSettingsSection::class)->reset('general'));
+    expect(contactRead())->toMatchArray(['phone_label' => ['vi' => '', 'en' => ''], 'more_phones' => [], 'app_store' => '']);
+
+    contactIn(fn () => app(ResetSettingsSection::class)->undo($undo));
+    expect(contactRead())->toBe($before);
+});
 
 it('writes and reads on the current website only', function (): void {
     contactIn(fn () => SiteProfile::query()->updateOrCreate([], ['phone' => '0908 888 888', 'email' => 'hai@mau.test', 'more_phones' => [contactPhone('kho', '0907 777 777')]]), 2);
