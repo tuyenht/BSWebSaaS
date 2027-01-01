@@ -155,6 +155,60 @@ test('a box that names itself a card makes no frame but one video’s, and its m
     assert.equal(holdVideos(box, WORDS), holdVideos(B, WORDS));
 });
 
+// What a drop does: the piece is put into the text with its attributes, past the engine's own cleaning.
+const dropped = async (at, piece) => {
+    const box = doc.createElement('div');
+    box.innerHTML = piece;
+    const [node] = box.childNodes;
+    let times = 0;
+    const own = node.replaceChildren;
+    node.replaceChildren = function (...parts) {
+        if (++times > 5) {
+            throw new Error('drawn again and again');
+        }
+        own.apply(this, parts);
+    };
+    at.body.append(node);
+    await drawn();
+
+    return times;
+};
+
+test('a piece dropped in with a mark of its own brings no frame that does more than play one video', async () => {
+    const play = 'src="https://www.youtube.com/embed/AAAAAAAAAAA"';
+    const frames = [
+        `${play} onload="x()"`, `${play} ONLOAD=x()`, `onload='x()' ${play}`, `${play} srcdoc="&lt;b>"`, `src='https://evil.test/x' ${play}`, `src=https://evil.test/x ${play}`,
+        `${play} src="https://www.youtube.com/embed/BBBBBBBBBBB"`,
+    ];
+    for (const attrs of frames) {
+        const mark = encodeURIComponent(`<iframe ${attrs}></iframe>`);
+        for (const piece of [`<div data-bs-card="${mark}">chữ</div>`, `<div class="video-embed" data-bs-card="${mark}">chữ</div>`, `<section class="video-embed" data-bs-card="${mark}">chữ</section>`]) {
+            const at = mount('<p>Một</p>');
+            await drawn();
+            assert.ok((await dropped(at, piece)) < 2, piece);
+            assert.equal(at.body.querySelector('iframe'), null, piece);
+            assert.equal(videoCards(at.body).length, 0, piece);
+            assert.ok(at.text().includes('chữ') && !/iframe|evil|onload|srcdoc|data-bs-/i.test(at.text()), at.text());
+        }
+        // written out in the source view it is the engine's, as any frame: never a card, which would skip its cleaning
+        assert.equal(holdVideos(`<div class="video-embed"><iframe ${attrs}></iframe></div>`, WORDS), `<div class="video-embed"><iframe ${attrs}></iframe></div>`);
+    }
+});
+
+test('a tag with a mark that does not read as one of ours loses the mark and keeps its words', async () => {
+    const pieces = [
+        `<div data-bs-card="" a'="">chữ</div>`, `<div class="video-embed" data-bs-card="" a'="">chữ</div>`, '<o:p data-bs-card="">chữ</o:p>',
+        `<div a'="" data-bs-card="${encodeURIComponent(B.slice('<div class="video-embed">'.length, -'</div>'.length))}">chữ</div>`,
+    ];
+    for (const piece of pieces) {
+        const at = mount(`<p>Một</p>${A}`);
+        await drawn();
+        assert.ok((await dropped(at, piece)) < 2, piece);
+        assert.equal(videoCards(at.body).length, 1, piece);
+        assert.ok(at.body.textContent.includes('chữ') && !at.body.lastElementChild.hasAttribute('data-bs-card'), at.body.innerHTML);
+    }
+});
+
 test('the line of a card names the provider and only the options that are on', () => {
     assert.equal(videoLine(YT, 'video-embed', WORDS), 'YouTube · 16:9');
     assert.equal(videoLine(VIMEO.replaceAll('&amp;', '&'), 'video-embed video-embed--4x3', WORDS), 'Vimeo · tự phát · tắt tiếng · phát lại liên tục · 4:3');

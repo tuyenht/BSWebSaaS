@@ -34,8 +34,16 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').repl
 
 const optionsOf = (src) => new URLSearchParams(String(src).split('#')[0].split('?')[1] || '');
 
-// The player address in a frame's attributes when it plays one video, or null.
+const namesOf = (frame) => [...String(frame).matchAll(ATTR)].map(([, name]) => name.toLowerCase());
+// What the engine's own cleaning takes off a frame; a card's frame does not pass through it.
+const runs = (frame) => namesOf(frame).some((name) => name === 'srcdoc' || name.startsWith('on'));
+
+// The player address in a frame's attributes when it plays one video, or null. Of two addresses the browser takes
+// the first, whatever this reads.
 function playerOf(frame) {
+    if (namesOf(frame).filter((name) => name === 'src').length !== 1) {
+        return null;
+    }
     const src = /\ssrc="([^"]*)"/i.exec(frame)?.[1].replace(/&amp;/g, '&');
     const known = src && PLAYER.exec(src);
     const options = optionsOf(src);
@@ -53,7 +61,8 @@ function videoIn(held) {
     } catch {
         // not written here
     }
-    const src = playerOf(ONE.exec(inside)?.[1]);
+    const frame = ONE.exec(inside)?.[1];
+    const src = frame && !runs(frame) ? playerOf(frame) : null;
 
     return src ? { inside, src } : null;
 }
@@ -88,7 +97,7 @@ export function holdVideos(text, words = {}) {
             return `<div${div} data-bs-mixed="">`;
         }
         const src = playerOf(frame);
-        if (!src) {
+        if (!src || runs(frame)) {
             return all;
         }
         const line = videoLine(src, /\sclass="([^"]*)"/i.exec(div)[1], words);
@@ -439,6 +448,9 @@ export function cardBeside(body, range, key) {
     return isCard(near) ? near : null;
 }
 
+// Whether a card has its own inside and nothing else.
+const isWhole = (card) => card.childNodes.length === 2 && card.lastChild.nodeName === 'JODIT-MEDIA';
+
 // A card that lost its inside, or got words into it, as it was: the words go after it, a caret in them with them.
 function mendCard(editor, card, words) {
     const caret = card.contains(editor.s.sel?.anchorNode);
@@ -448,7 +460,9 @@ function mendCard(editor, card, words) {
     const box = card.ownerDocument.createElement('div');
     box.innerHTML = holdVideos(card.outerHTML, words);
     const [whole, ...rest] = box.childNodes;
-    if (isCard(whole)) {
+    if (isCard(whole) && !isWhole(whole)) {
+        card.removeAttribute('data-bs-card'); // a tag typed by hand that does not read as one of ours
+    } else if (isCard(whole)) {
         card.replaceChildren(...whole.childNodes);
         card.after(...rest);
     } else {
@@ -547,7 +561,7 @@ export function bindVideoCards(wrap, editor, { open, remove, usable, range, word
     const mend = () => {
         walls.splice(0).forEach((wall) => wall.remove());
         videoCards(body)
-            .filter((card) => card.childNodes.length !== 2 || card.lastChild.nodeName !== 'JODIT-MEDIA')
+            .filter((card) => !isWhole(card))
             .forEach((card) => mendCard(editor, card, words));
     };
     editor.events
