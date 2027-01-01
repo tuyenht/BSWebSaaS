@@ -151,5 +151,6 @@ it('changes the footer, the contact page’s map and the structured data with on
         ->toContain('q='.rawurlencode('Số 2 Đường Mới, Tỉnh Mẫu'))
         ->and($page('mau', '/'))->not->toContain('Đường Cũ')->toContain('"streetAddress":"Số 2 Đường Mới"');
     expect($page('hai'))->toContain('Trụ sở chính: Số 7 Đường Hai, Tỉnh Mẫu')->toContain('<span class="sf-bmap__tab-name">Kho Nam</span>')
-        ->not->toContain('Đường Mới')->not->toContain('Kho Bắc');
+        ->not->toContain('Đường Mới')->not->toContain('Kho Bắc')
+        ->and($page('hai', '/'))->toContain('"streetAddress":"Số 7 Đường Hai"')->not->toContain('Đường Mới');
 });
