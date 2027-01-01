@@ -382,6 +382,11 @@ function rfSources(): void
         {
             return new HtmlString(implode('', array_map(static fn (string $entry): string => '<link href="/'.$entry.'">', (array) $entrypoints)));
         }
+
+        public function asset($asset, $buildDirectory = null): string
+        {
+            return '/'.$asset;
+        }
     });
 }
 
