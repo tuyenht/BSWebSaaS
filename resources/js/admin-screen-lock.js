@@ -539,11 +539,6 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
 
                 return;
             }
-            if (navigator.onLine === false) {
-                this.say('offline');
-
-                return;
-            }
             const at = covers;
             const given = Date.now();
             const before = lastUnlock();
@@ -627,7 +622,7 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
                     window.location.reload();
                 }
             } else {
-                this.say('failed');
+                this.say(status === 0 && window.bsNetOff?.() ? 'offline' : 'failed');
             }
         },
 

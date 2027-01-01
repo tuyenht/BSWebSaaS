@@ -14,6 +14,7 @@ use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Carbon;
@@ -289,6 +290,42 @@ it('tells a call that ran out of time before its first item to come with fewer',
     expect(mcpDrfSaid($answer))->toBe(['not_reached not_reached', 'not_reached not_reached'])->and([$answer['created'], $answer['ended']])->toBe([0, 'not_reached'])
         ->and($answer['items'][0]['next'])->toContain('fewer')->toContain('do not send the same')
         ->and(array_slice(mcpDrfRows(), 0, 3))->toBe($before)->and((int) RateLimiter::attempts('mcp-drafts-website:1'))->toBe(0);
+})->with(['a trial' => true, 'the import' => false]);
+
+it('tells a call that met a category being moved to come again later, not that its time was up', function (bool $trial): void {
+    // the import waits 300 ms here, not its own three seconds
+    Event::listen(TransactionBeginning::class, static function (TransactionBeginning $e): void {
+        if ($e->connectionName === 'pgsql') {
+            $e->connection->statement("set local lock_timeout = '300ms'");
+        }
+    });
+    $category = app(Tenancy::class)->enter(1, static function (): string {
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $category->translations()->create(['locale' => 'vi', 'name' => 'Tin', 'slug' => 'tin']);
+
+        return (string) $category->ulid;
+    });
+    $ask = mcpDrfAsk(array_map(static fn (string $path): array => [
+        'old_url' => 'https://cu.example/'.$path, 'kind' => 'post', 'title' => 'Tin '.$path, 'html' => '<p>Lời</p>', 'category' => $category,
+    ], ['mot', 'hai', 'ba']), ['trial' => $trial]);
+    $move = DB::connection('pgsql_admin');
+    $move->beginTransaction();
+    try {
+        $move->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['document_sections:1']);   // as the move holds it
+        $answer = mcpAnswer(mcpTool($this->token, 'import_drafts', $ask));
+    } finally {
+        $move->rollBack();
+    }
+
+    $row = static fn (int $position, string $outcome, string $sentence): array => [
+        'position' => $position, 'locale' => 'vi', 'outcome' => $outcome, 'code' => 'fault', 'problem' => __($sentence, [], 'vi'),
+        'next' => 'send the same call again later; after three times, stop and tell the person.', 'entry' => null,
+        'old' => ['url' => $ask['items'][$position - 1]['old_url']],
+    ];
+    expect($answer['items'])->toBe([$row(1, 'failed', 'entries.conflict_again'), $row(2, 'not_reached', 'import.not_reached'), $row(3, 'not_reached', 'import.not_reached')])
+        ->and(array_diff_key($answer, ['items' => 0, 'run' => 0]))->toBe(['trial' => $trial, 'created' => 0, 'skipped' => 0, 'failed' => 1, 'not_reached' => 2, 'ended' => null, 'rows_cut' => []])
+        ->and((int) RateLimiter::attempts('mcp-drafts-website:1'))->toBe($trial ? 0 : 1)   // those not reached are given back
+        ->and(mcpDrfSaid(mcpAnswer(mcpTool($this->token, 'import_drafts', $ask))))->toBe(['created', 'created', 'created']);
 })->with(['a trial' => true, 'the import' => false]);
 
 it('parses the texts with nothing of ours open', function (): void {

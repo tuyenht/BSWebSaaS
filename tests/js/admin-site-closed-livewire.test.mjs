@@ -11,8 +11,8 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 
 const livewire = new URL('../../vendor/livewire/livewire/dist/livewire.js', import.meta.url);
 const options = existsSync(livewire) ? {} : { skip: 'vendor/livewire is not installed' };
-const ours = readFileSync(new URL('../../resources/js/admin-session.js', import.meta.url), 'utf8')
-    .replace(/^import .*$/gm, '').replace(/^export (?=const|function|let|async)/gm, '');
+const ours = ['admin-online', 'admin-session'].map((name) => readFileSync(new URL(`../../resources/js/${name}.js`, import.meta.url), 'utf8')).join('\n')
+    .replace('import.meta.url', "'/app.js'").replace(/^import .*$/gm, '').replace(/^export (?=const|function|let|async)/gm, '');
 
 const partial = ['session-guard', 'site-closed']
     .map((name) => readFileSync(new URL(`../../app/Modules/Admin/resources/views/partials/${name}.blade.php`, import.meta.url), 'utf8')).join('')
@@ -434,7 +434,7 @@ test('in the page builder the strip lies along the bottom edge, over the builder
 
 test('a page opened after another leaves one clock and one listener of each kind, and the page around them ends itself', options, async (t) => {
     const p = await open(t);
-    const kinds = ['bs-session-activity', 'storage', 'offline', 'online', 'bs-site-closed', 'bs-site-open', 'bs-toast'];
+    const kinds = ['bs-session-activity', 'storage', 'bs-net-off', 'bs-net-on', 'bs-site-closed', 'bs-site-open', 'bs-toast'];
     const left = Object.fromEntries(kinds.map((type) => [type, 0]));
     const clocks = new Set();
     const { addEventListener: add, removeEventListener: remove } = p.window.EventTarget.prototype;
