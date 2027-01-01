@@ -21,6 +21,7 @@ use Illuminate\Support\Carbon;
  * @property array<string, mixed> $header
  * @property array<string, mixed> $footer
  * @property int|null $saved_by
+ * @property bool|null $by_platform in what capacity it was saved (SitePersonName::byPlatform); null: not recorded
  * @property Carbon $saved_at
  * @property-read User|null $savedBy
  */
@@ -44,11 +45,14 @@ final class SiteChromeVersion extends Model
             'header' => 'array',
             'footer' => 'array',
             'saved_by' => 'integer',
+            'by_platform' => 'boolean',
             'saved_at' => 'datetime',
         ];
     }
 
     /**
+     * Who saved it. Shown through ChromeVersions::savedByName(), never by the account's name.
+     *
      * @return BelongsTo<User, $this>
      */
     public function savedBy(): BelongsTo

@@ -117,6 +117,29 @@ it('marks what the footer shows as used, and lets go of it when the footer does'
     app(Tenancy::class)->enter(1, fn () => expect(app(FormPagePaths::class)->of([$things['form']->id], 'vi'))->toBe([]));
 });
 
+it('lets go of the marks of a header or footer whose row is deleted, and of no other\'s', function (): void {
+    $things = chromeThings(1);
+    $footer = saveChrome(1, 'footer', chromeFooterOf($things));
+    $header = saveChrome(1, 'header', ['rows_version' => 1, 'rows' => [['id' => 'r1', 'cells' => [[['id' => 'a', 't' => 'img', 'pics' => [$things['media']->ulid]]], [], []]]]]);
+    $other = saveChrome(1, 'khac', [], mark: false);
+    expect(chromeMarks(1))->toBe(['blocks' => 1, 'forms' => 1, 'files' => 2]);
+
+    app(Tenancy::class)->enter(1, fn () => $other->delete());
+    expect(chromeMarks(1))->toBe(['blocks' => 1, 'forms' => 1, 'files' => 2]);
+
+    app(Tenancy::class)->enter(1, fn () => $header->delete());
+    expect(chromeMarks(1))->toBe(['blocks' => 1, 'forms' => 1, 'files' => 1])
+        ->and(app(Tenancy::class)->enter(1, fn (): int => Mediable::query()->where('mediable_id', $footer->id)->count()))->toBe(1);
+
+    app(Tenancy::class)->enter(1, fn () => $footer->delete());
+    expect(chromeMarks(1))->toBe(['blocks' => 0, 'forms' => 0, 'files' => 0]);
+    app(Tenancy::class)->enter(1, function (): void {
+        $unused = Media::query();
+        app(MediaUsageLocator::class)->constrain($unused, false);
+        expect($unused->count())->toBe(1);
+    });
+});
+
 it('marks nothing of another website, and shows a website no mark of another\'s', function (): void {
     $theirs = chromeThings(2, 'cua-b');
     saveChrome(1, 'footer', chromeFooterOf($theirs));

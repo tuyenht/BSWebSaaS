@@ -11,9 +11,11 @@ use App\Modules\Cms\Routing\FormPagePaths;
 use App\Modules\Cms\Support\EntryFormPlacements;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormPlacement;
+use App\Modules\Forms\Models\FormSettingPlacement;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Support\SiteTurns;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Migrations\Migration;
@@ -156,6 +158,27 @@ it('names a page only a visitor can open, and never another site\'s', function (
 
     $inB = app(Tenancy::class)->enter(2, fn (): array => app(FormPagePaths::class)->of([$contact->id, $contactB->id], 'vi'));
     expect($inB)->toBe([$contactB->id => '/lien-he-b']);
+});
+
+it('names the page that shows a form before the home page that stands for the footer, all in one statement', function (): void {
+    $contact = placedForm(1, Form::SYSTEM_KEY, 'Liên hệ');
+    $quote = placedForm(1, 'bao-gia', 'Yêu cầu báo giá');
+    $nowhere = placedForm(1, 'tu-van', 'Đăng ký tư vấn');
+    pageWithForms(1, 'lien-he', [null]);
+
+    app(Tenancy::class)->enter(1, function () use ($contact, $quote, $nowhere): void {
+        foreach (['header' => [$quote], 'footer' => [$contact, $quote]] as $key => $forms) {
+            $setting = SiteSetting::query()->create(['group_name' => 'storefront', 'key' => $key, 'value' => []]);
+            foreach ($forms as $form) {
+                FormSettingPlacement::query()->create(['form_id' => $form->id, 'site_setting_id' => $setting->id]);
+            }
+        }
+        $ids = [$contact->id, $quote->id, $nowhere->id];
+        $paths = app(FormPagePaths::class);
+        expect($paths->of($ids, 'vi'))->toBe([$contact->id => '/lien-he', $quote->id => '/'])
+            // the website's languages are known by now
+            ->and(countQueries(fn () => $paths->of($ids, 'vi')))->toBe(1);
+    });
 });
 
 it('names no page for a switched-off form, nor a page whose language is still a draft', function (): void {

@@ -5,6 +5,8 @@ declare(strict_types=1);
 use App\Modules\Admin\Models\SiteChromeVersion;
 use App\Modules\Admin\Support\Settings\ChromeVersions;
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -23,7 +25,7 @@ function chromeVersions(int $site, int $count, int $from = 1): void
 {
     app(Tenancy::class)->enter($site, function () use ($count, $from): void {
         for ($n = $from; $n < $from + $count; $n++) {
-            app(ChromeVersions::class)->record(['n' => $n], ['rows' => []], null);
+            app(ChromeVersions::class)->record(['n' => $n], ['rows' => []], null, null);
         }
     });
 }
@@ -33,7 +35,7 @@ it('gives back a version as it was recorded, with who saved it and when', functi
     $header = ['rows_version' => 1, 'rows' => [['id' => 'r1', 'cells' => [[], [['id' => 'i1', 't' => 'logo']], []]]]];
     $footer = ['copyright' => ['holder' => ['vi' => 'Công ty A']], 'factories' => []];
     $saved = Carbon::parse('2027-01-02 03:04:05', 'UTC');
-    $recorded = app(Tenancy::class)->enter(1, fn (): SiteChromeVersion => app(ChromeVersions::class)->record($header, $footer, $user->id, $saved));
+    $recorded = app(Tenancy::class)->enter(1, fn (): SiteChromeVersion => app(ChromeVersions::class)->record($header, $footer, $user->id, false, $saved));
 
     app(Tenancy::class)->enter(1, function () use ($recorded, $header, $footer, $user, $saved): void {
         $read = app(ChromeVersions::class)->find($recorded->ulid);
@@ -41,6 +43,7 @@ it('gives back a version as it was recorded, with who saved it and when', functi
             ->and($read->header)->toEqual($header)
             ->and($read->footer)->toEqual($footer)
             ->and($read->saved_by)->toBe($user->id)
+            ->and($read->by_platform)->toBeFalse()
             ->and($read->saved_at->equalTo($saved))->toBeTrue()
             ->and(app(ChromeVersions::class)->find('01HZZZZZZZZZZZZZZZZZZZZZZZ'))->toBeNull();
 
@@ -53,13 +56,48 @@ it('gives back a version as it was recorded, with who saved it and when', functi
 });
 
 it('records a website that had no header or footer yet', function (): void {
-    $version = app(Tenancy::class)->enter(1, fn (): SiteChromeVersion => app(ChromeVersions::class)->record([], [], null));
+    $version = app(Tenancy::class)->enter(1, fn (): SiteChromeVersion => app(ChromeVersions::class)->record([], [], null, null));
 
     app(Tenancy::class)->enter(1, fn () => expect(app(ChromeVersions::class)->find($version->ulid))
         ->header->toBe([])
         ->footer->toBe([])
         ->saved_by->toBeNull()
+        ->by_platform->toBeNull()
         ->saved_at->not->toBeNull());
+});
+
+it('names who saved a version by what they were then, and never the platform\'s staff', function (): void {
+    truncateRbac();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    [$joined, $left, $staff, $member, $nobody] = array_map(
+        fn (string $name): User => User::factory()->create(['name' => $name]),
+        ['Nhân viên một', 'Lan', 'Nhân viên hai', 'Minh', 'Người lạ'],
+    );
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
+    app(TeamContext::class)->forget();
+
+    app(Tenancy::class)->enter(1, function () use ($joined, $left, $staff, $member, $nobody): void {
+        grantRole($joined, 'editor', ['entries.view']);
+        grantRole($member, 'editor', ['entries.view']);
+
+        $support = __('admin.support.staff');
+        $versions = app(ChromeVersions::class);
+        $expected = [];
+        foreach ([
+            [$joined, true, $support],                            // the platform's staff then, a member since
+            [$left, false, 'Lan'],                                // a member then, gone since
+            [$staff, null, $support],                             // not recorded: as they are today
+            [$member, null, 'Minh'],
+            [$nobody, null, __('admin.members.inv_by_left')],
+            [null, null, null],                                   // nobody known
+        ] as [$person, $byPlatform, $name]) {
+            $expected[$versions->record([], [], $person?->id, $byPlatform)->ulid] = $name;
+        }
+
+        $named = fn (SiteChromeVersion $version): array => [$version->ulid => ChromeVersions::savedByName($version)];
+        expect($versions->latest()->mapWithKeys($named)->all())->toEqual($expected)
+            ->and(collect(array_keys($expected))->mapWithKeys(fn (string $ulid): array => $named($versions->find($ulid)))->all())->toEqual($expected);
+    });
 });
 
 it('keeps the newest 20 of each website, the last one recorded first', function (): void {
