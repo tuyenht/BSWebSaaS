@@ -84,7 +84,14 @@ afterEach(function (): void {
 
 function mcpOldStore(Container $app, ArrayStore $store): void
 {
-    $cache = new Store($store);
+    $cache = new class($store) extends Store
+    {
+        /** As the cache manager gives a store by its name: here there is only this one. */
+        public function store(?string $name = null): self
+        {
+            return $this;
+        }
+    };
     $app->instance('cache', $cache);
     $app->instance(StoreContract::class, $cache);
     $app->instance(Limiter::class, new Limiter($cache));
