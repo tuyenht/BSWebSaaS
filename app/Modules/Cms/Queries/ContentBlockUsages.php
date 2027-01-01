@@ -65,6 +65,29 @@ final readonly class ContentBlockUsages
     }
 
     /**
+     * How many categories place shared blocks of their own in each slot, per language, in one
+     * grouped read of the index.
+     *
+     * @return array<string, array<string, int>> slot → locale → categories (pairs with none are absent)
+     */
+    public function categoryOverrides(): array
+    {
+        $rows = BlockUsage::query()
+            ->whereNotNull('taxonomy_id')
+            ->groupBy('slot', 'locale')
+            ->select(['slot', 'locale', DB::raw('count(distinct taxonomy_id) as categories')])
+            ->toBase()
+            ->get();
+
+        $out = [];
+        foreach ($rows as $row) {
+            $out[Cast::string($row->slot)][Cast::string($row->locale)] = Cast::int($row->categories);
+        }
+
+        return $out;
+    }
+
+    /**
      * @return list<array{kind: 'page'|'post'|'category'|'site'|'menu_item', ulid: string|null, name: string|null, menu: string|null, slot: string|null, locales: list<string>}>
      *                                                                                                                                                                           kind = what uses the block; ulid = that owner's public key (null for the website's default
      *                                                                                                                                                                           slot); name = its title, category name or menu item label (null when it has none); menu = the

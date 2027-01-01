@@ -55,6 +55,7 @@ use App\Modules\Admin\Livewire\Activity\Index as ActivityIndex;
 use App\Modules\Admin\Livewire\AdminUiSettings;
 use App\Modules\Admin\Livewire\Blocks\Editor as BlockEditor;
 use App\Modules\Admin\Livewire\Blocks\Library as BlockLibrary;
+use App\Modules\Admin\Livewire\Blocks\Places as BlockPlaces;
 use App\Modules\Admin\Livewire\Catalog\Editor as CatalogEditor;
 use App\Modules\Admin\Livewire\Catalog\Index as CatalogIndex;
 use App\Modules\Admin\Livewire\CatalogSettings;
@@ -421,6 +422,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.blocks.library', BlockLibrary::class);
         Livewire::component('admin.blocks.editor', BlockEditor::class);
         Livewire::component('admin.categories.index', CategoriesIndex::class);
+        Livewire::component('admin.blocks.places', BlockPlaces::class);
         Livewire::component('admin.platform.overview', PlatformOverview::class);
         Livewire::component('admin.platform.settings.general', PlatformGeneralSettings::class);
         Livewire::component('admin.platform.settings.branding', PlatformBrandingSettings::class);

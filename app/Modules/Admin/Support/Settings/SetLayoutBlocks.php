@@ -53,11 +53,12 @@ final readonly class SetLayoutBlocks
             return;
         }
 
+        // what is stored now: a language turned off for the website is kept when handed back unchanged
+        $current = Cast::arr(SiteSetting::query()->where('group_name', LayoutSlots::SETTING_GROUP)->where('key', LayoutSlots::SETTING_KEY)->first(['value'])?->value);
+
         try {
-            // a shared block the slots place now stays allowed once it is gone; read only if one is not found
-            $checked = $this->input->check($slots, allowNone: false, kept: static fn (): array => BlockReference::ulidsIn(LayoutSlots::blockLists(
-                SiteSetting::query()->where('group_name', LayoutSlots::SETTING_GROUP)->where('key', LayoutSlots::SETTING_KEY)->value('value'),
-            )));
+            // a shared block the slots place now stays allowed once it is gone
+            $checked = $this->input->check($slots, allowNone: false, current: $current, kept: static fn (): array => BlockReference::ulidsIn(LayoutSlots::blockLists($current)));
         } catch (LayoutBlocksRejectedException $e) {
             throw new SettingsChangeRejected($e->reason, $e->field(), $e);
         }
