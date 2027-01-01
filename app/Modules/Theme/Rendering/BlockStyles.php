@@ -47,6 +47,7 @@ final class BlockStyles
         'resources/css/sf-consent.css' => ['sf-cookie', 'sf-cookie-dlg', 'sf-cookie-room', 'sf-cookie-sw', 'sf-cookie-toast'],
         'resources/css/sf-footer-links.css' => ['sf-cookie-links'],
         'resources/css/sf-trial.css' => ['sf-trl', 'sf-ad'],
+        'resources/css/sf-rows.css' => ['sf-rw'],
     ];
 
     /** Every block stylesheet between the markers (the head's default, before the page is narrowed). */
