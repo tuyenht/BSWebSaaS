@@ -1092,6 +1092,36 @@ test('«Tiếp tục làm việc» answered with a fault says it was not kept fo
     store.clear();
 });
 
+test('a fault that arrives after a newer choice puts no line on what the member sees now', async () => {
+    for (const newer of [(g) => g.secondary(), (g) => { g.secondary(); g.back(); }, (g) => { g.close(); g.show(); }]) {
+        store.clear();
+        store.setItem(KEPT, '{}');
+        let late;
+        const { g, log } = guard({ answers: { '/admin/session/ping': () => new Promise((go) => { late = () => go(answer({ status: 503 })); }) } });
+        g.init();
+        g.show();
+        const press = g.extend();
+        await wait(5);
+        newer(g);
+        late();
+        await press;
+        assert.deepEqual([g.open, g.extendFailed, log.fetch.length], [true, false, 1]);
+    }
+    store.clear();
+});
+
+test('the line goes between the two tries: the strip says it, not the red line', async () => {
+    store.clear();
+    const { g, log } = guard({ answers: { '/admin/session/ping': NO_LINE } });
+    g.init();
+    g.show();
+    let asked = 0;
+    line = () => (asked++ === 0 ? answer() : NO_LINE());
+    await g.extend();
+    await wait(SURE_MS + 200);
+    assert.deepEqual([g.net, g.extendFailed, log.fetch.length], ['off', false, 2]);
+});
+
 // What may come between the press and the answer about the line: each one is the newer word.
 for (const [name, meanwhile, left] of [
     ['the time runs out', (g) => {
