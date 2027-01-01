@@ -1,8 +1,8 @@
 <?php
 
 use App\Modules\Admin\Livewire\Login;
+use App\Modules\Admin\Notifications\VerifyEmailLinkNotification;
 use App\Modules\Identity\Models\User;
-use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
@@ -32,7 +32,7 @@ it('blocks an unverified account at login and sends a fresh verification link', 
         ->assertHasErrors('email');
 
     $this->assertGuest();
-    Notification::assertSentTo($user, VerifyEmail::class);
+    Notification::assertSentTo($user, VerifyEmailLinkNotification::class);
 });
 
 it('caps the verification-link resend per hour (valid creds clear the login limiter, so cap it here)', function (): void {
@@ -48,7 +48,7 @@ it('caps the verification-link resend per hour (valid creds clear the login limi
     }
 
     // 6 links sent; the 7th within the hour is dropped (the login rate-limit is cleared on valid creds).
-    Notification::assertSentToTimes($user, VerifyEmail::class, 6);
+    Notification::assertSentToTimes($user, VerifyEmailLinkNotification::class, 6);
 });
 
 it('lets a verified account proceed to the mandatory second factor', function (): void {

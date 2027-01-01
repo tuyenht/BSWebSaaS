@@ -1,9 +1,12 @@
 <?php
 
+use App\Modules\Admin\Notifications\VerifyEmailLinkNotification;
+use App\Modules\Admin\Support\SignInVerificationMail;
 use App\Modules\Identity\Models\User;
-use Illuminate\Auth\Notifications\VerifyEmail;
+use App\Modules\Shared\Support\Cast;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\URL;
 
 /*
@@ -25,12 +28,16 @@ it('mails a link that names the account by its ulid, not its id', function (): v
     URL::forceRootUrl('http://a.test');
     $user = User::factory()->unverified()->create();
 
-    $callback = VerifyEmail::$createUrlCallback;
-    expect($callback)->toBeCallable();
-    $url = $callback($user);
+    Notification::fake();
+    SignInVerificationMail::send($user);
+    $sent = Notification::sent($user, VerifyEmailLinkNotification::class)->sole();
+    $url = Cast::string((new ReflectionProperty($sent, 'verifyUrl'))->getValue($sent));
 
     expect($url)->toContain('/email/verify/'.$user->ulid.'/')
         ->and($url)->not->toContain('/email/verify/'.$user->id.'/');
+    // a worker that comes to the mail after its link has ended sends none
+    parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+    expect($sent->validUntil)->toBe((int) $query['expires']);
 
     $this->get($url)->assertRedirect();
     expect($user->fresh()?->hasVerifiedEmail())->toBeTrue();

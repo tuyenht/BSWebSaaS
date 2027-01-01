@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\EmailTemplates;
 use App\Modules\Admin\Models\MailTemplate;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Notifications\VerifyEmailLinkNotification;
 use App\Modules\Admin\Support\Mail\MailTemplateCatalog;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplateRenderer;
@@ -18,7 +19,6 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Theme\Theming\ReadableColor;
-use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Database\QueryException;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Notifications\AnonymousNotifiable;
@@ -284,7 +284,7 @@ it('never sends a website\'s wording in the reset or verification mail: those go
         expect(app(MailTemplates::class)->stored('reset', 'vi'))->toBeNull()
             ->and(app(MailTemplates::class)->stored('verify', 'vi'))->toBeNull();
         $reset = (new ResetPasswordLinkNotification('https://a.test/admin/reset/abc?email=an%40x.test'))->toMail($user);
-        $verify = (new VerifyEmail)->toMail($user);
+        $verify = (new VerifyEmailLinkNotification('https://a.test/admin/email/verify/u/h?signature=s'))->toMail($user);
         foreach ([$reset, $verify] as $mail) {
             expect($mail->subject)->not->toBe('Website đã sửa')
                 ->and((string) $mail->render())->not->toContain('evil.test')->not->toContain('font-size:1px');
@@ -297,12 +297,12 @@ it('never sends a website\'s wording in the reset or verification mail: those go
     mailTplPlatform('verify', 'vi', 'Xác minh cho {site_name}', '<p>Bấm để xác minh {customer_email}</p><p><a href="{verify_url}">Xác minh</a></p>');
     app(Tenancy::class)->enter(1, function () use ($user): void {
         $reset = (new ResetPasswordLinkNotification('https://a.test/admin/reset/abc?email=an%40x.test'))->toMail($user);
-        $verify = (new VerifyEmail)->toMail($user);
+        $verify = (new VerifyEmailLinkNotification('https://a.test/admin/email/verify/u/h?signature=s'))->toMail($user);
         expect($reset->subject)->toBe('Lấy lại mật khẩu A')
             ->and((string) $reset->render())->toContain('href="https://a.test/admin/reset/abc?email=an%40x.test"')
             ->toContain('An &lt;b&gt;Nguyễn&lt;/b&gt;')->not->toContain('{reset_url}')->not->toContain('evil.test')
             ->and($verify->subject)->toBe('Xác minh cho A')
-            ->and((string) $verify->render())->toContain(e($user->email))->toMatch('/href="https?:\/\/[^"]*verify[^"]*"/')->not->toContain('evil.test');
+            ->and((string) $verify->render())->toContain(e($user->email))->toContain('href="https://a.test/admin/email/verify/u/h?signature=s"')->not->toContain('evil.test');
     });
 });
 

@@ -119,7 +119,6 @@ use App\Modules\Admin\Navigation\AdminNav;
 use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Navigation\PlatformNav;
 use App\Modules\Admin\Support\AdminAddressLimit;
-use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\AdminSignedInSession;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\CatalogPriceFloor;
@@ -134,7 +133,6 @@ use App\Modules\Admin\Support\CompactListHtml;
 use App\Modules\Admin\Support\IdleLock;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailSendContext;
-use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\Mail\SiteSmtpTransport;
 use App\Modules\Admin\Support\Mail\TimedSmtpTransport;
@@ -191,14 +189,12 @@ use App\Modules\Theme\Rendering\LayoutSlots;
 use Illuminate\Auth\Events\CurrentDeviceLogout;
 use Illuminate\Auth\Events\Login as SignedIn;
 use Illuminate\Auth\Events\Logout;
-use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\View\View as ViewContract;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Mail\Transport\LogTransport;
-use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
@@ -455,36 +451,8 @@ final class AdminServiceProvider extends ServiceProvider
         // the queued ResetPasswordLinkNotification with a request-built URL (plane + host resolve
         // only in the request; a worker has neither).
 
-        // Branded, i18n email-verification link (signed; verified BEFORE login completes). The link
-        // alone verifies the account (no session is asked), so on a website it points at the
-        // platform's own address for the site, like the reset link.
-        VerifyEmail::createUrlUsing(fn (User $notifiable): string => AdminPlane::accountSignedRoute(
-            'verification.verify',
-            now()->addMinutes(Cast::int(config('auth.verification.expire'), 60)),
-            ['id' => $notifiable->ulid, 'hash' => sha1($notifiable->getEmailForVerification())],
-        ));
-        // Through the platform's shared outbox (the link verifies the account on every website, so a
-        // website's own mail server must never see it), still in the website's mail log.
-        VerifyEmail::toMailUsing(function (mixed $notifiable, string $url): MailMessage {
-            app(TenantMailer::class)->applyPlatform();
-
-            // The website's (or the platform's) wording of «Xác minh địa chỉ email» when it has one.
-            $templated = app(MailTemplateMail::class)->message('verify', [
-                '{customer_name}' => Cast::string(data_get($notifiable, 'name')),
-                '{customer_email}' => Cast::string(data_get($notifiable, 'email')),
-                '{verify_url}' => $url,
-            ]);
-            if ($templated !== null) {
-                return $templated;
-            }
-
-            return (new MailMessage)
-                ->subject(__('auth.verify_email_subject'))
-                ->greeting(__('rbac.invitation.mail_greeting'))
-                ->line(__('auth.verify_email_intro'))
-                ->action(__('auth.verify_email_action'), $url)
-                ->line(__('auth.verify_email_outro'));
-        });
+        // The email-verification mail neither: SignInVerificationMail queues VerifyEmailLinkNotification the
+        // same way. The link is signed, and verified BEFORE login completes.
 
         // XOAUTH2 SMTP transport for OAuth2 email senders (Gmail/MS/Yahoo). TenantMailer
         // stashes host/port/username + a freshly-minted access token into this mailer's

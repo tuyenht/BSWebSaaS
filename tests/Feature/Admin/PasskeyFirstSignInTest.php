@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Livewire\Login;
+use App\Modules\Admin\Notifications\VerifyEmailLinkNotification;
 use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\AuditCatalog;
 use App\Modules\Admin\Support\PasskeyFirstSwitch;
@@ -18,7 +19,6 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Request;
@@ -557,7 +557,7 @@ it('signs nobody in on an email not verified yet, and sends a fresh link at most
     foreach (range(1, 7) as $ignored) {
         expect(pfTry($key))->toBe('email_unverified');
     }
-    Notification::assertSentToTimes($user, VerifyEmail::class, 6);
+    Notification::assertSentToTimes($user, VerifyEmailLinkNotification::class, 6);
     $this->assertGuest();
     expect(array_unique(pfAudit(), SORT_REGULAR))->toBe([['action' => 'auth.login.failed', 'label' => $user->email, 'meta' => ['reason' => 'email_unverified']]]);
 });
