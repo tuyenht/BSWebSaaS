@@ -33,18 +33,34 @@ use Illuminate\Support\Str;
  */
 class ExternalImageFetcher
 {
+    /**
+     * Seconds for one picture in all: every hop, the body and the name lookups before them. Enough for a
+     * full-size picture at 4 Mbit/s. A lookup cannot be cut short (see MailHostGuard::resolve()): one that
+     * outlasts the limit ends the call as soon as it returns, and nothing is asked after it.
+     */
+    public const int SECONDS = 20;
+
     public function __construct(private CurrentSite $current) {}
 
     /**
-     * Fetch + validate the URL and stage its bytes for a later RegisterMediaUpload.
+     * Fetch + validate the URL and stage its bytes for a later RegisterMediaUpload. A picture that did not
+     * arrive within SECONDS is refused as one that took too long, not as an address that does not answer.
      *
      * @return array{tempKey: string, url: string, filename: string, mime: string, size: int, width: int|null, height: int|null}
+     *
+     * @throws MediaRejectedException
      */
     public function handle(string $url, string $siteName): array
     {
         MediaKey::assertConfigured();
 
-        ['bytes' => $bytes, 'url' => $finalUrl, 'filename' => $filename, 'mime' => $mime, 'ext' => $ext] = $this->fetch($url);
+        $began = hrtime(true);
+        try {
+            ['bytes' => $bytes, 'url' => $finalUrl, 'filename' => $filename, 'mime' => $mime, 'ext' => $ext] = $this->fetch($url, static::SECONDS);
+        } catch (MediaRejectedException $e) {
+            // cURL counts whole milliseconds, so its own end may come one short of the limit
+            throw $e->reason === 'fetch_unreachable' && (hrtime(true) - $began) / 1e9 >= static::SECONDS - 0.05 ? new MediaRejectedException('fetch_slow') : $e;
+        }
 
         [$width, $height] = PictureSize::of($bytes);
 
@@ -77,7 +93,7 @@ class ExternalImageFetcher
      *
      * @throws MediaRejectedException
      */
-    public function fetch(string $url, float $seconds = 20, bool $plain = false): array
+    public function fetch(string $url, float $seconds = self::SECONDS, bool $plain = false): array
     {
         [$bytes, $finalUrl] = $this->download($url, $seconds, $plain);
 
@@ -103,7 +119,7 @@ class ExternalImageFetcher
 
     /**
      * GET through the shared SSRF guard (every redirect hop re-validated), the body up to the
-     * upload cap, $seconds in all: the usual twenty are enough for a full-size picture at 4 Mbit/s.
+     * upload cap, $seconds in all.
      *
      * @return array{0: string, 1: string} [bytes, final url]
      */
