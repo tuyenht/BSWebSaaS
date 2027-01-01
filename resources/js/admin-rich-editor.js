@@ -1557,14 +1557,17 @@ export function proseAreas(root) {
             // the engine's own «change» as one writes is no field left: heard outside, each would be a request
             ta.addEventListener('change', (e) => e.stopPropagation());
         }
-        const editor = Jodit.make(ta, { ...editorOptions(host.dataset.pvPh), minHeight: Number(host.dataset.pvMin) || 180, events: tagEvents() });
+        const simple = card.dataset.pvSimple !== undefined;
+        // a simple text holds no video, so the address of one stays a link
+        const more = simple ? { link: { processVideoLink: false } } : {};
+        const editor = Jodit.make(ta, { ...editorOptions(host.dataset.pvPh), ...more, minHeight: Number(host.dataset.pvMin) || 180, events: tagEvents() });
         const body = editor.editor;
         body.setAttribute('role', 'textbox');
         body.setAttribute('aria-multiline', 'true');
         if (host.dataset.pvLabel) {
             body.setAttribute('aria-label', host.dataset.pvLabel);
         }
-        const st = { host, card, editor, body, saved: null, told: true, simple: card.dataset.pvSimple !== undefined };
+        const st = { host, card, editor, body, saved: null, told: true, simple };
         st.row = card.querySelector('[data-pv-link]');
         st.url = st.row?.querySelector('[data-pv-url]');
         st.lines = card.querySelectorAll('[data-pv-say]');

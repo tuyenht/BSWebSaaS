@@ -302,10 +302,10 @@ const dropped = (at, data) => {
 const from = (at, name, init = {}) => at.dispatchEvent(new window.MouseEvent(name, { bubbles: true, ...init }));
 
 /** Two text areas of the page builder, over the real engine. */
-const cards = () => {
+const cards = (simple = false) => {
     mount('<p>Chữ</p>');
     const root = doc.createElement('div');
-    root.innerHTML = '<div data-pv-card data-pv-now="&lt;p&gt;Chữ&lt;/p&gt;"><div data-pv-area></div><input type="hidden" data-pv-sync></div>'.repeat(2);
+    root.innerHTML = `<div data-pv-card${simple ? ' data-pv-simple' : ''} data-pv-now="&lt;p&gt;Chữ&lt;/p&gt;"><div data-pv-area></div><input type="hidden" data-pv-sync></div>`.repeat(2);
     doc.body.append(root);
     const areas = proseAreas(root);
 
@@ -346,6 +346,17 @@ for (const type of ['paste', 'drop']) {
         end();
     });
 }
+
+test('the address of a video stays a link in a simple text, which holds no video', async () => {
+    const address = 'https://youtu.be/SxwkhMy4Ywo';
+    for (const [simple, want] of [[true, [null, address]], [false, ['https://www.youtube.com/embed/SxwkhMy4Ywo', undefined]]]) {
+        const { bodies: [body], end } = cards(simple);
+        await paste({ body }, address);
+        await wait();
+        assert.deepEqual([body.querySelector('iframe')?.getAttribute('src') ?? null, body.querySelector('a')?.textContent], want, body.innerHTML);
+        end();
+    }
+});
 
 test('an area that cannot be written in takes no drop, and the browser puts nothing in it', async () => {
     const at = mount('<p>Chữ</p>').body.firstChild;
