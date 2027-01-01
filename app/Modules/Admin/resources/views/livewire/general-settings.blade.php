@@ -1,6 +1,7 @@
 @php
     use App\Modules\Admin\Livewire\GeneralSettings;
     use App\Modules\Admin\Support\LangBar;
+    use App\Modules\Admin\Support\Locales;
     use App\Modules\Tenancy\Context\SiteLocale;
     use App\Modules\Tenancy\Support\BusinessHours;
     use Illuminate\Support\Facades\Lang;
@@ -25,12 +26,14 @@
         'tiktok' => 'https://tiktok.com/@tencongty', 'instagram' => 'https://instagram.com/tencongty', 'linkedin' => 'https://linkedin.com/company/tencongty', 'zalo' => '0901 234 567'];
     $placeholder = static fn (string $key): string => isset($examples[$key]) ? __('admin.gs.ph.example', ['value' => $examples[$key]]) : (Lang::has('admin.gs.ph.'.$key) ? __('admin.gs.ph.'.$key) : '');
 
-    $hintOf = static function (string $key) use ($province, $provinces, $placesInFooter): ?string {
+    $hintOf = static function (string $key) use ($province, $provinces, $addressInFooter, $onSource, $i18nDraft, $lang, $defaultLocale): ?string {
         return match (true) {
             $key === 'wardId' => $province !== null ? __('admin.gs.hint.wardId', ['province' => $province->name]) : __('admin.gs.hint.wardFirst'),
             $key === 'provinceId' && $provinces->isEmpty() => __('admin.gs.no_catalog'),
-            // the classic footer prints the address without a name
-            $key === 'address_label' && ! $placesInFooter => null,
+            // the classic footer prints the address without a name, and a footer may leave the contact lines out
+            $key === 'address_label' && ! $addressInFooter => null,
+            // in another language an empty name shows the main language's, when there is one
+            $key === 'address_label' && ! $onSource && trim($i18nDraft[$defaultLocale]['address_label'] ?? '') !== '' => __('admin.places.lang_note', ['lang' => Locales::label($lang), 'source' => Locales::label($defaultLocale)]),
             Lang::has('admin.gs.hint.'.$key) => __('admin.gs.hint.'.$key),
             default => null,
         };
@@ -47,13 +50,16 @@
 
     $readOnly = 'bg-surface-muted text-text-muted';
 
-    // The language bar: each language's state from how many of its own fields hold words.
+    // The language bar: each language's state from how many of its own fields hold words. The name of the address
+    // may stay empty, so it is a field to fill only once the main language has one.
     $langRows = [];
-    foreach ($i18nDraft as $lc => $row) {
+    $optional = trim($i18nDraft[$defaultLocale]['address_label'] ?? '') === '' ? ['address_label' => ''] : [];
+    $langFields = array_map(static fn (array $row): array => array_diff_key($row, $optional), $i18nDraft);
+    foreach ($langFields as $lc => $row) {
         $langRows[$lc] = ['done' => count(array_filter($row, static fn (string $v): bool => $v !== '')), 'mark' => null, 'live' => false];
     }
     $langBar = LangBar::items($langRows, $locales, $defaultLocale, app(SiteLocale::class)->public(), $lang,
-        count(reset($i18nDraft) ?: []), static fn (): string => '#');
+        count(reset($langFields) ?: []), static fn (): string => '#');
     // where a link from another screen lands (data-jump, resources/js/admin-jump.js)
     $jumps = ['phone' => 'phone', 'address_line' => 'address'];
 @endphp

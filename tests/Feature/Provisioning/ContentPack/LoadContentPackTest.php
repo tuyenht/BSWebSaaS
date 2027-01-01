@@ -18,6 +18,7 @@ use App\Modules\Provisioning\ContentPack\PackReader;
 use App\Modules\Provisioning\ContentPack\Planner;
 use App\Modules\Provisioning\Support\FirstOwner;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -232,6 +233,22 @@ it('records one audit row per apply with the pack, its fingerprint and the total
     expect($meta)->toMatchArray(['pack' => 'demo-co', 'version' => 1])
         ->and($meta['fingerprint'])->toMatch('/^[0-9a-f]{12}$/')
         ->and($meta['totals'])->toHaveKey('create');
+});
+
+it('loads the name of the address per language, and then sees it as unchanged', function (): void {
+    ContentPacks::item($this->folder, 'settings.json', 'profile', function (array $item): array {
+        $item['localized']['address_label'] = ['vi' => 'Cửa hàng Hà Nội'];
+
+        return $item;
+    });
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->toBe(0, $output);
+
+    ContentPacks::in($this->siteId, function (): void {
+        expect(app(SiteIdentity::class)->for('vi')['address_label'])->toBe('Cửa hàng Hà Nội');
+    });
+    [, $again] = ContentPacks::run();
+    expect(ContentPacks::verdict($again, 'profile'))->toBe('unchanged');
 });
 
 it('writes a category\'s post layout and then sees it as unchanged', function (): void {
