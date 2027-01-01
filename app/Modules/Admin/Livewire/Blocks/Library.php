@@ -42,6 +42,8 @@ use Livewire\Component;
  * starts with «Xuất bản» (a draft; acts at once) or «Đưa về nháp» (a published block; used somewhere:
  * asks first, in the delete question's dialog).
  *
+ * A second tab, «Vị trí đặt» (Places), says which blocks the whole website shows in each place.
+ *
  * The list is read in keyset pages (ContentBlockList::page) and «Xem thêm» follows the cursor one
  * page further; a website keeps at most `cms.blocks.max_per_site` blocks. Gated on every request
  * (GatesBlockScreens): the plan's `blocks` module, then ContentBlockPolicy::create (`blocks.manage`,
@@ -60,6 +62,12 @@ final class Library extends Component
 
     /** The session key a block screen leaves its toast under for the next one. */
     public const string FLASH = 'blocks.toast';
+
+    /** @var list<string> the screen's two tabs; «Vị trí đặt» (Places) only for who may change settings */
+    public const array VIEWS = ['list', 'places'];
+
+    #[Url(as: 'view', except: 'list')]
+    public string $view = 'list';
 
     #[Url(as: 'status', except: 'all')]
     public string $tab = 'all';
@@ -438,9 +446,10 @@ final class Library extends Component
         $default = $siteLocales->default();
         $time = app(SiteTime::class);
 
+        $empty = ['blocks' => [], 'more' => false, 'counts' => [], 'matched' => 0, 'locales' => [], 'places' => []];
         try {
             // a savepoint inside the request's tenancy transaction: a failed read leaves it usable for the page
-            $read = DB::transaction(function () use ($status, $region): array {
+            $read = $this->view !== 'list' ? $empty : DB::transaction(function () use ($status, $region): array {
                 $list = app(ContentBlockList::class);
                 $blocks = [];
                 $after = null;
@@ -468,7 +477,7 @@ final class Library extends Component
             $failed = false;
         } catch (QueryException $e) {
             report($e);
-            $read = ['blocks' => [], 'more' => false, 'counts' => [], 'matched' => 0, 'locales' => [], 'places' => []];
+            $read = $empty;
             $failed = true;
         }
 
@@ -495,6 +504,7 @@ final class Library extends Component
         }
 
         return view('admin::livewire.blocks.library', [
+            'canPlace' => Gate::allows('settings.manage'),
             'failed' => $failed,
             'rows' => $rows,
             'more' => $read['more'],
@@ -535,6 +545,9 @@ final class Library extends Component
     /** Keep only values the screen knows: a pasted address with anything else falls back to the default. */
     private function clean(): void
     {
+        if (! in_array($this->view, self::VIEWS, true) || ($this->view === 'places' && Gate::denies('settings.manage'))) {
+            $this->view = 'list';
+        }
         if (! in_array($this->tab, self::TABS, true)) {
             $this->tab = 'all';
         }

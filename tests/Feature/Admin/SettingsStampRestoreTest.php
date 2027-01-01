@@ -19,7 +19,7 @@ use Livewire\Livewire;
 /*
  * The board's line above a settings section's fields — «Cập nhật lần cuối HH:MM · <người>» (or
  * «Chưa có thay đổi nào được lưu ở mục này») and «Khôi phục mặc định» (in the "⋮" on phones) with
- * «Hoàn tác» — on «Thông tin chung», «Giao diện trang quản trị», «Sản phẩm» and «Google & mạng
+ * «Hoàn tác» — on «Thông tin chung», «Giao diện mặc định cho thành viên», «Sản phẩm» and «Google & mạng
  * xã hội». A reset puts back only the choices that have a real default: never the site's name,
  * contact, page titles, descriptions or share image.
  */
