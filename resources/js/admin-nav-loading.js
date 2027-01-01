@@ -593,7 +593,7 @@ function failed(error, key) {
 
 const cancelled = () => new DOMException('The page request was cancelled.', 'AbortError');
 
-// The browser went offline while a page was on its way: the card.
+// The line is lost (admin-online.js) while a page was on its way: the card.
 export function onOffline() {
     if (state() !== null && state() !== 'failed') {
         fail();
@@ -677,7 +677,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     window.addEventListener('livewire:navigate', onNavigate);
     document.addEventListener('livewire:navigating', onNavigating);
     document.addEventListener('livewire:navigated', onNavigated);
-    window.addEventListener('offline', onOffline);
+    window.addEventListener('bs-net-off', onOffline);
     document.addEventListener('click', onClick);
     document.addEventListener('keydown', onEscape);
     window.addEventListener('pageshow', onPageShow);
