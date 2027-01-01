@@ -7082,6 +7082,7 @@
     "storefront.directions_to": "Chỉ đường đến :name",
     "storefront.places_label": "Địa điểm",
     "storefront.places_all": "Xem cả :count nơi",
+    "storefront.places_fewer": "Thu gọn",
     "storefront.phones_other": "Số khác",
     "storefront.phones_more": "+:count số",
     "storefront.follow_page": "Theo dõi trang",

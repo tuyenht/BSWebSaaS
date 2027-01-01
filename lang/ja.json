@@ -7082,6 +7082,7 @@
     "storefront.directions_to": ":name への経路案内",
     "storefront.places_label": "拠点",
     "storefront.places_all": "全:count拠点を見る",
+    "storefront.places_fewer": "閉じる",
     "storefront.phones_other": "その他の番号",
     "storefront.phones_more": "他:count件",
     "storefront.follow_page": "ページをフォロー",

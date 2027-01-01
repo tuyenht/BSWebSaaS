@@ -7082,6 +7082,7 @@
     "storefront.directions_to": "Directions to :name",
     "storefront.places_label": "Locations",
     "storefront.places_all": "See all :count locations",
+    "storefront.places_fewer": "Show fewer",
     "storefront.phones_other": "Others",
     "storefront.phones_more": "+:count numbers",
     "storefront.follow_page": "Follow our page",

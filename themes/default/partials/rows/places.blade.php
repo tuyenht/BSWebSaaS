@@ -32,7 +32,7 @@
         @endforeach
     </ul>
     @if ($rwCuts !== [])
-    <details class="sf-rw__more{{ implode('', array_map(static fn (string $screen): string => ' sf-rw__more--'.$screen, $rwCuts)) }}"><summary>{{ __('storefront.places_all', ['count' => $rwCount]) }}@include('theme::partials.sf-icon', ['name' => 'chevron', 'size' => 16])</summary></details>
+    <details class="sf-rw__more{{ implode('', array_map(static fn (string $screen): string => ' sf-rw__more--'.$screen, $rwCuts)) }}"><summary><span class="sf-rw__all">{{ __('storefront.places_all', ['count' => $rwCount]) }}</span><span class="sf-rw__fewer">{{ __('storefront.places_fewer') }}</span>@include('theme::partials.sf-icon', ['name' => 'chevron', 'size' => 16])</summary></details>
     @endif
 </div>
 @endif

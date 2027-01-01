@@ -1,7 +1,8 @@
 {{--
     Phone numbers in a row ($rwPhones: RowItems::phones), each a link that dials it. $rwHeader: a header
     row, which keeps the first two of a long list and opens the rest from «+N số»; $rwLook: the site's
-    choice (auto, plain, two, btn), settled by Arrangement::phones.
+    choice (auto, plain, two, btn), settled by Arrangement::phones; $rwEnd: the cell stands on the right,
+    so the list opens toward the left.
 --}}
 @if (! empty($rwPhones))
 @php
@@ -14,7 +15,7 @@
     @endforeach
     @if ($rwRest !== [])
     <li>
-        <details class="sf-rw__pop">
+        <details class="sf-rw__pop{{ ($rwEnd ?? false) ? ' sf-rw__pop--end' : '' }}">
             <summary class="sf-rw__phone"><span class="sf-rw__phone-text">@if ($rwSet['look'] === 'two')<span class="sf-rw__label">{{ __('storefront.phones_other') }}</span> @endif<span class="sf-rw__number">{{ __('storefront.phones_more', ['count' => count($rwRest)]) }}</span></span>@include('theme::partials.sf-icon', ['name' => 'chevron', 'size' => 16])</summary>
             <ul class="sf-rw__panel" role="list">
                 @foreach ($rwRest as $rwPhone)

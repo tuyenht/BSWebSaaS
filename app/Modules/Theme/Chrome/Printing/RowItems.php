@@ -76,12 +76,10 @@ final class RowItems
         return $phones;
     }
 
-    /** The flag of a language, or null when there is no picture of one. */
+    /** The flag of a language, or null when there is no picture of one (a language of another region has its own flag). */
     public static function flag(string $locale): ?string
     {
-        $base = strtolower(strtok(str_replace('_', '-', $locale), '-') ?: $locale);
-
-        return in_array($base, self::FLAGS, true) ? '/images/admin/flags/'.$base.'.svg' : null;
+        return in_array($locale, self::FLAGS, true) ? '/images/admin/flags/'.$locale.'.svg' : null;
     }
 
     /**
