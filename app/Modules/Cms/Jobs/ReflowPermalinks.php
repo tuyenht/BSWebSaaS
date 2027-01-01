@@ -12,8 +12,10 @@ use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Carbon;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -65,7 +67,7 @@ final class ReflowPermalinks implements ShouldBeUniqueUntilProcessing, ShouldQue
     /** Seconds before the next run tries a chunk again whose categories or items were being changed. */
     public const int BUSY_PAUSE = 5;
 
-    /** After so many runs in a row that met a change under way (ten minutes) the log says so, once. */
+    /** After so many runs in a row that met a change under way (some twelve minutes) the log says so, once. */
     public const int BUSY_REPORT = 120;
 
     /** Runs in a row before this one that met a change under way. */
@@ -118,11 +120,14 @@ final class ReflowPermalinks implements ShouldBeUniqueUntilProcessing, ShouldQue
                 // the chunk rolled back whole: the next step, of this run or any later one, runs it again without that address
                 $tenancy->enter($this->siteId, fn () => $this->skip($engine, $permalinks, $e, $at));
                 $done = false;
-            } catch (PermalinkChunkBusyException $e) {
+            } catch (PermalinkChunkBusyException|QueryException $e) {
+                if (! ReflowSitePermalinks::busy($e)) {
+                    throw $e;
+                }
                 $next = new self($this->siteId, $this->size, $this->seconds);
                 $next->busy = $this->busy + 1;
                 if ($next->busy === self::BUSY_REPORT) {
-                    report($e);
+                    report(new RuntimeException("The permalink run of website {$this->siteId} met a change under way ".self::BUSY_REPORT.' times in a row.', previous: $e));
                 }
                 dispatch($next)->delay(self::BUSY_PAUSE);
 

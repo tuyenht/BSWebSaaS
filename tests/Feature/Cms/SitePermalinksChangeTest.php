@@ -21,6 +21,7 @@ use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Cache\Repository as Cache;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
@@ -749,6 +750,16 @@ it('leaves a parent page whose «-2» cannot take its sub-pages along, and its s
         ->and($state['failures'][0])->toMatchArray(['section' => 'pages', 'old' => '/trang/gioi-thieu', 'reason' => ReflowSitePermalinks::TAKEN]);
 });
 
+/** Another connection in a transaction of its own; it ends by itself, so a test that waits for it fails instead of hanging. */
+function plHolder(): Connection
+{
+    $admin = DB::connection('pgsql_admin');
+    $admin->beginTransaction();
+    $admin->statement("set local idle_in_transaction_session_timeout = '30s'");
+
+    return $admin;
+}
+
 /** Whether another connection could change a category of website 1 now (what TaxonomyTree::lock guards). */
 function plTreeFree(): bool
 {
@@ -803,8 +814,7 @@ it('leaves a chunk whose category or post is being changed, and later writes the
         return [$category->id, $post->id];
     });
 
-    $admin = DB::connection('pgsql_admin');
-    $admin->beginTransaction();
+    $admin = plHolder();
     try {
         if ($holds === 'category') {
             $admin->select("select pg_advisory_xact_lock(hashtextextended('taxonomies:1', 0))");
@@ -844,8 +854,7 @@ it('leaves a chunk with a sub-page while a page above it is being changed', func
     $chunk = fn (): mixed => plIn(fn (): array => app(ReflowSitePermalinks::class)
         ->chunk(ReflowSitePermalinks::ENTRIES, ['pages'], ['pages' => ['pattern' => 'nested', 'base' => null]], $middle));
 
-    $admin = DB::connection('pgsql_admin');
-    $admin->beginTransaction();
+    $admin = plHolder();
     try {
         $admin->table('entries')->where('id', $top)->lockForUpdate()->value('id');
         $admin->table('entry_translations')->where('entry_id', $top)->update(['slug' => 've-chung-toi']);
@@ -861,6 +870,43 @@ it('leaves a chunk with a sub-page while a page above it is being changed', func
     expect(plRoutes(1))->toHaveKey('/ve-chung-toi/doi-ngu/ky-su');
 });
 
+it('leaves a chunk whose page was moved under another one before it was held', function (): void {
+    [$page, $sub] = plIn(fn (): array => [plEntry('page', 'gioi-thieu')->id, plEntry('page', 'doi-ngu')->id]);
+    $moved = false;
+    DB::listen(function (QueryExecuted $query) use (&$moved, $page, $sub): void {
+        if (! $moved && $query->connectionName !== 'pgsql_admin' && str_starts_with($query->sql, 'with recursive above')) {
+            $moved = true;
+            DB::connection('pgsql_admin')->table('entries')->where('id', $sub)->update(['parent_id' => $page]);
+        }
+    });
+    $chunk = fn (): mixed => plIn(fn (): array => app(ReflowSitePermalinks::class)
+        ->chunk(ReflowSitePermalinks::ENTRIES, ['pages'], ['pages' => ['pattern' => 'nested', 'base' => null]], $page));
+
+    expect($chunk)->toThrow(PermalinkChunkBusyException::class);
+    $chunk();
+    expect(plRoutes(1))->toHaveKey('/gioi-thieu/doi-ngu');
+});
+
+it('starts again later when the place of the run itself is being written', function (): void {
+    Queue::fake();
+    plIn(function (): void {
+        $category = plSection('news', 'tin-tuc');
+        plEntry('post', 'bai-mot', $category);
+        plEntry('post', 'bai-hai', $category);
+        app(ChangeSitePermalinks::class)->handle(['news' => ['pattern' => 'category', 'base' => null]]);
+    });
+    plFreeQueue();
+    plRun(size: 1, seconds: 0);
+    $admin = plHolder();
+    try {
+        $admin->table('site_settings')->where('site_id', 1)->lockForUpdate()->pluck('id');
+        plFreeQueue();
+        expect(plRun(size: 1))->toBeFalse()->and(plDelayed())->toBeTrue();
+    } finally {
+        $admin->rollBack();
+    }
+});
+
 /** Whether a run left its chunk for one that starts a little later. */
 function plDelayed(): bool
 {
@@ -870,8 +916,7 @@ function plDelayed(): bool
 it('lets the operator command try a chunk again after a pause', function (): void {
     Sleep::fake();
     $post = plIn(fn (): int => plEntry('post', 'bai-mot', plSection('news', 'tin-tuc'))->id);
-    $admin = DB::connection('pgsql_admin');
-    $admin->beginTransaction();
+    $admin = plHolder();
     $admin->table('entries')->where('id', $post)->lockForUpdate()->value('id');
     Sleep::whenFakingSleep(static fn () => $admin->transactionLevel() > 0 ? $admin->rollBack() : null);
 
@@ -891,8 +936,7 @@ it('ends the operator command in plain words when a post is never free, and says
 
         return $post->id;
     });
-    $admin = DB::connection('pgsql_admin');
-    $admin->beginTransaction();
+    $admin = plHolder();
     try {
         $admin->table('entries')->where('id', $post)->lockForUpdate()->value('id');
         foreach ([ReflowPermalinks::BUSY_REPORT - 2 => 0, ReflowPermalinks::BUSY_REPORT - 1 => 1, ReflowPermalinks::BUSY_REPORT => 1] as $before => $reports) {
@@ -905,7 +949,7 @@ it('ends the operator command in plain words when a post is never free, and says
         }
         $this->artisan('permalinks:reflow', ['--host' => 'a.test', '--force' => true])
             ->expectsOutputToContain('Run the command again')->assertFailed();
-        Sleep::assertSleptTimes(29);
+        Sleep::assertSleptTimes(9);
     } finally {
         $admin->rollBack();
     }
@@ -917,8 +961,7 @@ it('leaves a chunk whose address someone else is writing, and calls no address f
         plEntry('post', 'bai-mot', plSection('news', 'tin-tuc'));
         app(ChangeSitePermalinks::class)->handle(['news' => ['pattern' => 'category', 'base' => null]]);
     });
-    $admin = DB::connection('pgsql_admin');
-    $admin->beginTransaction();
+    $admin = plHolder();
     try {
         $admin->table('routes')->where('site_id', 1)->where('path', '/bai-mot')->lockForUpdate()->value('id');
         plFreeQueue();

@@ -24,6 +24,7 @@ use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Sleep;
 use LogicException;
@@ -96,9 +97,9 @@ final readonly class ReflowSitePermalinks
     private const string HOLD_WAIT = '900ms';
 
     /** How often the operator command tries a chunk again that was not free, and the seconds between. */
-    private const int BUSY_TRIES = 30;
+    private const int BUSY_TRIES = 10;
 
-    private const int BUSY_PAUSE = 2;
+    private const int BUSY_PAUSE = 6;
 
     /** The message that rolls a dry run back. */
     private const string DRY_RUN = self::class.':dry-run';
@@ -271,6 +272,15 @@ final readonly class ReflowSitePermalinks
             ) select id from above', [$site, '{'.implode(',', $ids).'}', $site]);
 
         return array_map(Cast::int(...), array_column($rows, 'id'));
+    }
+
+    /**
+     * Whether a chunk's transaction ended because something was not free in time: said so by chunk(), or a wait of the
+     * caller's own under the same limit (the run's state, a table being changed). The caller runs the chunk again.
+     */
+    public static function busy(Throwable $e): bool
+    {
+        return $e instanceof PermalinkChunkBusyException || ConcurrencyError::lockNotFree($e);
     }
 
     /** What to throw for $e: «busy» when it says that someone else holds what the chunk needs, else $e itself. */
@@ -547,9 +557,12 @@ final readonly class ReflowSitePermalinks
                         $skip = $this->skipping($skip, $e);
 
                         continue;
-                    } catch (PermalinkChunkBusyException $e) {
-                        if (++$busy >= self::BUSY_TRIES) {
+                    } catch (PermalinkChunkBusyException|QueryException $e) {
+                        if (! self::busy($e)) {
                             throw $e;
+                        }
+                        if (++$busy >= self::BUSY_TRIES) {
+                            throw $e instanceof PermalinkChunkBusyException ? $e : new PermalinkChunkBusyException($e);
                         }
                         Sleep::for(self::BUSY_PAUSE)->seconds();
 
