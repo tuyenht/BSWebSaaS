@@ -113,6 +113,17 @@ final class ButtonLink
     }
 
     /**
+     * Whether a stored value names where the button goes: a known kind, its own field filled and valid. The
+     * page or the file it names is looked up when the button is drawn, not here.
+     */
+    public static function isSet(mixed $do): bool
+    {
+        $field = is_array($do) && is_string($do['k'] ?? null) ? (self::FIELDS[$do['k']][0] ?? null) : null;
+
+        return $field !== null && is_string($do[$field] ?? null) && trim($do[$field]) !== '' && self::problem($do) === null;
+    }
+
+    /**
      * The link a button opens: href, whether it opens in a new tab, whether it is a download. Null
      * when there is none — no label-only `#`, no raw text.
      *

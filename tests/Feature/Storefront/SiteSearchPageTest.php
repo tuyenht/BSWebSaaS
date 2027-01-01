@@ -13,6 +13,7 @@ use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Storefront\Http\Controllers\SearchController;
 use App\Modules\Storefront\Search\SearchPage;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Rendering\BlockStyles;
@@ -21,6 +22,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\Str;
 
 /*
@@ -467,4 +469,191 @@ it('gives a phone header corner button a 44px hit area on touch even where the r
     expect($css)->toContain($rule)
         // the phone pair's own fixed 44px comes later, so it still wins there
         ->and(strpos($css, $rule))->toBeLessThan(strpos($css, '.sf-bar__inner--pair :is(.sf-sbtn, .sf-bar__call) {'));
+});
+
+/** A product category of the current site with its page at $path in Vietnamese and, unless null, $en in English. */
+function spGroup(string $name, ?string $path, ?int $parent = null, ?string $en = null): int
+{
+    $category = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'parent_id' => $parent, 'position' => 0]);
+    foreach (['vi' => $path, 'en' => $en] as $locale => $at) {
+        if ($at !== null) {
+            $category->translations()->create(['locale' => $locale, 'name' => $name, 'slug' => basename($at)]);
+            SiteRoute::query()->create(['locale' => $locale, 'path' => $at, 'taxonomy_id' => $category->id]);
+        }
+    }
+    app(TaxonomyPaths::class)->refreshBranch($category->id);
+
+    return $category->id;
+}
+
+function spProduct(string $name, string $slug, int $category, array $locales = ['vi'], ?CarbonInterface $at = null): void
+{
+    $product = Product::query()->create(['status' => 'published', 'published_at' => $at ?? now()->subMinute()]);
+    foreach ($locales as $locale) {
+        $product->translations()->create(['locale' => $locale, 'name' => $name, 'slug' => $slug]);
+    }
+    $product->taxonomies()->attach($category, ['site_id' => $product->site_id, 'position' => 0]);
+}
+
+/** Site 1 with a products section: «Khuôn» (and «Khuôn nhỏ» below it), «Đồ gá» and one with no page, a post beside them. */
+function spGroups(): void
+{
+    spSite(1);
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
+    app(Tenancy::class)->enter(1, function (): void {
+        $root = spGroup('Sản phẩm', '/san-pham', null, '/products');
+        ContentSection::query()->create(['key' => 'products', 'label' => 'Sản phẩm', 'entry_type' => 'post', 'taxonomy_id' => $root]);
+        $moulds = spGroup('Khuôn', '/san-pham/khuon', $root, '/products/moulds');
+        spProduct('Hàng ép', 'hang-ep', $moulds, ['vi', 'en']);
+        spProduct('Hàng dập', 'hang-dap', spGroup('Khuôn nhỏ', '/san-pham/khuon/nho', $moulds));
+        spProduct('Hàng kẹp', 'hang-kep', spGroup('Đồ gá', '/san-pham/do-ga', $root), ['vi', 'en']);
+        spProduct('Hàng cắt', 'hang-cat', spGroup('Không trang', null, $root));
+        spPost('Hàng trong tin', null, [spCategory('Tin tức')->id], 'hang-trong-tin');
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/tin-tuc', 'taxonomy_id' => Taxonomy::query()->where('vocabulary', 'post_cat')->value('id')]);
+    });
+}
+
+/** The rows a results page shows, by their addresses' last part, in alphabetical order; and the group it says is chosen. */
+function spFound(string $query, string $address = 'http://a.test/tim-kiem'): array
+{
+    $chosen = false;
+    View::composer('theme::layouts.search', function ($view) use (&$chosen): void {
+        $chosen = $view->getData()['searchCategory'];
+    });
+    $html = test()->get($address.'?'.$query)->assertOk()->getContent();
+    preg_match_all('#class="sf-search__rw" href="([^"]+)"#', $html, $rows);
+    $slugs = array_map(basename(...), $rows[1]);
+    sort($slugs);
+
+    return [$slugs, $chosen];
+}
+
+it('keeps the search to one product group named by its path, its sub-groups with it, and shows products alone', function (): void {
+    spGroups();
+
+    expect(spFound('q=hang&danh-muc=san-pham/khuon'))->toBe([['hang-dap', 'hang-ep'], 'san-pham/khuon'])
+        ->and(spFound('q=hang&danh-muc='.rawurlencode('/san-pham/khuon/nho/')))->toBe([['hang-dap'], 'san-pham/khuon/nho'])
+        // a group named by its path in the page's language, without the language prefix
+        ->and(spFound('q=hang&danh-muc=products/moulds', 'http://a.test/en/tim-kiem'))->toBe([['hang-ep'], 'products/moulds'])
+        // no post group within a product group
+        ->and(spFound('q=hang&danh-muc=san-pham/khuon&nhom=tin-tuc'))->toBe([[], 'san-pham/khuon'])
+        // kept for the header even with nothing typed
+        ->and(spFound('q=&danh-muc=san-pham/khuon'))->toBe([[], 'san-pham/khuon']);
+
+    $html = $this->get('http://a.test/tim-kiem?q=hang&danh-muc=san-pham/khuon')->getContent();
+    $ids = app(Tenancy::class)->enter(1, fn (): array => Taxonomy::query()->pluck('id')->all());
+    expect($html)->toContain('<b>2 kết quả</b>')->not->toContain('Hàng trong tin');
+    foreach ($ids as $id) {
+        expect($html)->not->toContain('danh-muc='.$id)->not->toContain('nhom=c'.$id);
+    }
+});
+
+it('searches everything when the group sent is not one a visitor can open there', function (string $sent): void {
+    spGroups();
+    spSite(2);
+    app(Tenancy::class)->enter(2, function (): void {
+        $root = spGroup('Sản phẩm', '/san-pham');
+        ContentSection::query()->create(['key' => 'products', 'label' => 'Sản phẩm', 'entry_type' => 'post', 'taxonomy_id' => $root]);
+        spGroup('Của bên kia', '/san-pham/ben-kia', $root);
+    });
+
+    // every group of the site again: the products' first three rows, one of them in no group with a page, and the post
+    expect(spFound('q=hang&'.$sent))->toBe([['hang-cat', 'hang-dap', 'hang-kep', 'hang-trong-tin'], null]);
+})->with([
+    'unknown' => 'danh-muc=san-pham/khong-co',
+    'another website\'s' => 'danh-muc=san-pham/ben-kia',
+    'another language\'s' => 'danh-muc=products/moulds',
+    'a category of posts' => 'danh-muc=tin-tuc',
+    'a post' => 'danh-muc=hang-trong-tin',
+    'the whole products section' => 'danh-muc=san-pham',
+    'a number' => 'danh-muc=2',
+    'nothing' => 'danh-muc=',
+    'slashes' => 'danh-muc=///',
+    'an array' => 'danh-muc[]=san-pham/khuon',
+    'quotes and wildcards' => 'danh-muc='.rawurlencode("san-pham/khuon' or '1'='1%_"),
+    'a zero byte' => 'danh-muc=san-pham%00/khuon',
+    'broken text' => 'danh-muc=san-pham/%C3%28',
+    'very long' => 'danh-muc='.str_repeat('san-pham/', 800),
+]);
+
+it('searches everything, without products, when the website\'s plan hides the group', function (): void {
+    spGroups();
+    $admin = DB::connection('pgsql_admin');
+    $plan = (int) $admin->table('plans')->insertGetId(['key' => 'sp-'.uniqid(), 'name' => 'Gói', 'is_active' => true, 'is_free' => false, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    foreach (['module.catalog' => false, 'site.pages_max' => 100, 'sections.news' => true] as $key => $value) {
+        $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => $key, 'value' => json_encode($value)]);
+    }
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $plan]);
+    config(['tenancy.writes_by_plan' => true]);
+
+    try {
+        expect(spFound('q=hang&danh-muc=san-pham/khuon'))->toBe([['hang-trong-tin'], null]);
+    } finally {
+        deleteAllPlans();
+    }
+});
+
+it('keeps the chosen group in “Xem thêm”, in the redirect from the default language’s prefix and in the retry form', function (): void {
+    spGroups();
+    app(Tenancy::class)->enter(1, function (): void {
+        $moulds = (int) SiteRoute::query()->where('path', '/san-pham/khuon')->value('taxonomy_id');
+        foreach (range(1, 4) as $i) {
+            spProduct('Hàng cũ '.$i, 'hang-cu-'.$i, $moulds, at: now()->subDays($i));
+        }
+    });
+
+    $html = $this->get('http://a.test/tim-kiem?q=hang&danh-muc=san-pham/khuon')->assertOk()->getContent();
+    expect(preg_match('#<a class="sf-search__more" href="([^"]+)" data-search-more>Xem thêm 3 sản phẩm<svg#', $html, $more))->toBe(1);
+    $query = (string) parse_url(html_entity_decode($more[1]), PHP_URL_QUERY);
+    expect($query)->toContain('danh-muc=san-pham%2Fkhuon&nhom=sp&sau=')
+        ->and(spFound($query))->toBe([['hang-cu-2', 'hang-cu-3', 'hang-cu-4'], 'san-pham/khuon']);
+
+    expect($this->get('http://a.test/vi/tim-kiem?q=hang&danh-muc=san-pham/khuon')->assertStatus(301)->headers->get('Location'))
+        ->toContain('/tim-kiem?')->toContain('danh-muc=san-pham%2Fkhuon')->not->toContain('/vi/');
+
+    DB::beforeExecuting(function (string $query): void {
+        if (str_contains($query, 'product_site_words')) {
+            DB::select('select 1/0');
+        }
+    });
+    expect($this->get('http://a.test/tim-kiem?q=hang&danh-muc=san-pham/khuon&nhom=sp')->assertStatus(503)->getContent())
+        ->toContain('<input type="hidden" name="danh-muc" value="san-pham/khuon">')
+        ->toContain('<input type="hidden" name="nhom" value="sp">');
+});
+
+it('counts a search within a group against the visitor’s same limit', function (): void {
+    spGroups();
+    foreach (range(1, SearchController::MAX_PER_MINUTE - 1) as $i) {
+        RateLimiter::hit('site-search:1|127.0.0.1', 60);
+    }
+
+    $this->get('http://a.test/tim-kiem?q=hang&danh-muc=san-pham/khuon')->assertOk();
+    $this->get('http://a.test/tim-kiem?q=hang&danh-muc=san-pham/khuon')->assertStatus(429);
+    $this->get('http://a.test/tim-kiem?q=hang')->assertStatus(429);
+});
+
+it('reads and prints nothing more for a search of the whole site', function (): void {
+    spGroups();
+    $sent = [];
+    DB::listen(function (QueryExecuted $query) use (&$sent): void {
+        $sent[] = $query->sql;
+    });
+    $ask = function (string $query) use (&$sent): array {
+        $sent = [];
+        $html = $this->get('http://a.test/tim-kiem?q=hang'.$query)->assertOk()->getContent();
+
+        return [$sent, $html];
+    };
+    $ask('');   // whatever the first page of a test reads once
+    [$plain, $page] = $ask('');
+    [$ignored, $same] = $ask('&danh-muc[]=san-pham/khuon');
+    [$within] = $ask('&danh-muc=san-pham/khuon');
+
+    expect($ignored)->toBe($plain)
+        ->and($same)->toBe($page)
+        ->and($page)->not->toContain('danh-muc')
+        // the words' counts, the products and the posts: no statement asks for a group
+        ->and(array_filter($plain, fn (string $sql): bool => str_contains($sql, '_search_words') || str_contains($sql, 'product_site_words')))->toHaveCount(3)
+        ->and(implode("\n", $plain))->not->toContain('from taxonomies top')
+        ->and(implode("\n", $within))->toContain('from taxonomies top')->not->toContain('from entries e join');
 });

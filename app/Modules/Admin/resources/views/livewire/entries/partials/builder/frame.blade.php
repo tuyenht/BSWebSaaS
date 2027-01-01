@@ -113,6 +113,7 @@
         <input type="hidden" name="locale">
         <input type="hidden" name="title">
         <input type="hidden" name="blocks">
+        <input type="hidden" name="frame">
         <input type="hidden" name="nonce">
     </form>
 </div>

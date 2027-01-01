@@ -17,6 +17,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Storefront\Rendering\EntryPreviewPage;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Theme\Rendering\PageFrame;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
@@ -86,6 +87,14 @@ final readonly class BuilderPreviewController
         $blocks = $nonce !== null && is_string($raw) ? $this->client->stored($raw, $entry->ulid) : null;
         if ($nonce === null || $blocks === null) {
             return BuilderFrameError::response(422, $request);
+        }
+
+        // the page's «Khung trang» as the form has it, in memory only; not sent, the stored one is drawn
+        $frame = $request->input('frame');
+        if ($entry->type === 'page' && is_string($frame)) {
+            /** @var array<string, mixed> $meta the entry's own, with one named key in or out */
+            $meta = PageFrame::intoMeta(Cast::arr($entry->meta), PageFrame::read(json_decode($frame, true)));
+            $entry->meta = $meta;
         }
 
         $translation = $this->translation($entry, $locale, $request->input('title'), $blocks);
