@@ -324,6 +324,17 @@ it('shows the footer a pack sets on a website that had only saved its places, an
     'the whole footer, its own' => [['about' => ['vi' => 'Giới thiệu'], 'factories' => [['key' => 'xuong', 'title' => ['vi' => 'Xưởng']]]], null, true],
 ]);
 
+it('leaves the footer of a new website classic when the pack sets places alone', function (?array $managed): void {
+    sfAddSetting($this->folder, 'setting:storefront.footer', ['factories' => [['key' => 'xuong', 'title' => ['vi' => 'Xưởng']]]], $managed === null ? [] : ['managed_keys' => $managed]);
+
+    [$exit, $output] = ContentPacks::load();
+    $stored = sfStored($this->siteId, 'storefront', 'footer');
+    expect($exit)->toBe(0, $output)->and($stored['factories'])->toHaveCount(1)->and(StorefrontChrome::hasFooter($stored))->toBeFalse();
+
+    [, $output] = ContentPacks::run();
+    expect(ContentPacks::verdict($output, 'setting:storefront.footer'))->toBe('unchanged');
+})->with(['the whole value its own' => [null], 'places its only key' => [['factories']]]);
+
 it('plans the change of a setting at -vv without writing', function (): void {
     sfAddSetting($this->folder, 'setting:storefront.floating_contact', ['enabled' => true, 'channels' => [['key' => 'phone', 'on' => true, 'value' => '0901234567']]]);
     ContentPacks::load();

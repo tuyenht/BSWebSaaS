@@ -374,7 +374,7 @@ final class Applier
         if ($planned->item->key === Planner::FOOTER_ITEM) {
             // A pack that sets the footer itself shows it from now on; one that sets places alone leaves the look as it is.
             unset($value[StorefrontChrome::PLACES_ONLY]);
-            if (array_diff(array_keys($planned->desired), ['factories']) === [] && $row !== null && ! StorefrontChrome::hasFooter($row->value)) {
+            if (array_diff(array_keys($planned->desired), ['factories']) === [] && ! StorefrontChrome::hasFooter($row?->value)) {
                 $value[StorefrontChrome::PLACES_ONLY] = true;
             }
         }
