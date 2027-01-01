@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Http\Middleware;
 
 use App\Modules\Admin\Support\AccountRecoveryPages;
 use App\Modules\Admin\Support\SessionHost;
+use App\Modules\Admin\Support\SessionIdle;
 use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -202,8 +203,9 @@ final readonly class TrackSignedInDevice
     }
 
     /**
-     * Stamp the session that just signed in with the time and its host (SessionHost), before any of
-     * its requests can race (a request of it in flight later saves a copy that already carries both).
+     * Stamp the session that just signed in with the time, its first use (SessionIdle) and its host
+     * (SessionHost), before any of its requests can race (a request of it in flight later saves a copy
+     * that already carries them).
      */
     public static function signedIn(): void
     {
@@ -211,6 +213,7 @@ final readonly class TrackSignedInDevice
         if ($request->hasSession()) {
             $request->session()->put(SignedInDevices::SIGNED_IN_AT, now()->getTimestamp());
         }
+        SessionIdle::used($request);
         SessionHost::stamp($request);
     }
 
