@@ -25,7 +25,8 @@
 //      and the countdown starts over. Requests other scripts make to the server under this session
 //      (quick search, theme, uploads, a page loaded ahead on hover) count too: they hand their answer
 //      to window.bsSessionTouch.
-//    - offline: the strip "Mất kết nối…" with "Kiểm tra lại"; back online "Đã kết nối lại." for 3s.
+//    - offline: the strip "Mất kết nối…" with "Kiểm tra lại"; back online "Đã kết nối lại." for 3s. Whether the
+//      line is lost is what a request found out (admin-online.js), never the browser's word alone.
 //    - a notice the server left for this page (an unknown address sent here) shows once as a toast.
 // 2. Livewire: a 419 answer (the page's form token expired) opens "Phiên đã hết hạn" instead of
 //    the browser's own "This page has expired" box. "Tiếp tục làm việc" answered 419 does the same.
@@ -41,6 +42,7 @@
 //    same «Xoá chữ và thoát» as the dialog when this device keeps unsaved text (expiredExit).
 
 import { clearAll as clearKept, hasAny as hasKept, keys as keptKeys, when as keptWhen } from './admin-kept-keys.js';
+import { askNet, netOff, netReached } from './admin-online.js';
 
 const ACTIVITY_KEY = 'bs-admin-activity';
 // How long the exit waits for each answer before it counts as none (a request that hangs).
@@ -75,10 +77,18 @@ function keptAlive(status) {
     return status > 0 && status !== 401 && status !== 419 && status !== 423;
 }
 
+// Any answer proves the line: a strip still up goes.
+function heard(status) {
+    if (status > 0) {
+        netReached();
+    }
+}
+
 // Another script's request reached the server (quick search, theme, uploads, a page loaded ahead):
 // it calls window.bsSessionTouch?.(answer) with the answer (or { status }). A redirected answer does
 // not count: an admin address answers with a redirect to the sign-in once the session is gone.
 window.bsSessionTouch = (answer) => {
+    heard(answer?.status);
     window.bsScreenRefused?.(answer); // an upload's answer never passes fetch (admin-screen-lock.js)
     if (signedIn && !answer?.redirected && keptAlive(answer?.status)) {
         markActivity();
@@ -253,6 +263,8 @@ export function sessionGuard(cfg) {
         exiting: false,
         // the last «Xoá và thoát» could not get the server's word: the red line above the two buttons
         exitFailed: false,
+        // the last «Tiếp tục làm việc» got no word, or a fault, from a server that is there: the red line above the buttons
+        extendFailed: false,
         clock: '2:00',
         net: 'none',
         live: '',
@@ -280,13 +292,13 @@ export function sessionGuard(cfg) {
             };
             const onOffline = () => this.offline();
             const onOnline = () => this.online();
-            for (const [on, type, run] of [[document, 'bs-session-activity', onActivity], [window, 'storage', onStorage], [window, 'offline', onOffline], [window, 'online', onOnline]]) {
+            for (const [on, type, run] of [[document, 'bs-session-activity', onActivity], [window, 'storage', onStorage], [window, 'bs-net-off', onOffline], [window, 'bs-net-on', onOnline]]) {
                 on.addEventListener(type, run);
                 this._off.push(() => on.removeEventListener(type, run));
             }
 
             this.startClock();
-            if (navigator.onLine === false) {
+            if (netOff()) {
                 this.net = 'off';
             }
             if (cfg.words?.notice && typeof window.bsToast === 'function') {
@@ -375,6 +387,7 @@ export function sessionGuard(cfg) {
             this.kept = hasKept();
             this.asking = false;
             this.exitFailed = false;
+            this.extendFailed = false;
             this.open = true;
             this.focusFirst();
             // again once the dialog's own trap is on: a form dialog behind gave the focus back to itself
@@ -402,7 +415,9 @@ export function sessionGuard(cfg) {
 
         // At 0:00 the dialog has already said the session ended: "Đăng nhập lại" opens the sign-in
         // straight away (the server remembers this page to come back to), never a second notice.
-        async extend() {
+        // No answer: once more by itself when the line turns out to be there, then the red line; the strip
+        // says it when the line is lost.
+        async extend(again = false) {
             if (this.ended || !cfg.ping) {
                 this.go(expiredUrl(cfg.expired, this.ended));
                 return;
@@ -411,6 +426,9 @@ export function sessionGuard(cfg) {
                 return;
             }
             this._busy = true;
+            const step = ++this._exitRun; // signing out, going back a step or a newer press is the newer choice
+            const here = () => step === this._exitRun && this.open && !this.ended;
+            this.extendFailed = false;
             try {
                 const response = await fetch(cfg.ping, {
                     method: 'POST',
@@ -421,6 +439,7 @@ export function sessionGuard(cfg) {
                     // a ping that hangs gives up like the exit's requests, so it never holds the exit back
                     signal: AbortSignal.timeout(EXIT_WAIT_MS),
                 });
+                netReached(); // an answer, a redirect not followed (status 0) too
                 // This page's form token is no longer the session's: the session ended, or it is another
                 // one (signed in again in another tab). Like a Livewire 419, the page that says so and
                 // signs in again, never this dialog's end, which would offer the exit over a live session.
@@ -439,9 +458,20 @@ export function sessionGuard(cfg) {
                     this.lastAt = markActivity();
                     this.close();
                     this.announce(cfg.words?.extended);
+                } else if (here()) {
+                    this.extendFailed = true;
                 }
             } catch {
-                this.offline();
+                askNet().then((there) => {
+                    if (there === false || !here()) {
+                        return;
+                    }
+                    if (again) {
+                        this.extendFailed = true;
+                    } else {
+                        this.extend(true);
+                    }
+                });
             } finally {
                 this._busy = false;
             }
@@ -458,6 +488,7 @@ export function sessionGuard(cfg) {
         secondary() {
             this._exitRun++;
             this.exiting = false;
+            this.extendFailed = false;
             this.exitFailed = false;
             if (this.ended && this.caughtUp()) {
                 return;
@@ -496,7 +527,7 @@ export function sessionGuard(cfg) {
         // and the dialog stays on this step with the red line above its two buttons (role="alert", so a
         // screen reader says it on every try: it goes while the next try waits); «Xoá và thoát» tries
         // again, «Quay lại» or Esc goes back and the line goes with it. The frame's lost-connection
-        // strip shows too. Activity from another tab while it waits (the dialog closed, the clock started
+        // strip shows too when the line is lost. Activity from another tab while it waits (the dialog closed, the clock started
         // over), or the member going back a step: it stops there; the last choice wins.
         // Wiped: the sign-in opens and says once that the text was cleared. No page to come back to:
         // whoever signs in next on this device starts at the first page, not on the last member's
@@ -522,7 +553,7 @@ export function sessionGuard(cfg) {
             try {
                 const result = await exitWiping(cfg, here);
                 if (result === 'failed') {
-                    this.offline();
+                    askNet(); // the strip is for a lost line, not for a server that answered with a fault
                     this.exitFailed = true;
                 } else if (result === 'wiped') {
                     this.go(`${cfg.expired}?signin=1`, true);
@@ -574,26 +605,11 @@ export function sessionGuard(cfg) {
             }, 3000);
         },
 
-        // "Kiểm tra lại": one small request; the strip stays (and says so) while the line is down.
+        // "Kiểm tra lại": asks now; the strip stays (and says so) while the line is down.
         async recheck() {
-            try {
-                const response = await fetch(cfg.ping ?? window.location.href, {
-                    method: cfg.ping ? 'POST' : 'HEAD',
-                    headers: { 'X-CSRF-TOKEN': csrfToken(), Accept: 'application/json' },
-                    credentials: 'same-origin',
-                    cache: 'no-store',
-                });
-                if (response.status < 500) {
-                    if (response.ok) {
-                        this.lastAt = markActivity();
-                    }
-                    this.online();
-                    return;
-                }
-            } catch {
-                // Still offline.
+            if (await askNet() === false) {
+                this.announce(cfg.words?.still);
             }
-            this.announce(cfg.words?.still);
         },
 
         announce(text) {
@@ -861,6 +877,7 @@ document.addEventListener('livewire:init', () => {
         const from = document.activeElement; // read before the wait turns the pressed button off
         const sentAfter = refusals;
         onResponse(({ response }) => {
+            heard(response.status);
             if (signedIn && keptAlive(response.status)) {
                 markActivity();
             }

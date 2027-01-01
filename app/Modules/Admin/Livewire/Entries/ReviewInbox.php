@@ -49,6 +49,7 @@ use App\Modules\Workflow\Services\WorkflowTrail;
 use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
@@ -430,6 +431,15 @@ final class ReviewInbox extends Component
             $this->addError('seo', EntryRefusal::ofStep($this->actor(), $entry, $refused));
 
             return;
+        } catch (ModelNotFoundException) {
+            $this->waitingMemo = null;   // sent to the Trash or deleted since the queue was read
+            $this->sayGone();
+
+            return;
+        } catch (Throwable $e) {
+            $this->addError('seo', $this->conflict($e));
+
+            return;
         }
 
         $translation = $entry->translationFor($locale);
@@ -518,7 +528,8 @@ final class ReviewInbox extends Component
      * where it stands goes through ITS OWN engine transition — authorized, locked and logged on its
      * own — so one post refused or moved on meanwhile never takes the others down, and never goes
      * unreported: every post that did not move is listed with why, until dismissed. Two or more are all
-     * locked together before the first (LegalDocumentFiles::holdRun). A ticked post that
+     * locked together before the first (LegalDocumentFiles::holdRun); when those locks meet another write,
+     * nothing is approved, the ticks stay, and the person is asked to try again. A ticked post that
      * is not at a step this person publishes from stays as it is (the bar said so before).
      */
     public function approvePicked(): void
@@ -544,7 +555,15 @@ final class ReviewInbox extends Component
         }
 
         $done = [];
-        LegalDocumentFiles::holdRun(array_column($targets, 'entry'));
+        try {
+            // the locks stay to the end of the request, past this transaction
+            DB::transaction(static fn () => LegalDocumentFiles::holdRun(array_column($targets, 'entry')));
+        } catch (Throwable $e) {
+            $this->addError('inbox', $this->conflict($e));
+            $this->waitingMemo = null;
+
+            return;
+        }
         foreach ($targets as ['entry' => $entry, 'transition' => $transition]) {
             $why = $this->move($entry, $transition->key, null, null);
             if ($why === null) {
@@ -766,6 +785,11 @@ final class ReviewInbox extends Component
             $this->addError('inbox', __('admin.wfb.err_not_governed'));
 
             return null;
+        } catch (ModelNotFoundException) {
+            $this->waitingMemo = null;
+            $this->sayGone();
+
+            return null;
         } catch (Throwable $e) {
             $this->addError('inbox', $this->conflict($e));
             $this->waitingMemo = null;   // as in move()
@@ -815,6 +839,10 @@ final class ReviewInbox extends Component
             return Cast::string(__('admin.inbox.err_slug'));
         } catch (EntryNotGovernedException) {
             return Cast::string(__('admin.wfb.err_not_governed'));
+        } catch (ModelNotFoundException) {
+            $this->waitingMemo = null;   // deleted since the queue was read
+
+            return Cast::string(__('admin.inbox.err_gone'));
         } catch (Throwable $e) {
             $said = $this->conflict($e);
             $this->waitingMemo = null;   // as above: that move was taken back

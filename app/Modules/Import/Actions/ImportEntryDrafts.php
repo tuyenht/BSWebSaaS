@@ -8,11 +8,13 @@ use App\Modules\Cms\Actions\AddEntryLanguageDraft;
 use App\Modules\Cms\Actions\CreateEntryDraft;
 use App\Modules\Cms\Data\EntryDraftData;
 use App\Modules\Cms\Data\EntryLanguageDraftData;
+use App\Modules\Cms\Exceptions\CategoryMoveUnderWayException;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryLanguageRejectedException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryDraftFields;
 use App\Modules\Identity\Models\User;
@@ -70,6 +72,10 @@ use Throwable;
  *    programming fault is logged without the page's text and told as a general sentence. When the
  *    connection itself drops, or the website is closed meanwhile, the import stops and the items after
  *    it are reported as not reached.
+ *  - An item that meets a category being moved is tried once more, in a new transaction. When the move is
+ *    still not done, the item fails with «try again», nothing of it is kept, and the items after it are not
+ *    reached, with the same code as the item: the time was not up, and fewer items would not help. The same
+ *    import later brings them. It is a colleague's ordinary work, so it is not logged as a fault.
  *  - A trial does all of this item by item and rolls each one back: no run, row, draft, total or audit
  *    is left. What an item needs from the same trial (its parents, the item it is another language of) is
  *    made again before it, and what the trial already made counts: a page or post for the plan's cap, a
@@ -130,10 +136,22 @@ final readonly class ImportEntryDrafts
 
                 continue;
             }
-            try {
-                $results[$index] = $run === null
+            $once = function () use ($siteId, $position, $item, $actor, $run, &$made): ImportItemResult {
+                return $run === null
                     ? $this->tryOut($siteId, $position, $item, $actor, $made)
                     : $this->context->asMember($siteId, $actor, fn (): ImportItemResult => $this->bring($position, $item, $actor, $run->id));
+            };
+            try {
+                try {
+                    $results[$index] = $once();
+                } catch (CategoryMoveUnderWayException) {
+                    app(SectionResolver::class)->flush();   // the move may have given the category another section
+                    $results[$index] = $once();
+                }
+            } catch (CategoryMoveUnderWayException) {
+                $again = new DraftRefusal(ImportProblem::Fault, (string) __($run === null ? 'import.trial_conflict' : 'entries.conflict_again'));   // a trial keeps nothing
+                [$results[$index], $stopped] = $this->afterFault($siteId, $position, $item, $actor, $run, $again);
+                $stopped ??= ImportProblem::Fault;   // not NotReached, which says that the time was up
             } catch (Throwable $e) {
                 [$results[$index], $stopped] = $this->ended($e, $siteId, $position, $item, $run)
                     ?? $this->afterFault($siteId, $position, $item, $actor, $run);
@@ -527,7 +545,7 @@ final readonly class ImportEntryDrafts
         }
 
         return $this->context->fault($e, self::about($siteId, $run, $position))
-            ? [self::failed($position, $item, new DraftRefusal(ImportProblem::ConnectionLost, (string) __('import.connection_lost'))), ImportProblem::NotReached]
+            ? [self::failed($position, $item, new DraftRefusal(ImportProblem::ConnectionLost, (string) __('import.connection_lost'))), ImportProblem::ConnectionLost]
             : null;
     }
 
@@ -535,13 +553,13 @@ final readonly class ImportEntryDrafts
      * What is left of an item a fault interrupted. Its transaction is gone, except when the fault came
      * after the commit (work that waits for it): then the draft is there and is reported. Otherwise its
      * row is written again as failed, so the next import tries it. With it, what the items after it are
-     * told when the call ends here (ended()), else null.
+     * told when the call ends here (ended()), else null. $fault is why it was not written, when that is known.
      *
      * @return array{0: ImportItemResult, 1: ImportProblem|null}
      */
-    private function afterFault(int $siteId, int $position, ImportedEntry $item, User $actor, ?ImportRun $run): array
+    private function afterFault(int $siteId, int $position, ImportedEntry $item, User $actor, ?ImportRun $run, ?DraftRefusal $fault = null): array
     {
-        $fault = new DraftRefusal(ImportProblem::Fault, (string) __('import.fault'));
+        $fault ??= new DraftRefusal(ImportProblem::Fault, (string) __('import.fault'));
         $address = SourceAddress::of($item->sourceUrl);
         if ($run === null || $address === null || preg_match(self::LOCALE, $item->locale) !== 1) {
             return [self::failed($position, $item, $fault), null];

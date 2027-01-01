@@ -89,10 +89,11 @@ it('keeps the post editor within its page weight', function (): void {
         // then «Màn hình đã khóa» (board 01) on every page of a website's admin: the whole box, because it must cover the page with no
         // network too: its states, words and six icons (11.6 KB, 2.9 KB as sent, none per row), and its row in the
         // user menu; 360.3 KB with both
+        // then the session dialog's red line when «Tiếp tục làm việc» could not be confirmed (0.7 KB, on every admin page): 361.7 KB
         // then the words of the video preview card in the writing frame (board 06): its line's options, «Xóa» and the
         // message after a removal, carried with the frame's other words because the card is drawn in the browser
-        // (0.4 KB, 361.4 KB with them, 0.4 KB left to the limit); the messages after a save come with the server's answer
-        ->and($weight['kb'])->toBeLessThanOrEqual(361.8)
+        // (0.4 KB, 362.1 KB with them, 0.4 KB left to the limit); the messages after a save come with the server's answer
+        ->and($weight['kb'])->toBeLessThanOrEqual(362.5)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
         // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>;
@@ -110,7 +111,8 @@ it('keeps the post editor within its page weight', function (): void {
         // 1 more with the empty place of the payment band (above)
         // 45 more with «Màn hình đã khóa» on every page of a website's admin: the box (42), and in the user menu its
         // button, the icon and the icon's path; 1,644 with them
-        ->and($weight['elements'])->toBeLessThanOrEqual(1644);
+        // 5 more with the session dialog's red line under «Tiếp tục làm việc» (template, line, icon and words)
+        ->and($weight['elements'])->toBeLessThanOrEqual(1649);
 });
 
 it('adds only a button and the hidden card to the post editor where the AI writer is on and not opened', function (): void {

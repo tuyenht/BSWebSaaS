@@ -16,6 +16,7 @@ use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\GoogleDriveFiles;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -77,7 +78,7 @@ final readonly class GoogleDriveImportController
         $unknown = array_diff_key($ticket->ids, $files);
         if ($unknown !== []) {
             try {
-                $said = $this->slots->run(Cast::int(Auth::id()), fn (): array => $this->drive->describe(Cast::string($ticket->accessToken), $unknown));
+                $said = $this->slots->run(app(CurrentSite::class)->id(), Cast::int(Auth::id()), fn (): array => $this->drive->describe(Cast::string($ticket->accessToken), $unknown));
             } catch (DriveFileRefusedException $e) {
                 if ($e->reason === DriveFileRefusedException::BUSY) {
                     return self::refused($e);
@@ -114,7 +115,7 @@ final readonly class GoogleDriveImportController
                 throw new MediaRejectedException('file_invalid');
             }
             $ulid = $this->alreadyHere($ticket, $place)
-                ?? $this->slots->run(Cast::int(Auth::id()), fn (): string => $this->bring($ticket, $place, $id, self::sent($request, 'pictures') === true));
+                ?? $this->slots->run(app(CurrentSite::class)->id(), Cast::int(Auth::id()), fn (): string => $this->bring($ticket, $place, $id, self::sent($request, 'pictures') === true));
         } catch (MediaRejectedException $e) {
             return response()->json(['message' => $e->userMessage(), 'reason' => $e->reason], 422);
         } catch (DriveFileRefusedException $e) {

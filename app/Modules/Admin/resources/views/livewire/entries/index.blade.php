@@ -533,6 +533,8 @@
                         $editor = ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
                         $typed = ! $rowShut && $lock !== null && $editor && $typedUlid === $entry->ulid;
                         $quickEdit = ! $rowShut && $editor && $lock === null;
+                        // the field this row keeps open with a text that was not saved: the row is held, or the save met another write
+                        $keptIn = ($typed || $quickEdit) && $typedUlid === $entry->ulid ? $typedIn : '';
                         // in a section the plan does not give, the name still opens the editor (read only): it is where a
                         // post is read in full, moved to another section or taken off its schedule
                         $readOnlyEdit = $rowShut && $editor;
@@ -606,7 +608,7 @@
                                     <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit || $readOnlyEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed || $may['off'] ? null : ($lock !== null ? $viewHref : ($public ?? $may['preview'])))" :external="! $quickEdit && ! $readOnlyEdit" :tip="$readOnlyEdit ? __('entries.ro_open_title') : null"
                                         :quick-edit="$quickEdit ? __('entries.quick_edit_named', ['title' => $title]) : null" :grip="$grip">{!! $nameHtml !!}<x-slot:tag>@if ($homeChip)<span class="list-home"><x-bs-admin::icon name="ri-home-4" class="list-home-i" />{{ __('entries.kind_home') }}</span>@endif</x-slot:tag></x-bs-admin::list.name>
                                 </div>
-                                @if ($typed && $typedIn === 'title')
+                                @if ($keptIn === 'title')
                                     <span hidden wire:key="typed-{{ $entry->ulid }}-{{ $typedTry }}" x-init="editing = 'kept'; document.activeElement === document.body && $nextTick(() => $refs.ti.focus())"></span>
                                 @endif
                                 @if ($quickEdit || $typed)
@@ -641,7 +643,7 @@
                                             {{-- «Sửa đường dẫn» in the ⋮ (while the path column is off) opens this same field (slugEd on the row) --}}
                                             <span wire:key="slug-{{ $entry->ulid }}-{{ $slugLeaf }}" x-data="{ editing: false, value: @js($slugLeaf ?? ''), orig: @js($slugLeaf ?? ''), cancel: false, open() { this.value = this.orig; this.editing = true; this.cancel = false; this.$nextTick(() => { this.$refs.slugInput.focus(); this.$refs.slugInput.select() }) } }"
                                                 x-init="$watch('slugEd', (on) => on === true && open())">
-                                                @if ($typed && $typedIn === 'slug')
+                                                @if ($keptIn === 'slug')
                                                     <span hidden wire:key="typed-{{ $entry->ulid }}-{{ $typedTry }}" x-init="editing = true; slugEd = 'kept'; document.activeElement === document.body && $nextTick(() => $refs.slugInput.focus())"></span>
                                                 @endif
                                                 <button type="button" x-show="! editing" data-guide="row-path-edit"{{ $typed ? ' disabled' : '' }}

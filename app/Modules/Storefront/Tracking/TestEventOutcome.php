@@ -53,6 +53,9 @@ enum TestEventOutcome: string
     /** The platform could not be reached in time, or answered with a server error. */
     case Unreachable = 'unreachable';
 
+    /** Nothing was sent: too many requests wait for other services at the moment. */
+    case Busy = 'busy';
+
     /** The tool sends from the server, and the website's server switch or its plan does not allow it now. */
     case ServerOff = 'server_off';
 

@@ -89,7 +89,7 @@ async function open(path = '/home', { livewireFirst = false } = {}) {
         asked: () => calls.map((c) => c.uri),
         connect(on) {
             connected = on;
-            window.dispatchEvent(new window.Event(on ? 'online' : 'offline'));
+            window.dispatchEvent(new window.Event(on ? 'bs-net-on' : 'bs-net-off'));
         },
         // what is on the screen: the state of the layer, the address, the page, and whether it can be used
         now: () => [document.documentElement.getAttribute('data-nav-load'), window.location.pathname, $('h1').textContent, $('#content').hasAttribute('inert') ? 'covered' : 'usable'].join(' '),

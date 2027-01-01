@@ -56,6 +56,13 @@
         {!! __('blocks.explainer', ['once' => '<b>'.e(__('blocks.explainer_once')).'</b>', 'many' => '<b>'.e(__('blocks.explainer_many')).'</b>', 'langs' => '<b>'.e(__('blocks.explainer_langs')).'</b>']) !!}
     </x-bs-admin::alert>
 
+    @if ($canPlace)
+        <x-bs-admin::kind-tabs model="view" panel="blocks-view" :active="$view" :label="__('blocks.title')" :tabs="[
+            ['key' => 'list', 'label' => __('blocks.view_list'), 'icon' => 'ri-stack'],
+            ['key' => 'places', 'label' => __('blocks.view_places'), 'icon' => 'ri-layout-masonry'],
+        ]" />
+    @endif
+
     @if ($backUrl !== null)
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border bg-surface px-3.5 py-2.5">
             <x-bs-admin::icon name="ri-arrow-left" class="size-5 shrink-0 text-primary-text" />
@@ -66,7 +73,15 @@
         </div>
     @endif
 
-    @if ($failed)
+    @if ($canPlace)
+        <div wire:loading.delay wire:target="view">
+            <x-bs-admin::skeleton />
+        </div>
+    @endif
+    <div @if ($canPlace) id="blocks-view" role="tabpanel" aria-labelledby="blocks-view-tab-{{ $view }}" wire:loading.delay.class="hidden" wire:target="view" @endif class="flex min-w-0 flex-col gap-4">
+    @if ($view === 'places')
+        <livewire:admin.blocks.places wire:key="blocks-places" />
+    @elseif ($failed)
         <x-bs-admin::card flush role="alert" data-state="error" class="min-w-0 p-6 text-center">
             <x-bs-admin::icon name="ri-wifi-off" class="mx-auto size-8 text-text-muted" />
             <h2 class="m-0 mt-2 text-[calc(1.125rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('blocks.error_title') }}</h2>
@@ -233,10 +248,13 @@
         </section>
     @endif
 
-    <p class="m-0 flex items-start gap-1.5 px-0.5 text-small leading-relaxed text-text-muted">
-        <x-bs-admin::icon name="ri-lock" class="mt-0.5 size-4 shrink-0 text-success-text" />
-        <span>{{ __('blocks.footer_note') }}</span>
-    </p>
+    @if ($view === 'list')
+        <p class="m-0 flex items-start gap-1.5 px-0.5 text-small leading-relaxed text-text-muted">
+            <x-bs-admin::icon name="ri-lock" class="mt-0.5 size-4 shrink-0 text-success-text" />
+            <span>{{ __('blocks.footer_note') }}</span>
+        </p>
+    @endif
+    </div>
 
     {{-- «Tạo / Sửa khối dùng chung»: the name and the region; the content is made in the block editor --}}
     <x-bs-admin::modal model="formOpen" dismiss="closeForm" :title="$editing === null ? __('blocks.form_title_new') : __('blocks.form_title_edit')" :close-label="__('blocks.close')">

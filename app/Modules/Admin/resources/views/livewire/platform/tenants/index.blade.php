@@ -147,7 +147,7 @@
 
         <div class="min-w-0 transition-opacity max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0"
              wire:loading.class="opacity-60" wire:target="search,tab,plans,per,older,newer,clearFilters,clearPlans,removePlan,clearSearch"
-             x-data="{ online: navigator.onLine }" x-on:online.window="online = true" x-on:offline.window="online = false">
+             x-data="{ online: ! window.bsNetOff?.() }" x-on:bs-net-on.window="online = true" x-on:bs-net-off.window="online = false">
             @if ($failed)
                 <div class="flex flex-col items-start gap-3 px-4 py-5" role="alert">
                     <h2 class="m-0 text-[calc(1rem+var(--user-text-boost))] font-semibold text-text-strong">

@@ -12,8 +12,11 @@ use App\Modules\Mcp\Support\OldWebsites;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Http\SafeHttp;
+use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Cache\CacheManager;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Cache;
@@ -406,10 +409,67 @@ it('lets one call read at a time on the whole platform', function (string $tool)
     mcpAnswer(mcpOldCall($this->token, $tool));
 })->with('tools that read an old website');
 
+it('reads only with one of the places all long waits share, and gives it back', function (string $tool): void {
+    $seen = mcpOldFake([mcpOldEntry(7)]);
+    $taken = holdWaitingPlaces(WaitingPlaces::PLACES);
+
+    expect(mcpToolRefused(mcpOldCall($this->token, $tool), 'busy'))->toMatch('/wait \d+ seconds/')
+        ->and($seen)->toHaveCount(0)->and(mcpOldUnlocked())->toBeTrue()
+        ->and(Cache::get('mcp-old-rest:1'))->toBeNull();
+
+    WaitingPlaces::giveBack($taken[1]);
+    mcpAnswer(mcpOldCall($this->token, $tool));
+    expect(freeWaitingPlaces())->toBe(1);
+})->with('tools that read an old website');
+
+it('reads for no website whose other long waits hold its most, and for another one still', function (): void {
+    $seen = mcpOldFake([mcpOldEntry(7)]);
+    $own = array_map(static fn (): ?array => WaitingPlaces::take(1, 60), range(1, WaitingPlaces::PER_SITE));
+
+    expect(mcpToolRefused(mcpOldCall($this->token, 'read_old_item'), 'busy'))->toMatch('/wait \d+ seconds/')->and($seen)->toHaveCount(0)
+        ->and(WaitingPlaces::take(2, 60))->toHaveCount(2);
+    WaitingPlaces::giveBack($own[0]);
+    mcpAnswer(mcpOldCall($this->token, 'read_old_item'));
+});
+
+it('asks for a place only once the reading is within its own limits', function (): void {
+    $seen = mcpOldFake([mcpOldEntry(7)]);
+    // the cache as it is, which also writes down the locks it is asked for
+    $cache = new class(app()) extends CacheManager
+    {
+        /** @var list<string> */
+        public array $asked = [];
+
+        public function lock(string $name, int $seconds = 0): Lock
+        {
+            $this->asked[] = $name;
+
+            return $this->store()->lock($name, $seconds);
+        }
+    };
+    Cache::swap($cache);
+    $places = fn (): array => array_values(array_filter($cache->asked, fn (string $name): bool => str_starts_with($name, WaitingPlaces::KEY)));
+
+    Cache::put('mcp-old-rest:1', now()->getTimestamp() + 600, 600);   // the website here still rests
+    expect(mcpToolRefused(mcpOldCall($this->token, 'read_old_item'), 'busy'))->toMatch('/wait \d+ seconds/')
+        ->and($cache->asked)->toContain(OldWebsites::LOCK)->and($places())->toBe([])->and($seen)->toHaveCount(0);
+
+    Cache::forget('mcp-old-rest:1');
+    $cache->asked = [];
+    RateLimiter::increment('mcp-old-host:cu.example', amount: OldWebsites::PER_OLD_HOST);   // the old website was asked enough
+    expect(mcpToolRefused(mcpOldCall($this->token, 'read_old_item'), 'busy'))->toMatch('/wait \d+ seconds/')
+        ->and($cache->asked)->toContain(OldWebsites::LOCK)->and($places())->toBe([])->and($seen)->toHaveCount(0);
+
+    RateLimiter::clear('mcp-old-host:cu.example');
+    mcpAnswer(mcpOldCall($this->token, 'read_old_item'));
+    expect($places())->not->toBe([]);
+});
+
 it('frees the lock after a fault, and answers it without its words', function (): void {
     Http::fake(['*' => static fn () => throw new LogicException('at /srv/secret/File.php')]);
 
-    expect(mcpToolRefused(mcpOldCall($this->token, 'read_old_item'), 'fault'))->not->toContain('/srv')->and(mcpOldUnlocked())->toBeTrue();
+    expect(mcpToolRefused(mcpOldCall($this->token, 'read_old_item'), 'fault'))->not->toContain('/srv')->and(mcpOldUnlocked())->toBeTrue()
+        ->and(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES);
 });
 
 it('limits the requests to one old website over every website here', function (): void {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Tracking;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Storefront\Tracking\Leads\LeadConversion;
 use App\Modules\Storefront\Tracking\Leads\LeadDestinations;
 use App\Modules\Storefront\Tracking\Webhook\LeadWebhookPayload;
@@ -152,8 +153,9 @@ final readonly class TestEvent
      * 25 s at worst for a receiver with a slow nameserver. IntegrationsSettings::TESTS_PER_MINUTE
      * (5 a minute per website) limits how often a website can make the server wait like that; a
      * website has one test waiting at a time, so it never holds more than one of the WEBHOOK_SLOTS
-     * that may wait at once across the platform. When its own test or every slot is taken, nothing
-     * is sent and the member is asked to try again in a few minutes.
+     * that may wait at once across the platform, and takes one of the places all long waits share
+     * (WaitingPlaces) last. When its own test, every slot or every place is taken, nothing is sent
+     * and the member is told so (Busy), not that the receiver gave no answer.
      *
      * @return array{outcome: TestEventOutcome, codes: list<string>}
      */
@@ -173,17 +175,27 @@ final readonly class TestEvent
         if (! $own->get()) {
             Log::info('A webhook test waited: another test of this website was still waiting.', ['site_id' => $siteId]);
 
-            return self::result(TestEventOutcome::Unreachable);
+            return self::result(TestEventOutcome::Busy);
         }
         try {
             $slot = self::webhookSlot();
             if ($slot === null) {
                 Log::info('A webhook test waited: every test slot was taken.', ['site_id' => $siteId]);
 
-                return self::result(TestEventOutcome::Unreachable);
+                return self::result(TestEventOutcome::Busy);
             }
             try {
-                $delivery = $this->webhooks->send($hook['url'], $hook['key'], $body, (string) Str::uuid());
+                $place = WaitingPlaces::take($siteId, self::WEBHOOK_SLOT_SECONDS);
+                if ($place === null) {
+                    Log::info('A webhook test waited: no place for a long wait was free for this website.', ['site_id' => $siteId]);
+
+                    return self::result(TestEventOutcome::Busy);
+                }
+                try {
+                    $delivery = $this->webhooks->send($hook['url'], $hook['key'], $body, (string) Str::uuid());
+                } finally {
+                    WaitingPlaces::giveBack($place);
+                }
             } finally {
                 $slot->release();
             }

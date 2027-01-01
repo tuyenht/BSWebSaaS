@@ -662,7 +662,7 @@ describe('a fault', function (): void {
                     DB::select('select pg_terminate_backend(pg_backend_pid())');
                 }
             });
-        }, ['connection_lost', 'not_reached']],
+        }, ['connection_lost', 'connection_lost']],
     ]);
 
     it('does not take a page that speaks of a lost connection for one', function (): void {
@@ -724,6 +724,95 @@ describe('two websites and two imports', function (): void {
         expect(array_column(iedSaid(iedImport([iedPage('a', 'A')], $writer)), 0))->toBe(['skipped'])
             ->and(iedRows('entries'))->toHaveCount(1)
             ->and(iedRows('import_items'))->toHaveCount(1);
+    });
+});
+
+describe('a category being moved', function (): void {
+    beforeEach(function (): void {
+        // the import waits 300 ms here, not its own three seconds
+        Event::listen(TransactionBeginning::class, static function (TransactionBeginning $e): void {
+            if ($e->connectionName === 'pgsql') {
+                $e->connection->statement("set local lock_timeout = '300ms'");
+            }
+        });
+        $this->waits = 0;
+        DB::connection('pgsql')->beforeExecuting(function (string $sql, array $bindings): void {
+            $this->waits += (int) in_array('document_sections:1', $bindings, true);
+        });
+        $this->writer = iedMember();
+        $news = iedCategory('tin-tuc');
+        $this->post = static fn (string $path): ImportedEntry => new ImportedEntry(ImportedKind::Post, 'vi', 'https://old.example/'.$path, 'Bài '.$path, '<p>x</p>', categoryUlid: $news->ulid);
+        Exceptions::fake();
+        $this->move = DB::connection('pgsql_admin');
+        $this->move->beginTransaction();
+        $this->move->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['document_sections:1']);   // as the move holds it
+    });
+    afterEach(function (): void {
+        $this->move->transactionLevel() > 0 && $this->move->rollBack();
+    });
+
+    it('writes a post at its second try when the move is done by then', function (): void {
+        Event::listen(TransactionRolledBack::class, function (TransactionRolledBack $e): void {
+            if ($e->connectionName === 'pgsql' && $e->connection->transactionLevel() === 0 && $this->move->transactionLevel() > 0) {
+                $this->move->rollBack();
+            }
+        });
+
+        expect(iedSaid(iedImport([($this->post)('a'), ($this->post)('b')], $this->writer)))->toBe([['created', null], ['created', null]])
+            ->and($this->waits)->toBe(3)
+            ->and(iedRows('entries'))->toHaveCount(2)
+            ->and(iedRows('import_items'))->toHaveCount(2);
+        Exceptions::assertNothingReported();
+    });
+
+    it('says «try again» after the second try, does not wait for each post after it, and the same import brings the rest', function (bool $trial): void {
+        $batch = [iedPage('p', 'P'), ($this->post)('a'), ($this->post)('b'), ($this->post)('c')];
+
+        $report = iedImport($batch, $this->writer, trial: $trial);
+        $left = ['not_reached', __('import.not_reached')];
+        // in a trial nothing was saved, so it does not say that something was kept
+        expect(iedSaid($report))->toBe([['created', null], ['failed', __($trial ? 'import.trial_conflict' : 'entries.conflict_again')], $left, $left])
+            ->and(iedCodes($report))->toBe([null, 'fault', 'fault', 'fault'])   // never that the time was up
+            ->and($this->waits)->toBe(2);
+        Exceptions::assertNothingReported();
+
+        $this->move->rollBack();
+        expect(array_column(iedRows('entries'), 'type'))->toBe($trial ? [] : ['page'])
+            ->and(array_map(static fn (object $row): array => [$row->status, $row->entry_id === null, $row->problem], iedRows('import_items')))
+            ->toBe($trial ? [] : [['created', false, null], ['failed', true, __('entries.conflict_again')]])
+            ->and(array_column(iedSaid(iedImport($batch, $this->writer)), 0))->toBe([$trial ? 'created' : 'skipped', 'created', 'created', 'created'])
+            ->and(iedRows('entries'))->toHaveCount(4);
+    })->with(['an import' => false, 'a trial' => true]);
+
+    it('judges a post at its second try by the section its category is in by then', function (): void {
+        $this->move->rollBack();
+        $closed = iedCategory('muc-dong');
+        app(Tenancy::class)->enter(1, fn () => ContentSection::query()->create([
+            'key' => 'posts', 'label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $closed->id, 'permission_prefix' => 'entries', 'sort_order' => 1,
+        ]));
+        $post = ($this->post)('a');
+        // the move brings the post's category under that of the section the plan does not give, and ends
+        Event::listen(TransactionRolledBack::class, function (TransactionRolledBack $e) use ($post, $closed): void {
+            if ($e->connectionName === 'pgsql' && $e->connection->transactionLevel() === 0 && $this->move->transactionLevel() > 0) {
+                $this->move->table('taxonomies')->where('ulid', $post->categoryUlid)->update(['parent_id' => $closed->id]);
+                $this->move->commit();
+            }
+        });
+
+        iedCapped(5, function () use ($post): void {
+            $this->move->beginTransaction();
+            try {
+                $this->move->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['document_sections:1']);
+                $report = iedImport([$post], $this->writer);
+                expect($this->move->transactionLevel())->toBe(0);   // the first try met the move
+            } finally {
+                $this->move->transactionLevel() > 0 && $this->move->rollBack();
+            }
+
+            expect(iedSaid($report))->toBe([['failed', __('entries.err_plan_section_read_only', ['section' => 'Tin tức'])]])
+                ->and(iedCodes($report))->toBe(['plan_full'])
+                ->and(iedRows('entries'))->toBe([]);
+        }, pages: 5);
     });
 });
 
@@ -1116,7 +1205,7 @@ describe('the code of an answer', function (): void {
 
         iedWhenWritten('Hỏng', fn () => DB::select('select 1/0'));
         iedWhenWritten('Mất', fn () => DB::select('select pg_terminate_backend(pg_backend_pid())'));
-        expect(iedCodes(iedImport([iedPage('h', 'Hỏng'), iedPage('m', 'Mất'), iedPage('s', 'Sau')], $writer)))->toBe(['fault', 'connection_lost', 'not_reached']);
+        expect(iedCodes(iedImport([iedPage('h', 'Hỏng'), iedPage('m', 'Mất'), iedPage('s', 'Sau')], $writer)))->toBe(['fault', 'connection_lost', 'connection_lost']);
 
         iedWhenWritten('Quyền', fn () => DB::connection('pgsql')->table('model_has_roles')->where('model_id', $writer->id)->where('site_id', 1)->delete());
         expect(iedCodes(iedImport([iedPage('q', 'Quyền'), iedPage('q2', 'Sau')], $writer)))->toBe([null, 'forbidden']);
