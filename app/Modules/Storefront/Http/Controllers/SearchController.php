@@ -8,6 +8,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Storefront\Http\Middleware\StorefrontSession;
+use App\Modules\Storefront\Search\ProductGroup;
 use App\Modules\Storefront\Search\SearchPage;
 use App\Modules\Storefront\Search\SearchText;
 use App\Modules\Storefront\Support\Breadcrumbs;
@@ -29,8 +30,9 @@ use Symfony\Component\HttpFoundation\Response;
  * "nothing found" help, or, with nothing (or one letter) typed, the box and the site's main groups.
  * `/{xx}/tim-kiem` whose first part is not a public language of the site is an ordinary address (a post
  * under a two-letter category, a child page) and goes to the storefront's own handler.
- * A group's "Xem thêm" link (`nhom`, `sau`) shows that group's next rows. While the site has search
- * switched off the address is the site's own 404 page.
+ * A group's "Xem thêm" link (`nhom`, `sau`) shows that group's next rows. `danh-muc` keeps the search to the
+ * products of one group (ProductGroup); the view gets that group's value as `searchCategory`, null for the
+ * whole search. While the site has search switched off the address is the site's own 404 page.
  *
  * The address is reserved for new content (PathBuilder::RESERVED_PATHS), but a site may hold a page,
  * post, category or product at it from before: then that content keeps the address. Its route is
@@ -94,6 +96,9 @@ final readonly class SearchController
             return $this->private($this->notFoundPage->respond($chrome));
         }
 
+        $category = ProductGroup::from($request->query(ProductGroup::PARAMETER), $locale);
+        $chrome['searchCategory'] = $category?->value;
+
         $q = SearchText::from($request->query('q'));
         if ($q->searchable()) {
             $wait = VisitorLimit::wait($request, 'site-search:'.$this->current->id().'|', self::MAX_PER_MINUTE);
@@ -110,7 +115,7 @@ final readonly class SearchController
             try {
                 // a savepoint inside the request's tenant transaction: a failed query rolls back to it alone,
                 // so the page's own header and footer can still be read afterwards
-                $results = DB::transaction(fn (): array => $this->page->build($q, $locale, $base, is_string($group) ? $group : null, is_string($after) ? $after : null));
+                $results = DB::transaction(fn (): array => $this->page->build($q, $locale, $base, is_string($group) ? $group : null, is_string($after) ? $after : null, $category));
             } catch (QueryException $e) {
                 report($e);
                 $failed = true;
@@ -128,7 +133,7 @@ final readonly class SearchController
             'quick' => $quick,
             'tips' => $empty ? $this->tips($q, $locale) : [],
             'cta' => $empty ? self::mainAction($chrome) : null,
-            'searchError' => $failed ? array_filter(['q' => $q->text, 'nhom' => is_string($group) ? $group : null, 'sau' => is_string($after) ? $after : null], static fn (?string $v): bool => $v !== null && $v !== '') : null,
+            'searchError' => $failed ? array_filter(['q' => $q->text, ProductGroup::PARAMETER => $category?->value, 'nhom' => is_string($group) ? $group : null, 'sau' => is_string($after) ? $after : null], static fn (?string $v): bool => $v !== null && $v !== '') : null,
         ];
 
         if ($failed) {

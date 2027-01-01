@@ -12,7 +12,9 @@
 @if (! empty($preview))
     <p class="sf-preview" role="note">{{ __(! empty($previewLive) ? 'storefront.preview_band_live' : 'storefront.preview_band') }}</p>
 @endif
+@if (($frame['head'] ?? 'site') !== 'none')
     @include('theme::partials.header', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
+@endif
     {{--
         A page with a numbered table of contents (a policy, terms of use): the page layout, with the
         title band that leads the page kept full width (`$band`, split off by PageRenderer) and the
@@ -53,7 +55,11 @@
 @endif
     </main>
 @include('theme::partials.embed-code', ['embedSlot' => 'body_end'])
+@if (($frame['foot'] ?? 'site') !== 'none')
     @include('theme::partials.footer', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
+@else
+@include('theme::partials.page-end')
+@endif
 @include('theme::partials.embed-code', ['embedSlot' => 'foot'])
 </body>
 </html>

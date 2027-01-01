@@ -18,6 +18,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Rendering\PageFrame;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use Carbon\CarbonImmutable;
 use Closure;
@@ -159,6 +160,15 @@ final readonly class PendingChangeDiff
             $liveKind = $entry->page_kind ?? $none;
             if ($kind !== $liveKind) {
                 $rows[] = ['code' => null, 'label' => Cast::string(__('entries.rev.f_kind')), 'now' => PageKindNames::label($kind), 'seen' => PageKindNames::label($liveKind)];
+            }
+        }
+        // «Khung trang», in the meta: each side as the page is drawn with it
+        if ($entry->type === 'page' && array_key_exists('meta', $shared)) {
+            $home = PageKindNames::isHome($entry);
+            $frame = PageFrame::ofMeta($shared['meta'], $home);
+            $liveFrame = PageFrame::ofMeta($entry->meta, $home);
+            if ($frame !== $liveFrame) {
+                $rows[] = ['code' => null, 'label' => Cast::string(__('entries.fr.title')), 'now' => PageFrameNames::summary($frame), 'seen' => PageFrameNames::summary($liveFrame)];
             }
         }
         $primary = $shared['primary_category_id'] ?? null;
