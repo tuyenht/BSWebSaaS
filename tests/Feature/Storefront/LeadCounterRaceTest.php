@@ -235,10 +235,13 @@ it('gives back on the database store in one update, never below zero, never crea
 
     expect(LimiterGiveBack::apply('gb-five', 2))->toBe(3)
         ->and(LimiterGiveBack::apply('gb-two', 3))->toBe(0);
-    $written = array_filter(array_column(DB::getQueryLog(), 'query'), fn (string $sql): bool => ! str_starts_with($sql, 'select'));
+    $asked = array_column(DB::getQueryLog(), 'query');
+    $written = array_filter($asked, fn (string $sql): bool => ! str_starts_with($sql, 'select'));
     DB::disableQueryLog();
 
     expect($written)->toHaveCount(2)->each->toStartWith('update')
+        // not read under a lock first, which would take a transaction of its own
+        ->and(implode(' ', $asked))->not->toContain('for update')
         ->and(Cast::int(RateLimiter::attempts('gb-five')))->toBe(3)
         ->and($ends('gb-two'))->toBe($end)        // the hour keeps its end
         // the next count goes on from what is left
