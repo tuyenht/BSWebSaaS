@@ -46,8 +46,9 @@
 #
 # What the people of a website get:
 #   - «Dữ liệu & Phục hồi» in the settings (#2687), for who may manage the settings, see and edit every post and see the products, and is
-#     not limited to some categories: «Tạo bản xuất» makes one ZIP of the pages, posts, products, categories and shared blocks, drafts
-#     nobody sent yet and the authors' display names included, at most one a day for a website. A mail says when it is made,
+#     not limited to some categories: «Tạo bản xuất» makes one ZIP of the pages, posts, products and categories, with the shared blocks too
+#     in the form «Tệp nén», drafts and the authors' display names included, unpublished changes of what is live left out;
+#     at most one a day for a website. A mail says when it is made,
 #     «Tải về» gives it for 24 hours, and then it is deleted. It holds no picture, customer, order, setting, password or key. Each request
 #     and each download is in the activity log. In a support session nobody makes or takes one;
 #   - a signed-in session ends after the time without use that the platform sets (#2685), two hours until a super admin chooses otherwise, and
@@ -337,7 +338,7 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
         note "Bước 4 có một migration: thêm một bảng mới, trống (mỗi lần một website xuất nội dung là một dòng). Không sửa bảng hay dòng nào đang có. Trong bước này các việc nền (gửi email, việc AI) tạm dừng rồi chạy tiếp. PgBouncer khởi động lại sau đó (bảng đang bận thì thử lại, nhiều nhất ba lần) và thêm một lần ở bước 7. Mỗi lần khoảng 3 giây, trong lúc đó một trang có thể báo lỗi, đợi vài giây rồi tải lại là được"
-        note "Mới: Cài đặt › «Dữ liệu & Phục hồi», cho người quản lý cài đặt được xem và sửa mọi bài. Bấm «Tạo bản xuất» thì hệ thống gom trang, bài viết, sản phẩm, chuyên mục và khối dùng chung vào một tệp, kể cả bản nháp chưa gửi và tên hiển thị của tác giả, xong thì gửi email; mỗi website một bản mỗi ngày, tệp tự xóa sau 24 giờ. Tệp không có ảnh, khách hàng, đơn hàng, mật khẩu hay khóa. Trong phiên hỗ trợ không tạo và không tải được"
+        note "Mới: Cài đặt › «Dữ liệu & Phục hồi», cho người quản lý cài đặt được xem và sửa mọi bài. Bấm «Tạo bản xuất» thì hệ thống gom trang, bài viết, sản phẩm, chuyên mục (ở dạng tệp nén có thêm khối dùng chung) vào một tệp, kể cả bài còn là bản nháp và tên hiển thị của tác giả, không gồm thay đổi chưa đăng của bài đang hiển thị, xong thì gửi email; mỗi website một bản mỗi ngày, tệp tự xóa sau 24 giờ. Tệp không có ảnh, khách hàng, đơn hàng, mật khẩu hay khóa. Trong phiên hỗ trợ không tạo và không tải được"
         note "Thêm một việc hẹn giờ: phút 25 mỗi giờ, xóa các tệp xuất đã quá 24 giờ. Chưa ai xuất gì thì nó không làm gì"
         note "!! Phiên đăng nhập tự hết sau một thời gian không dùng; số phút đặt ở «Bảo mật đăng nhập» của nền tảng, từ 15 đến 120, đang là 120. Bản này không làm ai bị đăng xuất: người đang đăng nhập được tính lại từ lần mở trang đầu tiên sau khi lên"
         note "«Mất kết nối» trong quản trị chỉ hiện khi máy chủ không trả lời hai lần liền và tự mất khi có lại. Người xem website gửi biểu mẫu lúc trình duyệt báo mất mạng: trang hỏi lại máy chủ trước, có trả lời thì tự gửi"
@@ -559,7 +560,7 @@ release_rollback() { # after the engine has put d3d69941 back
     local n forward='"dump", rồi với "5"'
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
     # no table yet: step 4 did not get that far, so nobody has exported anything
-    n=$(q "$REL_EXPORTS_KEPT_SQL") || { n=''; [ ! -s "$STATE/s4-ok" ] || n='không đọc được'; }
+    n=$(q "$REL_EXPORTS_KEPT_SQL" 2>/dev/null) || { n=''; [ ! -s "$STATE/s4-ok" ] || n='không đọc được'; }
     [ -z "$n" ] || note "Bảng mới ở lại trong cơ sở dữ liệu; mã cũ không dùng tới nó."
     [ -z "$n" ] || note "!! Màn «Dữ liệu & Phục hồi» không còn. Số tệp xuất còn trong kho riêng: $n. Không ai tải được các tệp đó, và chúng KHÔNG tự xóa sau 24 giờ cho tới khi lên lại bản này. Khác 0 mà chưa định lên lại thì nhắn AI."
     n=$(rel_leftover) || n='không đọc được'
