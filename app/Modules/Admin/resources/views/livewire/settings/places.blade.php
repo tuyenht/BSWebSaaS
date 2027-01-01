@@ -80,7 +80,9 @@
                         <p role="status" class="m-0 text-small text-text-muted empty:hidden" x-text="none ? @js(__('admin.places.find_none')) : ''"></p>
                         <div class="flex flex-col divide-y divide-border overflow-hidden rounded-md border border-border" x-show="! none">
                             @foreach ($order as $i => $id)
-                                @include('admin::livewire.settings.place-row', ['b' => $places[$id]])
+                                @php $b = $rowOf($id); @endphp
+                                @continue($b === null)
+                                @include('admin::livewire.settings.place-row')
                             @endforeach
                         </div>
                     @endif
