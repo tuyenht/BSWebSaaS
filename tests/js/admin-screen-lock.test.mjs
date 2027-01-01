@@ -886,6 +886,8 @@ test('says what is wrong: empty, wrong, too often, offline, and what the server 
     await box.unlock();
     assert.equal(box.message, 'offline');
     window.bsNetOff = net;
+    await box.unlock();
+    assert.equal(box.message, 'failed', 'only the browser says offline');
     answer = () => json({ result: 'wrong' });
     await box.unlock();
     assert.equal(box.message, 'code!', 'the browser says offline, the server answers: the unlock was sent');

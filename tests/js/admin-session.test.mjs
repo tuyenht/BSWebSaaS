@@ -1062,6 +1062,36 @@ test('«Tiếp tục làm việc» without an answer: the strip when the line is
     assert.deepEqual([g.open, log.fetch.length], [true, 4], 'no third try');
 });
 
+test('«Đăng xuất» chosen while «Tiếp tục làm việc» is checked wins: nothing is sent again, the question stays', async () => {
+    store.clear();
+    store.setItem(KEPT, '{}');
+    const { g, log } = guard({ answers: { '/admin/session/ping': NO_LINE } });
+    g.init();
+    g.show();
+    let there;
+    line = () => new Promise((go) => { there = () => go(answer()); });
+    await g.extend();
+    g.secondary();
+    there();
+    await wait(20);
+    assert.deepEqual([log.fetch.length, g.open, g.asking], [1, true, true]);
+    store.clear();
+});
+
+test('a word from the browser while «Tiếp tục làm việc» is checked does not swallow the press', async () => {
+    let miss = 1;
+    const { g, log } = guard({ answers: { '/admin/session/ping': () => (miss-- > 0 ? NO_LINE() : answer({ status: 204 })) } });
+    g.init();
+    g.show();
+    const waiting = [];
+    line = () => new Promise((go) => waiting.push(() => go(answer())));
+    await g.extend();
+    browserSays('offline');
+    waiting.forEach((go) => go());
+    await wait(20);
+    assert.deepEqual([log.fetch.length, g.open, g.net], [2, false, 'none']);
+});
+
 test('a failed «Xoá và thoát» shows the strip only when the line is lost', async () => {
     store.clear();
     store.setItem(KEPT, '{}');

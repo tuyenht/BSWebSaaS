@@ -422,6 +422,7 @@ export function sessionGuard(cfg) {
                 return;
             }
             this._busy = true;
+            const step = this._exitRun; // signing out, or going back a step, is the newer choice
             try {
                 const response = await fetch(cfg.ping, {
                     method: 'POST',
@@ -453,7 +454,7 @@ export function sessionGuard(cfg) {
                     this.announce(cfg.words?.extended);
                 }
             } catch {
-                askNet().then((there) => there && !again && this.open && !this.ended && this.extend(true));
+                askNet().then((there) => there !== false && !again && step === this._exitRun && this.open && !this.ended && this.extend(true));
             } finally {
                 this._busy = false;
             }
