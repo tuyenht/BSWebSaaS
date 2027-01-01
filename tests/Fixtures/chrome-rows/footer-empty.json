@@ -1,0 +1,16 @@
+{
+    "about": "Rows saved with none left: only the copyright line shows.",
+    "part": "footer",
+    "locale": "vi",
+    "default": "vi",
+    "saves": true,
+    "stored": {
+        "rows_version": 1,
+        "rows": []
+    },
+    "drawn": {
+        "rows": [],
+        "phoneRow": null,
+        "drawer": []
+    }
+}

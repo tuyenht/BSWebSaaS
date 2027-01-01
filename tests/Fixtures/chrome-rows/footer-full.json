@@ -1,0 +1,468 @@
+{
+    "about": "Five columns, two strips of pictures (one not chosen yet, not drawn), a shared block, one branch.",
+    "part": "footer",
+    "locale": "vi",
+    "default": "vi",
+    "saves": true,
+    "stored": {
+        "rows_version": 1,
+        "rows": [
+            {
+                "id": "fr1",
+                "bg": "soft",
+                "w": "first",
+                "cells": [
+                    [
+                        {
+                            "id": "f1",
+                            "t": "logo",
+                            "tpl": true
+                        },
+                        {
+                            "id": "f2",
+                            "t": "contact",
+                            "show": [
+                                "name",
+                                "no",
+                                "address",
+                                "email"
+                            ],
+                            "tpl": true
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f3",
+                            "t": "menu",
+                            "pick": "g1",
+                            "tpl": true
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f4",
+                            "t": "menu",
+                            "pick": "g2",
+                            "tpl": true
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f5",
+                            "t": "title",
+                            "text": {
+                                "vi": "Liên hệ",
+                                "en": "Contact"
+                            },
+                            "tpl": true
+                        },
+                        {
+                            "id": "f6",
+                            "t": "phone",
+                            "pick": "all",
+                            "tpl": true
+                        },
+                        {
+                            "id": "f7",
+                            "t": "hours",
+                            "tpl": true
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f8",
+                            "t": "title",
+                            "text": {
+                                "vi": "Kết nối",
+                                "en": "Follow us"
+                            },
+                            "tpl": true
+                        },
+                        {
+                            "id": "f9",
+                            "t": "social",
+                            "tpl": true
+                        },
+                        {
+                            "id": "f10",
+                            "t": "app",
+                            "tpl": true
+                        },
+                        {
+                            "id": "f11",
+                            "t": "bct",
+                            "tpl": true
+                        }
+                    ]
+                ]
+            },
+            {
+                "id": "fr2",
+                "bg": "light",
+                "h": "s",
+                "cells": [
+                    [
+                        {
+                            "id": "f12",
+                            "t": "img",
+                            "sz": "s",
+                            "pics": [
+                                "01JGZZZZZZZZZZZZZZZZZZZZZA",
+                                "01JGZZZZZZZZZZZZZZZZZZZZZB"
+                            ],
+                            "tpl": true
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f13",
+                            "t": "img",
+                            "sz": "s",
+                            "tpl": true
+                        }
+                    ]
+                ]
+            },
+            {
+                "id": "own",
+                "bg": "soft",
+                "w": "last",
+                "ts": "line",
+                "cells": [
+                    [
+                        {
+                            "id": "block",
+                            "t": "block",
+                            "pick": "01JGZZZZZZZZZZZZZZZZZZZZZD"
+                        }
+                    ],
+                    [
+                        {
+                            "id": "seal",
+                            "t": "img",
+                            "text": {
+                                "vi": "Chứng nhận ISO 9001"
+                            },
+                            "do": {
+                                "k": "tel"
+                            },
+                            "pics": [
+                                "01JGZZZZZZZZZZZZZZZZZZZZZE"
+                            ]
+                        }
+                    ],
+                    [
+                        {
+                            "id": "place",
+                            "t": "branch",
+                            "sty": "line",
+                            "pick": "co-so-2"
+                        },
+                        {
+                            "id": "empty",
+                            "t": "menu"
+                        }
+                    ]
+                ]
+            }
+        ]
+    },
+    "drawn": {
+        "rows": [
+            {
+                "id": "fr1",
+                "bg": "soft",
+                "height": "m",
+                "dev": "all",
+                "sticky": false,
+                "over": false,
+                "columns": "first",
+                "titles": "plain",
+                "cells": [
+                    [
+                        {
+                            "id": "f1",
+                            "type": "logo",
+                            "dev": "all",
+                            "style": null,
+                            "size": "m",
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "f2",
+                            "type": "contact",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [
+                                "name",
+                                "no",
+                                "address",
+                                "email"
+                            ],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f3",
+                            "type": "menu",
+                            "dev": "all",
+                            "style": "auto",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "g1",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f4",
+                            "type": "menu",
+                            "dev": "all",
+                            "style": "auto",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "g2",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f5",
+                            "type": "title",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": "Liên hệ",
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "f6",
+                            "type": "phone",
+                            "dev": "all",
+                            "style": "auto",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "all",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "f7",
+                            "type": "hours",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f8",
+                            "type": "title",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": "Kết nối",
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "f9",
+                            "type": "social",
+                            "dev": "all",
+                            "style": "icon",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "f10",
+                            "type": "app",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "f11",
+                            "type": "bct",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ]
+                ]
+            },
+            {
+                "id": "fr2",
+                "bg": "light",
+                "height": "s",
+                "dev": "all",
+                "sticky": false,
+                "over": false,
+                "columns": "eq",
+                "titles": "plain",
+                "cells": [
+                    [
+                        {
+                            "id": "f12",
+                            "type": "img",
+                            "dev": "all",
+                            "style": null,
+                            "size": "s",
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [
+                                "01JGZZZZZZZZZZZZZZZZZZZZZA",
+                                "01JGZZZZZZZZZZZZZZZZZZZZZB"
+                            ],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    []
+                ]
+            },
+            {
+                "id": "own",
+                "bg": "soft",
+                "height": "m",
+                "dev": "all",
+                "sticky": false,
+                "over": false,
+                "columns": "last",
+                "titles": "line",
+                "cells": [
+                    [
+                        {
+                            "id": "block",
+                            "type": "block",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "01JGZZZZZZZZZZZZZZZZZZZZZD",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [
+                        {
+                            "id": "seal",
+                            "type": "img",
+                            "dev": "all",
+                            "style": null,
+                            "size": "m",
+                            "text": "Chứng nhận ISO 9001",
+                            "do": {
+                                "k": "tel"
+                            },
+                            "icon": null,
+                            "pick": "",
+                            "pics": [
+                                "01JGZZZZZZZZZZZZZZZZZZZZZE"
+                            ],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [
+                        {
+                            "id": "place",
+                            "type": "branch",
+                            "dev": "all",
+                            "style": "line",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "co-so-2",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ]
+                ]
+            }
+        ],
+        "phoneRow": null,
+        "drawer": []
+    }
+}

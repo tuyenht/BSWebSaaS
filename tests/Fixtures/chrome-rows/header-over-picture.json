@@ -1,0 +1,342 @@
+{
+    "about": "One row over the first picture, a shared button, a page in the second language.",
+    "part": "header",
+    "locale": "en",
+    "default": "vi",
+    "saves": true,
+    "stored": {
+        "rows_version": 1,
+        "rows": [
+            {
+                "id": "hr1",
+                "bg": "light",
+                "sticky": true,
+                "over": true,
+                "cells": [
+                    [
+                        {
+                            "id": "h1",
+                            "t": "logo",
+                            "tpl": true
+                        }
+                    ],
+                    [
+                        {
+                            "id": "h2",
+                            "t": "nav",
+                            "sty": "pill",
+                            "tpl": true
+                        }
+                    ],
+                    [
+                        {
+                            "id": "h3",
+                            "t": "phone",
+                            "tpl": true
+                        },
+                        {
+                            "id": "h4",
+                            "t": "lang",
+                            "tpl": true
+                        },
+                        {
+                            "id": "h5",
+                            "t": "btn",
+                            "sty": "pill",
+                            "text": {
+                                "vi": "Đặt lịch",
+                                "en": "Book now"
+                            },
+                            "do": {
+                                "k": "page",
+                                "page": "01JGZZZZZZZZZZZZZZZZZZZZZC"
+                            },
+                            "tpl": true
+                        }
+                    ]
+                ]
+            }
+        ],
+        "phone_row": {
+            "id": "h-phone",
+            "bg": "light",
+            "cells": [
+                [
+                    {
+                        "id": "h6",
+                        "t": "burger",
+                        "tpl": true
+                    }
+                ],
+                [
+                    {
+                        "id": "h7",
+                        "t": "logo",
+                        "tpl": true
+                    }
+                ],
+                [
+                    {
+                        "id": "h8",
+                        "t": "btn",
+                        "sty": "pill",
+                        "ref": "h5",
+                        "tpl": true
+                    }
+                ]
+            ]
+        },
+        "drawer": {
+            "items": [
+                {
+                    "id": "h9",
+                    "t": "phone",
+                    "tpl": true
+                },
+                {
+                    "id": "h10",
+                    "t": "hours",
+                    "tpl": true
+                },
+                {
+                    "id": "h11",
+                    "t": "social",
+                    "tpl": true
+                },
+                {
+                    "id": "h12",
+                    "t": "lang",
+                    "tpl": true
+                }
+            ]
+        }
+    },
+    "drawn": {
+        "rows": [
+            {
+                "id": "hr1",
+                "bg": "light",
+                "height": "m",
+                "dev": "desk",
+                "sticky": true,
+                "over": true,
+                "columns": "eq",
+                "titles": "plain",
+                "cells": [
+                    [
+                        {
+                            "id": "h1",
+                            "type": "logo",
+                            "dev": "all",
+                            "style": null,
+                            "size": "m",
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [
+                        {
+                            "id": "h2",
+                            "type": "nav",
+                            "dev": "all",
+                            "style": "pill",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [
+                        {
+                            "id": "h3",
+                            "type": "phone",
+                            "dev": "all",
+                            "style": "auto",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "main",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "h4",
+                            "type": "lang",
+                            "dev": "all",
+                            "style": "auto",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "h5",
+                            "type": "btn",
+                            "dev": "all",
+                            "style": "pill",
+                            "size": null,
+                            "text": "Book now",
+                            "do": {
+                                "k": "page",
+                                "page": "01JGZZZZZZZZZZZZZZZZZZZZZC"
+                            },
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ]
+                ]
+            }
+        ],
+        "phoneRow": {
+            "id": "h-phone",
+            "bg": "light",
+            "height": "m",
+            "dev": "phone",
+            "sticky": false,
+            "over": false,
+            "columns": "eq",
+            "titles": "plain",
+            "cells": [
+                [
+                    {
+                        "id": "h6",
+                        "type": "burger",
+                        "dev": "all",
+                        "style": null,
+                        "size": null,
+                        "text": null,
+                        "do": null,
+                        "icon": null,
+                        "pick": "",
+                        "pics": [],
+                        "lines": [],
+                        "home": false,
+                        "byCategory": false
+                    }
+                ],
+                [
+                    {
+                        "id": "h7",
+                        "type": "logo",
+                        "dev": "all",
+                        "style": null,
+                        "size": "m",
+                        "text": null,
+                        "do": null,
+                        "icon": null,
+                        "pick": "",
+                        "pics": [],
+                        "lines": [],
+                        "home": false,
+                        "byCategory": false
+                    }
+                ],
+                [
+                    {
+                        "id": "h8",
+                        "type": "btn",
+                        "dev": "all",
+                        "style": "pill",
+                        "size": null,
+                        "text": "Book now",
+                        "do": {
+                            "k": "page",
+                            "page": "01JGZZZZZZZZZZZZZZZZZZZZZC"
+                        },
+                        "icon": null,
+                        "pick": "",
+                        "pics": [],
+                        "lines": [],
+                        "home": false,
+                        "byCategory": false
+                    }
+                ]
+            ]
+        },
+        "drawer": [
+            {
+                "id": "h9",
+                "type": "phone",
+                "dev": "all",
+                "style": "auto",
+                "size": null,
+                "text": null,
+                "do": null,
+                "icon": null,
+                "pick": "main",
+                "pics": [],
+                "lines": [],
+                "home": false,
+                "byCategory": false
+            },
+            {
+                "id": "h10",
+                "type": "hours",
+                "dev": "all",
+                "style": null,
+                "size": null,
+                "text": null,
+                "do": null,
+                "icon": null,
+                "pick": "",
+                "pics": [],
+                "lines": [],
+                "home": false,
+                "byCategory": false
+            },
+            {
+                "id": "h11",
+                "type": "social",
+                "dev": "all",
+                "style": "icon",
+                "size": null,
+                "text": null,
+                "do": null,
+                "icon": null,
+                "pick": "",
+                "pics": [],
+                "lines": [],
+                "home": false,
+                "byCategory": false
+            },
+            {
+                "id": "h12",
+                "type": "lang",
+                "dev": "all",
+                "style": "auto",
+                "size": null,
+                "text": null,
+                "do": null,
+                "icon": null,
+                "pick": "",
+                "pics": [],
+                "lines": [],
+                "home": false,
+                "byCategory": false
+            }
+        ]
+    }
+}
