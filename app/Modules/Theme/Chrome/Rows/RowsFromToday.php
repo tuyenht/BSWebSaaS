@@ -664,7 +664,9 @@ final class RowsFromToday
     private static function unspaced(string $word): array
     {
         $letters = ltrim($word, ' ');
-        if (preg_match('/\p{Lo}/u', $letters) !== 1) {
+        // Only these scripts leave words unspaced: a word of any other is one word, whatever ICU would allow in it.
+        $unspaced = '[\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}]';
+        if (preg_match('/'.$unspaced.'/u', $letters) !== 1) {
             return [$word];
         }
         $words = IntlBreakIterator::createWordInstance('en');
@@ -678,10 +680,16 @@ final class RowsFromToday
         $from = 0;
         // both count in bytes
         for ($end = $words->next(); $end !== IntlBreakIterator::DONE; $end = $words->next()) {
-            if ($lines->isBoundary($end)) {
+            $beside = $end === strlen($letters)
+                || preg_match('/'.$unspaced.'$/u', substr($letters, 0, $end)) === 1
+                || preg_match('/^'.$unspaced.'/u', substr($letters, $end)) === 1;
+            if ($beside && $lines->isBoundary($end)) {
                 $out[] = ($from === 0 ? substr($word, 0, strlen($word) - strlen($letters)) : '').substr($letters, $from, $end - $from);
                 $from = $end;
             }
+        }
+        if ($from < strlen($letters)) {
+            $out[] = ($from === 0 ? substr($word, 0, strlen($word) - strlen($letters)) : '').substr($letters, $from);
         }
 
         return $out;

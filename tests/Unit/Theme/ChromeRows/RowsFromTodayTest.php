@@ -466,6 +466,23 @@ it('ends a text inside a sentence only where it has to, and never in the middle 
         ->and(array_column(array_column(todayRows(null, ['about' => str_repeat('dài ', 60).'ở TP. '.trim(str_repeat('Xa ', 30))])['footer']['rows'][0]['cells'][0], 'text'), 'vi')[0])->not->toEndWith('TP.');
 });
 
+it('ends a text only at a space in a script that spaces its words', function (string $phrase, int $times) {
+    // every start point, so that the 300th character falls on each part of the phrase in turn
+    foreach (range(0, 12) as $shift) {
+        $about = str_repeat('a ', $shift).trim(str_repeat($phrase.' ', $times));
+        $texts = array_column(array_column(todayRows(null, ['about' => $about])['footer']['rows'][0]['cells'][0], 'text'), 'vi');
+
+        expect(count($texts))->toBeGreaterThan(1)
+            // joined with a space they are the words again, so every text ended where a space stood
+            ->and(implode(' ', $texts))->toBe($about);
+    }
+})->with([
+    'Korean after a number' => ['부품 10,000개 생산', 30],
+    'Korean after a bracket' => ['(주)대한정밀', 40],
+    'Hebrew with a hyphen' => ['בית-מלאכה', 40],
+    'a degree sign' => ['20ºC/30ºC', 40],
+]);
+
 it('reads the lines of an introduction as it does today, and says that they are one', function () {
     $about = "Dòng một\r\nDòng hai\n\nDòng ba";
     $rows = todayRows(null, ['about' => $about]);
