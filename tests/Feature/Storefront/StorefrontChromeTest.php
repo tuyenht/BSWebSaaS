@@ -154,6 +154,38 @@ it('renders the classic chrome of a site without storefront settings exactly as 
         ->and(substr_count($html, 'rel="preload" href="/fonts/'))->toBe(1);
 });
 
+/** A page's chrome with what differs from one run to the next masked: the year and the logo's address. */
+function sfcPinned(string $html): string
+{
+    return (string) preg_replace('#src="https://[^"]*/logo-\d+-[0-9a-f]{12}\.webp"#', 'src="https://files.baoson.net/logo.png"', sfcChrome($html));
+}
+
+it('renders the header, footer and notice bar settings a site already has exactly as pinned', function (Closure $settings, string $golden): void {
+    $siteId = sfcSite();
+    $settings($siteId);
+
+    expect(sfcPinned($this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent()))
+        ->toBe(file_get_contents(__DIR__.'/golden/'.$golden));
+})->with([
+    'every setting, four languages, more factories than the footer shows' => [function (int $siteId): void {
+        sfcSetting($siteId, 'header', sfcHeader());
+        sfcSetting($siteId, 'footer', sfcFooter(['factories' => array_map(static fn (int $n): array => [
+            'title' => 'Nhà máy '.$n, 'name' => 'Xưởng '.$n, 'area_m2' => 1000 * $n, 'address' => "Lô {$n}, KCN Thử", 'phone' => '0901 234 56'.$n, 'map_query' => 'KCN Thử '.$n,
+        ], range(1, 8))]));
+        sfcSetting($siteId, 'notice', ['on' => true, 'texts' => ['vi' => 'Nghỉ lễ đến hết ngày 3/1', 'en' => 'Closed until 3 January']]);
+        sfcFooterMenu($siteId);
+        app(Tenancy::class)->enter($siteId, function (): void {
+            foreach (['en', 'ja', 'zh'] as $locale) {
+                SiteLocale::query()->create(['locale' => $locale, 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+            }
+        });
+    }, 'settings-chrome-full.html'],
+    'empty settings' => [function (int $siteId): void {
+        sfcSetting($siteId, 'header', ['sticky' => false]);
+        sfcSetting($siteId, 'footer', ['legal' => ['show_contact' => true]]);
+    }, 'settings-chrome-plain.html'],
+]);
+
 it('renders the top bar with safe tel and mailto links and each item’s breakpoint classes', function (): void {
     $siteId = sfcSite();
     sfcSetting($siteId, 'header', sfcHeader());

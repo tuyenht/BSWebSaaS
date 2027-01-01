@@ -160,6 +160,19 @@ it('shows the saved images once the old URLs are gone, the dark logo in the foot
     expect(brandHome())->not->toContain('sf-bar__logo');
 });
 
+it('tells the logos a website set apart from the one that stands in for the other', function (): void {
+    $logo = brandMedia(1, 'logo');
+    $dark = brandMedia(1, 'logo-dark');
+    $identity = static fn (array $ids): array => app(Tenancy::class)->enter(1, fn () => (array) app(BrandImages::class)->apply(['name' => 'An Vinh', 'media_ids' => $ids]));
+    $picture = static fn (Media $media): array => ['src' => 'https://files.test/'.$media->storage_key, 'width' => 320, 'height' => 80];
+
+    $one = $identity(['logo' => $logo->id]);
+    expect($one['logos'])->toBe(['logo' => $picture($logo), 'logo_dark' => null])
+        ->and($one['logo_dark'])->toBe($one['logo'])
+        ->and($identity(['logo' => $logo->id, 'logo_dark' => $dark->id])['logos'])->toBe(['logo' => $picture($logo), 'logo_dark' => $picture($dark)])
+        ->and($identity([])['logos'])->toBe(['logo' => null, 'logo_dark' => null]);
+});
+
 it('sets an image only by a media key of the site, removes its old URL, and stamps who saved', function (): void {
     $mine = brandMedia(1, 'logo');
     $theirs = brandMedia(2, 'theirs');
