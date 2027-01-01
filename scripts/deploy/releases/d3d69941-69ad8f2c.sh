@@ -1,8 +1,9 @@
 # Release file: prod d3d69941 → 69ad8f2c (main). One migration (a new table), no one-off command; the engine (scripts/deploy/deploy.sh)
 # does every generic step. Review this file and the printed plan:
 #     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/d3d69941-69ad8f2c.sh
-# Range (`git log d3d69941..69ad8f2c`), thirteen merged pull requests and 124 changed code files: #2682, #2685, #2686, #2687, #2689,
-#   #2694, #2699, #2700, #2703, #2707; two of tests only, #2691 and #2701; and the release file before this one, #2695.
+# Range (`git log d3d69941..69ad8f2c`), thirteen merged pull requests and 124 files as the cap of a release counts them
+#   (the plan run counts more folders): #2682, #2685, #2686, #2687, #2689, #2694, #2699, #2700, #2703, #2707; two of tests only,
+#   #2691 and #2701; and the release file before this one, #2695.
 #
 # The database, step 4, while the old code serves (#2687): 2210_01_01_000000 makes the table site_exports, one row for each export of its
 #   content that a website asks for, with its indexes, row-level security in force, and the rights of app_user. No table that is there
@@ -45,9 +46,10 @@
 #
 # What the people of a website get:
 #   - «Dữ liệu & Phục hồi» in the settings (#2687), for who may manage the settings, see and edit every post and see the products, and is
-#     not limited to some categories: «Tạo bản xuất» makes one ZIP of the pages, posts, products and categories, at most one a day for a
-#     website. A mail says when it is made, «Tải về» gives it for 24 hours, and then it is deleted. It holds no picture, customer, order,
-#     setting, password or key. Each request and each download is in the activity log. In a support session nobody makes or takes one;
+#     not limited to some categories: «Tạo bản xuất» makes one ZIP of the pages, posts, products, categories and shared blocks, drafts
+#     nobody sent yet and the authors' display names included, at most one a day for a website. A mail says when it is made,
+#     «Tải về» gives it for 24 hours, and then it is deleted. It holds no picture, customer, order, setting, password or key. Each request
+#     and each download is in the activity log. In a support session nobody makes or takes one;
 #   - a signed-in session ends after the time without use that the platform sets (#2685), two hours until a super admin chooses otherwise, and
 #     never later than the server keeps a session. Two minutes before, the page asks, as it did. NOBODY IS SIGNED OUT BY THIS RELEASE: a
 #     session from before it counts from its first request after the reload;
@@ -334,8 +336,8 @@ rel_counts() { # rel_counts <what rel_lists wrote>: the same as numbers, "/ 24; 
 release_guard() { # lines in the plan; then before step 5 while the old code is still there
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
-        note "Bước 4 có một migration: thêm một bảng mới, trống (mỗi lần một website xuất nội dung là một dòng). Không sửa bảng hay dòng nào đang có. PgBouncer khởi động lại sau đó (bảng đang bận thì thử lại, nhiều nhất ba lần) và thêm một lần ở bước 7. Mỗi lần khoảng 3 giây, trong lúc đó một trang có thể báo lỗi, đợi vài giây rồi tải lại là được"
-        note "Mới: Cài đặt › «Dữ liệu & Phục hồi», cho người quản lý cài đặt được xem và sửa mọi bài. Bấm «Tạo bản xuất» thì hệ thống gom trang, bài viết, sản phẩm, chuyên mục vào một tệp, xong thì gửi email; mỗi website một bản mỗi ngày, tệp tự xóa sau 24 giờ. Tệp không có ảnh, khách hàng, đơn hàng, mật khẩu hay khóa. Trong phiên hỗ trợ không tạo và không tải được"
+        note "Bước 4 có một migration: thêm một bảng mới, trống (mỗi lần một website xuất nội dung là một dòng). Không sửa bảng hay dòng nào đang có. Trong bước này các việc nền (gửi email, việc AI) tạm dừng rồi chạy tiếp. PgBouncer khởi động lại sau đó (bảng đang bận thì thử lại, nhiều nhất ba lần) và thêm một lần ở bước 7. Mỗi lần khoảng 3 giây, trong lúc đó một trang có thể báo lỗi, đợi vài giây rồi tải lại là được"
+        note "Mới: Cài đặt › «Dữ liệu & Phục hồi», cho người quản lý cài đặt được xem và sửa mọi bài. Bấm «Tạo bản xuất» thì hệ thống gom trang, bài viết, sản phẩm, chuyên mục và khối dùng chung vào một tệp, kể cả bản nháp chưa gửi và tên hiển thị của tác giả, xong thì gửi email; mỗi website một bản mỗi ngày, tệp tự xóa sau 24 giờ. Tệp không có ảnh, khách hàng, đơn hàng, mật khẩu hay khóa. Trong phiên hỗ trợ không tạo và không tải được"
         note "Thêm một việc hẹn giờ: phút 25 mỗi giờ, xóa các tệp xuất đã quá 24 giờ. Chưa ai xuất gì thì nó không làm gì"
         note "!! Phiên đăng nhập tự hết sau một thời gian không dùng; số phút đặt ở «Bảo mật đăng nhập» của nền tảng, từ 15 đến 120, đang là 120. Bản này không làm ai bị đăng xuất: người đang đăng nhập được tính lại từ lần mở trang đầu tiên sau khi lên"
         note "«Mất kết nối» trong quản trị chỉ hiện khi máy chủ không trả lời hai lần liền và tự mất khi có lại. Người xem website gửi biểu mẫu lúc trình duyệt báo mất mạng: trang hỏi lại máy chủ trước, có trả lời thì tự gửi"
@@ -406,13 +408,16 @@ release_smoke() { # after the engine asked every address of PAGES again
     local js form s n out u
     release_schema
 
-    # ---- the build in place: a worker reads the build's list of files once in its life, so one that had read an older list
-    # may name an older file. Step 7 cures it
     RESUME=7
     rel_cookies
+    # ---- the build in place: a file missing from it, or an older one, is a fault of the build. Step 6 cures it
+    RESUME=6
     js=$(jq -er '."resources/js/app.js".file' "$PROD/public/build/manifest.json") || die "bản build không có resources/js/app.js"
     form=$(jq -er '."resources/js/sf-lead-form.js".file' "$PROD/public/build/manifest.json") || die "bản build không có resources/js/sf-lead-form.js"
     expect "tệp $js biết hỏi máy chủ trước khi báo «Mất kết nối»" "$([ "$(grep -cF -- 'bs-net-off' "$PROD/public/build/$js" || true)" -ge 1 ] && echo 1 || echo 0)" "1"
+    # a worker reads the build's list of files once in its life, so one that had read an older list may name an older file.
+    # Step 7 cures it
+    RESUME=7
     for u in "${HOST}/admin/login" "${REL_CONSOLE}/login"; do
         s=$(rel_public "https://$u") || die "không đọc được trang đăng nhập $u"
         expect "https://$u dùng mã JS của bản build đang có trên máy chủ ($js)" "$([ "$(grep -cF -- "/build/$js" <<<"$s" || true)" -ge 1 ] && echo 1 || echo 0)" "1"
@@ -553,9 +558,10 @@ release_smoke() { # after the engine asked every address of PAGES again
 release_rollback() { # after the engine has put d3d69941 back
     local n forward='"dump", rồi với "5"'
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
-    note "Bảng mới ở lại trong cơ sở dữ liệu; mã cũ không dùng tới nó."
-    n=$(q "$REL_EXPORTS_KEPT_SQL") || n='không đọc được'
-    note "!! Màn «Dữ liệu & Phục hồi» không còn. Số tệp xuất còn trong kho riêng: $n. Không ai tải được các tệp đó, và chúng KHÔNG tự xóa sau 24 giờ cho tới khi lên lại bản này. Khác 0 mà chưa định lên lại thì nhắn AI."
+    # no table yet: step 4 did not get that far, so nobody has exported anything
+    n=$(q "$REL_EXPORTS_KEPT_SQL") || { n=''; [ ! -s "$STATE/s4-ok" ] || n='không đọc được'; }
+    [ -z "$n" ] || note "Bảng mới ở lại trong cơ sở dữ liệu; mã cũ không dùng tới nó."
+    [ -z "$n" ] || note "!! Màn «Dữ liệu & Phục hồi» không còn. Số tệp xuất còn trong kho riêng: $n. Không ai tải được các tệp đó, và chúng KHÔNG tự xóa sau 24 giờ cho tới khi lên lại bản này. Khác 0 mà chưa định lên lại thì nhắn AI."
     n=$(rel_leftover) || n='không đọc được'
     [ "$n" = 0 ] || note "!! Một bản xuất bị ngắt giữa chừng có thể còn để nội dung ở thư mục tạm của máy Horizon (kết quả: $n): nhắn AI."
     note "Bản xuất hay email báo còn đang chờ thì không chạy nữa, có thể nằm trong danh sách việc nền bị lỗi."
