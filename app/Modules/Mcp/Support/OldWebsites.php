@@ -11,6 +11,7 @@ use App\Modules\Import\WordPress\SourceHost;
 use App\Modules\Import\WordPress\WpRest;
 use App\Modules\Mcp\Enums\ToolProblem;
 use App\Modules\Mcp\Exceptions\ToolRefused;
+use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use Closure;
@@ -29,7 +30,8 @@ use Illuminate\Support\Facades\RateLimiter;
  *  - read(): one reading at a time on the whole platform, for a reading may hold a worker for its full time,
  *    and so many requests a minute to one old website, whoever asks. The lock lives longer than a reading can
  *    take with a slow name lookup, and is freed by the call that holds it alone. When the store of the lock
- *    cannot be reached the call fails: nothing is read without the lock.
+ *    cannot be reached the call fails: nothing is read without the lock. A reading also takes one of the places
+ *    all long waits inside web requests share (WaitingPlaces), last.
  *  - After a reading its website here rests as long as the reading took, so it holds the one place half of the
  *    time at most, however its calls fall. A rest of up to SLACK seconds is let pass and added to the next one,
  *    so a quick old website is not slowed. Two websites with slow old ones can still share the place between them.
@@ -154,6 +156,7 @@ final readonly class OldWebsites
             if (! $lock->get()) {
                 throw new ToolRefused(ToolProblem::Busy, ['seconds' => self::COME_AGAIN]);
             }
+            $place = null;
             try {
                 $began = self::now();
                 $stored = Cache::get($rest = 'mcp-old-rest:'.$site);
@@ -164,6 +167,10 @@ final readonly class OldWebsites
                 $key = self::limitKey($host);
                 if (RateLimiter::attempts($key) > self::PER_OLD_HOST - self::REQUESTS) {
                     throw new ToolRefused(ToolProblem::Busy, ['seconds' => max(1, RateLimiter::availableIn($key))]);
+                }
+                $place = WaitingPlaces::take(self::LOCK_SECONDS);
+                if ($place === null) {
+                    throw new ToolRefused(ToolProblem::Busy, ['seconds' => self::COME_AGAIN]);
                 }
                 $old = app()->makeWith(WpRest::class, ['host' => $host, 'requests' => self::REQUESTS, 'seconds' => (float) self::SECONDS]);
                 $rested = max($began, $stored);
@@ -180,6 +187,9 @@ final readonly class OldWebsites
                     self::rest($rest, $notes->requests === 0 ? $stored : $rested + 2 * max(0.0, self::now() - $began));
                 }
             } finally {
+                if ($place !== null) {
+                    WaitingPlaces::giveBack($place);
+                }
                 $lock->release();
             }
         } finally {

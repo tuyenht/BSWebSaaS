@@ -10,8 +10,10 @@ use RuntimeException;
 use Throwable;
 
 /**
- * The places every long wait inside a web request shares, whatever it waits for: a request that waits for
- * another service keeps its worker, so long waits share one number of places and pages always have a worker.
+ * The places the long waits inside web requests share, whatever they wait for: a request that waits for another
+ * service keeps its worker, so these waits together always leave one for pages. AI translations and title
+ * suggestions, the webhook test, files from Drive and the reading of an old website take a place; a new kind of
+ * long wait takes one too.
  * Each kind of wait keeps a limit of its own and takes its place here last, once it is within that limit; with
  * no place free it answers as it does when it is busy. Work on the queue holds no web worker and takes none.
  *

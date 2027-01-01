@@ -12,6 +12,7 @@ use App\Modules\Mcp\Support\OldWebsites;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Http\SafeHttp;
+use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\Client\Request;
@@ -406,10 +407,25 @@ it('lets one call read at a time on the whole platform', function (string $tool)
     mcpAnswer(mcpOldCall($this->token, $tool));
 })->with('tools that read an old website');
 
+it('reads only with one of the places all long waits share, and gives it back', function (string $tool): void {
+    $seen = mcpOldFake([mcpOldEntry(7)]);
+    $taken = array_map(static fn (): mixed => WaitingPlaces::take(60), range(1, WaitingPlaces::PLACES));
+    expect($taken)->each->not->toBeNull();
+
+    expect(mcpToolRefused(mcpOldCall($this->token, $tool), 'busy'))->toMatch('/wait \d+ seconds/')
+        ->and($seen)->toHaveCount(0)->and(mcpOldUnlocked())->toBeTrue()
+        ->and(Cache::get('mcp-old-rest:1'))->toBeNull();
+
+    $taken[1]?->release();
+    mcpAnswer(mcpOldCall($this->token, $tool));
+    expect(WaitingPlaces::take(60))->not->toBeNull();
+})->with('tools that read an old website');
+
 it('frees the lock after a fault, and answers it without its words', function (): void {
     Http::fake(['*' => static fn () => throw new LogicException('at /srv/secret/File.php')]);
 
-    expect(mcpToolRefused(mcpOldCall($this->token, 'read_old_item'), 'fault'))->not->toContain('/srv')->and(mcpOldUnlocked())->toBeTrue();
+    expect(mcpToolRefused(mcpOldCall($this->token, 'read_old_item'), 'fault'))->not->toContain('/srv')->and(mcpOldUnlocked())->toBeTrue()
+        ->and(array_filter(array_map(static fn (): mixed => WaitingPlaces::take(60), range(1, WaitingPlaces::PLACES))))->toHaveCount(WaitingPlaces::PLACES);
 });
 
 it('limits the requests to one old website over every website here', function (): void {
