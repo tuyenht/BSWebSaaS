@@ -157,3 +157,10 @@ test('a long text of open tags with no end is read in one go', () => {
     // a run that went on past the next tag took some 20 s here, and four times as long for twice the text
     assert.ok(performance.now() - from < 4000);
 });
+
+test('a text that numbers a tag of its own keeps its words: none of them becomes a card', () => {
+    const text = `<div a"b data-bs-n=1></div>${B}<xmp>${A}</xmp>`;
+    const held = holdVideos(text, WORDS);
+    assert.ok(held.endsWith(`<xmp>${A}</xmp>`), held);
+    assert.equal(releaseVideos(held), text);
+});
