@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Platform\Staff;
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
+use App\Modules\Admin\Livewire\ForgotPassword;
 use App\Modules\Admin\Support\Staff\PlatformStaffWords;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -81,12 +82,22 @@ final class Accept extends Component
 
     public function createAccount(): mixed
     {
-        $this->validateOrFocus([
-            'name' => ['required', 'string', 'max:120'],
-            'password' => ['required', 'confirmed', PasswordRule::defaults()],
-        ]);
+        // First, before the checks: the new password's breach check calls out and holds a worker.
+        if (ForgotPassword::tooFast('admin-invite-ip-minute:')) {
+            $this->resetErrorBag();   // what the last send said of the password may not hold for this one
+            $this->addError('invitation', __('auth.too_many_attempts', ['seconds' => ForgotPassword::fastWait('admin-invite-ip-minute:')]));
 
-        $made = $this->answered(fn (AcceptPlatformInvitation $accept) => $accept->withNewAccount($this->token, $this->name, $this->password));
+            return null;
+        }
+
+        // the link is looked up first: one that no longer holds is said before a password is looked at
+        $made = $this->answered(function (AcceptPlatformInvitation $accept): void {
+            $this->validateOrFocus([
+                'name' => ['required', 'string', 'max:120'],
+                'password' => ['required', 'confirmed', PasswordRule::defaults()],
+            ]);
+            $accept->withNewAccount($this->token, $this->name, $this->password);
+        });
         $this->reset('password', 'password_confirmation');
         if (! $made) {
             return null;

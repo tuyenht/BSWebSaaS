@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Cms\Exceptions\CategoryMoveUnderWayException;
 use App\Modules\Shared\Support\ConcurrencyError;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Database\LostConnectionException;
@@ -95,4 +96,12 @@ it('takes no other failure for a lock that was not free', function (Throwable $e
 
 it('keeps a lock that was not free apart from a conflict: only who set the limit knows what giving up means', function (): void {
     expect(ConcurrencyError::is(lockNotFreeError()))->toBeFalse();
+});
+
+it('takes a change of the categories that was still under way for a lock conflict, wrapped or not', function (): void {
+    $e = new CategoryMoveUnderWayException(lockNotFreeError());
+
+    expect(ConcurrencyError::is($e))->toBeTrue()
+        ->and(ConcurrencyError::lockNotFree($e))->toBeTrue()
+        ->and(ConcurrencyError::is(new RuntimeException('the save failed', 0, $e)))->toBeTrue();
 });

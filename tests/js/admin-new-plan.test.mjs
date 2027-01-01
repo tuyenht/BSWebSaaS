@@ -8,7 +8,7 @@ import { bsNewPlan } from '../../resources/js/admin-new-plan.js';
 const settle = async () => { for (let i = 0; i < 5; i++) { await Promise.resolve(); } };
 let online = true;
 let hidden = false;
-Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { get onLine() { return online; } } });
+globalThis.window = { bsNetOff: () => !online }; // admin-online.js
 globalThis.document = { get hidden() { return hidden; } };
 
 // The part on a page: `sent` holds each request waiting for its answer.

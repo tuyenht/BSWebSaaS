@@ -30,7 +30,10 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Locked;
+use Throwable;
 
 /**
  * «Lịch sử phiên bản» of the post and page editor (board 07): the history of the language being
@@ -204,7 +207,8 @@ trait ShowsEntryRevisions
         }
 
         try {
-            $dropped = app(RestoreEntryRevision::class)->handle($revision, $this->user());
+            // the log line of the restore stands or falls with it
+            $dropped = DB::transaction(fn (): int => app(RestoreEntryRevision::class)->handle($revision, $this->user()));
         } catch (RevisionRestoreRejectedException $refused) {
             $this->revRefusal = $refused->userMessage();
 
@@ -219,6 +223,15 @@ trait ShowsEntryRevisions
             return false;
         } catch (AuthorizationException) {
             $this->revRefusal = Cast::string(__('entries.err_update_forbidden'));
+
+            return false;
+        } catch (ModelNotFoundException) {
+            $this->staleRow();
+
+            return false;
+        } catch (Throwable $e) {
+            // in a message, not as the dialog's refusal: the question stays open with its button, to be pressed again
+            $this->dispatch('bs-toast', text: $this->conflict($e), stay: true, close: Cast::string(__('admin.close')));
 
             return false;
         }

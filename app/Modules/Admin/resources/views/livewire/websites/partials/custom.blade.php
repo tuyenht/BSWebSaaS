@@ -10,7 +10,7 @@
         @if ($custom === null)
             <p class="{{ $hint }}" data-nw-fixed>{{ __($plan['free'] ? 'admin.nw.own_free' : 'admin.nw.own_fixed', ['plan' => $plan['name']]) }}</p>
         @else
-            <div x-ignore wire:ignore.self wire:key="nw-own" data-bs-lazy="bsNewPlan" data-bs-lazy-keep x-data="bsNewPlan()" x-on:online.window="again()" x-on:visibilitychange.document="again()" x-init="['planCode', 'cycle'].forEach(of => $watch('$wire.' + of, () => mend()))" class="flex min-w-0 flex-col gap-3.5">
+            <div x-ignore wire:ignore.self wire:key="nw-own" data-bs-lazy="bsNewPlan" data-bs-lazy-keep x-data="bsNewPlan()" x-on:bs-net-on.window="again()" x-on:visibilitychange.document="again()" x-init="['planCode', 'cycle'].forEach(of => $watch('$wire.' + of, () => mend()))" class="flex min-w-0 flex-col gap-3.5">
                 @include('admin::livewire.websites.partials.lost')
                 @if ($custom['onePage'] !== null)
                     <p class="{{ $hint }}">{{ $custom['onePage'] }}</p>

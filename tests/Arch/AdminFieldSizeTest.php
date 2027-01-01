@@ -53,6 +53,9 @@ function adminFieldTags(): array
             if (preg_match('/\stype="([^"]*)"/', $tag, $type) === 1 && preg_match('/\b(?:'.implode('|', ADMIN_NON_TEXT_INPUTS).')\b/', $type[1]) === 1) {
                 continue;
             }
+            if (preg_match('/\shidden\s*>$/', $tag) === 1) {
+                continue; // never drawn (an address left for the password manager): it has no size
+            }
             $where = str_replace(app_path(ADMIN_FIELD_VIEWS).'/', '', (string) $file).':'.(substr_count($source, "\n", 0, $offset) + 1);
             $tags[] = ['where' => $where, 'tag' => $tag];
         }

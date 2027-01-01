@@ -328,12 +328,12 @@ it('counts every item once, in the caller\'s places, and says why the import end
             new ImportItemResult(1, 'x', ImportOutcome::Created, entryUlid: 'E'),
             new ImportItemResult(2, 'x', ImportOutcome::Skipped, 'Có rồi', entryUlid: 'F', code: ImportProblem::AlreadyHere),
             new ImportItemResult(3, 'x', ImportOutcome::Failed, 'Mất nối', code: ImportProblem::ConnectionLost),
-            new ImportItemResult(4, 'x', ImportOutcome::NotReached, 'Chưa tới', code: ImportProblem::NotReached),
+            new ImportItemResult(4, 'x', ImportOutcome::NotReached, 'Chưa tới', code: ImportProblem::ConnectionLost),
         ]));
     $answer = $round->answer(false, 'vi');
 
     expect(array_diff_key($answer, ['items' => 0]))->toBe(['trial' => false, 'run' => 'RUN', 'created' => 1, 'skipped' => 1, 'failed' => 2, 'not_reached' => 1, 'ended' => 'connection_lost', 'rows_cut' => []])
-        ->and(array_column($answer['items'], 'code', 'position'))->toBe([1 => null, 2 => 'old_item_gone', 3 => 'already_here', 4 => 'connection_lost', 5 => 'not_reached'])
+        ->and(array_column($answer['items'], 'code', 'position'))->toBe([1 => null, 2 => 'old_item_gone', 3 => 'already_here', 4 => 'connection_lost', 5 => 'connection_lost'])
         ->and(array_column($answer['items'], 'cover_not_read', 'position'))->toBe([1 => true])
         ->and($round->tried())->toBe(2);
 });
@@ -358,7 +358,8 @@ it('tells a trial that ran out of time not to come again with the same items', f
     $said = (new ReflectionProperty(ImportDrafts::class, 'description'))->getDefaultValue();
 
     expect($next(true))->toContain('send only the items not reached')->toContain('parent page or first language')->not->toContain('send the same call')
-        ->and($said)->toContain('A trial keeps nothing: after one, send only the items not reached, each together with its parent page or first language.')
+        ->and($said)->toContain('A trial keeps nothing: after one whose time was up, send only the items not reached, each together with its parent page or first language.')
+        ->toContain('when it is null and items were not reached, do what their next says.')
         ->toContain('in a trial again with their parent page or first language');
 });
 
@@ -374,6 +375,15 @@ it('sends the same call again only after it made an item, and else fewer items',
     }
     expect((new ReflectionProperty(ImportDrafts::class, 'description'))->getDefaultValue())->toContain('if created is above 0, send the same call again')->toContain('if created is 0, send fewer items in one call.');
 });
+
+it('sends the same call again later when the connection was lost, in a trial too', function (bool $trial): void {
+    $items = mcpDraftRound([['old_id' => 7], ['old_id' => 8]], [mcpDraftOld(7), mcpDraftOld(8)])->reported(new ImportReport($trial, null, [
+        new ImportItemResult(1, 'x', ImportOutcome::Failed, 'Mất nối', code: ImportProblem::ConnectionLost),
+        new ImportItemResult(2, 'x', ImportOutcome::NotReached, 'Chưa tới', code: ImportProblem::ConnectionLost),
+    ]))->answer($trial, 'vi')['items'];
+
+    expect(array_column($items, 'next'))->toBe(array_fill(0, 2, 'send the same call again later; after three times, stop and tell the person.'));
+})->with(['an import' => false, 'a trial' => true]);
 
 it('refuses an old item without a word or a picture until its text is sent, an empty one on purpose too', function (string $html): void {
     $old = mcpDraftOld(7, ['html' => $html]);
@@ -564,6 +574,15 @@ it('keeps what was written and what ended the call when the rows do not fit, and
         ->and($answer['ended'])->toBe('website_closed')->and([$answer['created'], $answer['failed'], $answer['not_reached']])->toBe([4, 20, 1])
         ->and(array_diff(range(21, 25), $places))->toBe([])->and($answer['rows_cut'])->not->toBe([])
         ->and(collect([...$places, ...$answer['rows_cut']])->sort()->values()->all())->toBe(range(1, 25));
+});
+
+it('keeps the item that lost the connection before those that did not get their turn', function (): void {
+    $typed = array_map(static fn (int $n): array => ['old_url' => 'https://cu.example/'.str_repeat('đ', 280).$n, 'kind' => 'page', 'locale' => 'vi', 'title' => 'A', 'html' => 'x'], range(1, 25));
+    $results = array_map(static fn (int $n): ImportItemResult => new ImportItemResult($n, 'x', $n === 25 ? ImportOutcome::Failed : ImportOutcome::NotReached, str_repeat('Câu dài. ', 60), code: ImportProblem::ConnectionLost), range(1, 25));
+    $answer = mcpDraftRound($typed, [])->reported(new ImportReport(false, 'RUN', $results))->answer(false, 'vi');
+
+    expect($answer['ended'])->toBe('connection_lost')->and($answer['rows_cut'])->not->toBe([])
+        ->and(array_column($answer['items'], 'position'))->toContain(25);
 });
 
 it('starts the worker\'s own limit afresh, and begins no item later than half of it', function (): void {

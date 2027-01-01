@@ -21,7 +21,6 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -120,7 +119,7 @@ final class NotMe extends Component
             return null;
         }
         if (ForgotPassword::tooFast(self::LIMITER)) {
-            $this->addError('block', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(ForgotPassword::fastKey(self::LIMITER))]));
+            $this->addError('block', __('auth.too_many_attempts', ['seconds' => ForgotPassword::fastWait(self::LIMITER)]));
             $this->focusField('nm-block');
 
             return null;

@@ -17,7 +17,7 @@ function asker(t, every, most) {
     mock.timers.enable({ apis: ['setInterval', 'Date'] });
     t.after(() => mock.timers.reset());
     const page = { hidden: false, asked: 0 };
-    const it = new Function('document', 'navigator', `return ${literal}`)(page, { onLine: true });
+    const it = new Function('document', 'window', `return ${literal}`)(page, { bsNetOff: () => page.lost === true });
     it.$wire = { look: () => { page.asked++; return page.answers ?? Promise.resolve(); } };
     it.init();
 
@@ -51,4 +51,7 @@ test('asks on without a limit when none is given, and not while the page is hidd
     page.hidden = true;
     await wait(20000);
     assert.equal(page.asked, asked);
+    [page.hidden, page.lost] = [false, true];
+    await wait(20000);
+    assert.equal(page.asked, asked, 'nor while the line is lost');
 });

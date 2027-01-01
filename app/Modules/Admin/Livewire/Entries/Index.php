@@ -41,6 +41,7 @@ use App\Modules\Cms\Data\LegalDocumentData;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\CategoryMoveUnderWayException;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
@@ -1054,7 +1055,8 @@ final class Index extends Component
      * Inline rename — updates the default-locale translation title, under the editor's own title
      * rule. Only live rows: the Trash offers no inline editing. A live entry whose edits this member
      * makes into its pending change (SaveEntryDraft::holdsBack, judged under the row lock) is refused
-     * here, as in saveSlug(): the change is made and sent from the editor.
+     * here, as in saveSlug(): the change is made and sent from the editor. One that met another write is
+     * taken back whole, and the field stays open with what was typed.
      */
     public function saveTitle(string $ulid, string $value): void
     {
@@ -1068,11 +1070,21 @@ final class Index extends Component
             return;
         }
 
+        try {
+            DB::transaction(fn () => $this->retitle($entry, $value));
+        } catch (Throwable $e) {
+            $this->keepTyped($entry, 'title', $this->conflict($e));
+        }
+    }
+
+    /** The rename itself, in a transaction of its own; what refuses it is said here, and nothing is written. */
+    private function retitle(Entry $entry, string $value): void
+    {
         // The entry row first, as every entry action takes it: a check of the search words running
         // meanwhile waits for this rename instead of writing the old title's words back.
-        // A row trashed while this waited is stale; otherwise its locked values replace the ones read before.
-        $locked = Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
-        if ($locked->trashed()) {
+        // A row trashed or purged while this waited is stale; otherwise its locked values replace the ones read before.
+        $locked = Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->first();
+        if ($locked === null || $locked->trashed()) {
             $this->toastStaleRow();
 
             return;
@@ -1129,7 +1141,7 @@ final class Index extends Component
      * translation, and (for a published page) moves its route + cascades 301s to descendants,
      * all in one transaction so a slug clash rolls back cleanly. The home page slug is locked.
      * Only live rows: a trashed page keeps its routes, so moving its slug would move the URLs of
-     * its live children.
+     * its live children. One that met another write is taken back and kept typed, as in saveTitle().
      */
     public function saveSlug(string $ulid, string $value): void
     {
@@ -1143,11 +1155,21 @@ final class Index extends Component
             return;
         }
 
+        try {
+            DB::transaction(fn () => $this->relink($entry, $value));
+        } catch (Throwable $e) {
+            $this->keepTyped($entry, 'slug', $this->conflict($e));
+        }
+    }
+
+    /** The change of the link itself, in a transaction of its own; what refuses it is said here, and nothing is written. */
+    private function relink(Entry $entry, string $value): void
+    {
         // The entry row first, as every entry action takes it (a save in the editor waits for this
-        // rename, or this waits for it). A row trashed while this waited is stale; otherwise its
+        // rename, or this waits for it). A row trashed or purged while this waited is stale; otherwise its
         // locked values replace the ones read before.
-        $locked = Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
-        if ($locked->trashed()) {
+        $locked = Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->first();
+        if ($locked === null || $locked->trashed()) {
             $this->toastStaleRow();
 
             return;
@@ -1233,6 +1255,22 @@ final class Index extends Component
     }
 
     /**
+     * What was typed on a row was not saved, and trying it again may well do it: the field stays open with it
+     * (as for refusedTyped()) under $said.
+     *
+     * @param  'title'|'slug'  $field
+     */
+    private function keepTyped(Entry $entry, string $field, string $said): void
+    {
+        $this->holdTyped($entry, $field);
+        $this->typedAgain = true;
+        $this->toast($said);
+    }
+
+    /** The text kept open on the row is one to try again: nobody else has the row open. For this draw only. */
+    private bool $typedAgain = false;
+
+    /**
      * The editor's rule for one field (EntryContentRules), so an inline edit cannot store what the
      * editor would refuse. A refusal is the rule's plain-language message, in a message that stays
      * until it is closed (fieldError): the list's inline fields have no error line of their own.
@@ -1267,7 +1305,11 @@ final class Index extends Component
             return;
         }
         try {
-            $copy = app(DuplicateEntry::class)->handle($entry, $this->actingUser());
+            DB::transaction(function () use ($entry): void {
+                $copy = app(DuplicateEntry::class)->handle($entry, $this->actingUser());
+                // Materialize the copied block images into the usage index, exactly as the editor does on save.
+                app(EntryBlockMediaReconciler::class)->reconcile($copy);
+            });
         } catch (AuthorizationException $e) {
             // DuplicateEntry words its own refusals (no right to create, outside the limits, in the Trash)
             $this->refuse($e->getMessage() !== '' ? $e->getMessage() : $this->words('entries.err_duplicate_refused'));
@@ -1278,8 +1320,6 @@ final class Index extends Component
 
             return;
         }
-        // Materialize the copied block images into the usage index, exactly as the editor does on save.
-        app(EntryBlockMediaReconciler::class)->reconcile($copy);
 
         $this->toast(__('entries.duplicated', ['noun' => $this->words('entries.noun_'.$entry->type)]));
     }
@@ -1371,6 +1411,10 @@ final class Index extends Component
         } catch (HomePageLockedException) {
             // a page of the branch became the Home page after the check above: nothing moved, and the reason is said
             $outcome = ['home'];
+        } catch (Throwable $e) {
+            $this->toast($this->conflict($e));   // none of the branch moved
+
+            return;
         }
 
         $rows = $outcome[1] ?? [];
@@ -1735,7 +1779,7 @@ final class Index extends Component
 
             return;
         }
-        if ($this->tryPageMove($page, 'undo', static fn (MovePage $move): array => $move->handle($page, $parent, $undo['position'])) !== null) {
+        if ($this->tryPageMove($page, 'undo', static fn (MovePage $move): array => $move->handle($page, $parent, $undo['position']), $undo) !== null) {
             $this->say(Cast::string(__('entries.move_undone', ['name' => $undo['name']])));
         }
     }
@@ -1828,13 +1872,15 @@ final class Index extends Component
 
     /**
      * A MovePage call, with its refusals answered in the design's words (a drop adds that the tree stays
-     * as it was; the edge of a list and «already here» are notes, not refusals).
+     * as it was; the edge of a list and «already here» are notes, not refusals). An undo that met another
+     * write is offered again with the sentence.
      *
      * @param  'drag'|'up'|'down'|'to'|'undo'  $how
      * @param  Closure(MovePage): array{from_parent: int|null, from_position: int, parent: int|null, position: int, reparented: bool, paths: array<string, array{from: string, to: string}>}  $move
+     * @param  array{page: string, parent: string|null, position: int, name: string}|null  $undo  the move «Hoàn tác» was taking back
      * @return array{from_parent: int|null, from_position: int, parent: int|null, position: int, reparented: bool, paths: array<string, array{from: string, to: string}>}|null
      */
-    private function tryPageMove(Entry $page, string $how, Closure $move): ?array
+    private function tryPageMove(Entry $page, string $how, Closure $move, ?array $undo = null): ?array
     {
         try {
             return $move(app(MovePage::class));
@@ -1854,6 +1900,9 @@ final class Index extends Component
             $this->refuse($how === 'drag' ? $why.' '.Cast::string(__('entries.move_tree_kept')) : $why);
         } catch (AuthorizationException) {
             $this->refuse($this->refusalFor($page, 'edit'));
+        } catch (Throwable $e) {
+            $said = $this->conflict($e);
+            $undo === null ? $this->toast($said) : $this->offerUndoAgain($said, moveUndo: $undo);
         }
 
         return null;
@@ -1963,40 +2012,46 @@ final class Index extends Component
         if (! $this->allowed('forceDelete', $entry, 'delete')) {
             return;
         }
-        if ($entry->type === 'page' && app(PermalinkConfig::class)->pagesNested()) {
-            $outcome = DB::transaction(function () use ($entry): string|int {
-                PageRules::lock(app(CurrentSite::class)->id());
-                $trashed = Entry::onlyTrashed()->whereKey($entry->id)->first();
-                if ($trashed === null) {
-                    return 'gone';
-                }
-                $below = app(ScheduledSubPages::class)->scheduledUnder([$trashed], $this->actingUser())[$trashed->id] ?? [];
-                if ($below !== []) {
-                    return array_key_first($below);
-                }
-                $trashed->forceDelete();
+        try {
+            if ($entry->type === 'page' && app(PermalinkConfig::class)->pagesNested()) {
+                $outcome = DB::transaction(function () use ($entry): string|int {
+                    PageRules::lock(app(CurrentSite::class)->id());
+                    $trashed = Entry::onlyTrashed()->whereKey($entry->id)->first();
+                    if ($trashed === null) {
+                        return 'gone';
+                    }
+                    $below = app(ScheduledSubPages::class)->scheduledUnder([$trashed], $this->actingUser())[$trashed->id] ?? [];
+                    if ($below !== []) {
+                        return array_key_first($below);
+                    }
+                    $trashed->forceDelete();
 
-                return 'done';
-            });
-            if (is_int($outcome)) {
-                $this->refuse($this->heldBelow($entry->id, $outcome));
+                    return 'done';
+                });
+            } else {
+                $outcome = DB::transaction(function () use ($entry): string {
+                    $trashed = Entry::onlyTrashed()->whereKey($entry->id)->lockForUpdate()->first();
+                    if ($trashed === null) {
+                        return 'gone';
+                    }
+                    app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the first question read them
+                    if (! $this->actingUser()->can('forceDelete', $trashed)) {
+                        return 'refused';
+                    }
+                    $trashed->forceDelete(); // EntryObserver clears the block-image usage index
 
-                return;
+                    return 'done';
+                });
             }
-        } else {
-            $outcome = DB::transaction(function () use ($entry): string {
-                $trashed = Entry::onlyTrashed()->whereKey($entry->id)->lockForUpdate()->first();
-                if ($trashed === null) {
-                    return 'gone';
-                }
-                app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the first question read them
-                if (! $this->actingUser()->can('forceDelete', $trashed)) {
-                    return 'refused';
-                }
-                $trashed->forceDelete(); // EntryObserver clears the block-image usage index
+        } catch (Throwable $e) {
+            $this->toast($this->conflict($e));
 
-                return 'done';
-            });
+            return;
+        }
+        if (is_int($outcome)) {
+            $this->refuse($this->heldBelow($entry->id, $outcome));
+
+            return;
         }
         if ($outcome === 'gone') {
             $this->toastStaleRow();
@@ -2571,7 +2626,7 @@ final class Index extends Component
      *   savepoint rolled back drops its share.
      * - A deadlock or serialization failure is different: it is momentary, so it is not counted
      *   against one row. The whole run is rolled back to the savepoint taken before it (the list
-     *   still renders), the selection is kept, and the person is asked to try again.
+     *   still renders), the selection is kept (or «Hoàn tác» offered again), and the person is asked to try again.
      *
      * The selection is cleared once the run is done; «Hoàn tác» passes its own rows and leaves the
      * selection as it is.
@@ -2670,10 +2725,11 @@ final class Index extends Component
             if (! ConcurrencyError::is($e)) {
                 throw $e;
             }
-            if (! $e instanceof SectionChangedMeanwhileException) {
-                report($e);   // an ordinary change of section is no fault of ours
+            if (! $e instanceof SectionChangedMeanwhileException && ! $e instanceof CategoryMoveUnderWayException) {
+                report($e);   // an ordinary change of the categories is no fault of ours
             }
-            $this->toast($this->words('entries.bulk_conflict'));
+            $said = $this->words('entries.bulk_conflict');
+            $fromSelection ? $this->toast($said) : $this->offerUndoAgain($said, $ulids);
 
             return null;
         }
@@ -2819,6 +2875,18 @@ final class Index extends Component
         $this->toastSeq++;
         $this->trashUndo = $undo;
         $this->moveUndo = $moveUndo;
+    }
+
+    /**
+     * «Hoàn tác» met another write and nothing came back: $message says so and offers it again.
+     *
+     * @param  list<string>|null  $undo  as say()
+     * @param  array{page: string, parent: string|null, position: int, name: string}|null  $moveUndo  as say()
+     */
+    private function offerUndoAgain(string $message, ?array $undo = null, ?array $moveUndo = null): void
+    {
+        $this->say($message, $undo, $moveUndo);
+        $this->toastTone = 'warn';
     }
 
     /**
@@ -4054,7 +4122,7 @@ final class Index extends Component
                 $rowLock[$item['entry']->ulid] = $locks[$item['entry']->id];
             }
         }
-        if (! isset($rowLock[$this->typedUlid])) {
+        if (! isset($rowLock[$this->typedUlid]) && ! $this->typedAgain) {
             $this->typedUlid = '';   // free again, or no longer shown: its field is an ordinary one
         }
         [$sortKey, $sortDir] = $this->sorting();

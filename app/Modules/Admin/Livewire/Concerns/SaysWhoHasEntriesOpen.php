@@ -107,12 +107,22 @@ trait SaysWhoHasEntriesOpen
         if ($hold === null) {
             return false;
         }
-        $this->typedUlid = $entry->ulid;
-        $this->typedIn = $field;
-        $this->typedTry++;
+        $this->holdTyped($entry, $field);
         $this->refuse($hold['unsaved']);
 
         return true;
+    }
+
+    /**
+     * The next draw keeps this row's field open with what was typed in it.
+     *
+     * @param  'title'|'slug'  $field
+     */
+    private function holdTyped(Entry $entry, string $field): void
+    {
+        $this->typedUlid = $entry->ulid;
+        $this->typedIn = $field;
+        $this->typedTry++;
     }
 
     /** May this member change the row's status in some way? */
