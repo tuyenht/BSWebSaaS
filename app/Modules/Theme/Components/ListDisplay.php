@@ -418,7 +418,7 @@ final class ListDisplay
             'scrolls' => $layout === 'slider' || $layout === 'slider_small' || $mobile === 'slider',
             'bar' => $bar,
             'class' => sprintf('sf-rail__list sf-rail__list--%s sf-rail__list--c%d sf-rail__list--m-%s', $layout, $columns, $mobile)
-                .($kind === 'partners' && $layout === 'grid' && self::tabletLogos($count) === 4 ? ' sf-rail__list--t4' : ''),
+                .($kind === 'partners' && $layout === 'grid' && self::tabletLogos($count, $columns) === 4 ? ' sf-rail__list--t4' : ''),
         ];
     }
 
@@ -461,9 +461,9 @@ final class ListDisplay
         return $count % 4 === 0 || ($count > 3 && $count % 3 === 1 && $count % 4 !== 1);
     }
 
-    /** Partner logos side by side on a tablet, in a grid (sf-rail.css): four for four or eight, else three. */
-    public static function tabletLogos(int $count): int
+    /** Partner logos side by side on a tablet, in a grid (sf-rail.css): four for four or eight where a computer shows that many, else three. */
+    public static function tabletLogos(int $count, int $columns): int
     {
-        return in_array($count, [4, 8], true) ? 4 : 3;
+        return in_array($count, [4, 8], true) && $columns >= 4 ? 4 : 3;
     }
 }

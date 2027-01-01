@@ -127,7 +127,10 @@ it('sets partner logos side by side by how many there are, and leaves a row that
     foreach ([3 => false, 4 => true, 6 => false, 8 => true] as $count => $four) {
         expect(str_contains(ListDisplay::plan('partners', ['layout' => 'grid'], $count, 50)['class'], 'sf-rail__list--t4'))->toBe($four);
     }
-    expect(ListDisplay::plan('news', ['layout' => 'grid'], 4, 50)['class'])->not->toContain('--t4');
+    expect(ListDisplay::plan('news', ['layout' => 'grid'], 4, 50)['class'])->not->toContain('--t4')
+        // a number chosen below four: a tablet does not show more than a computer
+        ->and(ListDisplay::plan('partners', ['layout' => 'grid', 'columns' => '3'], 8, 50)['class'])->not->toContain('--t4')
+        ->and(ListDisplay::plan('partners', ['layout' => 'grid', 'columns' => '4'], 8, 50)['class'])->toContain('--t4');
 });
 
 it('puts a phone on one column for one or two items and on a swipe row from three', function (): void {

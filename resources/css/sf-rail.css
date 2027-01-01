@@ -422,9 +422,14 @@
     justify-content: center;
 }
 
-/* a few logos stay beside one another in the middle rather than spread over the whole row */
-.partners .sf-rail__list--grid > li {
-    max-width: 13rem;
+/* A few logos stay beside one another in the middle rather than spread over the whole row: the list is as wide as its
+   columns at 13rem each. The list and not the logos: a row filled with narrower logos would take more than its columns. */
+@media (min-width: 640px) {
+    .partners .sf-rail__list--grid {
+        width: 100%;
+        max-width: calc(13rem * var(--sf-c) + var(--sf-gap) * (var(--sf-c) - 1));
+        margin-inline: auto;
+    }
 }
 
 .partners .sf-rail__list > li > * {

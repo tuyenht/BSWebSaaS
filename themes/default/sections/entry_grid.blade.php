@@ -273,7 +273,7 @@
                              width/height; lazy), otherwise it is a curated glyph key (e.g. a service
                              icon). Same image_url concept across post-type content. --}}
                         @if (! $sfIsIcon($card))
-                            <div class="entry-grid__photo">
+                            <div class="entry-grid__photo{{ \App\Modules\Shared\Support\SafeLink::href($card['image']) === null ? ' sf-nopic' : '' }}">
                             @include('theme::partials.sf-img', ['src' => $card['image'], 'srcset' => $card['srcset'] ?? null, 'sizes' => '(min-width:1024px) 22rem, (min-width:640px) 45vw, calc(100vw - 2rem)', 'alt' => $card['title'] ?? '', 'w' => 480, 'h' => 320, 'priority' => $sfHighLeft ? 'high' : 'lazy', 'class' => 'entry-grid__image'])
                             </div>
                             @php $sfHighLeft = false; @endphp

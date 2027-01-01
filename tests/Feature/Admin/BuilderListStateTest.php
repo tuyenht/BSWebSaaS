@@ -151,7 +151,7 @@ it('says how many logos «Tự động» sets side by side on a computer, and on
     expect(LookRows::logoSizes($props + ['logos' => blsLogos($logos)])['note'] ?? '')->toContain("(Tự động = {$auto}). Máy tính bảng: {$tablet}");
 })->with([
     'five in a grid' => [['layout' => 'grid'], 5, '5', '3 logo một hàng'],
-    'eight in a grid of three columns' => [['layout' => 'grid', 'columns' => '3'], 8, '4', '4 logo một hàng'],
+    'eight in a grid of three columns' => [['layout' => 'grid', 'columns' => '3'], 8, '4', '3 logo một hàng'],
     'eight that slide' => [['layout' => 'auto'], 8, '6', '3 logo trong khung'],
 ]);
 

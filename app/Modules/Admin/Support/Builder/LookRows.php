@@ -522,7 +522,7 @@ final class LookRows
         return self::line('logo_size', 'entries.disp_logo_size', rtrim(Cast::string(__('entries.disp_logo_size_note', [
             // what «Tự động» gives these logos on a computer
             'auto' => ListDisplay::plan('partners', ['columns' => 'auto'] + $props, $count, $count)['columns'] ?? $plan['columns'],
-            'tablet' => Cast::string(__('entries.disp_logo_tablet.'.($plan['layout'] === 'grid' ? 'row' : 'slide'), ['count' => ListDisplay::tabletLogos($count)])),
+            'tablet' => Cast::string(__('entries.disp_logo_tablet.'.($plan['layout'] === 'grid' ? 'row' : 'slide'), ['count' => ListDisplay::tabletLogos($count, $plan['columns'])])),
             'phone' => Cast::string(__('entries.disp_logo_phone.'.$phone)),
             // a slider has no last row
             'last' => $slides ? '' : Cast::string(__('entries.disp_logo_last')),

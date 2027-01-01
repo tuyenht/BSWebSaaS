@@ -47,6 +47,16 @@ it('gives the post without a photo the empty tile when another post of the list 
         ->and(substr_count($html, 'class="entry-grid__image"'))->toBe(1);
 });
 
+it('gives a picture value no browser may load the empty tile', function (): void {
+    $html = photoPlacePage(function ($category): void {
+        StorefrontCards::post($category, 'Có ảnh', 'co-anh', cover: StorefrontCards::media('card', 960, 720));
+        StorefrontCards::post($category, 'Đường dẫn cụt', 'duong-dan-cut', meta: ['image_url' => 'uploads/a.jpg']);
+    }, ['type' => 'entry_grid', 'props' => ['heading' => 'Bài', 'taxonomy_slug' => 'muc']]);
+
+    expect(preg_match('~<div class="entry-grid__photo sf-nopic">\s*</div>~', $html))->toBe(1)
+        ->and(substr_count($html, 'class="entry-grid__photo'))->toBe(2);
+});
+
 it('keeps a list of posts where nobody has a photo as plain text', function (): void {
     $html = photoPlacePage(function ($category): void {
         StorefrontCards::post($category, 'Một', 'mot');

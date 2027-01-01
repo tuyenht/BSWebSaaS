@@ -329,7 +329,7 @@
 }
 
 /* On the overlay card the caption lies on the picture's place: a calm dark one, no glyph behind the words. */
-.sf-card--product-overlay .sf-nopic {
+.sf-card--product-overlay .sf-card__frame.sf-nopic {
     --nopic-bg: #5b6b85;
     --nopic-hill: #46556e;
     background: var(--nopic-bg);
@@ -414,6 +414,11 @@
 
 .sf-card--project .sf-card__shade {
     background: linear-gradient(to top, rgb(0 0 0 / 0.8), transparent);
+}
+
+/* no photo to darken: the shade would swallow the glyph of the missing picture (the category tag has a ground of its own) */
+.sf-card--project .sf-nopic .sf-card__shade {
+    display: none;
 }
 
 .sf-card__hover {

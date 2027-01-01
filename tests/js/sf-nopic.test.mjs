@@ -34,17 +34,19 @@ test('the glyph reads at least 3:1 on the tint and on the hills for every hue, v
         for (const chroma of [0, 0.03, 0.06, 0.1, 0.2, 0.3]) {
             const on = (p) => light(oklch(p.l, Math.min(p.c, chroma), hue));
             assert.ok(ratio(on(ink), on(bg)) >= 3, `tint, hue ${hue}, chroma ${chroma}: ${ratio(on(ink), on(bg))}`);
-            assert.ok(ratio(on(ink), on(hill)) >= 3 || hill.l < bg.l, `hills, hue ${hue}`);
+            assert.ok(ratio(on(ink), on(hill)) >= 3, `hills, hue ${hue}, chroma ${chroma}: ${ratio(on(ink), on(hill))}`);
         }
     }
 });
 
 test('the glyph reads at least 3:1 on the mixed tint of a browser that cannot take a colour apart', () => {
-    const share = Number(css.match(/--nopic-bg: color-mix\(in srgb, var\(--color-primary\) (\d+)%, #fff\)/)[1]) / 100;
+    const shares = ['bg', 'hill'].map((name) => Number(css.match(new RegExp(`--nopic-${name}: color-mix\\(in srgb, var\\(--color-primary\\) (\\d+)%, #fff\\)`))[1]) / 100);
     const ink = light(hex(css.match(/--nopic-ink: (#[0-9a-f]{6});/)[1]).map(linear));
     for (const brand of ['#000000', '#ffffff', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#2050a0', '#7a1d1d']) {
-        const tint = light(hex(brand).map((v) => linear(v * share + (1 - share))));
-        assert.ok(ratio(ink, tint) >= 3, `${brand}: ${ratio(ink, tint)}`);
+        for (const share of shares) {
+            const tint = light(hex(brand).map((v) => linear(v * share + (1 - share))));
+            assert.ok(ratio(ink, tint) >= 3, `${brand}, ${share}: ${ratio(ink, tint)}`);
+        }
     }
 });
 
@@ -64,12 +66,12 @@ test('white words read at least 4.5:1 on the calm ground of a large picture', ()
 });
 
 // The script's own lines, run on pictures of their own.
-const lines = js.match(/const FRAMES = [\s\S]*?noPicture\(img\)\);\n/)[0];
+const lines = js.match(/const FRAMES = [\s\S]*?\n\}\);\n(?=\n\/\/ A lazy photo)/)[0];
 
 function classes() {
     const marks = [];
 
-    return { marks, add: (name) => marks.push(name), remove: (name) => marks.splice(0, marks.length, ...marks.filter((mark) => mark !== name)) };
+    return { marks, add: (name) => marks.push(name), remove: (...names) => marks.splice(0, marks.length, ...marks.filter((mark) => !names.includes(mark))) };
 }
 
 // `is` is the picture's own class, `in` the class of the box around it.
@@ -90,9 +92,12 @@ function pictures(list) {
         assert.equal(capture, true);
         heard[kind] = run;
     };
-    new Function('document', lines)({ querySelectorAll: () => page, createElement: (tag) => ({ tag }), addEventListener });
+    // what the script asks for again, each an <img> of its own
+    const asked = [];
+    class Image { constructor() { asked.push(this); } }
+    new Function('document', 'Image', lines)({ querySelectorAll: () => page, createElement: (tag) => ({ tag }), addEventListener }, Image);
 
-    return { page, fail: (target) => heard.error({ target }), load: (target) => heard.load({ target }) };
+    return { page, asked, fail: (target) => heard.error({ target }), load: (target) => heard.load({ target }) };
 }
 
 test('a picture that fails marks its frame, before or after the script runs, and nothing else does', () => {
@@ -109,6 +114,24 @@ test('a picture that fails marks its frame, before or after the script runs, and
     assert.deepEqual(page[3].frame.classList.marks, ['sf-nopic']);
     fail({ tagName: 'SCRIPT' });
     assert.ok(css.includes('.sf-nopic.sf-nopic {'));
+});
+
+test('an SVG without a size is asked for again and marked only when it does not come', () => {
+    const { page, asked } = pictures([
+        { naturalWidth: 0, currentSrc: 'https://files.test/one.svg', is: 'partners__logo', alt: 'Một' },
+        { naturalWidth: 0, currentSrc: 'https://files.test/two.svg?v=1', is: 'partners__logo', alt: 'Hai' },
+        {},
+    ]);
+    assert.deepEqual(asked.map((img) => img.src), ['https://files.test/one.svg', 'https://files.test/two.svg?v=1']);
+    assert.deepEqual([page[0].now, page[1].now], [undefined, undefined]);
+    asked[1].onerror();
+    assert.deepEqual([page[0].now, page[1].now?.textContent], [undefined, 'Hai']);
+});
+
+test('the row of logos is narrowed as a whole, so a row holds the columns the block has', () => {
+    const rail = readFileSync(new URL('../../resources/css/sf-rail.css', import.meta.url), 'utf8');
+    assert.match(rail, /\.partners \.sf-rail__list--grid \{[^}]*max-width: calc\(13rem \* var\(--sf-c\) \+ var\(--sf-gap\) \* \(var\(--sf-c\) - 1\)\)/);
+    assert.doesNotMatch(rail, /\.partners [^{]*> li \{[^}]*max-width/);
 });
 
 test('every picture frame of the blocks and layouts is marked', () => {
@@ -137,9 +160,11 @@ test('a partner logo that fails gives way to the partner name, and with no name 
     assert.deepEqual([page[2].now, page[2].classList.marks], [undefined, ['sf-nopic-gone']]);
 });
 
-test('the product photo that loads after one that failed takes the mark away', () => {
-    const { page, load } = pictures([{ naturalWidth: 0, in: 'product__main' }]);
-    assert.deepEqual(page[0].frame.classList.marks, ['sf-nopic']);
-    load(page[0]);
-    assert.deepEqual(page[0].frame.classList.marks, []);
+test('a file that loads after one that failed in the same place takes the mark away', () => {
+    const { page, load } = pictures([{ naturalWidth: 0, in: 'product__main' }, { naturalWidth: 0 }, { naturalWidth: 0, is: 'hero__bg' }, { naturalWidth: 0, is: 'sf-search__img' }]);
+    const marks = () => page.map((img) => [...img.frame.classList.marks, ...img.classList.marks]);
+    assert.deepEqual(marks(), [['sf-nopic'], ['sf-nopic'], ['sf-nopic-ground'], ['sf-nopic-self']]);
+    page.forEach(load);
+    load({ tagName: 'SCRIPT' });
+    assert.deepEqual(marks(), [[], [], [], []]);
 });

@@ -4116,13 +4116,17 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     :root {
         --nopic-bg: oklch(from var(--color-primary) 0.87 min(c, 0.055) h);
         --nopic-hill: oklch(from var(--color-primary) 0.8 min(c, 0.07) h);
-        --nopic-ink: oklch(from var(--color-primary) 0.52 min(c, 0.1) h);
+        --nopic-ink: oklch(from var(--color-primary) 0.5 min(c, 0.1) h);
     }
+}
+
+/* The tint and the glyph stand on the frame. No weight, so a frame that has a place of its own (sticky beside the text) keeps it. */
+:where(.sf-nopic) {
+    position: relative;
 }
 
 /* twice the class: a frame's own background is in a stylesheet that comes later */
 .sf-nopic.sf-nopic {
-    position: relative;
     overflow: hidden;
     background: var(--nopic-bg);
 }
