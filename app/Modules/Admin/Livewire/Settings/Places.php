@@ -427,14 +427,16 @@ final class Places extends Component
 
                 return false;
             }
+            $loaded = $this->loaded;
             $this->places[$id] = $row;
-            $this->loaded['places'] = [$id => $row] + Cast::arr($this->loaded['places'] ?? null);
+            $loaded['places'] = [$id => $row] + Cast::arr($loaded['places'] ?? null);
             $picture = $this->byKey()[$this->origin[$id] ?? '']['image_media_id'] ?? null;
             $media = is_int($picture) ? Media::withTrashed()->whereKey($picture)->pictures()->first(['id', 'storage_key']) : null;
             if ($media !== null) {
                 $this->images[$id] = $media->storage_key;
-                $this->loaded['images'] = [$id => $media->storage_key] + Cast::arr($this->loaded['images'] ?? null);
+                $loaded['images'] = [$id => $media->storage_key] + Cast::arr($loaded['images'] ?? null);
             }
+            $this->loaded = $loaded;
         }
 
         return true;
@@ -443,7 +445,7 @@ final class Places extends Component
     private function draftIsFull(): bool
     {
         $this->clean();
-        if (strlen((string) json_encode([$this->places, $this->loaded['places'] ?? []])) <= self::MAX_DRAFT) {
+        if (strlen((string) json_encode([$this->places, $this->loaded])) <= self::MAX_DRAFT) {
             return false;
         }
         $this->notify(__('admin.places.err.save_first'), 'error');
