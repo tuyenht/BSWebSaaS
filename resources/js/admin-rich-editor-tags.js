@@ -20,7 +20,9 @@ const AS = { h1: 'h2', h6: 'h5', strike: 's', del: 's', ins: 'u', tfoot: 'tbody'
 const LINES = new Set(('address,article,aside,caption,center,dd,details,dialog,dt,fieldset,footer,form,header,hgroup,'
     + 'legend,listing,main,nav,pre,search,section,summary,xmp').split(','));
 const HOLDS_LINES = 'p,div,ul,ol,li,table,blockquote,h2,h3,h4,h5,hr,figure,figcaption,iframe';
-const IN_A_LINE = 'p,h2,h3,h4,h5,a,span,strong,em,b,i,u,s,sub,sup';
+const IN_A_LINE = 'p,h1,h2,h3,h4,h5,h6,a,span,strong,em,b,i,u,s,sub,sup,del,ins,strike';
+// Where a line of words ends.
+const LINE_ENDS = `${HOLDS_LINES},br,h1,h6,menu,dir,tr,td,th,thead,tbody,tfoot`;
 const KEPT = new Set(POST_TAGS);
 // What the engine puts round a picture or a video while it works, and the two parts of a video's card (admin-rich-editor-video.js).
 const OURS = 'jodit[data-jodit-temp],[data-bs-card]>jodit-media,[data-bs-card]>input[data-bs-card-del]';
@@ -64,12 +66,34 @@ function rename(el, name) {
     return to;
 }
 
+// The words nearest to a place in its line, on one side, whatever tags of the line stand between; a picture counts as one.
+function nearest(el, to, edge) {
+    for (let node = el; ;) {
+        while (!node[to]) {
+            node = node.parentElement;
+            if (!node || node.matches(LINE_ENDS) || LINES.has(node.localName)) {
+                return '';
+            }
+        }
+        node = node[to];
+        while (node.nodeType === 1 && node[edge] && !node.matches(LINE_ENDS)) {
+            node = node[edge];
+        }
+        if (node.nodeType === 3 && /[^\u200B\uFEFF]/.test(node.data)) {
+            return node.data;
+        }
+        if (node.nodeType === 1 && node.matches(`img,${LINE_ENDS}`)) {
+            return node.localName === 'img' ? 'img' : '';
+        }
+    }
+}
+
 // Inside a line, the words before and after a block that goes stay apart.
 function spaced(el) {
-    if (el.previousSibling && !/\s$/.test(el.previousSibling.textContent)) {
+    if (/\S$/.test(nearest(el, 'previousSibling', 'lastChild'))) {
         el.before(' ');
     }
-    if (el.nextSibling && !/^\s/.test(el.nextSibling.textContent)) {
+    if (/^\S/.test(nearest(el, 'nextSibling', 'firstChild'))) {
         el.after(' ');
     }
 }
@@ -110,6 +134,7 @@ export function keepPostTags(root) {
             el.remove();
         }
     }
+    const feet = new Map();
     // from the innermost out, so a block knows what it holds by then
     for (const el of [...root.querySelectorAll('*')].reverse()) {
         const name = el.localName;
@@ -118,8 +143,10 @@ export function keepPostTags(root) {
         }
         if (AS[name]) {
             const to = rename(el, AS[name]);
-            if (name === 'tfoot' && to.parentElement?.localName === 'table') {
-                to.parentElement.append(to); // older pages write it before the rows it stands under
+            const table = name === 'tfoot' && to.parentElement;
+            if (table && table.localName === 'table') {
+                table.insertBefore(to, feet.get(table) ?? null); // older pages write it before the rows it stands under
+                feet.set(table, to);
             }
             continue;
         }

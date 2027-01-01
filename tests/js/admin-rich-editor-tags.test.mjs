@@ -57,10 +57,32 @@ test('words that stand bare in a block that goes keep a line of their own, and n
     assert.equal(kept('<p>Một<section>hai</section>ba</p>'.replace(/<(\/?)p>/g, '<$1h3>')), '<h3>Một hai ba</h3>');
 });
 
+test('words of blocks inside a line stay apart, whatever stands between them', () => {
+    for (const [from, to] of [
+        ['<a><span><header>Một</header></span><span><section>Hai</section></span></a>', '<a><span>Một</span><span> Hai</span></a>'],
+        ['<a><x-t><header>Một</header></x-t><x-t><section>Hai</section></x-t></a>', '<a>Một Hai</a>'],
+        ['<a><section>Một</section><!-- c --><section>Hai</section></a>', '<a>Một<!-- c --> Hai</a>'],
+        ['<h3>Một<a><section>Hai</section></a><b>ba</b></h3>', '<h3>Một<a> Hai </a><b>ba</b></h3>'],
+        ['<h3>Một<span>\uFEFF</span><section>Hai</section></h3>', '<h3>Một<span>\uFEFF</span> Hai</h3>'],
+        ['<h1>Một<section><header>Hai</header></section>ba</h1>', '<h2>Một Hai ba</h2>'],
+        ['<del>Một<section>Hai</section></del>', '<s>Một Hai</s>'],
+        // no word beside it in its line: nothing is added
+        ['<ul><li><p>Một</p><a><section>Hai</section></a></li><li>Ba</li></ul>', '<ul><li><p>Một</p><a>Hai</a></li><li>Ba</li></ul>'],
+        ['<b>Một<br><section>Hai</section><br>ba</b>', '<b>Một<br>Hai<br>ba</b>'],
+    ]) {
+        assert.equal(kept(from), to);
+    }
+    assert.equal(kept('<section><!-- c --><p>A</p></section>'), '<!-- c --><p>A</p>');
+});
+
 test('a table’s foot stands under its rows wherever it was written', () => {
     assert.equal(
         kept('<table><thead><tr><th>A</th></tr></thead><tfoot><tr><td>Tổng</td></tr></tfoot><tbody><tr><td>B</td></tr></tbody></table>'),
         '<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>B</td></tr></tbody><tbody><tr><td>Tổng</td></tr></tbody></table>',
+    );
+    assert.equal(
+        kept('<table><tfoot><tr><td>1</td></tr></tfoot><tfoot><tr><td>2</td></tr></tfoot><tbody><tr><td>B</td></tr></tbody></table>'),
+        '<table><tbody><tr><td>B</td></tr></tbody><tbody><tr><td>1</td></tr></tbody><tbody><tr><td>2</td></tr></tbody></table>',
     );
 });
 
@@ -167,6 +189,10 @@ test('words dragged from one area of the page to another move, and the next drop
     // dropped outside every area, and the words that left told nobody the drag was over
     from(one.firstChild, 'dragstart');
     from(doc.body, 'mousemove');
+    assert.equal(dropped(two.firstChild, { 'text/html': '<p>Chữ</p>' }), true);
+    // given up with a key: the end is told, and no mouse has moved since
+    from(one.firstChild, 'dragstart');
+    from(one.firstChild, 'dragend', { buttons: 1 });
     assert.equal(dropped(two.firstChild, { 'text/html': '<p>Chữ</p>' }), true);
     end();
 });
