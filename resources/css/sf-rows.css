@@ -1039,6 +1039,21 @@ html:has(.sf-rw__stick.sf-rw--l) {
     padding-block: 0.25rem;
 }
 
+/* A button keeps its words whole there: with large letters the logo gives way. */
+.sf-rw__mob .sf-rw__line--all {
+    grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) minmax(min-content, 1fr);
+}
+
+.sf-rw__mob .sf-rw__btn {
+    overflow-wrap: normal;
+}
+
+@container (max-width: 15rem) {
+    .sf-rw__mob .sf-rw__btn {
+        padding-inline: 0.5rem;
+    }
+}
+
 /* A long name takes two lines at most beside the menu button. */
 .sf-rw__mob .sf-rw__name {
     display: -webkit-box;
