@@ -6216,8 +6216,6 @@
     "blocks.slot.product_before_action": "Trên nút đặt hàng",
     "blocks.slot.product_after_action": "Dưới nút đặt hàng",
     "blocks.slot.product_tabs": "Thẻ thông tin sản phẩm",
-    "blocks.slot.header": "Đầu trang",
-    "blocks.slot.footer": "Chân trang",
     "blocks.view_list": "Danh sách khối",
     "blocks.view_places": "Vị trí đặt",
     "blocks.places.intro": "Chọn khối hiện ở từng chỗ trên cả website. Một danh mục có thể đặt khối riêng ở mục sửa danh mục — số ở mỗi dòng cho biết bao nhiêu danh mục đang đặt khối dùng chung riêng.",

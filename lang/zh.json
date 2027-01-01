@@ -6216,8 +6216,6 @@
     "blocks.slot.product_before_action": "下单按钮上方",
     "blocks.slot.product_after_action": "下单按钮下方",
     "blocks.slot.product_tabs": "产品信息标签",
-    "blocks.slot.header": "页眉",
-    "blocks.slot.footer": "页脚",
     "blocks.view_list": "区块列表",
     "blocks.view_places": "放置位置",
     "blocks.places.intro": "选择整个网站各个位置显示的区块。分类可在编辑分类时放置自己的区块；每行的数字表示有多少分类放置了自己的共享区块。",

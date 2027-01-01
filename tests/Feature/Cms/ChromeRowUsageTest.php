@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Livewire\Blocks\Library;
 use App\Modules\Admin\Support\MediaUsageLocator;
 use App\Modules\Cms\Actions\ContentBlocks\DeleteContentBlock;
 use App\Modules\Cms\Models\BlockUsage;
@@ -18,6 +19,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
 
 /*
  * A shared block, a form or a picture the rows of the header or footer show counts as used, from the save
@@ -149,13 +151,16 @@ it('names no page for a switched-off form of the footer', function (): void {
     });
 });
 
-it('says how many places a deleted block leaves, and its marks go with it, as a form\'s do', function (): void {
+it('names the footer among a block\'s places, says how many a deleted block leaves, and its marks go with it, as a form\'s do', function (): void {
     $things = chromeThings(1);
     saveChrome(1, 'footer', chromeFooterOf($things));
     $this->artisan('rbac:sync')->assertSuccessful();
     $owner = blockLibraryUser(1, 'owner');
 
     app(Tenancy::class)->enter(1, function () use ($things, $owner): void {
+        Livewire::actingAs($owner)->test(Library::class)->call('showUsage', $things['block']->ulid)
+            ->assertSet('usage.total', 1)
+            ->assertSet('usage.places', [['label' => __('blocks.place_site', ['slot' => __('blocks.region.footer')]), 'href' => null]]);
         expect(app(DeleteContentBlock::class)->handle($owner, $things['block']))->toBe(1);
         $things['form']->delete();
     });
