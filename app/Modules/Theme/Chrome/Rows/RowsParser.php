@@ -73,6 +73,101 @@ final class RowsParser
     }
 
     /**
+     * The notice above the header (`storefront.notice`).
+     *
+     * @param  array<array-key, mixed>  $raw  on, texts, until, do and bg
+     * @return array{value: array<string, mixed>, problems: list<RowsProblem>}
+     */
+    public static function notice(array $raw, string $default): array
+    {
+        $parser = new self($default);
+        $parser->onlyFields($raw, ['on', 'texts', 'until', 'do', 'bg'], '');
+        $on = $parser->flag($raw, 'on', '');
+        $texts = $parser->words($raw['texts'] ?? null, RowOptions::NOTICE_TEXT, 'texts');
+        if ($on) {
+            $parser->needDefault($texts, 'texts');
+        }
+
+        return ['value' => ['on' => $on, 'texts' => $texts ?? [], ...self::filled([
+            'until' => $parser->day($raw['until'] ?? null, 'until'),
+            'do' => $parser->target($raw['do'] ?? null, false, ''),
+            'bg' => $parser->option($raw, 'bg', RowOptions::NOTICE_BACKGROUNDS, ''),
+        ])], 'problems' => $parser->problems];
+    }
+
+    /**
+     * The last line of the footer, which is always there: `copyright` and `credit` of `storefront.footer`,
+     * the keys a footer without rows has too.
+     *
+     * @param  array<array-key, mixed>  $raw  copyright and credit
+     * @return array{value: array<string, mixed>, problems: list<RowsProblem>}
+     */
+    public static function copyright(array $raw, string $default, int $thisYear): array
+    {
+        $parser = new self($default);
+        $parser->onlyFields($raw, ['copyright', 'credit'], '');
+        $line = $parser->part($raw, 'copyright', ['holder', 'start_year', 'align', 'bg', 'links']);
+        $credit = $parser->part($raw, 'credit', ['label', 'url']);
+
+        $year = $line['start_year'] ?? null;
+        if ($year !== null && (! is_int($year) || $year < 1900 || $year > $thisYear)) {
+            $parser->problem(RowsFault::Year, 'copyright.start_year', $thisYear);
+            $year = null;
+        }
+        $label = $parser->footerText($credit['label'] ?? null, 'credit.label');
+        $url = $credit['url'] ?? null;
+        $address = is_string($url) ? ButtonLink::external($url) : null;
+        // an address nobody sees, with no name to carry it, holds nothing up
+        if ($address === null && $url !== null && $url !== '' && $label !== null) {
+            $parser->problem(RowsFault::Target, 'credit.url');
+        }
+
+        return ['value' => [
+            'copyright' => self::filled([
+                'holder' => $parser->footerText($line['holder'] ?? null, 'copyright.holder'),
+                'start_year' => $year,
+                'align' => $parser->option($line, 'align', RowOptions::COPYRIGHT_ALIGN, 'copyright'),
+                'bg' => $parser->option($line, 'bg', RowOptions::COPYRIGHT_BACKGROUNDS, 'copyright'),
+                'links' => $parser->pick($line['links'] ?? null, ItemType::Menu, 'copyright', 'links'),
+            ]),
+            'credit' => self::filled(['label' => $label, 'url' => $address]),
+        ], 'problems' => $parser->problems];
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $raw
+     * @param  list<string>  $fields
+     * @return array<array-key, mixed>
+     */
+    private function part(array $raw, string $name, array $fields): array
+    {
+        $part = $raw[$name] ?? [];
+        if (! is_array($part)) {
+            $this->problem(RowsFault::Shape, $name);
+
+            return [];
+        }
+        $this->onlyFields($part, $fields, $name);
+
+        return $part;
+    }
+
+    /** A day of the calendar, 2027-02-20. */
+    private function day(mixed $raw, string $path): ?string
+    {
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        if (! is_string($raw) || preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $raw, $m) !== 1 || ! checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            $this->problem(RowsFault::Day, $path);
+
+            return null;
+        }
+
+        return $raw;
+    }
+
+    /**
      * @param  array<array-key, mixed>  $raw
      * @param  list<string>  $fields
      */
@@ -251,13 +346,16 @@ final class RowsParser
             $item['ref'] = $ref;
         } else {
             if ($type->words() !== null) {
-                $item['text'] = $this->words($raw['text'] ?? null, $type, $type->words(), $path);
+                $item['text'] = $this->words($raw['text'] ?? null, $type->words(), "{$path}.text");
+                if ($type->needsWords() || $item['text'] !== null) {
+                    $this->needDefault($item['text'], "{$path}.text");
+                }
                 if ($item['text'] === null && $type->needsWords()) {
                     return null;
                 }
             }
             if ($type->opens()) {
-                $item['do'] = $this->target($raw['do'] ?? null, $type, $path);
+                $item['do'] = $this->target($raw['do'] ?? null, $type->needsTarget(), $path);
                 if ($item['do'] === null && $type->needsTarget()) {
                     return null;
                 }
@@ -306,42 +404,62 @@ final class RowsParser
     }
 
     /** @return array<string, string>|null the words per language, null when there are none at all */
-    private function words(mixed $raw, ItemType $type, int $max, string $path): ?array
+    private function words(mixed $raw, int $max, string $path): ?array
     {
         if ($raw !== null && ! is_array($raw)) {
-            $this->problem(RowsFault::Shape, "{$path}.text");
+            $this->problem(RowsFault::Shape, $path);
         }
         $words = [];
         foreach (is_array($raw) ? $raw : [] as $locale => $text) {
             if (! is_string($locale) || preg_match(RowOptions::LOCALE_PATTERN, $locale) !== 1 || ($text !== null && ! is_string($text))) {
-                $this->problem(RowsFault::Shape, "{$path}.text.{$locale}");
+                $this->problem(RowsFault::Shape, "{$path}.{$locale}");
 
                 continue;
             }
-            $text = PlainText::line($text ?? '');
-            if (mb_strlen($text) > $max) {
-                $this->problem(RowsFault::LongWords, "{$path}.text.{$locale}", $max);
-                $text = trim(mb_substr($text, 0, $max));
-            }
-            if ($text !== '') {
+            $text = $this->line($text ?? '', $max, "{$path}.{$locale}");
+            if ($text !== null) {
                 $words[$locale] = $text;
             }
-        }
-        if (($type->needsWords() || $words !== []) && ! isset($words[$this->default])) {
-            $this->problem(RowsFault::NoWords, "{$path}.text.{$this->default}");
         }
 
         return $words === [] ? null : $words;
     }
 
-    /** @return array<string, mixed>|null */
-    private function target(mixed $raw, ItemType $type, string $path): ?array
+    private function line(string $text, int $max, string $path): ?string
     {
-        if ($raw === null && ! $type->needsTarget()) {
+        $text = PlainText::singleLine($text);
+        if (mb_strlen($text) > $max) {
+            $this->problem(RowsFault::LongWords, $path, $max);
+            $text = trim(mb_substr($text, 0, $max));
+        }
+
+        return PlainText::hasVisible($text) ? $text : null;
+    }
+
+    /** @param  array<string, string>|null  $words */
+    private function needDefault(?array $words, string $path): void
+    {
+        if (! isset($words[$this->default])) {
+            $this->problem(RowsFault::NoWords, "{$path}.{$this->default}");
+        }
+    }
+
+    /** @return string|array<string, string>|null a text of the footer, which may be one for every language */
+    private function footerText(mixed $raw, string $path): string|array|null
+    {
+        return is_string($raw)
+            ? $this->line($raw, StorefrontChrome::MAX_FOOTER_TEXT, $path)
+            : $this->words($raw, StorefrontChrome::MAX_FOOTER_TEXT, $path);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function target(mixed $raw, bool $needed, string $path): ?array
+    {
+        if ($raw === null && ! $needed) {
             return null;
         }
         if (! is_array($raw) || ButtonLink::problem($raw) !== null) {
-            $this->problem(RowsFault::Target, "{$path}.do");
+            $this->problem(RowsFault::Target, ltrim("{$path}.do", '.'));
 
             return null;
         }
@@ -360,7 +478,7 @@ final class RowsParser
             default => 'k',
         };
         if (! is_string($do[$named] ?? null) || trim($do[$named]) === '') {
-            $this->problem(RowsFault::Target, "{$path}.do.{$named}");
+            $this->problem(RowsFault::Target, ltrim("{$path}.do.{$named}", '.'));
 
             return null;
         }
@@ -369,7 +487,7 @@ final class RowsParser
     }
 
     /** The code the item points at, null for its default. Whether the thing exists is not asked here. */
-    private function pick(mixed $raw, ItemType $type, string $path): ?string
+    private function pick(mixed $raw, ItemType $type, string $path, string $field = 'pick'): ?string
     {
         if ($raw === null || $raw === '' || $raw === $type->pickDefault()) {
             return null;
@@ -380,7 +498,7 @@ final class RowsParser
             default => RowOptions::CODE_PATTERN,
         };
         if (! is_string($raw) || preg_match($pattern, $raw) !== 1) {
-            $this->problem(RowsFault::Pick, "{$path}.pick");
+            $this->problem(RowsFault::Pick, "{$path}.{$field}");
 
             return null;
         }
@@ -538,7 +656,7 @@ final class RowsParser
             return null;
         }
         if (! is_string($value) || ! in_array($value, $allowed, true)) {
-            $this->problem(RowsFault::Option, "{$path}.{$field}");
+            $this->problem(RowsFault::Option, ltrim("{$path}.{$field}", '.'));
 
             return null;
         }
@@ -551,7 +669,7 @@ final class RowsParser
     {
         $value = $raw[$field] ?? false;
         if (! is_bool($value)) {
-            $this->problem(RowsFault::Option, "{$path}.{$field}");
+            $this->problem(RowsFault::Option, ltrim("{$path}.{$field}", '.'));
         }
 
         return $value === true;

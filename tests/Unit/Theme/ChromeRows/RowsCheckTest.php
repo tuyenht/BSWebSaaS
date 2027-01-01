@@ -272,3 +272,61 @@ it('says in plain words what is wrong, and where', function () {
         ->toThrow(RowsRejected::class, 'rows.0.cells.0.0: This item cannot sit in this place.')
         ->and(RowOptions::HEADER_ROWS)->toBe(4)->and(RowOptions::FOOTER_ROWS)->toBe(5);
 });
+
+it('saves a notice with its words, its last day and what it opens', function () {
+    $problems = static function (array $notice): array {
+        try {
+            RowsCheck::notice($notice, 'vi');
+        } catch (RowsRejected $e) {
+            return array_map(static fn (RowsProblem $p): string => "{$p->fault->value} {$p->path}", $e->problems);
+        }
+
+        return [];
+    };
+    $good = ['on' => true, 'texts' => ['vi' => 'Nghỉ lễ', 'en' => 'Closed'], 'until' => '2028-02-29', 'do' => ['k' => 'page', 'page' => ROWS_ULID], 'bg' => 'soft'];
+
+    expect(RowsCheck::notice($good, 'vi'))->toBe($good)
+        ->and(RowsCheck::notice(['bg' => 'hot', 'until' => '', 'texts' => ['vi' => ' ']], 'vi'))->toBe(['on' => false, 'texts' => []])
+        ->and($problems([...$good, 'texts' => ['en' => 'Closed']]))->toBe(['no_words texts.vi'])
+        ->and($problems([...$good, 'on' => false, 'texts' => ['en' => 'Closed']]))->toBe([])
+        ->and($problems([...$good, 'texts' => ['vi' => str_repeat('a', 301)]]))->toBe(['long_words texts.vi'])
+        ->and($problems([...$good, 'until' => '2027-02-29']))->toBe(['day until'])
+        ->and($problems([...$good, 'until' => '20/02/2027']))->toBe(['day until'])
+        ->and($problems([...$good, 'do' => ['k' => 'page']]))->toBe(['target do.page'])
+        ->and($problems([...$good, 'do' => ['k' => 'sms']]))->toBe(['target do'])
+        ->and($problems([...$good, 'bg' => 'pink']))->toBe(['option bg'])
+        ->and($problems([...$good, 'on' => 1]))->toBe(['option on'])
+        ->and($problems([...$good, 'sticky' => true]))->toBe(['unknown_field sticky']);
+});
+
+it('saves the last line of the footer in the keys it already has', function () {
+    $problems = static function (array $line, array $credit = []): array {
+        try {
+            RowsCheck::copyright(['copyright' => $line, 'credit' => $credit], 'vi', 2027);
+        } catch (RowsRejected $e) {
+            return array_map(static fn (RowsProblem $p): string => "{$p->fault->value} {$p->path}", $e->problems);
+        }
+
+        return [];
+    };
+    $good = [
+        'copyright' => ['holder' => ['vi' => 'Tên', 'en' => 'Name'], 'start_year' => 2019, 'align' => 'c', 'bg' => 'light', 'links' => 'g1'],
+        'credit' => ['label' => 'Đơn vị', 'url' => 'https://example.com'],
+    ];
+
+    expect(RowsCheck::copyright($good, 'vi', 2027))->toBe($good)
+        ->and(RowsCheck::copyright(['copyright' => ['holder' => '', 'align' => 'l', 'bg' => 'dark', 'links' => '']], 'vi', 2027))->toBe(['copyright' => [], 'credit' => []])
+        // no name in the default language: the website's own name stands there
+        ->and($problems(['holder' => ['en' => 'Name']]))->toBe([])
+        ->and($problems(['holder' => str_repeat('a', 301)]))->toBe(['long_words copyright.holder'])
+        ->and($problems(['start_year' => 2027]))->toBe([])
+        ->and($problems(['start_year' => 2028]))->toBe(['year copyright.start_year'])
+        ->and($problems(['start_year' => 1899]))->toBe(['year copyright.start_year'])
+        ->and($problems(['start_year' => '2019']))->toBe(['year copyright.start_year'])
+        ->and($problems(['align' => 'r']))->toBe(['option copyright.align'])
+        ->and($problems(['bg' => 'pink']))->toBe(['option copyright.bg'])
+        ->and($problems(['links' => 'nhóm 1']))->toBe(['pick copyright.links'])
+        ->and($problems(['height' => 's']))->toBe(['unknown_field copyright.height'])
+        ->and($problems([], ['label' => 'Đơn vị', 'url' => '/lien-he']))->toBe(['target credit.url'])
+        ->and($problems([], ['url' => 'x']))->toBe([]);
+});

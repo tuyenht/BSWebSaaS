@@ -21,6 +21,8 @@ enum RowsFault: string
     case Target = 'target';
     case Pick = 'pick';
     case Shared = 'shared';
+    case Day = 'day';
+    case Year = 'year';
 
     public function plain(): string
     {
@@ -39,6 +41,8 @@ enum RowsFault: string
             self::Target => 'What it opens is missing or not valid.',
             self::Pick => 'What it points at is not well formed.',
             self::Shared => 'The item it shares its words with is not in the header.',
+            self::Day => 'This is not a day of the calendar.',
+            self::Year => 'The year is before 1900 or still to come.',
         };
     }
 }

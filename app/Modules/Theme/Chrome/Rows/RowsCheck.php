@@ -35,6 +35,33 @@ final class RowsCheck
     }
 
     /**
+     * The whole `storefront.notice` value. Its words in the default language are needed only while it is on.
+     *
+     * @param  array<array-key, mixed>  $value  on, texts, until, do and bg, nothing else
+     * @return array<string, mixed>
+     *
+     * @throws RowsRejected
+     */
+    public static function notice(array $value, string $default): array
+    {
+        return self::accepted(RowsParser::notice($value, $default));
+    }
+
+    /**
+     * The `copyright` and `credit` of `storefront.footer`, each to be stored whole.
+     *
+     * @param  array<array-key, mixed>  $value  copyright and credit, nothing else
+     * @param  int  $thisYear  the year it is where the website is
+     * @return array<string, mixed>
+     *
+     * @throws RowsRejected
+     */
+    public static function copyright(array $value, string $default, int $thisYear): array
+    {
+        return self::accepted(RowsParser::copyright($value, $default, $thisYear));
+    }
+
+    /**
      * @param  array{value: array<string, mixed>, problems: list<RowsProblem>}  $parsed
      * @return array<string, mixed>
      */

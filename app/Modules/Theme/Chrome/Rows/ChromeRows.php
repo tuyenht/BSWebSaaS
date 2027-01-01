@@ -8,8 +8,8 @@ use App\Modules\Shared\Support\Cast;
 
 /**
  * The rows of a header or footer as they are drawn in one language, from the stored
- * `storefront.header` or `storefront.footer` value. Null = this website has saved no rows, and its
- * header or footer is drawn as before. Never throws: what is unknown, misplaced, over a limit, without
+ * `storefront.header` or `storefront.footer` value; the notice above a header is ChromeNotice. Null = this
+ * website has saved no rows, and its header or footer is drawn as before. Never throws: what is unknown, misplaced, over a limit, without
  * words or not chosen yet is left out. Pure: no query, no request state.
  */
 final readonly class ChromeRows
@@ -17,9 +17,10 @@ final readonly class ChromeRows
     /**
      * @param  list<ChromeRow>  $rows
      * @param  ChromeRow|null  $phoneRow  stands in for the rows with the logo or the menu on a phone; null for a footer
+     * @param  ChromeCopyright|null  $copyright  the footer's last line, always drawn; null for a header
      * @param  list<ChromeItem>  $drawer  what the phone menu shows besides the menu itself
      */
-    private function __construct(public array $rows, public ?ChromeRow $phoneRow, public array $drawer) {}
+    private function __construct(public array $rows, public ?ChromeRow $phoneRow, public array $drawer, public ?ChromeCopyright $copyright) {}
 
     public static function header(mixed $raw, string $locale, string $default): ?self
     {
@@ -34,6 +35,7 @@ final readonly class ChromeRows
             self::rows($value['rows'] ?? null, RowPlace::Header, $read),
             self::rows([$value['phone_row'] ?? null], RowPlace::PhoneRow, $read)[0],
             $read(Cast::arr($value['drawer'] ?? null)['items'] ?? null, RowPlace::Drawer),
+            null,
         );
     }
 
@@ -48,7 +50,7 @@ final readonly class ChromeRows
             $value['rows'] ?? null,
             RowPlace::Footer,
             static fn (mixed $items, RowPlace $place): array => self::items($items, $place, [], $locale, $default),
-        ), null, []);
+        ), null, [], ChromeCopyright::of($raw, $locale, $default));
     }
 
     /**
@@ -84,7 +86,7 @@ final readonly class ChromeRows
             $bg = Cast::string($row['bg'] ?? null, RowOptions::BACKGROUNDS[0]);
             $out[] = new ChromeRow(
                 id: Cast::string($row['id'] ?? null),
-                bg: $bg === 'second' ? 'brand' : $bg,
+                bg: RowOptions::drawn($bg),
                 height: Cast::string($row['h'] ?? null, RowOptions::HEIGHTS[0]),
                 dev: match (true) {
                     $place === RowPlace::PhoneRow => 'phone',

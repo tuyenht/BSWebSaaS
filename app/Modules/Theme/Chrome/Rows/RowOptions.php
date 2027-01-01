@@ -28,6 +28,18 @@ final class RowOptions
     /** `second` is kept as chosen and drawn as `brand` until a website can have a second colour. */
     public const array BACKGROUNDS = ['light', 'soft', 'brand', 'second', 'dark', 'hot'];
 
+    /** The notice's own, standing out first. */
+    public const array NOTICE_BACKGROUNDS = ['hot', 'light', 'soft', 'brand', 'second', 'dark'];
+
+    /** The most characters of the notice in one language. */
+    public const int NOTICE_TEXT = 300;
+
+    /** The copyright line's own. */
+    public const array COPYRIGHT_BACKGROUNDS = ['dark', 'light', 'soft', 'brand', 'second', 'hot'];
+
+    /** Left or centred. */
+    public const array COPYRIGHT_ALIGN = ['l', 'c'];
+
     public const array HEIGHTS = ['m', 's', 'l'];
 
     public const array SCREENS = ['all', 'desk', 'phone'];
@@ -57,4 +69,10 @@ final class RowOptions
     public const string CODE_PATTERN = '/\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z/';
 
     public const string LOCALE_PATTERN = '/\A[a-z]{2,3}(-[A-Za-z0-9]{2,8})?\z/';
+
+    /** The colour a background is drawn in. */
+    public static function drawn(string $background): string
+    {
+        return $background === 'second' ? 'brand' : $background;
+    }
 }

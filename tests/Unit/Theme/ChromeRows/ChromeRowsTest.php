@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Theme\Chrome\Rows\ChromeNotice;
 use App\Modules\Theme\Chrome\Rows\ChromeRows;
 use App\Modules\Theme\Chrome\Rows\RowsCheck;
 use App\Modules\Theme\Chrome\StorefrontChrome;
@@ -21,14 +22,22 @@ function chromeRowCases(): array
 }
 
 it('reads each shared case as written in it', function (array $case) {
-    $drawn = $case['part'] === 'header'
-        ? ChromeRows::header($case['stored'], $case['locale'], $case['default'])
-        : ChromeRows::footer($case['stored'], $case['locale'], $case['default']);
+    $drawn = match ($case['part']) {
+        'header' => ChromeRows::header($case['stored'], $case['locale'], $case['default']),
+        'footer' => ChromeRows::footer($case['stored'], $case['locale'], $case['default']),
+        'notice' => ChromeNotice::of($case['stored'], $case['locale'], $case['default'], $case['today']),
+    };
 
     expect(json_decode((string) json_encode($drawn), true))->toBe($case['drawn']);
 
     $own = array_intersect_key($case['stored'], array_flip(['rows_version', 'rows', 'phone_row', 'drawer']));
-    if ($case['saves']) {
+    if ($case['saves'] && $case['part'] === 'notice') {
+        expect(RowsCheck::notice($case['stored'], $case['default']))->toBe($case['stored']);
+    } elseif ($case['saves']) {
+        $line = array_intersect_key($case['stored'], ['copyright' => true, 'credit' => true]);
+        if ($line !== []) {
+            expect(RowsCheck::copyright($line, $case['default'], 2027))->toBe($line);
+        }
         expect($case['part'] === 'header' ? RowsCheck::header($own, $case['default']) : RowsCheck::footer($own, $case['default']))->toBe($own);
     }
 })->with(chromeRowCases());
@@ -73,7 +82,8 @@ it('never throws on a damaged value, whatever stands in whatever place', functio
         return $n;
     };
     expect($damage($case, static fn (array $v) => ChromeRows::header($v, 'en', 'vi')))->toBeGreaterThan(500)
-        ->and($damage($footer, static fn (array $v) => ChromeRows::footer($v, 'en', 'vi')))->toBeGreaterThan(300);
+        ->and($damage($footer, static fn (array $v) => ChromeRows::footer($v, 'en', 'vi')))->toBeGreaterThan(300)
+        ->and($damage(chromeRowCases()['notice-with-link'][0]['stored'], static fn (array $v) => ChromeNotice::of($v, 'en', 'vi', '2027-01-01')))->toBeGreaterThan(50);
 });
 
 it('gives a phone its menu button and logo when the phone row is damaged', function () {
@@ -113,4 +123,46 @@ it('draws pictures as a strip, one alone with its link, and leaves out what is n
         ->and($cells[1])->toBe([])
         ->and([$cells[2][0]->pick, $cells[2][1]->pick, $cells[2][2]->pick])->toBe(['all', 'all', 'main'])
         ->and($cells[2][3]->lines)->toBe(['address', 'phone', 'more', 'email']);
+});
+
+it('draws the notice while it is on, has words and its last day has not passed', function () {
+    $read = static fn (array $notice, string $locale = 'vi', string $today = '2027-02-20'): ?ChromeNotice => ChromeNotice::of(['on' => true, 'texts' => ['vi' => 'Nghỉ lễ'], ...$notice], $locale, 'vi', $today);
+
+    expect($read([])?->text)->toBe('Nghỉ lễ')
+        ->and([$read([])->do, $read([])->bg, $read([])->until])->toBe([null, 'hot', null])
+        ->and($read([], 'en')?->text)->toBe('Nghỉ lễ')
+        ->and($read(['bg' => 'second'])->bg)->toBe('brand')
+        ->and($read(['on' => false]))->toBeNull()
+        ->and($read(['on' => 1]))->toBeNull()
+        ->and($read(['texts' => ['vi' => "\u{200B} "]]))->toBeNull()
+        ->and($read(['until' => '2027-02-20'])?->until)->toBe('2027-02-20')
+        ->and($read(['until' => '2027-02-20'], 'vi', '2027-02-21'))->toBeNull()
+        // a day that is none hides nothing, and a bad address leaves the words alone
+        ->and($read(['until' => '2027-02-31', 'do' => ['k' => 'url', 'url' => 'javascript:x']])?->do)->toBeNull()
+        ->and(ChromeNotice::of('x', 'vi', 'vi', '2027-02-20'))->toBeNull();
+});
+
+it('always gives a footer with rows its last line', function () {
+    $read = static fn (array $footer, string $locale = 'vi') => ChromeRows::footer(['rows_version' => 1, 'rows' => [], ...$footer], $locale, 'vi')->copyright;
+    $plain = [null, null, null, null, 'l', 'dark', ''];
+
+    foreach ([[], ['copyright' => 'x', 'credit' => [[]]], ['copyright' => ['start_year' => '2019', 'align' => 'r', 'bg' => 'pink', 'links' => []]]] as $footer) {
+        expect(array_values(get_object_vars($read($footer))))->toBe($plain);
+    }
+    $line = $read(['copyright' => ['holder' => ['vi' => 'Tên', 'en' => 'Name'], 'start_year' => 2019, 'align' => 'c', 'bg' => 'second', 'links' => 'g1'], 'credit' => ['label' => 'Đơn vị', 'url' => 'https://example.com']], 'en');
+    expect(array_values(get_object_vars($line)))->toBe(['Name', 2019, 'Đơn vị', 'https://example.com', 'c', 'brand', 'g1'])
+        ->and($read(['credit' => ['url' => 'https://example.com']])->creditUrl)->toBeNull();
+
+    // the words and the year a footer without rows shows are read the same here
+    $old = ['copyright' => ['holder' => ['vi' => 'Tên'], 'start_year' => 2019], 'credit' => ['label' => ['vi' => 'Đơn vị'], 'url' => 'https://example.com']];
+    $classic = StorefrontChrome::footer($old, 'en', 'vi');
+    $new = $read($old, 'en');
+    expect([$new->holder, $new->startYear, $new->creditLabel, $new->creditUrl])
+        ->toBe([$classic['holder'], $classic['start_year'], $classic['credit']['label'], $classic['credit']['url']]);
+
+    // and the new options change nothing for a website without rows
+    $more = ['copyright' => [...$old['copyright'], 'align' => 'c', 'bg' => 'light', 'links' => 'g1'], 'credit' => $old['credit']];
+    expect(StorefrontChrome::footer($more, 'en', 'vi'))->toBe($classic);
+    $notice = ['on' => true, 'texts' => ['vi' => 'Nghỉ lễ']];
+    expect(StorefrontChrome::notice([...$notice, 'until' => '2027-02-20', 'do' => ['k' => 'tel'], 'bg' => 'soft'], 'vi'))->toBe('Nghỉ lễ');
 });
