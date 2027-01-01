@@ -8,6 +8,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\BranchesComponent;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HeroSliderComponent;
 use App\Modules\Theme\Components\SectionComponent;
 use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Jobs\CheckAiCrawlers;
@@ -190,6 +191,20 @@ final class ThemeServiceProvider extends ServiceProvider
             ]],
             'autoplay' => ['type' => 'int', 'default' => 0],
             'overlay' => ['type' => 'int', 'default' => 60],
+            // A list of links beside the photos: the product categories or one of the website's menus, read
+            // at each draw (HeroSliderComponent). `cat_menu` holds the menu's ulid.
+            'cat_from' => ['type' => 'enum', 'options' => SectionProps::SLIDER_LISTS, 'default' => 'none'],
+            'cat_menu' => ['type' => 'text', 'pattern' => SectionProps::ULID_PATTERN],
+            'cat_title' => ['type' => 'text'],
+            'cat_max' => ['type' => 'int', 'default' => SectionProps::SLIDER_LIST_ROWS, 'min' => SectionProps::SLIDER_LIST_MIN, 'max' => SectionProps::SLIDER_LIST_MAX],
+            // Up to two advertising photos on the other side; `alt` says what one shows and names its link.
+            'ads' => ['type' => 'list', 'max' => SectionProps::SLIDER_ADS_MAX, 'of' => [
+                'image_url' => ['type' => 'image'],
+                'alt' => ['type' => 'text'],
+                'url' => ['type' => 'url', 'action' => 'alt'],
+            ]],
+            'cat_side' => ['type' => 'enum', 'options' => SectionProps::SLIDER_LIST_SIDES, 'default' => 'left'],
+            'cat_icon' => ['type' => 'enum', 'options' => SectionProps::SLIDER_LIST_ICONS, 'default' => 'yes'],
         ],
         // A click-to-load video: nothing loads from YouTube/Vimeo until the visitor presses play.
         // `video` makes ValidPageJson accept only an address VideoEmbed recognises (blank = unset);
@@ -327,6 +342,12 @@ final class ThemeServiceProvider extends ServiceProvider
             $registry = new ComponentRegistry;
 
             foreach (self::SECTION_SCHEMAS as $type => $schema) {
+                // The home slider may show the product categories or a menu beside its photos, read at each draw.
+                if ($type === 'hero_slider') {
+                    $registry->register($type, new HeroSliderComponent($schema));
+
+                    continue;
+                }
                 $registry->register($type, new SectionComponent("theme::sections.{$type}", $schema), ! in_array($type, self::UNLISTED, true) && ! in_array($type, self::SLOT_ONLY, true), in_array($type, self::HEADED, true), in_array($type, self::SLOT_ONLY, true));
             }
 

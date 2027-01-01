@@ -104,6 +104,10 @@
             @if (\App\Modules\Cms\Components\EntryGridComponent::picked(is_array($block['props'] ?? null) ? $block['props'] : []))
                 @include('admin::livewire.entries.partials.builder.entry-picker')
             @endif
+        @elseif ($block['type'] === \App\Modules\Admin\Support\Builder\SliderListPicker::TYPE && $prop === 'cat_from')
+            @include('admin::livewire.entries.partials.builder.slider-source')
+        @elseif ($block['type'] === \App\Modules\Admin\Support\Builder\SliderListPicker::TYPE && $prop === 'cat_menu')
+            @include('admin::livewire.entries.partials.builder.menu-picker')
         @elseif ($block['type'] === 'entry_grid' && $prop === 'source')
             @include('admin::livewire.entries.partials.builder.entry-source')
         @elseif (in_array($block['type'], ['entry_grid', 'product_grid'], true) && $prop === 'offset')
@@ -124,8 +128,10 @@
                     $rowImage ??= is_array($ofSpec) && ($ofSpec['type'] ?? null) === 'image' ? $ofKey : null;
                 }
                 $isStat = is_array($spec['of'] ?? null) && ! isset($spec['of']['type']) && isset($spec['of']['kind'], $spec['of']['value']);
+                $adPhotos = $block['type'] === \App\Modules\Admin\Support\Builder\SliderListPicker::TYPE && $prop === 'ads';
+                $listHintId = ($idp ?? '').'lh-'.$i.'-'.$prop;
             @endphp
-            <fieldset class="prop-list m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0" wire:key="list-{{ $i }}-{{ $prop }}">
+            <fieldset class="prop-list m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0" wire:key="list-{{ $i }}-{{ $prop }}"@if ($adPhotos) aria-describedby="{{ $listHintId }}"@endif>
                 {{-- a group of one list is named after it: the legend is then only read --}}
                 <legend @class(['mb-1 p-0 text-body font-semibold text-text-strong', 'sr-only' => $fgChrome && $fg['key'] === 'list' && count($fg['props']) === 1])>{{ \App\Modules\Admin\Support\Builder\PropLabel::for($prop, $block['type']) }}</legend>
                 @if ($rows)
@@ -216,6 +222,8 @@
                                     'maxlength' => $stat !== null && $field === 'suffix' ? 8 : null,
                                     'min' => $fieldSpec['min'] ?? null,
                                     'max' => $fieldSpec['max'] ?? null,
+                                    // an advertising photo's link is what a press on the photo opens, not a button's
+                                    'btnTitle' => $adPhotos && $field === 'url' ? __('entries.pb.slider_ad_opens') : null,
                                 ])
                             @endforeach
                         @endif
@@ -239,6 +247,9 @@
                         </x-bs-admin::button>
                     </div>
                 @endif
+                @if ($adPhotos)
+                    <p id="{{ $listHintId }}" class="m-0 text-caption text-text-muted">{{ __('entries.pb.hint_slider_ads') }}</p>
+                @endif
             </fieldset>
         @elseif (\App\Modules\Admin\Support\Builder\CategoryPicker::picks($block['type'], $prop))
             @include('admin::livewire.entries.partials.builder.category-picker')
@@ -248,15 +259,19 @@
             {{-- formatted text is never shown as code: one writing area, with «Soạn thảo» one press away in the panel --}}
             @include('admin::livewire.entries.partials.text-area', ['large' => $grouped ?? false])
         @else
+            @php
+                // the title over the slider's list: sent when left, so its advice comes and goes with the words
+                $listTitle = $block['type'] === \App\Modules\Admin\Support\Builder\SliderListPicker::TYPE && $prop === 'cat_title';
+            @endphp
             @include('admin::livewire.entries.partials.prop-input', ['fieldType' => $spec['type'] ?? 'text', 'model' => "blocks.$i.props.$prop", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $block['props'][$prop] ?? null, 'imageUrls' => $blockImageUrls,
                 // a website that shows no price has no order by price to offer; a saved one stays, to be changed
                 'options' => $block['type'] === 'product_grid' && $prop === 'sort' && ! app(\App\Modules\Catalog\Support\CatalogMode::class)->showsPrice()
                     ? array_values(array_diff($spec['options'] ?? [], array_diff(\App\Modules\Theme\Components\SectionProps::PRICE_SORTS, [$block['props'][$prop] ?? null])))
                     : $spec['options'] ?? [],
-                'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null, 'live' => in_array($block['type'], ['entry_grid', 'product_grid'], true) && in_array($prop, ['source', 'sort'], true),
+                'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null, 'live' => $listTitle ? 'blur' : in_array($block['type'], ['entry_grid', 'product_grid'], true) && in_array($prop, ['source', 'sort'], true),
                 // board 27: what the chosen source of a product grid puts in the list; sorted oldest first, a
                 // new product comes last and may find no room; another order, what it puts first
-                'hint' => ($grouped ?? false) && $block['type'] === 'product_grid' && $prop === 'source'
+                'hint' => $listTitle && trim(\App\Modules\Shared\Support\Cast::string($block['props'][$prop] ?? '')) === '' ? __('entries.pb.hint_slider_title') : (($grouped ?? false) && $block['type'] === 'product_grid' && $prop === 'source'
                     ? __('entries.pb.src_hint_'.\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES)
                         .(\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES) === 'picked' ? '' : match (\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'sort', \App\Modules\Theme\Components\SectionProps::PRODUCT_SORTS)) {
                             'oldest' => '_oldest',
@@ -273,7 +288,7 @@
                         .(\App\Modules\Catalog\Components\ProductGridComponent::soldOut($block['props'] ?? []) === 'last'
                             && ! in_array($block['props']['sort'] ?? null, \App\Modules\Theme\Components\SectionProps::PRICE_SORTS, true)
                             ? ' '.__('entries.pb.src_hint_out_of_stock_last') : '')
-                    : ''])
+                    : '')])
             @if ($block['type'] === 'about' && $prop === 'image_url' && ! in_array($block['props'][$prop] ?? null, [null, '', 0], true))
                 @include('admin::livewire.entries.partials.builder.picture-frame')
             @endif

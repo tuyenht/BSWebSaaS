@@ -149,6 +149,8 @@ it('loads the same number of queries for a menu of 10 items as for one of 200', 
     $counts = msIn(1, function () use ($small, $large): array {
         $screen = app(MenuScreen::class);
         $check = app(MenuSelfCheck::class);
+        // both shown in an area, so neither check has to look for a block that shows its menu
+        MenuAssignment::query()->create(['region_key' => 'footer', 'locale' => 'vi', 'menu_id' => $small->id]);
         $screen->load($small);   // warm the per-request caches (site locales, settings)
 
         return [
@@ -209,6 +211,45 @@ it('tells what the website hides by itself, naming sources by slug and ulid, nev
         ->and($issues['too_deep'])->toMatchArray(['count' => 1, 'depth' => 3, 'area' => null])
         ->and($issues['menu_unplaced']['menu'])->toBe($menu->ulid)
         ->and(msKeys($answer))->not->toContain('id')->not->toContain('routable_id');
+});
+
+it('says a menu beside a home slider is in use there, and never that visitors do not see it', function (): void {
+    $slider = fn (Menu $menu): array => ['blocks' => [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Một']], 'cat_from' => 'menu', 'cat_menu' => $menu->ulid]]]];
+    [$menu, $many] = msIn(1, function () use ($slider): array {
+        $menu = Menu::query()->create(['handle' => 'ben-canh', 'name' => 'Bên cạnh', 'locales' => null]);
+        $many = Menu::query()->create(['handle' => 'nhieu-noi', 'name' => 'Nhiều nơi', 'locales' => null]);
+        msPage('Trang chủ')->translations()->where('locale', 'vi')->firstOrFail()->update(['body' => $slider($menu)]);
+        foreach (range(1, 5) as $n) {
+            msPage("Trang {$n}")->translations()->where('locale', 'vi')->firstOrFail()->update(['body' => $slider($many)]);
+        }
+
+        return [$menu, $many];
+    });
+    // another website names the same menu: nothing of it shows here
+    msIn(2, fn () => msPage('Trang nhà khác')->translations()->where('locale', 'vi')->firstOrFail()->update(['body' => $slider($menu)]));
+
+    $menus = array_column(msCall($this->editor, 'load', $menu->ulid)['menus'], 'blocks', 'key');
+    expect($menus[$menu->ulid])->toBe([__('menus.place_page', ['name' => 'Trang chủ'])])
+        ->and($menus[$many->ulid])->toHaveCount(4)
+        ->and($menus[$many->ulid][3])->toBe(__('menus.place_more', ['count' => 2]))
+        ->and(array_column(msCall($this->editor, 'selfCheck', $menu->ulid)['issues'], 'code'))->not->toContain('menu_unplaced')
+        ->and(msCall($this->editor, 'deleteMenu', $menu->ulid))->toMatchArray(['ok' => false, 'reason' => 'menu_in_use']);
+});
+
+it('asks before a menu only a post shows is deleted, with words the screen has for it', function (): void {
+    [$menu] = msIn(1, function (): array {
+        Menu::query()->create(['handle' => 'menu-chinh', 'name' => 'Menu chính', 'locales' => null]); // the last menu is never deleted
+        $menu = Menu::query()->create(['handle' => 'trong-bai', 'name' => 'Trong bài', 'locales' => null]);
+        $post = msPage('Bài viết');
+        $post->update(['type' => 'post']);
+        $post->translations()->where('locale', 'vi')->firstOrFail()->update(['body' => ['blocks' => [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Một']], 'cat_from' => 'menu', 'cat_menu' => $menu->ulid]]]]]);
+
+        return [$menu];
+    });
+
+    $refused = msCall($this->editor, 'deleteMenu', $menu->ulid);
+    expect($refused)->toMatchArray(['ok' => false, 'reason' => 'menu_in_post', 'message' => __('menus.reason_menu_in_post')])
+        ->and(msCall($this->editor, 'deleteMenu', $menu->ulid, true))->toMatchArray(['ok' => true]);
 });
 
 it('says «Chưa đăng» of a live page none of whose versions visitors can open, in the menu, its self-check and the add panel', function (): void {

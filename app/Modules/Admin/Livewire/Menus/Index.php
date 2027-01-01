@@ -261,7 +261,7 @@ final class Index extends Component
     }
 
     /**
-     * Delete a menu. One the website shows somewhere needs $evenIfAssigned (menu_in_use).
+     * Delete a menu. One the website shows somewhere needs $evenIfAssigned (menu_in_use, menu_in_post).
      *
      * @return array<string, mixed>
      */

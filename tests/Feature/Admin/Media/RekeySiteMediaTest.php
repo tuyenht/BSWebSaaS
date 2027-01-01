@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Console\RekeySiteMedia;
+use App\Modules\Admin\Models\SiteChromeVersion;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
@@ -260,6 +261,7 @@ function rekeyEveryPlace(): array
     if ($profile === null) {
         $profile = $row('site_profiles', ['meta' => '{}']);
     }
+    $chrome = $row('site_chrome_versions', ['ulid' => $ulid(), 'header' => json_encode(['logo' => REKEY_LOGO]), 'footer' => json_encode(['factories' => [['image' => $address]]])]);
     $admin->table('site_profiles')->where('id', $profile)->update(['meta' => json_encode(['logo' => REKEY_LOGO])]);
 
     return [
@@ -267,6 +269,8 @@ function rekeyEveryPlace(): array
         'entry_translations.body' => $row('entry_translations', ['entry_id' => $entry, 'locale' => 'vi', 'title' => 'Bài', 'slug' => 'bai-moi', 'body' => json_encode(['blocks' => [['type' => 'image', 'props' => ['src' => $address]]]])]),
         'entry_drafts.content' => $row('entry_drafts', ['entry_id' => $entry, 'content' => json_encode(['locales' => ['vi' => ['meta' => ['image_url' => REKEY_LOGO]]]])]),
         'entry_revisions.snapshot' => $row('entry_revisions', ['ulid' => $ulid(), 'entry_id' => $entry, 'locale' => 'vi', 'kind' => 'edit', 'snapshot' => json_encode(['meta' => ['image_url' => REKEY_LOGO]])]),
+        'site_chrome_versions.header' => $chrome,
+        'site_chrome_versions.footer' => $chrome,
         'content_block_translations.body' => $row('content_block_translations', ['content_block_id' => $block, 'locale' => 'vi', 'body' => json_encode(['blocks' => [['type' => 'cta', 'props' => ['button_url_do' => ['k' => 'file', 'file' => REKEY_LOGO]]]]])]),
         'site_settings.value' => $row('site_settings', ['group_name' => 'appearance', 'key' => 'heading_decor', 'value' => json_encode(['mask_media' => REKEY_LOGO])]),
         'taxonomies.meta' => $row('taxonomies', ['vocabulary' => 'category', 'meta' => json_encode(['image_url' => REKEY_LOGO])]),
@@ -537,9 +541,10 @@ it('never adopts a seed file only history names, and reports it as unmatched', f
     $seed = 'an-vinh/du-an/nha-xuong-1a2b3c.jpg';
     Storage::disk(MediaKey::disk())->put($seed, 'seed bytes');
     $snapshot = ['v' => 1, 'meta' => ['image_url' => $seed]];
-    $post = app(Tenancy::class)->enter(1, function () use ($snapshot): Entry {
+    $post = app(Tenancy::class)->enter(1, function () use ($snapshot, $seed): Entry {
         $post = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
         EntryRevision::query()->create(['entry_id' => $post->id, 'locale' => 'vi', 'kind' => RevisionKind::Edit, 'snapshot' => $snapshot]);
+        SiteChromeVersion::query()->create(['header' => ['logo' => $seed], 'footer' => ['factories' => [['image' => $seed]]]]);
 
         return $post;
     });
@@ -549,6 +554,8 @@ it('never adopts a seed file only history names, and reports it as unmatched', f
     expect($exit)->toBe(0, $output)
         ->and($output)->toContain('Seed files adopted: 0 of 0.')
         ->and($output)->toContain("unmatched in entry_revisions.snapshot: {$seed}")
+        ->and($output)->toContain("unmatched in site_chrome_versions.header: {$seed}")
+        ->and($output)->toContain("unmatched in site_chrome_versions.footer: {$seed}")
         ->and(rekeyKeys(1))->toBe([])
         ->and(app(Tenancy::class)->enter(1, fn () => EntryRevision::query()->where('entry_id', $post->id)->sole()->snapshot))->toEqual($snapshot);
 });

@@ -1,0 +1,472 @@
+/*
+ * sf-hero-side.css — storefront styles for what stands beside the home slider: a list of links (.sf-hc) and up to
+ * two advertising photos (.sf-ha), in one row of equal height (.sf-hs).
+ * Linked in the <head> only on a page whose HTML has a class from: .sf-hs, .sf-hc, .sf-ha
+ * (Theme\Rendering\BlockStyles, which lists the same roots), after sf-slider.css.
+ * A phone (under 768px): one column, the list folded under its button, the photos last. A tablet: the list beside
+ * the slides, the photos in a row below. From 1024px: three columns. Colours are the website's own roles.
+ */
+
+.sf-hs {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    padding-block: 0.75rem;
+}
+
+/* The band is a box here: a height of its own, stretched to its neighbours'. */
+.sf-hs .sf-slider {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border-radius: var(--rb, 0.625rem);
+}
+
+.sf-hs .sf-slider__viewport {
+    flex: 1;
+}
+
+.sf-hs .sf-slide {
+    min-height: 21.25rem;
+}
+
+.sf-hc {
+    --hc-line: color-mix(in srgb, var(--color-text-strong) 14%, var(--color-surface));
+
+    position: relative;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border: 1px solid var(--hc-line);
+    border-radius: var(--rb, 0.625rem);
+    background: var(--color-surface);
+    color: var(--color-text-strong);
+    font-size: 0.875rem;
+    text-align: start;
+}
+
+.sf-hc__title,
+.sf-hc__toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    min-height: 2.75rem;
+    margin: 0;
+    padding: 0.5rem 0.875rem;
+    border: 0;
+    border-radius: var(--rb, 0.5625rem) var(--rb, 0.5625rem) 0 0;
+    background: var(--color-primary);
+    color: var(--color-on-primary);
+    font: inherit;
+    font-weight: 700;
+    line-height: 1.35;
+    text-align: start;
+}
+
+.sf-hc__toggle {
+    cursor: pointer;
+}
+
+.sf-hc__words {
+    flex: 1;
+    min-width: 0;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+}
+
+.sf-hc__caret,
+.sf-hc__arrow {
+    flex: none;
+    transition: transform 0.2s;
+}
+
+.sf-hc__toggle[aria-expanded="true"] .sf-hc__caret {
+    transform: rotate(180deg);
+}
+
+.sf-hc__list {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    margin: 0;
+    padding: 0.25rem 0;
+    list-style: none;
+}
+
+.sf-hc__row {
+    display: flex;
+    flex: 1 1 auto;
+}
+
+/* A short list stands at the top of its column: its rows share no height left over. */
+.sf-hc__list:not(:has(> :nth-child(6))) > .sf-hc__row {
+    flex: none;
+}
+
+.sf-hc__row + .sf-hc__row {
+    border-top: 1px solid color-mix(in srgb, var(--color-text-strong) 7%, var(--color-surface));
+}
+
+.sf-hc__row--more {
+    display: none;
+}
+
+/* A row may wait on one kind of screen alone: the width where the site's phone-only and computer-only items change over. */
+@media (min-width: 1024px) {
+    .sf-hc__row--more-mob {
+        display: flex;
+    }
+}
+
+@media (max-width: 1023.98px) {
+    .sf-hc__row--more-desk {
+        display: flex;
+    }
+}
+
+.sf-hc.is-all .sf-hc__row--more {
+    display: flex;
+}
+
+.sf-hc__link {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.25rem 0.75rem;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: 1.35;
+    text-align: start;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.sf-hc__arrow {
+    color: var(--color-text-secondary);
+    transform: rotate(-90deg);
+}
+
+.sf-hc__row--all .sf-hc__link {
+    font-weight: 600;
+}
+
+/* A row whose category has no picture keeps its words in line with the others: a sign on a square in the brand's
+   tint. The sign is the brand's colour mixed into the text's, so a light brand colour still shows (3:1). */
+.sf-hc__pic {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 1.875rem;
+    height: 1.875rem;
+    overflow: hidden;
+    border-radius: min(var(--rb, 0.375rem), 0.5rem);
+    background: color-mix(in srgb, var(--color-primary) 14%, var(--color-surface));
+    color: color-mix(in srgb, var(--color-primary) 50%, var(--color-text-strong));
+}
+
+.sf-hc__img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.sf-hc__empty {
+    padding: 0.75rem;
+    color: var(--color-text-secondary);
+}
+
+.sf-hc__subs {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.sf-hc__sublink {
+    display: block;
+    padding: 0.625rem 0.5rem;
+    border-radius: min(var(--rb, 0.375rem), 0.5rem);
+    color: inherit;
+    line-height: 1.35;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.sf-hc__toggle:focus-visible,
+.sf-hc__link:focus-visible,
+.sf-hc__name:focus-visible,
+.sf-hc__sublink:focus-visible {
+    outline: 2px solid var(--color-text-strong);
+    outline-offset: -2px;
+}
+
+.sf-hc__toggle:focus-visible {
+    outline-color: var(--color-on-primary);
+}
+
+.sf-ha {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.sf-ha__item {
+    position: relative;
+    display: block;
+    min-height: 8.5rem;
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--color-text-strong) 14%, var(--color-surface));
+    border-radius: var(--rb, 0.625rem);
+    background: var(--color-surface-tint);
+}
+
+/* Out of the flow: a tall photo never makes the row taller than the slides and the list ask for. */
+.sf-ha__img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.sf-ha__empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.5rem;
+    color: var(--color-text-secondary);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-align: center;
+}
+
+.sf-ha__item:focus-visible {
+    outline: 2px solid var(--color-text-strong);
+    outline-offset: 2px;
+}
+
+@media (max-width: 767.98px) {
+    .sf-hs {
+        padding: 0.5rem;
+    }
+
+    .sf-hc__title {
+        display: none;
+    }
+
+    .sf-hc__toggle[aria-expanded="false"] {
+        border-radius: var(--rb, 0.5625rem);
+    }
+
+    .sf-hc__toggle[aria-expanded="false"] ~ .sf-hc__list {
+        display: none;
+    }
+
+    .sf-hc__row {
+        flex-direction: column;
+    }
+
+    .sf-hc__arrow,
+    .sf-hc__name {
+        display: none;
+    }
+
+    .sf-hc__sub {
+        padding: 0 0.75rem 0.5rem 1.25rem;
+    }
+
+    /* under the row's words, past its picture */
+    .sf-hc:has(.sf-hc__pic) .sf-hc__sub {
+        padding-inline-start: 2.75rem;
+    }
+
+    .sf-hc__row.is-folded > .sf-hc__sub {
+        display: none;
+    }
+
+    .sf-hc__sublink {
+        padding-block: 0.75rem;
+    }
+}
+
+@media (min-width: 768px) {
+    .sf-hs--cats {
+        grid-template-columns: 13.5rem minmax(0, 1fr);
+    }
+
+    .sf-hs--cats.sf-hs--right {
+        grid-template-columns: minmax(0, 1fr) 13.5rem;
+    }
+
+    .sf-hs--right > .sf-hc {
+        order: 1;
+    }
+
+    .sf-hs > .sf-ha {
+        grid-column: 1 / -1;
+        order: 2;
+    }
+
+    .sf-hs .sf-slide {
+        min-height: 23.75rem;
+    }
+
+    .sf-hc__toggle {
+        display: none;
+    }
+
+    /* The level under a row: a panel as tall as the list, beside it. The strip between the two keeps the mouse
+       on the row while it crosses. */
+    .sf-hc__sub {
+        position: absolute;
+        top: -1px;
+        bottom: -1px;
+        left: calc(100% + 0.25rem);
+        z-index: 6;
+        display: none;
+        flex-direction: column;
+        gap: 0.125rem;
+        width: 16rem;
+        padding: 0.875rem;
+        overflow: auto;
+        border: 1px solid var(--hc-line);
+        border-radius: var(--rb, 0.625rem);
+        background: var(--color-surface);
+        box-shadow: 0 1rem 2rem -0.75rem rgb(15 23 42 / 0.35);
+    }
+
+    .sf-hs--right .sf-hc__sub {
+        right: calc(100% + 0.25rem);
+        left: auto;
+    }
+
+    .sf-hc__name {
+        flex: none;
+        margin: 0;
+        padding: 0.25rem 0.5rem 0.5rem;
+        color: inherit;
+        font-weight: 700;
+        line-height: 1.35;
+        text-decoration: none;
+        overflow-wrap: anywhere;
+    }
+
+    .sf-hc__row.is-open > .sf-hc__sub,
+    .sf-hc:not(:hover, .has-open) .sf-hc__row:focus-within:not(.is-shut) > .sf-hc__sub {
+        display: flex;
+    }
+
+    .sf-hc__row.is-open > .sf-hc__link,
+    .sf-hc__row:focus-within > .sf-hc__link {
+        background: var(--color-surface-tint);
+    }
+}
+
+@media (min-width: 1024px) {
+    .sf-hs--cats {
+        grid-template-columns: 15rem minmax(0, 1fr);
+    }
+
+    .sf-hs--cats.sf-hs--right {
+        grid-template-columns: minmax(0, 1fr) 15rem;
+    }
+
+    .sf-hs--ads {
+        grid-template-columns: minmax(0, 1fr) 12.5rem;
+    }
+
+    .sf-hs--cats.sf-hs--ads {
+        grid-template-columns: 14rem minmax(0, 1fr) 12.5rem;
+    }
+
+    .sf-hs--cats.sf-hs--ads.sf-hs--right {
+        grid-template-columns: 12.5rem minmax(0, 1fr) 14rem;
+    }
+
+    .sf-hs > .sf-ha {
+        grid-column: auto;
+        grid-auto-flow: row;
+        grid-auto-rows: minmax(0, 1fr);
+    }
+
+    .sf-hs--cats.sf-hs--right > .sf-ha {
+        order: -1;
+    }
+
+    .sf-hs .sf-slide {
+        min-height: 27rem;
+    }
+
+    .sf-hs .sf-slide__title {
+        font-size: 2rem;
+    }
+
+    .sf-hs--cats.sf-hs--ads .sf-slide__title {
+        font-size: 1.625rem;
+    }
+
+    .sf-hs .sf-slide__text {
+        font-size: 1rem;
+    }
+}
+
+@media (min-width: 768px) and (hover: hover) {
+    .sf-hc__row:hover:not(.is-shut) > .sf-hc__sub {
+        display: flex;
+    }
+
+    .sf-hc__row[data-sf-side-row]:hover::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 100%;
+        width: 0.375rem;
+    }
+
+    .sf-hs--right .sf-hc__row[data-sf-side-row]:hover::after {
+        right: 100%;
+        left: auto;
+    }
+}
+
+@media (hover: hover) {
+    .sf-hc__link:hover,
+    .sf-hc__row:hover > .sf-hc__link,
+    .sf-hc__sublink:hover {
+        background: var(--color-surface-tint);
+    }
+
+    .sf-hc__name:hover {
+        text-decoration: underline;
+    }
+}
+
+/* No script: nothing could open the phone's list or a menu's other rows, so they show. */
+@media (scripting: none) {
+    .sf-hc__toggle[aria-expanded="false"] ~ .sf-hc__list,
+    .sf-hc__row--more {
+        display: flex;
+    }
+
+    .sf-hc__toggle,
+    .sf-hc__row--all:has(button) {
+        display: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sf-hc__caret,
+    .sf-hc__arrow {
+        transition: none;
+    }
+}

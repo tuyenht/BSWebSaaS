@@ -95,14 +95,14 @@ it('reaches every prop of every kind in exactly one place', function (): void {
             continue; // a shared block draws its own card, with no tabs
         }
         $schema = $registry->schemaFor($type);
-        $content = array_merge(...array_column(FieldGroups::build(['type' => $type, 'props' => ['variant' => 'news-cards']], $schema, 'vi'), 'places'), ...[[]]);
+        $content = array_merge(...array_column(FieldGroups::build(['type' => $type, 'props' => ['variant' => 'news-cards', 'cat_from' => 'menu']], $schema, 'vi'), 'places'), ...[[]]);
         // the picture's box, under the picture on the same tab
         $content = [...$content, ...bptProps(LookRows::frame($type, $schema, []))];
         expect($content)->toBe(array_values(array_unique($content)), $type);
         // the states that offer every choice of the kind
         $look = [];
         foreach ([['icon-cards', 'slider'], ['card', 'slider'], ['zigzag', 'slider'], [null, 'slider'], [null, null]] as [$variant, $list]) {
-            $props = array_filter(['variant' => $variant, 'layout' => $list, 'button2_label' => 'Gọi', 'view_all_label' => 'Xem tất cả', 'view_all_url' => '/tin-tuc']);
+            $props = array_filter(['variant' => $variant, 'layout' => $list, 'button2_label' => 'Gọi', 'view_all_label' => 'Xem tất cả', 'view_all_url' => '/tin-tuc', 'cat_from' => 'cats']);
             $layout = LookRows::layout($type, $schema, $props);
             $rows = [...($layout !== null ? [$layout] : []), ...LookRows::choices($type, $schema, $props), ...LookRows::display($type, $schema, $props)];
             expect(bptProps($rows))->toBe(array_values(array_unique(bptProps($rows))), $type);

@@ -64,6 +64,10 @@ final class EdgeCachePurges
         'site_exports',
         // which pages show which form: written with the page that shows it, read by the admin
         'form_placements',
+        // whether the header or the footer shows a form: written with that setting, read by the admin
+        'form_setting_placements',
+        // earlier versions of the header and footer: bringing one back writes site_settings
+        'site_chrome_versions',
         // unpublished drafts and past versions: publishing one writes entries / entry_translations
         'entry_drafts', 'entry_revisions',
         // a product language's draft waiting for «Đăng»: publishing it writes product_translations
