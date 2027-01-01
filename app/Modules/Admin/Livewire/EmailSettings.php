@@ -1105,6 +1105,29 @@ final class EmailSettings extends Component
         return $state;
     }
 
+    /** @return array<string, list<string>> */
+    protected function storedFields(): array
+    {
+        $fields = $this->scope === 'site' ? [...self::TRACKED, ...self::BRAND_TRACKED] : self::TRACKED;
+        $fields = array_combine($fields, array_map(static fn (string $field): array => [$field], $fields));
+        unset($fields['notifyTo']); // a list: an empty one has no saved value
+
+        return [
+            ...$fields,
+            'provider' => ['provider', 'storedProvider', 'method', 'oauthProvider'],
+            'relay' => ['relay', 'storedRelay'],
+            'smtpPassword' => ['smtpPassword', 'smtpPasswordSet'],
+            'oauthClientSecret' => ['oauthClientSecret', 'oauthSecretSet'],
+        ];
+    }
+
+    protected function loadStored(): void
+    {
+        $this->reset(...array_merge(...array_values($this->storedFields()))); // loadConfig() leaves what no setup is stored for
+        $this->loadConfig($this->scope);
+        $this->rememberSaved();
+    }
+
     private function checkSuperAdmin(): bool
     {
         $user = auth()->user();
