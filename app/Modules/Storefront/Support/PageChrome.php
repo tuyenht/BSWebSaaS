@@ -110,10 +110,9 @@ final readonly class PageChrome
         // The phone menu's product tab (null: no tab). Read only when the header has a phone menu to put it in.
         $hasDrawer = ($menus['handheld'] ?? []) !== [] || ($menus['primary'] ?? []) !== [];
         $wantsTab = $header !== null && $header['drawer_products'] && $hasDrawer;
-        $products = $wantsTab || $rowsNeeds->products
-            ? app(DrawerProducts::class)->tree($locale, $default, $requestPath)
-            : null;
-        $drawerProducts = $wantsTab ? $products : null;
+        $drawerProducts = $wantsTab ? app(DrawerProducts::class)->tree($locale, $default, $requestPath) : null;
+        // The same groups, read once for both, where a row of the header lists them or offers them beside its search box.
+        $groups = $rowsNeeds->products ? app(DrawerProducts::class)->groups($locale, $default, $requestPath) : null;
         $mobileMenu = ($menus['handheld'] ?? []) !== [] ? $menus['handheld'] : ($menus['primary'] ?? []);
         if ($drawerProducts !== null) {
             // The "Sản phẩm" tab lists the product groups: the menu tab does not repeat them.
@@ -155,11 +154,12 @@ final readonly class PageChrome
             );
             $printedRows = $footerRows === null ? null : $view->footer($footerRows);
             $printedHeader = $headerRows === null ? null : (new RowsHeader(
-                $view, $roles, $menus['primary'] ?? [], $hasDrawer, $homeUrl, $search, $products,
+                $view, $roles, $menus['primary'] ?? [], $hasDrawer, $homeUrl, $search, $groups,
                 $headerQuote === '' ? null : $headerQuote,
                 array_column(array_filter($floatingContact['buttons'] ?? [], static fn (array $button): bool => empty($button['pending'])), 'key'),
                 $floatingContact !== null && $floatingContact['layout'] !== 'vertical' && in_array('phone', array_column($floatingContact['bar'], 'key'), true),
                 ($header['text_size'] ?? false) === true,
+                rtrim($requestPath, '/') === rtrim($homeUrl, '/'),
             ))->print($headerRows, $notice);
         }
 

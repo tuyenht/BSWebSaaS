@@ -644,7 +644,7 @@ final class StorefrontChrome
      * own address is not in the menu. The home link and the page itself are left out (the page is
      * already `active`). Pure: no query.
      *
-     * @param  array<string, mixed>  $extra  the page's layout variables (menu, mobileMenu, breadcrumb)
+     * @param  array<string, mixed>  $extra  the page's layout variables (menu, mobileMenu, headerRows, breadcrumb)
      * @param  string|null  $host  the request's host (links on it count as paths of this site); null = the current request's
      * @return array<string, mixed>
      */
@@ -667,8 +667,29 @@ final class StorefrontChrome
                 $extra[$key] = self::markTrail($extra[$key], $paths, $host);
             }
         }
+        if (is_array($extra['headerRows'] ?? null)) {
+            $extra['headerRows'] = self::markRows($extra['headerRows'], $paths, $host);
+        }
 
         return $extra;
+    }
+
+    /**
+     * The same marks on the main menu inside a header made of rows, wherever a row or its copy over a picture holds it.
+     *
+     * @param  array<mixed>  $part
+     * @param  array<string, true>  $paths
+     * @return array<mixed>
+     */
+    private static function markRows(array $part, array $paths, string $host): array
+    {
+        foreach ($part as $key => $value) {
+            if (is_array($value)) {
+                $part[$key] = $key === 'rwMenu' ? self::markTrail($value, $paths, $host) : self::markRows($value, $paths, $host);
+            }
+        }
+
+        return $part;
     }
 
     /**

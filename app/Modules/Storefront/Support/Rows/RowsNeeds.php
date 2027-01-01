@@ -23,7 +23,7 @@ final readonly class RowsNeeds
      * @param  list<string>  $files  the media ulids of the files they open, in upper case
      * @param  array<string, string>  $blocks  item id → the ulid of the shared block it shows
      * @param  array<string, string>  $forms  item id → the ulid of the form it shows
-     * @param  bool  $products  the groups of products are listed
+     * @param  bool  $products  the groups of products are listed, or a search box offers them
      */
     private function __construct(public array $menus, public array $pictures, public array $pages, public array $files, public array $blocks, public array $forms, public bool $products) {}
 
@@ -44,7 +44,7 @@ final readonly class RowsNeeds
                 $blocks[$item->id] = $item->pick;
             } elseif ($item->type === ItemType::Form) {
                 $forms[$item->id] = $item->pick;
-            } elseif ($item->type === ItemType::Categories) {
+            } elseif ($item->type === ItemType::Categories || ($item->type === ItemType::SearchBox && $item->byCategory)) {
                 $products = true;
             }
             foreach ($item->pics as $picture) {

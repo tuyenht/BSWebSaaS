@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Menu;
@@ -13,6 +14,7 @@ use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
+use App\Modules\Storefront\Support\DrawerProducts;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Site;
@@ -120,6 +122,40 @@ function rhProducts(int $siteId): void
         Product::query()->create(['status' => 'published', 'published_at' => now()])
             ->translations()->create(['locale' => 'vi', 'name' => 'Sản phẩm 1', 'slug' => 'sp-1']);
     });
+}
+
+/** Puts a group under «Máy cưa», and gives the product list and «Máy tiện» a page in English. @return string the path of the new group's page */
+function rhMoreGroups(int $siteId): string
+{
+    return app(Tenancy::class)->enter($siteId, function (): string {
+        $group = static fn (string $path): Taxonomy => Taxonomy::query()->whereKey(SiteRoute::query()->where('path', 'like', '%'.$path)->firstOrFail()->taxonomy_id)->firstOrFail();
+        foreach (['/san-pham' => ['Products', 'products'], '/may-tien' => ['Lathes', 'lathes']] as $path => [$name, $slug]) {
+            $one = $group($path);
+            $one->translations()->create(['locale' => 'en', 'name' => $name, 'slug' => $slug]);
+            app(RouteSync::class)->syncTaxonomy($one, 'en', $slug);
+        }
+        $below = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'parent_id' => $group('/may-cua')->id, 'position' => 0]);
+        $below->translations()->create(['locale' => 'vi', 'name' => 'Cưa lọng', 'slug' => 'cua-long']);
+        app(TaxonomyPaths::class)->refreshBranch($below->id);
+        app(RouteSync::class)->syncTaxonomy($below, 'vi', 'cua-long');
+
+        return rhPath($below->id);
+    });
+}
+
+/** The next page reads the product groups itself, as on a running site: they are worked out once per visit. */
+function rhNewVisit(): void
+{
+    app()->forgetInstance(DrawerProducts::class);
+    app()->forgetInstance(ProductIndexLink::class);
+}
+
+/** The path of a group's page, by its id or its name. */
+function rhPath(int|string $group, string $locale = 'vi'): string
+{
+    $id = is_int($group) ? $group : Taxonomy::query()->whereHas('translations', fn ($q) => $q->where('name', $group))->firstOrFail()->id;
+
+    return SiteRoute::query()->where('taxonomy_id', $id)->where('locale', $locale)->firstOrFail()->path;
 }
 
 /** @param array<string, mixed> $settings the storefront settings by key */
@@ -492,6 +528,7 @@ it('prints the fullest header and footer within the page\'s number of queries', 
     rhProducts($site['id']);
     $count = function () use ($site): int {
         $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk();
+        rhNewVisit();
         DB::enableQueryLog();
         DB::flushQueryLog();
         $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk();
@@ -503,12 +540,108 @@ it('prints the fullest header and footer within the page\'s number of queries', 
     $plain = $count();
     rhSave($site['id'], [
         'header' => rhHeader([
-            ['cells' => [[['t' => 'phone'], ['t' => 'email']], [['t' => 'text', 'text' => ['vi' => 'Chào']]], [['t' => 'lang'], ['t' => 'social'], ['t' => 'size']]]],
+            ['cells' => [[['t' => 'phone'], ['t' => 'email']], [['t' => 'sbox', 'cat' => true]], [['t' => 'lang'], ['t' => 'social'], ['t' => 'size']]]],
             ['over' => true, 'sticky' => true, 'cells' => [[['t' => 'logo']], [], [['t' => 'nav'], ['t' => 'cats'], ['t' => 'search']]]],
-        ]),
+        ], drawer: [['t' => 'btn', 'text' => ['vi' => 'Liên hệ'], 'do' => ['k' => 'page', 'page' => $site['page']]], ['t' => 'phone', 'pick' => 'all'], ['t' => 'social'], ['t' => 'lang']]),
         'footer' => ['rows_version' => 1, 'rows' => [['id' => 'f', 'bg' => 'dark', 'cells' => [[['id' => 'a', 't' => 'logo']], [['id' => 'b', 't' => 'menu', 'pick' => 'g1']], [['id' => 'c', 't' => 'img', 'pics' => $site['pictures']]]]]]],
     ]);
 
-    // what an item points at is looked up once for both: pages, pictures, product groups
-    expect($count() - $plain)->toBeLessThanOrEqual(6);
+    // what an item points at is looked up once for both: five reads for the product groups (the phone menu's own
+    // tab needs the same five), one for the pages and one for the pictures
+    expect($count() - $plain)->toBe(7);
+});
+
+it('links a product group to its own page, also when it has groups under it', function (): void {
+    $site = rhSite('nhom-con.platform.test');
+    rhProducts($site['id']);
+    rhMoreGroups($site['id']);
+    rhSave($site['id'], ['header' => rhHeader([['cells' => [[['t' => 'logo']], [], [['t' => 'nav'], ['t' => 'cats']]]]])]);
+    $own = app(Tenancy::class)->enter($site['id'], fn (): string => rhPath('Máy cưa'));
+    $html = rhTop($site['host']);
+
+    expect(preg_match('~<ul class="sf-rw__panel".*?</ul>~s', $html, $list))->toBe(1)
+        ->and($list[0])->toContain('href="'.$own.'">Máy cưa</a>')->toContain('>Máy tiện</a>')->not->toContain('href="#"');
+    // the group being read is marked
+    expect((string) $this->get('http://'.$site['host'].$own)->assertOk()->getContent())->toContain('href="'.$own.'" aria-current="page">Máy cưa</a>');
+});
+
+it('marks the section a page sits in, and the home page, in the menu of a row', function (): void {
+    $site = rhSite('dang-o-dau.platform.test', links: 2);
+    rhProducts($site['id']);
+    [$list, $group] = app(Tenancy::class)->enter($site['id'], function (): array {
+        $item = MenuItem::query()->create(['menu_id' => Menu::query()->where('handle', 'chinh')->firstOrFail()->id, 'link_type' => 'url', 'url' => rhPath('Sản phẩm'), 'position' => 9]);
+        $item->translations()->create(['locale' => 'vi', 'label' => 'Sản phẩm']);
+
+        return [rhPath('Sản phẩm'), rhPath('Máy cưa')];
+    });
+    rhSave($site['id'], ['header' => rhHeader([['cells' => [[['t' => 'logo']], [], [['t' => 'nav', 'home' => true]]]]])]);
+    $nav = function (string $path) use ($site): string {
+        preg_match('~<nav class="sf-nav sf-nav--desk sf-rw__nav.*?</nav>~s', (string) $this->get('http://'.$site['host'].$path)->assertOk()->getContent(), $found);
+
+        return $found[0] ?? '';
+    };
+    $section = '~<a class="sf-nav__link is-trail" href="'.$list.'" +aria-current="true"~';
+    $house = '~<a class="sf-nav__link" href="/" +aria-current="page"~';
+
+    expect($nav($group))->toMatch($section)->not->toMatch($house)
+        ->and($nav('/lien-he-mau'))->not->toMatch($section)->not->toMatch($house)
+        ->and($nav('/'))->toMatch($house);
+});
+
+/** The product groups a page's search box offers: the address's word => the name, and the one chosen; null = no choice. */
+function rhChoice(string $host, string $path): ?array
+{
+    rhNewVisit();
+    $html = (string) test()->get('http://'.$host.$path)->assertOk()->getContent();
+    if (preg_match('~<select class="sf-rw__cat" name="danh-muc" aria-label="[^"]+">(.*?)</select>~s', $html, $select) !== 1) {
+        expect($html)->not->toContain('sf-rw__cat')->not->toContain('sf-rw__sbox--cat');
+
+        return null;
+    }
+    expect($html)->toMatch('~sf-rw__sbox--cat">\\s*<form[^>]*action="[^"]*/tim-kiem".*?<select.*?</select>\\s*<input~s');
+    preg_match_all('~<option value="([^"]*)"( selected)? *>([^<]*)</option>~', $select[1], $options);
+
+    return ['groups' => array_combine($options[1], $options[3]), 'chosen' => array_values(array_filter($options[1], static fn (string $value, int $i): bool => $options[2][$i] !== '', ARRAY_FILTER_USE_BOTH))];
+}
+
+it('lets a visitor keep the search to a product group, and holds that choice on the results page', function (): void {
+    $site = rhSite('chon-nhom.platform.test');
+    $box = static fn (bool $choice): array => ['header' => rhHeader([['cells' => [[['t' => 'logo']], [['t' => 'sbox', 'cat' => $choice]], []]]])];
+    rhSave($site['id'], $box(true));
+    // a website without product groups: the box alone
+    expect(rhChoice($site['host'], '/lien-he-mau'))->toBeNull()->and(rhTop($site['host']))->toContain('id="sf-search-header"');
+
+    rhProducts($site['id']);
+    $below = ltrim(rhMoreGroups($site['id']), '/');
+    [$saws, $lathes, $english] = app(Tenancy::class)->enter($site['id'], fn (): array => array_map(static fn (string $path): string => ltrim($path, '/'), [rhPath('Máy cưa'), rhPath('Máy tiện'), rhPath('Máy tiện', 'en')]));
+    $all = ['' => __('storefront.all', [], 'vi'), $saws => 'Máy cưa', $lathes => 'Máy tiện'];
+    expect(rhChoice($site['host'], '/lien-he-mau'))->toBe(['groups' => $all, 'chosen' => []])
+        ->and(rhChoice($site['host'], '/tim-kiem?q=may&danh-muc='.$lathes))->toBe(['groups' => $all, 'chosen' => [$lathes]])
+        // a group further down is offered only while the search is kept to it
+        ->and(rhChoice($site['host'], '/tim-kiem?q=may&danh-muc='.$below))->toBe(['groups' => [...$all, $below => 'Cưa lọng'], 'chosen' => [$below]])
+        ->and(rhChoice($site['host'], '/tim-kiem?q=may&danh-muc=khong-co'))->toBe(['groups' => $all, 'chosen' => []])
+        // in English only the group that has an English page
+        ->and(rhChoice($site['host'], '/en/contact-sample'))->toBe(['groups' => ['' => __('storefront.all', [], 'en'), $english => 'Lathes'], 'chosen' => []]);
+
+    rhSave($site['id'], $box(false));
+    expect(rhChoice($site['host'], '/lien-he-mau'))->toBeNull();
+});
+
+it('reads the product groups once for the phone menu, the list and the search box', function (): void {
+    $site = rhSite('mot-lan-doc.platform.test');
+    rhProducts($site['id']);
+    $reads = function (array $items, bool $tab) use ($site): int {
+        rhSave($site['id'], ['header' => rhHeader([['cells' => [[['t' => 'logo']], $items, [['t' => 'nav']]]]], more: ['drawer_products' => $tab])]);
+        rhNewVisit();
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        rhTop($site['host']);
+        $queries = implode("\n", array_column(DB::getQueryLog(), 'query'));
+        DB::disableQueryLog();
+
+        return substr_count($queries, 'taxonomies.path <@ root.path');
+    };
+    $box = ['t' => 'sbox', 'cat' => true];
+
+    expect([$reads([$box], false), $reads([$box, ['t' => 'cats']], false), $reads([$box, ['t' => 'cats']], true), $reads([['t' => 'sbox']], false)])->toBe([1, 1, 1, 0]);
 });

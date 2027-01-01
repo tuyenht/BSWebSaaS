@@ -1,4 +1,4 @@
-{{-- The product groups, opened from one button ($rwProducts: DrawerProducts::tree). --}}
+{{-- The product groups, opened from one button ($rwProducts: DrawerProducts::groups); each leads to its own page. --}}
 <details class="sf-rw__pop{{ $rwEnd ? ' sf-rw__pop--end' : '' }}">
     <summary class="sf-rw__btn">@include('theme::partials.sf-icon', ['name' => 'menu', 'size' => 20])<span>{{ __('storefront.product_groups') }}</span>@include('theme::partials.sf-icon', ['name' => 'chevron', 'size' => 16])</summary>
     <ul class="sf-rw__panel" role="list">
