@@ -187,7 +187,7 @@ final readonly class TestEvent
             try {
                 $place = WaitingPlaces::take($siteId, self::WEBHOOK_SLOT_SECONDS);
                 if ($place === null) {
-                    Log::info('A webhook test waited: every place for a long wait was taken.', ['site_id' => $siteId]);
+                    Log::info('A webhook test waited: no place for a long wait was free for this website.', ['site_id' => $siteId]);
 
                     return self::result(TestEventOutcome::Busy);
                 }

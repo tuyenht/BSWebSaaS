@@ -448,9 +448,9 @@ it('asks for a place only once a webhook test is within its own limits', functio
     expect($slots[0]->get())->toBeTrue()->and($slots[1]->get())->toBeTrue();
 
     $send = fn (): string => implode("\n", iwhLogs(fn () => iwhPage(fn (Testable $page) => $page->call('sendTest', 'webhook'))));
-    expect($send())->toContain('every test slot was taken')->not->toContain('every place for a long wait');
+    expect($send())->toContain('every test slot was taken')->not->toContain('no place for a long wait');
     $slots[0]->release();
-    expect($send())->toContain('every place for a long wait was taken');
+    expect($send())->toContain('no place for a long wait was free');
     Http::assertNothingSent();
 });
 

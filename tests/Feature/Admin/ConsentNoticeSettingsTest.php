@@ -10,6 +10,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\TextTranslationAgent;
+use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Storefront\Tracking\Consent\ConsentChoiceTally;
 use App\Modules\Storefront\Tracking\Consent\ConsentNotice;
 use App\Modules\Storefront\Tracking\Consent\ConsentNoticeDraft;
@@ -1011,7 +1012,7 @@ it('charges nothing when the AI brings nothing back, releases the hold and count
     expect($ai->pausedFor(AiTask::Translate, 1))->toBeGreaterThan(0);
 });
 
-it('refuses before the call, sending nothing, when too few words are left or the language is already being translated', function (): void {
+it('refuses before the call, sending nothing, when too few words are left, the language is already being translated or no place is free', function (): void {
     cnsetEnglish();
     cnsetAi();
     aiWordsPlan(2);
@@ -1028,8 +1029,14 @@ it('refuses before the call, sending nothing, when too few words are left or the
         Livewire::actingAs($admin)->test(ConsentNoticeSettings::class)
             ->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en')->call('translate')
             ->assertSet('text.en.title', '')
-            ->assertSet('aiNote', 'AI đang tạm dừng — thử lại sau ít phút. Không trừ từ AI nào.');
+            ->assertSet('aiNote', $busy = 'Hệ thống đang bận nên chưa dịch được lúc này — chưa trừ từ AI nào. Thử lại sau ít phút.');
         $running?->release();
+        $places = holdWaitingPlaces(WaitingPlaces::PLACES);
+        Livewire::actingAs($admin)->test(ConsentNoticeSettings::class)
+            ->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en')->call('translate')
+            ->assertSet('text.en.title', '')
+            ->assertSet('aiNote', $busy);
+        array_walk($places, WaitingPlaces::giveBack(...));
     });
     expect($GLOBALS['cnset_asked'])->toBe([])->and(cnsetUsed())->toBe(0)->and(cnsetEvents())->toBe([]);
 });
