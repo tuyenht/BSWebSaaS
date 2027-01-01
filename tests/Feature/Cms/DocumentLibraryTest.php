@@ -1050,12 +1050,13 @@ it('puts a website off when a long change holds its sections, and publishes thos
     try {
         $admin->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['document_sections:1']); // as a content pack being loaded holds it
         $this->artisan('entries:publish-due')
+            ->expectsOutputToContain('Website 1 is left for the next run after a lock conflict.')
             ->expectsOutputToContain('Published 1 scheduled entr(y/ies), skipped 0 governed by an approval workflow, 0 failed, 1 site(s) left for the next run after a lock conflict.')
             ->assertSuccessful();
     } finally {
         $admin->rollBack();
     }
-    Exceptions::assertReportedCount(1);
+    Exceptions::assertNothingReported();   // ordinary work on the categories is no fault
     expect($status(1, $here))->toBe('scheduled')
         ->and($status(2, $there))->toBe('published');
 
@@ -2902,30 +2903,35 @@ it('puts a website off when content past its end time is held by another write, 
     expect($statuses(...$here))->toBe(['archived', 'archived']);
 })->with(['posts and pages' => ['entries:unpublish-due', 'entries'], 'products' => ['products:unpublish-due', 'products']]);
 
-it('tells the person to try again when a category is still being moved after three seconds, and waits no longer', function (): void {
+it('tells the person to try again when a category is still being moved after three seconds, waits no longer, and logs no fault', function (string $road): void {
     $made = app(Tenancy::class)->enter(1, static fn (): array => ['user' => dlbUser(), 'post' => dlbPost(dlbGroup('posts'))]);
     $this->actingAs($made['user']);
     $admin = DB::connection('pgsql_admin');
-    app(Tenancy::class)->enter(1, function () use ($made, $admin): void {
+    app(Tenancy::class)->enter(1, function () use ($made, $admin, $road): void {
         $limit = static fn (): mixed => DB::scalar("select current_setting('lock_timeout')");
         $page = Livewire::actingAs($made['user'])->test(Index::class, ['section' => 'posts']);
         $before = $limit();
+        $publish = static fn () => $road === 'one'
+            ? $page->call('changeStatus', $made['post']->ulid, 'published')
+            : $page->set('selected', [$made['post']->ulid])->call('bulkPublish');
+        Exceptions::fake();
         DB::statement("set local statement_timeout = '15s'");   // a wait without a limit fails here instead of holding the run
         $admin->beginTransaction();
         try {
             $admin->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['document_sections:1']);   // as the move holds it
             $since = hrtime(true);
-            $page->call('changeStatus', $made['post']->ulid, 'published')->assertOk()->assertDispatched('bs-toast', text: __('entries.conflict_again'));
+            $publish()->assertOk()->assertDispatched('bs-toast', text: __($road === 'one' ? 'entries.conflict_again' : 'entries.bulk_conflict'));
             expect((hrtime(true) - $since) / 1e9)->toBeGreaterThan(2.5)->toBeLessThan(10.0);
         } finally {
             $admin->rollBack();
         }
         expect($made['post']->fresh()->status)->toBe('draft')->and($limit())->toBe($before);
 
-        $page->call('changeStatus', $made['post']->ulid, 'published')->assertOk();
+        $publish()->assertOk();
         expect($made['post']->fresh()->status)->toBe('published')->and($limit())->toBe($before);
+        Exceptions::assertNothingReported();
     });
-});
+})->with(['one', 'bulk']);
 
 it('tells the person to try again when their change met another one, and the page goes on', function (string $screen): void {
     app(Tenancy::class)->enter(1, function () use ($screen): void {
@@ -3488,3 +3494,23 @@ it('logs no fault when a person or a bulk run is asked to try again because a ca
         Exceptions::assertNothingReported();
     });
 })->with(['one', 'bulk']);
+
+it('asks for the member\'s categories again once a bulk run holds the posts, and leaves out one that has left them', function (): void {
+    $made = app(Tenancy::class)->enter(1, static function (): array {
+        $made = dlbInLimits(false);
+
+        return [...$made, 'stays' => dlbPost($made['category'])];
+    });
+    $this->actingAs($made['limited']);
+    app(Tenancy::class)->enter(1, function () use ($made): void {
+        $list = Livewire::actingAs($made['limited'])->test(Index::class, ['section' => 'posts'])->set('selected', [$made['post']->ulid, $made['stays']->ulid]);
+        app(CategoryScopes::class)->forget();   // the click is a request of its own
+        expect(app(CategoryScopes::class)->coversEntry($made['limited'], $made['post']->fresh()))->toBeTrue();   // what it asked before it held the posts
+        dlbOutOfLimits($made);
+
+        $list->call('bulkTrash')->assertOk();
+        expect($made['sub']->fresh()->parent_id)->toBe($made['beside']->id)
+            ->and(Entry::withTrashed()->findOrFail($made['post']->id)->trashed())->toBeFalse()
+            ->and(Entry::withTrashed()->findOrFail($made['stays']->id)->trashed())->toBeTrue();
+    });
+});

@@ -41,6 +41,7 @@ use App\Modules\Cms\Data\LegalDocumentData;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\CategoryMoveUnderWayException;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
@@ -2724,8 +2725,8 @@ final class Index extends Component
             if (! ConcurrencyError::is($e)) {
                 throw $e;
             }
-            if (! $e instanceof SectionChangedMeanwhileException) {
-                report($e);   // an ordinary change of section is no fault of ours
+            if (! $e instanceof SectionChangedMeanwhileException && ! $e instanceof CategoryMoveUnderWayException) {
+                report($e);   // an ordinary change of the categories is no fault of ours
             }
             $said = $this->words('entries.bulk_conflict');
             $fromSelection ? $this->toast($said) : $this->offerUndoAgain($said, $ulids);
