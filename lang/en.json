@@ -7073,6 +7073,7 @@
     "storefront.language_others": "Other languages",
     "storefront.language_none": "No language matches.",
     "storefront.head_office": "Head office",
+    "storefront.representative": "Representative",
     "storefront.license_full": "Enterprise code: :number, issued by :issuer on :date",
     "storefront.license_no_date": "Enterprise code: :number, issued by :issuer",
     "storefront.factory_area": "Area: :area m²",

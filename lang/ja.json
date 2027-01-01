@@ -7073,6 +7073,7 @@
     "storefront.language_others": "その他の言語",
     "storefront.language_none": "一致する言語がありません。",
     "storefront.head_office": "本社",
+    "storefront.representative": "代表者",
     "storefront.license_full": "企業コード: :number(:issuer 発行、:date)",
     "storefront.license_no_date": "企業コード: :number(:issuer 発行)",
     "storefront.factory_area": "面積: :area m²",

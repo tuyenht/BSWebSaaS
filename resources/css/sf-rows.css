@@ -437,3 +437,295 @@
         transition: transform 0.2s;
     }
 }
+
+/* Hidden from the screens an item, a cell or a row is not for: a tablet counts as a small screen. */
+@media (max-width: 1023.98px) {
+    .sf-rw__dev--desk {
+        display: none !important;
+    }
+}
+
+@media (min-width: 1024px) {
+    .sf-rw__dev--phone {
+        display: none !important;
+    }
+}
+
+/*
+ * The footer: a row's cells are its columns. --rw-tc and --rw-dc are the columns of a tablet and a desktop,
+ * --rw-ta and --rw-da how a cell is set (in the middle when it is alone): Storefront\Support\Rows\RowsView.
+ */
+.sf-rw-foot {
+    font-size: 0.9375rem;
+    line-height: 1.6;
+}
+
+.sf-rw-foot .sf-rw__cols {
+    --rw-al: var(--rw-ta, start);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem 2rem;
+    padding-block: 1.5rem;
+}
+
+.sf-rw--s > .sf-rw__cols {
+    padding-block: 0.75rem;
+}
+
+.sf-rw--l > .sf-rw__cols {
+    padding-block: 2.5rem;
+}
+
+.sf-rw__cell {
+    display: flex;
+    flex-direction: column;
+    align-items: var(--rw-al);
+    gap: 0.375rem;
+    min-width: 0;
+    text-align: var(--rw-al);
+}
+
+.sf-rw__cell--strip {
+    flex-flow: row wrap;
+    align-items: center;
+    justify-content: var(--rw-al);
+    gap: 0.5rem 1rem;
+}
+
+.sf-rw__item {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+/* These need the cell's whole width to lay themselves out. */
+.sf-rw__item:has(> :is(.sf-rw__places, .sf-rw__group)) {
+    width: 100%;
+}
+
+.sf-rw__cell :is(.sf-rw__langs, .sf-rw__socials, .sf-rw__links--row, .sf-rw__pics) {
+    justify-content: var(--rw-al);
+}
+
+.sf-rw__cell .sf-rw__phones {
+    align-items: var(--rw-al);
+}
+
+/* A place reads from its start, also in a cell that stands in the middle. */
+.sf-rw__cell .sf-rw__places {
+    text-align: start;
+}
+
+@media (min-width: 768px) {
+    .sf-rw-foot .sf-rw__cols {
+        grid-template-columns: var(--rw-tc);
+    }
+
+    .sf-rw__cols--bar {
+        align-items: center;
+    }
+
+    .sf-rw__cols--bar > .sf-rw__cell:nth-child(2):nth-last-child(2) {
+        --rw-al: center;
+    }
+
+    .sf-rw__cols--bar > .sf-rw__cell:last-child {
+        --rw-al: end;
+    }
+}
+
+@media (min-width: 768px) and (max-width: 1023.98px) {
+    .sf-rw__cell--span {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (min-width: 1024px) {
+    .sf-rw-foot .sf-rw__cols {
+        --rw-al: var(--rw-da, start);
+        grid-template-columns: var(--rw-dc);
+    }
+}
+
+.sf-rw__title {
+    margin-bottom: 0.25rem;
+    color: inherit;
+    font-family: var(--font-heading, inherit);
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.4;
+}
+
+.sf-rw--titles-caps .sf-rw__title {
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+
+.sf-rw--titles-line .sf-rw__title > span {
+    display: inline-block;
+    padding-bottom: 0.1875rem;
+    border-bottom: 2px solid currentColor;
+}
+
+.sf-rw__about {
+    max-width: 38rem;
+}
+
+.sf-rw__fact,
+.sf-rw__btn,
+.sf-rw__seal {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.sf-rw__fact .sf-icon,
+.sf-rw__btn .sf-icon,
+.sf-rw__seal .sf-icon,
+.sf-rw__to .sf-icon {
+    flex: none;
+}
+
+.sf-rw__link--icon {
+    gap: 0.375rem;
+}
+
+.sf-rw__lines {
+    display: grid;
+    gap: 0.25rem;
+}
+
+.sf-rw__inline,
+.sf-rw__credit,
+.sf-rw__to {
+    color: inherit;
+}
+
+.sf-rw__lines .sf-rw__inline,
+.sf-rw__credit {
+    display: inline-block;
+    min-height: 1.5rem;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    text-underline-offset: 0.2em;
+}
+
+.sf-rw__to {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 2rem;
+}
+
+:is(.sf-rw__to, .sf-rw__inline):hover,
+.sf-rw__to[aria-current] {
+    text-decoration: underline;
+    text-decoration-color: currentColor;
+    text-underline-offset: 0.2em;
+}
+
+.sf-rw__links--two {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(7.375rem, 100%), 1fr));
+    gap: 0 0.875rem;
+}
+
+.sf-rw__links--row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1rem;
+}
+
+.sf-rw__btn {
+    justify-content: center;
+    max-width: 100%;
+    min-height: 2.75rem;
+    padding: 0.5rem 1rem;
+    background: var(--rw-btn);
+    border: 1px solid var(--rw-btn-line, transparent);
+    border-radius: var(--rb, 6px);
+    color: var(--rw-btn-ink);
+    font-weight: 600;
+    text-align: center;
+}
+
+.sf-rw__btn--pill {
+    border-radius: 999px;
+}
+
+.sf-rw__btn--line {
+    background: transparent;
+    border: 1.5px solid currentColor;
+    color: inherit;
+}
+
+.sf-rw__btn:hover > span:not(.sr-only),
+.sf-rw__seal:hover > span {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+}
+
+.sf-rw .sf-rw__btn:focus-visible {
+    outline-color: var(--rw-ink);
+}
+
+.sf-rw__seal {
+    min-height: 2.25rem;
+    padding: 0.25rem 0.625rem;
+    border: 1px solid currentColor;
+    border-radius: var(--rb, 6px);
+    color: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+/* Pictures: one height for all of a strip, each as wide as it is. */
+.sf-rw__pics {
+    --rw-pic: 3rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+}
+
+.sf-rw__pics--s {
+    --rw-pic: 2rem;
+}
+
+.sf-rw__pics--l {
+    --rw-pic: 4rem;
+}
+
+.sf-rw__pics img {
+    width: auto;
+    max-width: 100%;
+    height: var(--rw-pic);
+    object-fit: contain;
+}
+
+.sf-rw__pic-link {
+    display: inline-block;
+    max-width: 100%;
+}
+
+/* The line every footer ends with. */
+.sf-rw__last {
+    border-top: 1px solid color-mix(in srgb, var(--rw-ink) 24%, var(--rw-bg));
+    font-size: 0.875rem;
+    text-align: center;
+}
+
+.sf-rw__last > .sf-container {
+    display: grid;
+    justify-items: center;
+    gap: 0.25rem;
+    padding-block: 0.75rem;
+    overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+    .sf-rw__to,
+    .sf-rw__seal {
+        min-height: 2.75rem;
+    }
+}

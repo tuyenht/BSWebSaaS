@@ -1,0 +1,470 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Storefront\Support\Rows;
+
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\SafeLink;
+use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Chrome\Printing\Arrangement;
+use App\Modules\Theme\Chrome\Printing\RowItems;
+use App\Modules\Theme\Chrome\Printing\RowTones;
+use App\Modules\Theme\Chrome\Rows\ChromeItem;
+use App\Modules\Theme\Chrome\Rows\ChromeRow;
+use App\Modules\Theme\Chrome\Rows\ChromeRows;
+use App\Modules\Theme\Chrome\Rows\ItemType;
+use App\Modules\Theme\Chrome\StorefrontChrome;
+use App\Modules\Theme\Components\ButtonLink;
+use DateTimeImmutable;
+
+/**
+ * The saved rows turned into what the partials print (theme::partials.rows.footer): each row with its
+ * colours and columns, each item with the partial that draws it and the data it is drawn from. An item
+ * the website has nothing for is left out, then an empty cell, then an empty row, so a visitor never
+ * meets a gap. Pure: everything is given to it (RowsData has looked up what the items point at).
+ *
+ * @phpstan-type PrintedItem array{view: string, dev: string, data: array<string, mixed>}
+ * @phpstan-type PrintedCell array{dev: string, span: bool, strip: bool, items: list<PrintedItem>}
+ * @phpstan-type PrintedRow array{style: string, dark: bool, height: string, dev: string, titles: string, layout: string, bar: bool, cells: list<PrintedCell>}
+ */
+final readonly class RowsView
+{
+    /** One of these alone in each of two or three equal cells makes a bar: the cells sit on one line, the last at the far end. */
+    private const array BAR = [
+        ItemType::Logo, ItemType::Phone, ItemType::Email, ItemType::Text, ItemType::Button, ItemType::Link, ItemType::Social,
+        ItemType::Hours, ItemType::Address, ItemType::Language, ItemType::Form, ItemType::App, ItemType::TradeSeal,
+    ];
+
+    /**
+     * @param  array<string, mixed>  $brand  the business identity with its images, in the page's language
+     * @param  array<string, string>  $roles  the website's colours (ThemeResolver::cssVariables)
+     * @param  list<array<string, mixed>>  $branches  StorefrontChrome::branches()
+     * @param  array<array-key, mixed>  $menus  the footer menu's groups of links
+     * @param  list<array<string, mixed>>  $languages  StorefrontChrome::languages()
+     * @param  string|null  $about  the footer's own words about the company; null = the profile's
+     * @param  string|null  $issuer  who issued the licence, for a profile that does not say
+     */
+    public function __construct(
+        private RowsData $data,
+        private array $brand,
+        private array $roles,
+        private string $locale,
+        private array $branches = [],
+        private array $menus = [],
+        private array $languages = [],
+        private ?string $about = null,
+        private ?string $issuer = null,
+    ) {}
+
+    /**
+     * The footer's rows, and what its last line still has to say: the company's name and number, and
+     * the mark of the Ministry of Industry and Trade, each left out only where an item every visitor
+     * sees already shows it.
+     *
+     * @return array{rows: list<PrintedRow>, last: array{style: string, legal: list<string>, seal: string|null}}
+     */
+    public function footer(ChromeRows $rows): array
+    {
+        $printed = [];
+        foreach ($rows->rows as $row) {
+            $one = $this->row($row);
+            if ($one !== null) {
+                $printed[] = $one;
+            }
+        }
+        $legal = array_values(array_filter([$this->company(), $this->number()], static fn (?string $line): bool => $line !== null));
+
+        return ['rows' => $printed, 'last' => [
+            'style' => RowTones::style('dark', $this->roles),
+            'legal' => $this->showsCompany($rows) ? [] : $legal,
+            'seal' => $this->everywhere($rows, ItemType::TradeSeal) === [] ? $this->seal() : null,
+        ]];
+    }
+
+    /** @return PrintedRow|null */
+    private function row(ChromeRow $row): ?array
+    {
+        $dark = RowTones::for($row->bg, $this->roles)['dark'];
+        // whether a cell has others beside it, and is the last of them, counts only the cells with something to show
+        $filled = array_keys(array_filter($row->cells, fn (array $cell): bool => $this->cell($cell, $dark, false, false) !== []));
+        $shared = count($filled) > 1;
+        $cells = [];
+        foreach ($row->cells as $place => $stored) {
+            $items = $this->cell($stored, $dark, $shared, $shared && $place === end($filled));
+            if ($items !== []) {
+                $devs = array_unique(array_column($items, 'dev'));
+                $cells[] = ['dev' => count($devs) === 1 ? $devs[0] : 'all', 'strip' => array_filter($items, static fn (array $item): bool => $item['type'] !== ItemType::Image) === [], 'items' => $items];
+            }
+        }
+        if ($cells === []) {
+            return null;
+        }
+
+        $desk = array_keys(array_filter($cells, static fn (array $cell): bool => $cell['dev'] !== 'phone'));
+        $small = array_keys(array_filter($cells, static fn (array $cell): bool => $cell['dev'] !== 'desk'));
+        // the chosen widths are for the columns as they were set up: with one missing, the rest are equal
+        $wide = count($desk) === count($row->cells) ? $row->columns : 'eq';
+        $tabletWide = count($small) === count($row->cells) ? $row->columns : 'eq';
+        $three = count($small) === 3 && $tabletWide === 'eq';
+        $tablet = $three ? 3 : min(2, count($small));
+        // an odd cell out on a tablet: the first one takes the whole line
+        $span = ! $three && count($small) > 1 && count($small) % 2 === 1 ? $small[0] : null;
+        $bar = $desk === $small && in_array(count($desk), [2, 3], true) && $row->columns === 'eq'
+            && array_filter($cells, static fn (array $cell): bool => count($cell['items']) !== 1 || ! in_array($cell['items'][0]['type'], self::BAR, true)) === [];
+
+        return [
+            'style' => RowTones::style($row->bg, $this->roles),
+            'dark' => $dark,
+            'height' => $row->height,
+            'dev' => match (true) {
+                $row->dev !== 'all' => $row->dev,
+                $desk === [] => 'phone',
+                $small === [] => 'desk',
+                default => 'all',
+            },
+            'titles' => $row->titles,
+            'layout' => '--rw-dc:'.self::columns(count($desk), count($desk), $wide).';--rw-tc:'.self::columns($tablet, count($small), $tabletWide)
+                .';--rw-da:'.(count($desk) === 1 ? 'center' : 'start').';--rw-ta:'.(count($small) === 1 ? 'center' : 'start'),
+            'bar' => $bar,
+            'cells' => array_map(static fn (array $cell, int $i): array => [
+                'dev' => $cell['dev'], 'span' => $i === $span, 'strip' => $cell['strip'],
+                'items' => array_map(static fn (array $item): array => ['view' => $item['view'], 'dev' => $item['dev'], 'data' => $item['data']], $cell['items']),
+            ], $cells, array_keys($cells)),
+        ];
+    }
+
+    /** The columns of a grid: equal ones, or the first or last twice as wide while every cell has its own. */
+    private static function columns(int $columns, int $cells, string $wide): string
+    {
+        $one = 'minmax(0,1fr)';
+        if ($columns < 2) {
+            return $one;
+        }
+        $rest = 'repeat('.($columns - 1).','.$one.')';
+
+        return match (true) {
+            $columns === $cells && $wide === 'first' => 'minmax(0,2fr) '.$rest,
+            $columns === $cells && $wide === 'last' => $rest.' minmax(0,2fr)',
+            default => 'repeat('.$columns.','.$one.')',
+        };
+    }
+
+    /**
+     * The items of one cell that have something to show. A title goes when everything it stood above went.
+     *
+     * @param  list<ChromeItem>  $stored
+     * @param  bool  $narrow  the cell shares its row with others
+     * @param  bool  $end  it is the last of them: a list opened in it opens toward the left
+     * @return list<array{type: ItemType, view: string, dev: string, data: array<string, mixed>}>
+     */
+    private function cell(array $stored, bool $dark, bool $narrow, bool $end): array
+    {
+        $items = [];
+        $title = null;   // where the last title stands, while nothing under it has been printed
+        $lost = false;
+        foreach ($stored as $item) {
+            if ($item->type === ItemType::Title && $title !== null && $lost) {
+                unset($items[$title]);
+            }
+            $data = $this->item($item, $dark, $narrow, $end);
+            if ($data === null) {
+                $lost = true;
+
+                continue;
+            }
+            $items[] = ['type' => $item->type, 'view' => 'theme::partials.rows.items.'.$item->type->value, 'dev' => $item->dev, 'data' => $data];
+            $title = $item->type === ItemType::Title ? array_key_last($items) : null;
+            $lost = false;
+        }
+        if ($title !== null && $lost) {
+            unset($items[$title]);
+        }
+
+        return array_values($items);
+    }
+
+    /**
+     * What one item is drawn from, null when the website has nothing for it. A kind not listed here is
+     * not printed.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function item(ChromeItem $item, bool $dark, bool $narrow, bool $end): ?array
+    {
+        return match ($item->type) {
+            ItemType::Logo => $this->logo($item, $dark),
+            ItemType::Title, ItemType::Text => ['rwText' => $item->text],
+            ItemType::About => self::filled('rwText', $this->about ?? self::text($this->brand['description'] ?? null)),
+            ItemType::Contact => self::filled('rwLines', $this->contact($item->lines)),
+            ItemType::Branch => $this->places($item, $narrow),
+            ItemType::Phone => $this->phones($item, $end),
+            ItemType::Email => $this->email(),
+            ItemType::Address => self::filled('rwText', self::text($this->brand['address'] ?? null)),
+            ItemType::Hours => self::filled('rwText', $this->hours()),
+            ItemType::Social => $this->social($item),
+            ItemType::Menu => $this->menu($item),
+            ItemType::Link, ItemType::Button => $this->link($item),
+            ItemType::Language => $this->languages === [] ? null : ['languages' => $this->languages, 'rwLook' => $item->style ?? 'auto', 'rwSpot' => 'wide', 'rwEnd' => $end],
+            ItemType::Image => $this->picture($item),
+            ItemType::TradeSeal => self::filled('rwSeal', $this->seal()),
+            default => null,
+        };
+    }
+
+    /** @return array<string, mixed>|null */
+    private function logo(ChromeItem $item, bool $dark): ?array
+    {
+        return RowItems::logo($this->brand, $dark) === null && self::text($this->brand['name'] ?? null) === null
+            ? null
+            : ['rwBrand' => $this->brand, 'rwDark' => $dark, 'rwSize' => $item->size, 'rwLazy' => true];
+    }
+
+    /**
+     * The company's lines, in the order they were chosen. The licence sentence begins with the business
+     * number, so the number has no line of its own beside it.
+     *
+     * @param  list<string>  $chosen
+     * @return list<array{name: bool, label: string|null, text: string, href: string|null}>
+     */
+    private function contact(array $chosen): array
+    {
+        $line = static fn (?string $text, ?string $label = null, ?string $href = null, bool $name = false): array => $text === null ? [] : [['name' => $name, 'label' => $label, 'text' => $text, 'href' => $href]];
+        $lines = [];
+        foreach ($chosen as $kind) {
+            array_push($lines, ...match ($kind) {
+                'name' => $line($this->company(), name: true),
+                'no' => in_array('lic', $chosen, true) ? [] : $line($this->number()),
+                'rep' => $line(self::text($this->brand['representative'] ?? null), Cast::string(__('storefront.representative'))),
+                'lic' => $line($this->licence()),
+                'address' => $line(self::text($this->brand['address'] ?? null)),
+                'phone' => $this->numberLines(array_slice($this->numbers(), 0, 1), $line),
+                'more' => $this->numberLines(array_slice($this->numbers(), 1), $line),
+                'email' => $line(self::text($this->brand['email'] ?? null), Cast::string(__('storefront.contact_email')), SafeLink::mailto($this->brand['email'] ?? null)),
+                'hours' => $line($this->hours(), Cast::string(__('storefront.hours_label'))),
+                default => [],
+            });
+        }
+
+        return $lines;
+    }
+
+    /**
+     * @template TLine
+     *
+     * @param  list<array{label: string|null, number: string, href: string}>  $numbers
+     * @param  callable(string, string, string): list<TLine>  $line
+     * @return list<TLine>
+     */
+    private function numberLines(array $numbers, callable $line): array
+    {
+        return array_merge(...array_map(static fn (array $number): array => $line($number['number'], $number['label'] ?? Cast::string(__('storefront.contact_phone')), $number['href']), $numbers));
+    }
+
+    /**
+     * The website's phone numbers that can be dialled, the main one first. The one place the rows read
+     * them from.
+     *
+     * @return list<array{label: string|null, number: string, href: string}>
+     */
+    private function numbers(): array
+    {
+        return RowItems::phones([['number' => self::text($this->brand['hotline'] ?? null) ?? self::text($this->brand['phone'] ?? null)]]);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function phones(ChromeItem $item, bool $end): ?array
+    {
+        $numbers = match ($item->pick) {
+            'all' => $this->numbers(),
+            'main' => array_slice($this->numbers(), 0, 1),
+            default => [],   // a number that is gone
+        };
+
+        return $numbers === [] ? null : ['rwPhones' => $numbers, 'rwLook' => $item->style ?? 'auto', 'rwHeader' => false, 'rwEnd' => $end];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function email(): ?array
+    {
+        $href = SafeLink::mailto($this->brand['email'] ?? null);
+
+        return $href === null ? null : ['rwText' => $this->brand['email'], 'rwHref' => $href];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function places(ChromeItem $item, bool $narrow): ?array
+    {
+        $address = self::text($this->brand['address'] ?? null);
+        $office = $address === null ? [] : [[
+            'title' => Cast::string(__('storefront.head_office')), 'address' => $address,
+            'phone' => $this->numbers()[0]['number'] ?? null, 'map_query' => $address,
+        ]];
+        $places = RowItems::places(match ($item->pick) {
+            'hq' => $office,
+            'allhq' => [...$office, ...$this->branches],
+            'all' => $this->branches,
+            default => array_values(array_filter($this->branches, static fn (array $branch): bool => ($branch['key'] ?? null) === $item->pick)),
+        }, $this->locale);
+
+        return $places === [] ? null : ['rwPlaces' => $places, 'rwNarrow' => $narrow, 'rwLook' => $item->style === 'line' ? 'line' : 'card'];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function social(ChromeItem $item): ?array
+    {
+        $pages = StorefrontChrome::socials($this->brand['social_links'] ?? null);
+        if ($pages === [] || ($item->style === 'card' && ! in_array('facebook', array_column($pages, 'network'), true))) {
+            return null;
+        }
+
+        return ['rwSocials' => $pages, 'rwName' => self::text($this->brand['name'] ?? null), 'rwLook' => $item->style ?? 'icon'];
+    }
+
+    /** @return array<string, mixed>|null one group of links, its own name the heading over them */
+    private function menu(ChromeItem $item): ?array
+    {
+        foreach (array_values($this->menus) as $place => $group) {
+            $group = Cast::arr($group);
+            // the one column that stands in for a footer without a menu of its own has no code
+            if (($group['code'] ?? 'g'.($place + 1)) !== $item->pick) {
+                continue;
+            }
+            $links = array_values(array_filter(Cast::arr($group['children'] ?? null), static fn (mixed $link): bool => is_array($link) && ($link['url'] ?? '#') !== '#'));
+            $look = Arrangement::links(count($links), false, $item->style ?? 'auto');
+
+            return $links === [] && ($look === 'row' || ($group['url'] ?? '#') === '#') ? null : ['rwGroup' => $group, 'rwLinks' => $links, 'rwLook' => $look];
+        }
+
+        return null;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function link(ChromeItem $item): ?array
+    {
+        $target = $item->do === null ? null : $this->target($item->do);
+
+        return $target === null ? null : ['rwText' => $item->text, 'rwTo' => $target, 'rwIcon' => $item->icon, 'rwLook' => $item->style ?? 'solid'];
+    }
+
+    /**
+     * Where a button, a link or a picture leads; null when its page or file is gone, or the company has
+     * no number or address for it.
+     *
+     * @param  array<string, mixed>  $do
+     * @return array{href: string, blank: bool, download: bool, external: bool}|null
+     */
+    private function target(array $do): ?array
+    {
+        unset($do[ButtonLink::RESOLVED]);
+        $kind = $do['k'] ?? null;
+        $own = $this->numbers()[0]['number'] ?? null;
+        $filled = match ($kind) {
+            'page' => [ButtonLink::RESOLVED => $this->data->pages[Cast::string($do['page'] ?? null)] ?? null],
+            'file' => [ButtonLink::RESOLVED => $this->data->files[ButtonLink::fileRef($do) ?? ''] ?? null],
+            'tel' => ['phone' => self::text($do['phone'] ?? null) ?? $own],
+            'zalo' => ['phone' => self::text($do['phone'] ?? null) ?? $own],
+            'mail' => ['email' => self::text($do['email'] ?? null) ?? self::text($this->brand['email'] ?? null)],
+            default => [],
+        };
+        $link = ButtonLink::fromValue(array_filter([...$do, ...$filled], static fn (mixed $value): bool => $value !== null));
+
+        return $link === null ? null : [...$link, 'external' => $kind !== 'file' && preg_match('~\Ahttps?://~i', $link['href']) === 1];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function picture(ChromeItem $item): ?array
+    {
+        $pictures = [];
+        foreach ($item->pics as $ulid) {
+            $picture = $this->data->pictures[strtoupper($ulid)] ?? null;
+            if ($picture !== null) {
+                $pictures[] = $picture;
+            }
+        }
+
+        // a link needs words to be read out: without them the picture is shown alone
+        return $pictures === [] ? null : [
+            'rwPictures' => $pictures, 'rwText' => $item->text, 'rwSize' => $item->size ?? 'm',
+            'rwTo' => $item->do !== null && $item->text !== null && count($pictures) === 1 ? $this->target($item->do) : null,
+        ];
+    }
+
+    private function company(): ?string
+    {
+        return self::text($this->brand['legal_name'] ?? null) ?? self::text($this->brand['name'] ?? null);
+    }
+
+    private function number(): ?string
+    {
+        $number = self::text($this->brand['license'] ?? null);
+
+        return $number === null ? null : Cast::string(__('storefront.license', ['number' => $number]));
+    }
+
+    /** The business number with who issued it and when, as far as the website says. */
+    private function licence(): ?string
+    {
+        $number = self::text($this->brand['license'] ?? null);
+        $issuer = self::text($this->brand['license_text'] ?? null) ?? $this->issuer;
+        if ($number === null || $issuer === null) {
+            return $this->number();
+        }
+        $issued = self::text($this->brand['license_issued_at'] ?? null);
+        $day = $issued === null ? false : DateTimeImmutable::createFromFormat('!Y-m-d', substr($issued, 0, 10));
+
+        return Cast::string($day === false
+            ? __('storefront.license_no_date', ['number' => $number, 'issuer' => $issuer])
+            : __('storefront.license_full', ['number' => $number, 'issuer' => $issuer, 'date' => SiteTime::formatDay($day, Cast::string($this->brand['date_format'] ?? null, 'auto'), $this->locale)]));
+    }
+
+    private function hours(): ?string
+    {
+        return StorefrontChrome::hours($this->brand['business_hours'] ?? null, $this->brand['opening_hours'] ?? null);
+    }
+
+    /** The website's notice at the Ministry of Industry and Trade: a web address only. */
+    private function seal(): ?string
+    {
+        $href = SafeLink::href($this->brand['moit_url'] ?? null);
+
+        return $href !== null && preg_match('~\Ahttps?://~i', $href) === 1 ? $href : null;
+    }
+
+    private function showsCompany(ChromeRows $rows): bool
+    {
+        foreach ($this->everywhere($rows, ItemType::Contact) as $item) {
+            if (in_array('name', $item->lines, true) && array_intersect(['no', 'lic'], $item->lines) !== []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return list<ChromeItem> the items of a kind that show on every screen */
+    private function everywhere(ChromeRows $rows, ItemType $type): array
+    {
+        $found = [];
+        foreach ($rows->rows as $row) {
+            foreach ($row->dev === 'all' ? array_merge(...$row->cells) : [] as $item) {
+                if ($item->type === $type && $item->dev === 'all') {
+                    $found[] = $item;
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    /** @return array<string, mixed>|null one value under its name, null when there is nothing in it */
+    private static function filled(string $name, mixed $value): ?array
+    {
+        return $value === null || $value === [] ? null : [$name => $value];
+    }
+
+    private static function text(mixed $value): ?string
+    {
+        return is_string($value) && trim($value) !== '' ? trim($value) : null;
+    }
+}
