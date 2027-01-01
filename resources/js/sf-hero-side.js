@@ -95,13 +95,26 @@ for (const list of document.querySelectorAll('[data-sf-side]')) {
                 open(null);
             }
         });
-        row.addEventListener('mouseenter', () => { over = row; tell(); });
-        row.addEventListener('mouseleave', () => {
-            over = null;
+        // a shut row opens again when the mouse or the focus comes to it anew, not when the mouse only moves off a
+        // panel that Esc closed while the focus stays in the row
+        row.addEventListener('mouseenter', () => {
+            over = row;
             row.classList.remove('is-shut');
             tell();
         });
-        row.addEventListener('focusin', tell);
+        row.addEventListener('mouseleave', () => {
+            over = null;
+            if (!row.contains(document.activeElement)) {
+                row.classList.remove('is-shut');
+            }
+            tell();
+        });
+        row.addEventListener('focusin', (event) => {
+            if (!row.contains(event.relatedTarget)) {
+                row.classList.remove('is-shut');
+            }
+            tell();
+        });
         row.addEventListener('focusout', (event) => {
             if (!row.contains(event.relatedTarget)) {
                 row.classList.remove('is-shut');

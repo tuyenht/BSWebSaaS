@@ -203,3 +203,41 @@ test('a panel closed with Esc under a resting mouse stays closed when the focus 
     $('#prev').focus();
     assert.equal($('#a').classList.contains('is-shut'), true);
 });
+
+test('a row kept shut under a resting mouse opens when the focus comes to it, not when the other row is folded', async () => {
+    const { $, fire } = await start(true);
+    fire($('[data-sf-side]'), 'mouseenter');
+    fire($('#a'), 'mouseenter');
+    const heading = $('#b .sf-hc__link');
+    heading.focus();
+    fire(heading, 'click');
+    fire(heading, 'click');
+    assert.equal($('#b').classList.contains('is-open'), false);
+    assert.equal($('#a').classList.contains('is-shut'), true);
+    fire(heading, 'click');
+    $('#a1').focus();
+    assert.equal($('#b').classList.contains('is-open'), false);
+    assert.equal($('#a').classList.contains('is-shut'), false);
+    assert.equal($('#a .sf-hc__link').getAttribute('aria-expanded'), 'true');
+});
+
+test('a resting mouse is not shut out of its row when another one is closed', async () => {
+    const { $, fire } = await start(true);
+    fire($('[data-sf-side]'), 'mouseenter');
+    fire($('#b .sf-hc__link'), 'click');
+    fire($('#a'), 'mouseenter');
+    assert.equal($('#b').classList.contains('is-open'), false);
+    assert.equal($('#a').classList.contains('is-shut'), false);
+});
+
+test('a panel closed with Esc stays closed when the mouse moves off it, while the focus is in its row', async () => {
+    const { $, fire } = await start(true);
+    $('#a .sf-hc__link').focus();
+    fire($('#a'), 'mouseenter');
+    fire($('#a .sf-hc__link'), 'keydown', { key: 'Escape' });
+    fire($('#a'), 'mouseleave');
+    assert.equal($('#a').classList.contains('is-shut'), true);
+    assert.equal($('#a .sf-hc__link').getAttribute('aria-expanded'), 'false');
+    fire($('#a'), 'mouseenter');
+    assert.equal($('#a').classList.contains('is-shut'), false);
+});
