@@ -124,8 +124,8 @@ trait EditsAiPrices
             $this->readPrices($channel);
             $before = $prices->before($channel, $this->prFrom);
             // where none counts on that day, they start from the price to come, as in openPrice()
-            if ($this->fillPrices($before ?? $this->priceToStartFrom()) && $before !== null) {
-                $this->prRefilled = $this->prFrom;
+            if ($this->fillPrices($before ?? $this->priceToStartFrom())) {
+                $this->prRefilled = $before === null ? '' : $this->prFrom;
             }
             $this->addError('prFrom', __('admin.aic.pr_wrong_stale'));
 

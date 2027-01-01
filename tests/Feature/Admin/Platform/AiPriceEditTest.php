@@ -441,6 +441,15 @@ it('starts again from the price to come after one added in the meantime, where n
     apxTyped(apxPerson('super_admin'), $bedrock, ['in' => '4', 'out' => '20'], '2027-02-01')->call('savePrice')->assertHasNoErrors();
     $screen->call('savePrice')->assertHasErrors('prFrom')->assertSet('prTyped.in', '4')->assertSet('prTyped.out', '20')
         ->assertSet('prRefilled', ''); // no price has these amounts on that day, so the line does not say so
+
+    // nor does it go on naming a later day chosen before
+    apxTyped($this->admin, $bedrock, ['in' => '6', 'out' => '30'], '2027-03-01')->call('savePrice')->assertHasNoErrors();
+    $screen = apxScreen($this->admin)->call('openPrice', $bedrock->ulid)->set('prFrom', '2027-03-01')->assertSet('prTyped.in', '6')->assertSet('prRefilled', '2027-03-01')
+        ->set('prTyped.out', '')->set('prFrom', '2026-12-20');
+    apxTyped(apxPerson('super_admin'), $bedrock, ['in' => '5'], '2027-02-01')->call('savePrice')->assertHasNoErrors();
+    // what the person typed stays
+    $screen->call('savePrice')->assertHasErrors('prTyped.out')->set('prTyped.out', '25')->call('savePrice')->assertHasErrors('prFrom')
+        ->assertSet('prTyped.in', '5')->assertSet('prTyped.out', '25')->assertSet('prRefilled', '');
 });
 
 it('waits for a price of the same channel that is being added, then begins after it', function (): void {
