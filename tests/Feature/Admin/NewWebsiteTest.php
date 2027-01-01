@@ -53,6 +53,7 @@ use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Fixtures\FakeBillingGateway;
 use Tests\Fixtures\LastPlaceTaken;
+use Tests\Fixtures\WindowOver;
 
 /*
  * «Tạo website mới» (Livewire\Websites\Create): the account owner orders a further website on a ready paid plan.
@@ -1499,6 +1500,18 @@ it('keeps the order when the request cannot be queued, says nothing was sent and
         ->and(RateLimiter::attempts('new-website-services:1'))->toBe(0);
     nwWork($page->get('run'));
     nwIn(fn () => $page->call('look')->assertSet('made', true)->assertDontSeeHtml('data-nw-services-sent')->assertSee('Chưa gửi được hết đề nghị báo giá dịch vụ thêm.'));
+});
+
+it('takes nothing off a new hour when a request counted in the one before cannot be queued', function (): void {
+    $tried = false;
+    $this->mock(Dispatcher::class)->shouldReceive('send')->andReturnUsing(function () use (&$tried): never {
+        $tried = true;
+        WindowOver::now('new-website-services:1');
+        throw new RuntimeException('no queue');
+    });
+    nwIn(fn () => app(NewWebsiteServices::class)->ask($this->owner, 'run-late', 'Chi nhánh Đà Nẵng', 'chi-nhanh-da-nang.platform.test', NW_SERVICES));
+
+    expect($tried)->toBeTrue()->and((int) RateLimiter::attempts('new-website-services:1'))->toBe(1);
 });
 
 it('keeps the order and the request when the audit row cannot be written', function (): void {
