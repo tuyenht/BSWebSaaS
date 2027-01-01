@@ -225,6 +225,34 @@ test('the address of a video pasted alone becomes its frame, and only a plain on
     }
 });
 
+test('a frame that is no player of YouTube or Vimeo is left out, whatever way it comes in', () => {
+    for (const address of ['https://a.test/x', '//a.test/www.youtube.com/embed/a', 'https://www.youtube.com.a.test/embed/a', 'http://a.test/?//player.vimeo.com/video/1', '/a']) {
+        assert.equal(kept(`<p>A</p><iframe src="${address}"></iframe>`), '<p>A</p>');
+        assert.equal(pastedText(`<p>A</p><iframe src="${address}"></iframe>`, doc), '<p>A</p>');
+    }
+    for (const address of [YT, 'https://www.youtube-nocookie.com/embed/videoseries?list=PLa', '//player.vimeo.com/video/123456789']) {
+        assert.equal(pastedText(`<iframe src="${address}"></iframe>`, doc), `<iframe src="${address}"></iframe>`);
+    }
+});
+
+test('what only the page’s own step reads has gone after it, and an address holds no line break', () => {
+    const event = { preventDefault() {} };
+    const after = (html, more) => tagEvents(more).processPaste(event, html);
+    assert.equal(after(`<iframe src="${YT}" title="a" allow="camera" loading="lazy" allowfullscreen=""></iframe>`), `<iframe src="${YT}"></iframe>`);
+    assert.equal(after('<p data-bs-mixed="" contenteditable="false" tabindex="0" role="button" title="a">A</p>'), '<p>A</p>');
+    assert.equal(after('<jodit data-jodit-temp="1" contenteditable="false" role="button"><p>A</p></jodit>').replace(/<\/?jodit>/g, ''), '<p>A</p>');
+    // the step may take its own mark away first
+    assert.equal(after('<p data-bs-mixed="" contenteditable="false" role="button">A</p>', { processPaste: (_, html) => html.replace(' data-bs-mixed=""', '') }), '<p>A</p>');
+    let given = '';
+    after(`<div class="video-embed"><iframe src="${YT}" title="a"></iframe></div>`, {
+        processPaste: (_, html) => {
+            given = html;
+        },
+    });
+    assert.ok(given.includes('title="a"'));
+    assert.equal(after('<a href="https://c.test/\n\u200B\na">A</a>'), '<a href="https://c.test/\u200Ba">A</a>');
+});
+
 test('a step that fails leaves the copied text to nobody', () => {
     const event = new window.Event('paste', { cancelable: true });
     const { processPaste } = tagEvents({

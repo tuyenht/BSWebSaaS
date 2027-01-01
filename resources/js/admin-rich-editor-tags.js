@@ -12,6 +12,8 @@ export const POST_TAGS = [
     'blockquote', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'span', 'div', 'iframe', 'figure', 'figcaption', 'img',
 ];
 
+// The only frames a post can have, as the server keeps them: a player of YouTube or Vimeo.
+const PLAYER = /^(?:https?:)?\/\/(?:www\.youtube(?:-nocookie)?\.com\/embed\/|player\.vimeo\.com\/video\/)/;
 // What has no words of its own to keep.
 const GONE = 'script,style,template,noscript,noembed,noframes,title,link,meta,base,object,embed,applet,svg,math,canvas,audio,video,select,datalist,textarea,input';
 // What the post has under another name.
@@ -147,6 +149,11 @@ export function keepPostTags(root) {
             }
         }
     }
+    for (const el of root.querySelectorAll('iframe[src]')) {
+        if (!PLAYER.test(el.getAttribute('src'))) {
+            el.remove();
+        }
+    }
     for (const el of root.querySelectorAll(GONE)) {
         if (!el.matches(OURS)) {
             el.remove();
@@ -196,12 +203,13 @@ export function keepPostTags(root) {
 }
 
 // What a pasted element keeps of one of its attributes, null for nothing: its address, and what the steps after this
-// one read. The engine takes the rest off ordinary text anyway; what comes in does not hang on that.
+// one read.
 function pastedValue(el, name, value) {
     switch (name) {
         case 'href':
         case 'src':
-            return /^(?:javascript:|vbscript:|data:(?!image\/))/i.test(value.replace(/[\0- \uFEFF]+/g, '')) ? null : value;
+            // without line breaks, as a browser reads it: a later step edits the text line by line
+            return /^(?:javascript:|vbscript:|data:(?!image\/))/i.test(value.replace(/[\0- \uFEFF]+/g, '')) ? null : value.replace(/[\t\n\r]+/g, '');
         case 'style': // where Word says that a paragraph is a list's
             return value.match(/mso-list:[^;]*/gi)?.join(';') ?? null;
         case 'id': // the wrapper Google Docs puts round a text
@@ -246,6 +254,21 @@ export function pastedText(text, doc = globalThis.document) {
     return box.innerHTML;
 }
 
+// What only the page's own step reads has no use after it.
+function readText(text, doc = globalThis.document) {
+    const box = doc.implementation.createHTMLDocument('').body;
+    box.innerHTML = text;
+    for (const el of box.querySelectorAll('*')) {
+        for (const { name } of [...el.attributes]) {
+            if (ON_FRAME.test(name) || ON_CARD.test(name)) {
+                el.removeAttribute(name);
+            }
+        }
+    }
+
+    return box.innerHTML;
+}
+
 // What was copied as words too is pasted as those when none of its tags could stay.
 function orWords(clean, event) {
     if (/<(?:img|iframe|hr|table)\b/i.test(clean) || /[^\s\u200B]/.test(clean.replace(/<[^>]*>|&nbsp;/g, ''))) {
@@ -266,7 +289,12 @@ export function tagEvents(more = {}) {
             let clean = pastedText(text);
             clean = clean === text ? text : orWords(clean, event);
 
-            return more.processPaste?.(event, clean, ...rest) ?? (clean === text ? undefined : clean);
+            const given = more.processPaste?.(event, clean, ...rest) ?? clean;
+            if (typeof given === 'string' && /<[a-z]/i.test(clean) && /<iframe\b|data-(?:bs|jodit)-/i.test(text)) {
+                return readText(given);
+            }
+
+            return given === text ? undefined : given;
         },
     };
 }

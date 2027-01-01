@@ -237,8 +237,7 @@ function saveToolbarPref(full) {
     }
 }
 
-// An address of YouTube or Vimeo pasted alone becomes its video; the engine writes the frame as text, so only one
-// whose address is plain is taken, and any other stays a link.
+// Only a plain address of YouTube or Vimeo pasted alone becomes its video; any other stays a link.
 const A_VIDEO = /^<iframe width="\d+" height="\d+" src="https?:\/\/(?:www\.youtube\.com\/embed|player\.vimeo\.com\/video)\/[\w/-]+" frameborder="0" allowfullscreen><\/iframe>$/;
 
 function videoFrame(url, size) {

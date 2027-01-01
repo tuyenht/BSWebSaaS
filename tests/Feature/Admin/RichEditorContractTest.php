@@ -183,3 +183,9 @@ it('lets the same tags into a writing area as the server keeps', function (): vo
 
     expect($area[1])->toEqualCanonicalizing($server[1])->not->toBeEmpty();
 });
+
+it('takes the same frames into a writing area as the server keeps', function (): void {
+    preg_match('#const PLAYER = /(.*)/;#', (string) file_get_contents(resource_path('js/admin-rich-editor-tags.js')), $m);
+
+    expect(str_replace('\\/', '/', $m[1] ?? ''))->toBe(trim(RichTextSanitizer::SAFE_IFRAME, '%'));
+});
