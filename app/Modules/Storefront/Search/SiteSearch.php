@@ -45,9 +45,11 @@ use Illuminate\Support\Facades\DB;
  * statements together. The candidates are looked up by id (`= any (array(…))`, an index lookup each)
  * and the posts walk follows the posts list index (newest first, never-dated last).
  *
- * Kept to one product group, measured on a site of 200,000 products (groups of 40 to 178,000, common and rare
- * words, categories matched by name): a first page takes 7–70 ms at the median, and about 230 ms when all
- * GROUP_WINDOWS windows hold no match.
+ * Kept to one product group, measured on a site of 1,000,000 products (groups of 1,500 to 166,000, the site's
+ * oldest or spread over all its years; words common in the site and absent from the group, 1%, a category's
+ * name), a first page takes at the median 10–140 ms for most, 200–280 ms when a group over GROUP_READ has no match
+ * among all the products one page examines, and at worst about 350 ms (400 the first time): three words that none
+ * of the products examined holds, in a group of 19,400 spread over the site. 200 ms of it read that group, once.
  */
 final class SiteSearch
 {
@@ -60,7 +62,7 @@ final class SiteSearch
     /** Most rows read per window while looking for a product group's: a group up to this size is read itself, a larger one is looked for among the site's newest products. */
     public const int GROUP_READ = 20000;
 
-    /** Most windows walked for one page of a product group while none of them holds a match. */
+    /** Most windows examined for one page of a product group: the first alone, the others in one further pass when it held no match. */
     public const int GROUP_WINDOWS = 5;
 
     /** Rows a group shows on the first page. */
@@ -561,8 +563,8 @@ final class SiteSearch
     }
 
     /**
-     * products() of one category and those below it. A walk goes on by itself past windows that held no match, at
-     * most GROUP_WINDOWS of them: "nothing found" is said only when the whole group was read.
+     * products() of one category and those below it. When a walk's first window held no match, ONE further pass reads
+     * the rest of what GROUP_WINDOWS allows; a walk says "nothing found" only when it read to the end.
      *
      * @param  array{entries: list<int>, products: list<int>, categories: list<int>, hidden: bool}  $plan
      * @return list<SearchGroup>
@@ -570,32 +572,80 @@ final class SiteSearch
     private function productsWithin(SearchText $q, string $locale, array $plan, ?string $after, bool $overview, int $within): array
     {
         $filed = $this->filedUnder($within);
-        $groups = [];
-        for ($read = 0; $read < self::GROUP_WINDOWS; $read++) {
-            $groups = $this->products($q, $locale, $plan, $after, $overview, $filed);
-            $cursor = $groups[0]->cursor ?? null;
-            if ($cursor === null || $groups[0]->hits !== []) {
-                break;
-            }
-            $after = $cursor;
+        $walk = $plan['products'] !== [] && min($plan['products']) > self::GATHER;
+        // a walk of the group itself reads it once for both passes: finding its newest takes reading all of it
+        $own = $walk && $filed['count'] > self::GATHER && $filed['count'] <= self::GROUP_READ ? $this->newestFiled($filed['ids'], $after) : null;
+        $groups = $this->products($q, $locale, $plan, $after, $overview, $filed, 1, $own === null ? null : array_slice($own, 0, self::EXAMINE));
+        if ($groups === [] && ! $walk && $this->cutShort($plan['categories'], $filed)) {
+            // the gathering left out a part of the matched categories: walked instead, which says when it did not read all
+            // (in one pass, a window shorter than another walk's further pass: the gathering has taken its time already)
+            return $this->products($q, $locale, $plan, $after, $overview, ['walk' => true] + $filed, self::GROUP_WINDOWS - 2);
+        }
+        $cursor = $groups[0]->cursor ?? null;
+        if ($cursor === null || $groups[0]->hits !== []) {
+            return $groups;
         }
 
-        return $groups;
+        return $this->products($q, $locale, $plan, $cursor, $overview, $filed, self::GROUP_WINDOWS - 1, $own === null ? null : array_slice($own, self::EXAMINE));
+    }
+
+    /**
+     * The newest products a visitor may open of these categories, after the one with ulid $after: as many as the
+     * windows of one page examine, newest first.
+     *
+     * @param  list<int>  $categories
+     * @return list<int>
+     */
+    private function newestFiled(array $categories, ?string $after): array
+    {
+        $site = $this->current->id();
+        $row = (array) DB::selectOne(
+            "select array(select p.id from products p where p.site_id = ? and p.status = 'published' and p.deleted_at is null"
+            .' and p.id = any (array(select pc.product_id from product_taxonomies pc where pc.site_id = ? and pc.taxonomy_id = any (?::bigint[])))'
+            .' and p.published_at <= now()'.($after === null ? '' : ' and (p.published_at, p.id) < (select a.published_at, a.id from products a where a.site_id = ? and a.ulid = ?)')
+            .' order by p.published_at desc, p.id desc limit ?) as ids',
+            [$site, $site, self::pgInts($categories), ...($after === null ? [] : [$site, $after]), self::EXAMINE * self::GROUP_WINDOWS],
+        );
+
+        return self::intArray($row['ids'] ?? null);
+    }
+
+    /**
+     * Whether products() gathering for a group over GROUP_READ asked only a part of the matched categories outside it.
+     *
+     * @param  list<int>  $matched
+     * @param  array{ids: list<int>, count: int, walk: bool}  $filed
+     */
+    private function cutShort(array $matched, array $filed): bool
+    {
+        $outside = array_values(array_diff($matched, $filed['ids']));
+        if ($outside === [] || $filed['count'] <= self::GROUP_READ) {
+            return false;
+        }
+        $row = (array) DB::selectOne(
+            'select count(*) as n from (select 1 from product_taxonomies pc where pc.site_id = ? and pc.taxonomy_id = any (?::bigint[]) order by pc.site_id, pc.taxonomy_id limit ?) as bounded',
+            [$this->current->id(), self::pgInts($outside), self::GROUP_READ + 1],
+        );
+
+        return Cast::int($row['n'] ?? 0) > self::GROUP_READ;
     }
 
     /**
      * The products (one group), as entries() does for posts; $filed (filedUnder()) keeps those of a category and the
      * ones below it. Their candidates are then, whichever is bounded:
      * - the group's products themselves when it holds at most GATHER, unless the rarest word has fewer rows;
-     * - else the rarest word's items and the matched categories' that are in the group;
-     * - else, walking, the newest of the group's own products, or, of a group over GROUP_READ, those met among the
-     *   next GROUP_READ of the site's. The cursor passes what was read, in the group or not.
+     * - else the rarest word's items and the matched categories' that are in the group (of a group over GROUP_READ,
+     *   the categories outside it are asked for their newest-made GROUP_READ rows: see cutShort());
+     * - else, walking, the newest of the group's own products ($own, read by newestFiled()), or, of a group over
+     *   GROUP_READ, those met among the site's next ones. The cursor passes what was read, in the group or not.
      *
      * @param  array{entries: list<int>, products: list<int>, categories: list<int>, hidden: bool}  $plan
-     * @param  array{ids: list<int>, count: int}|null  $filed
+     * @param  array{ids: list<int>, count: int, walk: bool}|null  $filed  `walk`: walk even when the words are rare
+     * @param  positive-int  $windows  how many windows (EXAMINE, and GROUP_READ of the site's) this pass may examine
+     * @param  list<int>|null  $own  the group's products this pass examines, when it walks the group itself
      * @return list<SearchGroup>
      */
-    private function products(SearchText $q, string $locale, array $plan, ?string $after, bool $overview, ?array $filed = null): array
+    private function products(SearchText $q, string $locale, array $plan, ?string $after, bool $overview, ?array $filed = null, int $windows = 1, ?array $own = null): array
     {
         $site = $this->current->id();
         $counts = $plan['products'];
@@ -610,10 +660,11 @@ final class SiteSearch
         $rarest = (int) array_search(min($counts), $counts, true);
         $walk = $byWords && $counts[$rarest] > self::GATHER;
         $whole = $filed !== null && $filed['count'] <= self::GATHER && ($cats !== [] || $counts[$rarest] > $filed['count']);
-        $walk = $walk && ! $whole;
+        $walk = ($walk && ! $whole) || ($filed['walk'] ?? false);
         $inGather = $filed !== null && ! $walk && ! $whole;
         $scan = $walk && $filed !== null && $filed['count'] > self::GROUP_READ;
         $inGroupBindings = $filed === null ? [] : [$site, self::pgInts($filed['ids'])];
+        $window = self::EXAMINE * $windows;
 
         $b = [];
         $keyset = '';
@@ -629,13 +680,13 @@ final class SiteSearch
         } elseif ($scan) {
             $sql = "with s as (select p.id, p.published_at from products p where p.site_id = ? and p.status = 'published' and p.deleted_at is null"
                 ." and p.published_at <= now(){$keyset} order by p.published_at desc, p.id desc limit ?)"
+                // asked of each product: one read of all their category rows (`= any (array(…))`) takes half the time, but
+                // minutes when the table has no statistics yet and the planner goes another way
                 .', c as (select s.id, s.published_at from s where true'.sprintf(self::FILED, 's.id').' order by s.published_at desc, s.id desc limit ?)';
-            $b = [...$b, $site, ...$keysetBindings, self::GROUP_READ, ...$inGroupBindings, self::EXAMINE];
-        } elseif ($walk && $filed !== null) {
-            $sql = "with c as (select p.id, p.published_at from products p where p.site_id = ? and p.status = 'published' and p.deleted_at is null"
-                .' and p.id = any (array(select pc.product_id from product_taxonomies pc where pc.site_id = ? and pc.taxonomy_id = any (?::bigint[])))'
-                ." and p.published_at <= now(){$keyset} order by p.published_at desc, p.id desc limit ?)";
-            $b = [...$b, $site, ...$inGroupBindings, ...$keysetBindings, self::EXAMINE];
+            $b = [...$b, $site, ...$keysetBindings, self::GROUP_READ * $windows, ...$inGroupBindings, $window];
+        } elseif ($walk && $own !== null) {
+            $sql = 'with c as (select o.id, o.n from unnest(?::bigint[]) with ordinality as o (id, n))';
+            $b[] = self::pgInts($own);
         } elseif ($walk) {
             // the newest products only (a matched category's are judged inside the walk, as entries() does)
             $sql = "with c as (select p.id, p.published_at from products p where p.site_id = ? and p.status = 'published' and p.deleted_at is null"
@@ -670,6 +721,15 @@ final class SiteSearch
             }
             $sql = 'with c as ('.implode(' union ', $parts).')';
         }
+        $from = 'c';
+        if ($windows > 1 && $own !== null) {
+            // a further pass examines many products of which few or none match: the others are left out before they are read
+            // (not in the site scan: it would lift the statement's estimated cost past the one JIT compiling starts at)
+            [$either, $eitherBindings] = $this->matches($q, $locale, $byWords, $cats);
+            $sql .= ", m as (select c.id from c where {$either})";
+            $b = [...$b, ...$eitherBindings];
+            $from = 'm';
+        }
 
         $sql .= ', v as materialized (select p.id, p.ulid, p.published_at, t.name as title';
         foreach (array_keys($q->words) as $i) {
@@ -688,7 +748,7 @@ final class SiteSearch
             $sql .= ', false as in_cat';
         }
         $sql .= ' from products p join product_translations t on t.product_id = p.id and t.site_id = ? and t.locale = ?'
-            ." where p.site_id = ? and p.id = any (array(select id from c)) and p.deleted_at is null and p.status = 'published'"
+            ." where p.site_id = ? and p.id = any (array(select id from {$from})) and p.deleted_at is null and p.status = 'published'"
             // the stock rule is asked of the candidates, not inside the walk: its window stays bounded and pages go on
             .' and (p.published_at is null or p.published_at <= now())'.app(CatalogMode::class)->listedSql().$keyset.($inGather ? sprintf(self::FILED, 'p.id') : '').')';
         $b = [...$b, $site, $locale, $site, ...$keysetBindings, ...($inGather ? $inGroupBindings : [])];
@@ -701,8 +761,8 @@ final class SiteSearch
         $sql .= ", ranked as (select r.*, row_number() over (order by {$order}) as rn, count(*) over () as n from r)";
 
         if ($walk) {
-            $sql .= $scan ? self::scanEdge() : self::edge('products');
-            $b = $scan ? [...$b, self::EXAMINE, self::GROUP_READ, self::EXAMINE, $site, self::EXAMINE] : [...$b, $site];
+            $sql .= $scan ? self::scanEdge() : self::edge('products', $own === null ? 'c.published_at, c.id' : 'c.n desc');
+            $b = $scan ? [...$b, $window, self::GROUP_READ * $windows, $window, $site, $window] : [...$b, $site];
         }
         if ($overview) {
             $sql .= $walk
@@ -717,14 +777,42 @@ final class SiteSearch
             $b = [...$b, (string) $after, self::PAGE + 1];
         }
 
-        return $this->groups(DB::select($sql, $b), $walk, $overview, fn (int $rootId): string => self::PRODUCTS, $overview && $filed === null ? null : self::PRODUCTS);
+        return $this->groups(DB::select($sql, $b), $walk, $overview, fn (int $rootId): string => self::PRODUCTS, $overview && $filed === null ? null : self::PRODUCTS, window: $window);
+    }
+
+    /**
+     * SQL: a product of c holds every word typed (the last as a prefix), or is in one of these categories.
+     *
+     * @param  list<int>  $categories
+     * @return array{0: string, 1: list<int|string>}
+     */
+    private function matches(SearchText $q, string $locale, bool $byWords, array $categories): array
+    {
+        $site = $this->current->id();
+        $either = [];
+        $b = [];
+        if ($byWords) {
+            $all = [];
+            foreach (array_keys($q->words) as $i) {
+                [$cond, $values] = $this->match('x.word', $q, $i);
+                $all[] = "exists (select 1 from product_site_words x where x.site_id = ? and x.locale = ? and x.product_id = c.id and {$cond} offset 0)";
+                $b = [...$b, $site, $locale, ...$values];
+            }
+            $either[] = '('.implode(' and ', $all).')';
+        }
+        if ($categories !== []) {
+            $either[] = 'exists (select 1 from product_taxonomies g where g.site_id = ? and g.product_id = c.id and g.taxonomy_id + 0 = any (?::bigint[]) offset 0)';
+            $b = [...$b, $site, self::pgInts($categories)];
+        }
+
+        return [implode(' or ', $either), $b];
     }
 
     /**
      * A category with every one below it, and how many rows of the category pivot they have, counted up to
      * GROUP_READ + 1 (a product filed twice counts twice).
      *
-     * @return array{ids: list<int>, count: int}
+     * @return array{ids: list<int>, count: int, walk: bool}
      */
     private function filedUnder(int $category): array
     {
@@ -736,7 +824,7 @@ final class SiteSearch
             [$site, $category, $site, $category, $site, self::GROUP_READ + 1],
         );
 
-        return ['ids' => self::intArray($row['ids'] ?? null), 'count' => Cast::int($row['n'] ?? 0)];
+        return ['ids' => self::intArray($row['ids'] ?? null), 'count' => Cast::int($row['n'] ?? 0), 'walk' => false];
     }
 
     /**
@@ -744,16 +832,17 @@ final class SiteSearch
      * from $table), so a page can go on past a full window that held few matches.
      *
      * @param  'entries'|'products'  $table
+     * @param  literal-string  $last  the window's order from its last item
      */
-    private static function edge(string $table): string
+    private static function edge(string $table, string $last = 'c.published_at, c.id'): string
     {
         return ", edge as (select (select count(*) from c) as examined, (select l.ulid from {$table} l where l.site_id = ?"
-            .' and l.id = (select c.id from c order by c.published_at, c.id limit 1)) as last_ulid)';
+            .' and l.id = (select c.id from c order by '.$last.' limit 1)) as last_ulid)';
     }
 
     /**
-     * SQL: edge() for a group looked for among the site's products: the window is full when it holds EXAMINE of
-     * the group's or GROUP_READ of the site's were read, and goes on from the last of whichever ended it.
+     * SQL: edge() for a group looked for among the site's products: the window is full when it holds as many of
+     * the group's as it may or as many of the site's were read, and goes on from the last of whichever ended it.
      */
     private static function scanEdge(): string
     {
@@ -780,9 +869,10 @@ final class SiteSearch
      * @param  \Closure(int): string  $key
      * @param  string|null  $only  the group continued (null on the first page)
      * @param  positive-int  $page  rows a continued page shows
+     * @param  positive-int  $window  the items a full window holds
      * @return list<SearchGroup>
      */
-    private function groups(array $rows, bool $walk, bool $overview, \Closure $key, ?string $only = null, int $page = self::PAGE): array
+    private function groups(array $rows, bool $walk, bool $overview, \Closure $key, ?string $only = null, int $page = self::PAGE, int $window = self::EXAMINE): array
     {
         /** @var array<string, array{count: int, hits: list<SearchHit>}> $groups */
         $groups = [];
@@ -791,7 +881,7 @@ final class SiteSearch
         foreach ($rows as $row) {
             $row = (array) $row;
             if ($walk) {
-                $full = Cast::int($row['examined'] ?? 0) >= self::EXAMINE;
+                $full = Cast::int($row['examined'] ?? 0) >= $window;
                 $last = is_string($row['last_ulid'] ?? null) && $row['last_ulid'] !== '' ? $row['last_ulid'] : null;
             }
             if (($row['id'] ?? null) === null) {

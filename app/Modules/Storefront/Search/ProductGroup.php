@@ -11,9 +11,11 @@ use App\Modules\Storefront\Support\ListPage;
 
 /**
  * The product group a search is kept to (`danh-muc` in the search page's address): a category under the
- * products section, as the "Sản phẩm" tab of the phone menu lists them, whose page a visitor can open in
- * the page's language. Named by that page's path in that language as the site's routes store it, without
- * the first slash and without the language prefix (`san-pham/khuon`), never by an id.
+ * products section whose page a visitor can open in the page's language. Not every group the "Sản phẩm" tab
+ * of the phone menu lists: on a page of another language that tab also shows a group that has a page in the
+ * website's default language only, and such a group is none here. Named by that page's path in that language
+ * as the site's routes store it, without the first slash and without the language prefix (`san-pham/khuon`),
+ * never by an id.
  *
  * Anything else is no group, and the search is the whole one: an unknown path, one of another language or
  * website, a category with no page or one the website's plan hides, the products section itself, a post,

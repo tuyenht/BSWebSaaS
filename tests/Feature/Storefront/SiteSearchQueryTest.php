@@ -11,6 +11,7 @@ use App\Modules\Storefront\Search\SearchResult;
 use App\Modules\Storefront\Search\SearchText;
 use App\Modules\Storefront\Search\SiteSearch;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
@@ -511,5 +512,114 @@ it('looks for a very large group\'s products among the site\'s newest, a bounded
 
         $near = (string) DB::table('products')->where('id', $inside[SiteSearch::GATHER])->value('ulid');
         expect(array_slice(searchWithin('hang', $root->id, $near, true), 0, 4))->toBe([array_slice($inside, SiteSearch::GATHER + 1), 6, true, false]);
+    });
+});
+
+/** Give these products of site 1 one more stored word. */
+function searchGiveWord(array $ids, string $word): void
+{
+    DB::statement("insert into product_site_words (site_id, locale, word, product_id, weight) select 1, 'vi', ?, i, 1 from unnest(?::bigint[]) i", [$word, '{'.implode(',', $ids).'}']);
+}
+
+/** File these products of site 1 under one more category. */
+function searchFileUnder(array $ids, int $category): void
+{
+    DB::statement('insert into product_taxonomies (site_id, product_id, taxonomy_id, position, created_at, updated_at) select 1, i, ?, 9, now(), now() from unnest(?::bigint[]) i', [$category, '{'.implode(',', $ids).'}']);
+}
+
+/**
+ * Everything a search within a category lists, "Xem thêm" followed to its end.
+ *
+ * @return array{ids: list<int>, count: int|null, capped: bool|null, pages: int}
+ */
+function searchWithinToTheEnd(string $typed, int $category): array
+{
+    $page = searchWithin($typed, $category);
+    $found = ['ids' => $page[0] ?? [], 'count' => $page[1] ?? null, 'capped' => $page[2] ?? null, 'pages' => 1];
+    while (($page[3] ?? false) && $found['pages'] < 12) {
+        $page = searchWithin($typed, $category, $page[4], true);
+        $found['ids'] = [...$found['ids'], ...($page[0] ?? [])];
+        $found['pages']++;
+    }
+
+    return $found;
+}
+
+it('finds a big group\'s products by every road, each once and in order, and none a visitor may not see', function (int $filings): void {
+    app(Tenancy::class)->enter(1, function () use ($filings): void {
+        // the website keeps products that are out of stock off its lists
+        foreach (['mode' => ['value' => 'commerce'], 'display' => ['out_of_stock' => 'hide']] as $key => $value) {
+            SiteSetting::query()->create(['group_name' => 'catalog', 'key' => $key, 'value' => $value]);
+        }
+        $all = SiteSearch::EXAMINE * SiteSearch::GROUP_WINDOWS;
+        $group = searchCategory('Kệ', vocabulary: 'product_cat');
+        $shelves = array_map(fn (int $n): int => searchCategory('Ngăn '.$n, $group->id, 'product_cat')->id, range(1, $filings));
+        $jigs = searchCategory('Đồ gá', vocabulary: 'product_cat')->id;
+        $jigsInGroup = searchCategory('Đồ gá con', $group->id, 'product_cat')->id;
+        $few = searchCategory('Lẻ', vocabulary: 'product_cat')->id;
+
+        // newest first: one sold out (and three more nobody may see), as many as one page examines, other groups' products, twelve more
+        $hidden = searchBulkProducts(4, 1, ['hang', 'rong', 'thua', 'hiem'], $shelves);
+        DB::table('products')->where('id', $hidden[0])->update(['status' => 'draft']);
+        DB::table('products')->where('id', $hidden[1])->update(['deleted_at' => now()]);
+        DB::table('products')->where('id', $hidden[2])->update(['published_at' => now()->addDay()]);
+        DB::table('products')->where('id', $hidden[3])->update(['stock' => 0]);
+        $newer = searchBulkProducts($all, 100, ['hang'], $shelves);
+        $others = searchBulkProducts(SiteSearch::GATHER + 5, $all + 200, ['hang', 'rong', 'thua', 'ngoai'], [$jigs]);
+        $older = searchBulkProducts(12, $all + 5000, ['hang', 'rong', 'thua'], $shelves);
+
+        $pick = fn (int ...$places): array => array_map(fn (int $place): int => $newer[$place], $places);
+        searchGiveWord($pick(0, 998, 999, 2500, $all - 1), 'thua');
+        searchGiveWord([...$pick(5, 3000), $others[0], $others[1]], 'hiem');
+        searchFileUnder([...$pick(7, 4500), ...$hidden], $jigs);
+        searchFileUnder([...$pick(20), ...$hidden], $jigsInGroup);
+        searchFileUnder([...$pick(5, 3000), ...$hidden], $few);
+
+        $filed = DB::table('product_taxonomies')->whereIn('taxonomy_id', [...$shelves, $jigsInGroup])->count();
+        expect($filed > SiteSearch::GROUP_READ)->toBe($filings > 1);
+
+        expect([
+            'a few products: themselves' => searchWithinToTheEnd('hang', $few),
+            'a rare word: its products' => searchWithinToTheEnd('hiem', $group->id),
+            'a category\'s name: its products, from outside the group and inside' => searchWithinToTheEnd('do ga', $group->id),
+            'a common word: the newest walked, a window at a time' => searchWithinToTheEnd('thua', $group->id),
+            'none in all a page examines: goes on from there' => searchWithinToTheEnd('rong', $group->id),
+        ])->toBe([
+            'a few products: themselves' => ['ids' => $pick(5, 3000), 'count' => 2, 'capped' => false, 'pages' => 1],
+            'a rare word: its products' => ['ids' => $pick(5, 3000), 'count' => 2, 'capped' => false, 'pages' => 1],
+            'a category\'s name: its products, from outside the group and inside' => ['ids' => $pick(7, 20, 4500), 'count' => 3, 'capped' => false, 'pages' => 1],
+            'a common word: the newest walked, a window at a time' => ['ids' => [...$pick(0, 998, 999, 2500, $all - 1), ...$older], 'count' => 2, 'capped' => true, 'pages' => 5],
+            'none in all a page examines: goes on from there' => ['ids' => $older, 'count' => 0, 'capped' => true, 'pages' => 3],
+        ]);
+
+        // the page with no row: the first window, then one further pass over all the rest it may examine (the sold-out one took a place)
+        $page = null;
+        $sent = countQueries(function () use ($group, &$page): void {
+            $page = searchWithin('rong', $group->id);
+        });
+        expect($page)->toBe([[], 0, true, true, DB::table('products')->where('id', $newer[$all - 2])->value('ulid')])
+            ->and($sent)->toBe($filings > 1 ? 4 : 5);   // the words, the group, its newest products when it is read itself, the two passes
+
+        // a further pass that read to the group's end, more than one window but less than it may: nothing follows
+        $from = (string) DB::table('products')->where('id', $newer[1000])->value('ulid');
+        expect(searchWithin('ngoai', $group->id, $from, true))->toBeNull();
+    });
+})->with(['read itself' => 1, 'looked for among the site\'s newest' => 5]);
+
+it('walks a very large group when a matched category is too large to be asked whole, rather than say nothing was found', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $make = function (string $name): array {
+            $root = searchCategory($name, vocabulary: 'product_cat');
+
+            return [$root->id, array_map(fn (int $n): int => searchCategory('Ngăn '.$n, $root->id, 'product_cat')->id, range(1, 20))];
+        };
+        [$group, $shelves] = $make('Kệ');
+        [, $jigs] = $make('Đồ gá');
+        $each = intdiv(SiteSearch::GROUP_READ, 20) + 5;
+        // the only product in both was made first, and published before every other
+        $both = searchBulkProducts(1, 90000, ['hang'], [$shelves[0], $jigs[0]]);
+        searchBulkProducts($each, 60000, ['hang'], $shelves);
+        searchBulkProducts($each, 50000, ['hang'], $jigs);
+        expect(array_slice(searchWithin('do ga', $group) ?? [], 0, 4))->toBe([$both, 1, true, false]);
     });
 });
