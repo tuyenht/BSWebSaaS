@@ -7,9 +7,9 @@ namespace App\Modules\Admin\Support\Settings;
 use App\Modules\Admin\Support\GeneralSettingsStore;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteProfileTranslation;
+use App\Modules\Tenancy\Support\AppLinks;
 use App\Modules\Tenancy\Support\MorePhones;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\Gate;
@@ -18,11 +18,12 @@ use Illuminate\Support\Facades\Gate;
  * The write of the business's contact details from a screen other than «Thông tin chung»: the main phone number
  * and its name, the other numbers, the email, the street, the short description and the app links. Only what is
  * given changes. A value the «Thông tin chung» screen has too is written through that screen's own store, by its
- * rules, so the two never say different things.
+ * rules, so the two never say different things: while the business has a hotline alone, that is the number both
+ * screens show as the main one, and a save keeps it as both, as «Thông tin chung» does.
  *
  * Refused as a whole (conflict) when somebody changed any of these values since the caller read them, so a save
- * never undoes another's. Needs settings.manage, whatever screen calls it. Runs in the caller's transaction when there is one: a screen that saves its own
- * settings with these keeps both or neither.
+ * never undoes another's. Needs settings.manage, whatever screen calls it. Runs in the caller's transaction when
+ * there is one: a screen that saves its own settings with these keeps both or neither.
  *
  * Refusals are SettingsChangeRejected, `field` the value's own name ("phone", "phone_label.en",
  * "more_phones.2.number", "more_phones.2.label.vi"…): field_invalid, phone_invalid, number_required,
@@ -60,7 +61,7 @@ final class SetContactDetails
             if (array_intersect($changed, array_keys(ContactDetails::SHARED)) !== []) {
                 $this->saveShared($next);
             }
-            $this->saveOwn($next);
+            $this->saveOwn($next, $changed);
             Audit::record('settings.contact.changed');
         });
     }
@@ -89,20 +90,30 @@ final class SetContactDetails
         $this->store->save($i18n, $shared);
     }
 
-    /** @param  array<string, mixed>  $next */
-    private function saveOwn(array $next): void
+    /**
+     * @param  array<string, mixed>  $next
+     * @param  array<int, string>  $changed
+     */
+    private function saveOwn(array $next, array $changed): void
     {
         $profile = SiteProfile::query()->firstOrNew();
-        $profile->setAttribute('more_phones', $this->stored(Cast::arr($next['more_phones']), $profile->getAttribute('more_phones')));
+        if (in_array('more_phones', $changed, true)) {
+            $profile->setAttribute('more_phones', $this->stored(Cast::arr($next['more_phones']), $profile->getAttribute('more_phones')));
+        }
         foreach (ContactDetails::APPS as $field => $column) {
-            $profile->setAttribute($column, $next[$field] === '' ? null : $next[$field]);
+            if (in_array($field, $changed, true)) {
+                $profile->setAttribute($column, $next[$field] === '' ? null : $next[$field]);
+            }
         }
         $profile->save();
-        foreach (Cast::arr($next['phone_label']) as $locale => $label) {
-            $row = SiteProfileTranslation::query()->firstOrNew(['site_profile_id' => $profile->id, 'locale' => $locale]);
-            $row->setAttribute('phone_label', $label === '' ? null : $label);
-            if ($row->exists || $label !== '') {
-                $row->save();
+        if (in_array('phone_label', $changed, true)) {
+            $rows = SiteProfileTranslation::query()->where('site_profile_id', $profile->id)->get()->keyBy('locale');
+            foreach (Cast::arr($next['phone_label']) as $locale => $label) {
+                $row = $rows->get($locale) ?? new SiteProfileTranslation(['site_profile_id' => $profile->id, 'locale' => $locale]);
+                $row->setAttribute('phone_label', $label === '' ? null : $label);
+                if ($row->exists || $label !== '') {
+                    $row->save();
+                }
             }
         }
         $profile->touch();   // who saved and when is read from this row, also when only a name changed
@@ -165,7 +176,7 @@ final class SetContactDetails
     private function link(mixed $value, string $field): string
     {
         $value = is_string($value) ? trim($value) : throw new SettingsChangeRejected('link_invalid', $field);
-        $link = $value === '' ? '' : SafeLink::externalHttps($value);
+        $link = $value === '' ? '' : AppLinks::link($value, $field);
 
         return $link !== null && strlen($link) <= GeneralSettingsStore::MAX ? $link : throw new SettingsChangeRejected('link_invalid', $field);
     }
@@ -188,16 +199,33 @@ final class SetContactDetails
         return $out;
     }
 
+    /**
+     * Words as somebody types them: '' when there is nothing to see in them. A character that is no text (a
+     * control character, or one that turns the direction of the words after it) is refused; a line break is one "\n".
+     */
+    private static function plain(mixed $value, string $field): string
+    {
+        $value = is_string($value) ? str_replace(["\r\n", "\r"], "\n", $value) : throw new SettingsChangeRejected('text_invalid', $field);
+        if (preg_match('/(?!\n)\p{Cc}|[\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $value) !== 0) {
+            throw new SettingsChangeRejected('text_invalid', $field);
+        }
+
+        return preg_match('/[\p{L}\p{N}\p{P}\p{S}]/u', $value) === 1 ? trim($value) : '';
+    }
+
     private function text(mixed $value, string $field): string
     {
-        $value = is_string($value) ? trim($value) : throw new SettingsChangeRejected('text_invalid', $field);
+        $value = self::plain($value, $field);
 
         return mb_strlen($value) <= GeneralSettingsStore::MAX ? $value : throw new SettingsChangeRejected('text_long', $field);
     }
 
     private function label(mixed $value, string $field): string
     {
-        $value = is_string($value) ? trim($value) : throw new SettingsChangeRejected('text_invalid', $field);
+        $value = self::plain($value, $field);
+        if (str_contains($value, "\n")) {
+            throw new SettingsChangeRejected('text_invalid', $field);
+        }
         if (mb_strlen($value) > MorePhones::MAX_LABEL) {
             throw new SettingsChangeRejected('label_long', $field);
         }

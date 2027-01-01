@@ -161,9 +161,10 @@ final class BranchList
         return $items;
     }
 
+    /** Wider than MorePhones::isNumber(): a place may hold two numbers in its one field since before, and its save must not be refused for them. */
     public static function isPhone(mixed $value): bool
     {
-        return MorePhones::isNumber($value);
+        return MorePhones::hasPhoneShape($value);
     }
 
     /**

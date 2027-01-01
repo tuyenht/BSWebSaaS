@@ -281,12 +281,13 @@ final class GeneralSettingsStore
     /**
      * A Vietnamese number: 0 or +84 first, spaces and dots allowed, and at least 8 digits in its
      * national form (a leading 84 counts as the 0 it stands for: "+84 123 456" is too short).
+     * A service number (1900…) is not a main number here: it goes among the other ones (MorePhones).
      */
     public static function isPhone(string $value): bool
     {
         $national = (string) preg_replace('/\A84/', '0', (string) preg_replace('/\D/', '', $value));
 
-        return preg_match('/\A(0|\+84)[0-9\s.]{8,13}\z/', $value) === 1 && strlen($national) >= 8;
+        return preg_match('/\A(0|\+84)[0-9 .]{8,13}\z/', $value) === 1 && strlen($national) >= 8;
     }
 
     public static function isEmail(string $value): bool
