@@ -496,6 +496,17 @@ final class SocialSettings extends Component
         $this->askOpen = true;
     }
 
+    /** @return array<string, list<string>> */
+    protected function storedFields(): array
+    {
+        return array_combine(self::PROVIDERS, array_map(static fn (string $provider): array => ['on.'.$provider, 'apps.'.$provider], self::PROVIDERS));
+    }
+
+    protected function loadStored(): void
+    {
+        $this->load();
+    }
+
     private function load(): void
     {
         // The linked accounts of every provider in one query (live: no counter yet).

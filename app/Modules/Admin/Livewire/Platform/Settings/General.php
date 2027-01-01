@@ -157,6 +157,19 @@ final class General extends Component
         return $out;
     }
 
+    /** @return array<string, list<string>> */
+    protected function storedFields(): array
+    {
+        $fields = array_merge(...array_values(self::GROUPS));
+
+        return array_combine($fields, array_map(static fn (string $field): array => ['form.'.$field], $fields));
+    }
+
+    protected function loadStored(): void
+    {
+        $this->load();
+    }
+
     /** The values in force, and the save bar's baseline with them. */
     private function load(): void
     {
