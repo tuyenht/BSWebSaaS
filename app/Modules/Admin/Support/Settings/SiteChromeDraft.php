@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Settings;
 
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Shared\Support\Slugger;
-use App\Modules\Theme\Chrome\StorefrontChrome;
 
 /**
  * The «Đầu trang & chân trang» screen's form, to and from what `storefront.header` and
@@ -28,10 +26,6 @@ final class SiteChromeDraft
     public const array SHOWS = ['xs' => ['xs', null], 'sm' => ['sm', null], 'md' => ['md', null], 'lg' => ['lg', null], 'lg+md' => ['lg', 'md']];
 
     public const string SHOW_OTHER = 'other';
-
-    public const array BRANCH_TEXTS = ['title', 'full_name', 'locality', 'name', 'address'];
-
-    public const array BRANCH_VALUES = ['area_m2', 'phone', 'map_url', 'map_query', 'lat', 'lng'];
 
     /** The form's footer texts → where the setting keeps them. */
     public const array FOOTER_TEXTS = ['about' => 'about', 'issuer' => 'legal.license_issuer', 'holder' => 'copyright.holder', 'credit' => 'credit.label'];
@@ -121,29 +115,6 @@ final class SiteChromeDraft
         }
 
         return $out;
-    }
-
-    /**
-     * @param  list<string>  $locales
-     * @param  array<int, string>  $pictures  library key by picture id
-     * @return array{row: array<string, mixed>, image: string}
-     */
-    public static function branchRow(mixed $item, array $locales, array $pictures): array
-    {
-        $item = Cast::arr($item);
-        $row = [];
-        foreach (self::BRANCH_TEXTS as $field) {
-            $row[$field] = self::texts($item[$field] ?? null, $locales);
-        }
-        foreach (self::BRANCH_VALUES as $field) {
-            $value = $item[$field] ?? null;
-            // json_encode writes the shortest number that reads back the same (21.0655337), a cast does not
-            $row[$field] = is_int($value) || is_float($value) ? (string) json_encode($value) : Cast::string($value);
-        }
-        $row['approximate'] = ($item['approximate'] ?? false) === true;
-        $image = $item['image_media_id'] ?? null;
-
-        return ['row' => $row, 'image' => is_int($image) ? ($pictures[$image] ?? '') : ''];
     }
 
     /**
@@ -291,70 +262,6 @@ final class SiteChromeDraft
         return $items;
     }
 
-    /**
-     * A branch as stored, with the row's changes in it (its key is newKey()'s to give).
-     *
-     * @param  array<array-key, mixed>  $stored  the item it was read from, [] for a new one
-     * @param  array<string, mixed>  $row
-     * @param  array<string, mixed>|null  $loaded  the row as it was read, null for a new one
-     * @param  string|null  $image  the library key of a picture chosen on the screen, null when none was
-     * @return array<string, mixed>
-     */
-    public static function branchItem(array $stored, array $row, ?array $loaded, ?string $image, string $default): array
-    {
-        /** @var array<string, mixed> $item */
-        $item = $stored;
-        foreach (self::BRANCH_TEXTS as $field) {
-            $was = Cast::arr($loaded[$field] ?? null);
-            if (! self::same($row[$field] ?? null, $loaded[$field] ?? null)) {
-                self::set($item, $field, self::mergeText($stored[$field] ?? null, Cast::arr($row[$field] ?? null), $was, $default));
-            }
-        }
-        foreach (self::BRANCH_VALUES as $field) {
-            if (self::same($row[$field] ?? null, $loaded[$field] ?? '')) {
-                continue;
-            }
-            $value = trim(Cast::string($row[$field] ?? null));
-            self::set($item, $field, match (true) {
-                $value === '' => null,
-                $field === 'area_m2' => self::whole($value),
-                $field === 'lat', $field === 'lng' => preg_match('/\A-?\d{1,3}(?:\.\d{1,7})?\z/', $value) === 1 ? (float) $value : $value,
-                default => $value,
-            });
-        }
-        if (($row['approximate'] ?? false) !== ($loaded['approximate'] ?? false)) {
-            $item['approximate'] = ($row['approximate'] ?? null) === true;
-        }
-        if ($image !== null) {
-            $item['image_media_id'] = $image;
-        }
-
-        return $item;
-    }
-
-    /**
-     * A new branch's key: its title as a slug, made unique among $taken.
-     *
-     * @param  list<string>  $taken
-     */
-    public static function newKey(mixed $title, array $taken, string $default): string
-    {
-        $words = self::current($title, $default, $default);
-        if ($words === '') {
-            foreach (Cast::arr($title) as $text) {
-                $words = $words !== '' ? $words : trim(Cast::string($text));
-            }
-        }
-        $base = Slugger::make($words, $default, 36);
-        $base = preg_match(StorefrontChrome::BRANCH_KEY_PATTERN, $base) === 1 ? $base : 'chi-nhanh';
-        $key = $base;
-        for ($n = 2; in_array($key, $taken, true); $n++) {
-            $key = $base.'-'.$n;
-        }
-
-        return $key;
-    }
-
     /** The words a page in $locale shows (as StorefrontChrome reads them), '' for none. */
     public static function current(mixed $text, string $locale, string $default): string
     {
@@ -373,7 +280,7 @@ final class SiteChromeDraft
      * @param  list<string>  $locales
      * @return array<string, string>
      */
-    private static function texts(mixed $stored, array $locales): array
+    public static function texts(mixed $stored, array $locales): array
     {
         $out = [];
         foreach ($locales as $locale) {
@@ -390,7 +297,7 @@ final class SiteChromeDraft
      * @param  array<array-key, mixed>  $loaded
      * @return array<array-key, mixed>|null
      */
-    private static function mergeText(mixed $stored, array $draft, array $loaded, string $default): ?array
+    public static function mergeText(mixed $stored, array $draft, array $loaded, string $default): ?array
     {
         return self::putText($stored, self::textChanges($draft, $loaded), $default);
     }
@@ -447,13 +354,13 @@ final class SiteChromeDraft
     }
 
     /** A whole number as typed, or the typed words for the check to refuse. */
-    private static function whole(string $value): int|string
+    public static function whole(string $value): int|string
     {
         return preg_match('/\A\d{1,9}\z/', $value) === 1 ? (int) $value : $value;
     }
 
     /** @param  array<string, mixed>  $item */
-    private static function set(array &$item, string $field, mixed $value): void
+    public static function set(array &$item, string $field, mixed $value): void
     {
         if ($value === null) {
             unset($item[$field]);

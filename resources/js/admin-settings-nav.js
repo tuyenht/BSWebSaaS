@@ -127,6 +127,47 @@ function bsSetNav() {
     };
 }
 
+// The list of «Địa điểm & chi nhánh» (livewire/settings/places.blade.php): the box above a long list keeps the
+// rows whose words hold what is typed, and the server names what takes the focus after an action.
+function bsPlaceList() {
+    return {
+        q: '',
+
+        hit(el) {
+            const q = fold(this.q);
+
+            return q === '' || fold(el.dataset.find).includes(q);
+        },
+
+        get none() {
+            return fold(this.q) !== '' && ![...this.$root.querySelectorAll('[data-find]')].some((el) => this.hit(el));
+        },
+
+        // The first of the named controls that is there and can be used.
+        focusOn(ids) {
+            this.$nextTick(() => {
+                const el = ids.map((id) => document.getElementById(id)).find((one) => one && !one.disabled);
+                el?.focus();
+                el?.scrollIntoView({ block: 'nearest' });
+            });
+        },
+
+        // The first field in error; the server opens its row when none is on the page.
+        firstError(asked) {
+            this.q = '';
+            this.$nextTick(() => {
+                const el = this.$root.querySelector('[aria-invalid=true]');
+                if (el) {
+                    el.focus();
+                    el.scrollIntoView({ block: 'center' });
+                } else if (!asked) {
+                    this.$wire.showError();
+                }
+            });
+        },
+    };
+}
+
 const syncList = () => {
     const on = window.location.hash === LIST_HASH && document.querySelector('[data-set-shell]') !== null;
     document.documentElement.toggleAttribute('data-set-list', on);
@@ -144,4 +185,5 @@ syncList();
 
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('bsSetNav', bsSetNav);
+    window.Alpine.data('bsPlaceList', bsPlaceList);
 });
