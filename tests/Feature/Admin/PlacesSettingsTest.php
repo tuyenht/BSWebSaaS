@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Livewire\Settings\Places;
 use App\Modules\Admin\Support\Settings\BranchList;
+use App\Modules\Admin\Support\Settings\SetPlaces;
+use App\Modules\Admin\Support\Settings\SetSiteChrome;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
@@ -14,6 +16,7 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontChrome;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
@@ -319,6 +322,50 @@ it('puts a picture of the library on a place by its key, never its row id', func
     expect($stored[1]['image_media_id'])->toBe($new->id)->and($stored[0])->toEqual($footer['factories'][0]);
 });
 
+it('takes no picture of another website and none from the trash', function (): void {
+    $footer = placesScreenAwkward();
+    $theirs = placesScreenPicture('cua-site-hai', site: 2);
+    $binned = placesScreenPicture('da-xoa');
+    app(Tenancy::class)->enter(1, fn () => $binned->delete());
+
+    placesScreenOn(function (Testable $lw) use ($theirs, $binned): void {
+        $id = $lw->instance()->order[1];
+        foreach ([$theirs, $binned] as $media) {
+            $lw->call('chooseImage', $id)->call('pickImage', $media->id);
+            expect($lw->instance()->images)->not->toHaveKey($id);
+        }
+        $lw->call('save')->assertReturned(true);
+    });
+    expect(placesScreenFooter())->toEqual($footer)->and(placesScreenAudits())->toBe(0);
+});
+
+it('shows a text that is too long in the language it is too long in', function (string $how): void {
+    placesScreenEnglish();
+    placesScreenAwkward();
+    placesScreenOn(function (Testable $lw) use ($how): void {
+        $a = $lw->instance()->order[0];
+        $lw->set("places.{$a}.address", ['vi' => 'Số 5 Lê Lợi', 'en' => str_repeat('a', StorefrontChrome::MAX_FOOTER_TEXT + 1)])
+            ->call('save')->assertReturned(false)->assertHasErrors("places.{$a}.address")->assertSet('open', $a)->assertSet('locale', 'en');
+        if ($how === 'later') {
+            $lw->call('setLocale', 'vi')->call('close')->call('showError')->assertSet('open', $a)->assertSet('locale', 'en');
+        }
+    });
+})->with(['at the save' => 'save', 'when its row is opened again' => 'later']);
+
+it('leaves the writing of the places to who may change the settings, whoever calls it', function (): void {
+    $footer = placesScreenAwkward();
+    $this->actingAs(placesScreenMember(['media.view']));
+    $seen = SetSiteChrome::fingerprint($footer['factories']);
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => app(SetPlaces::class)->handle([['key' => 'kho', 'title' => ['vi' => 'Kho']]], $seen)))->toThrow(AuthorizationException::class);
+    expect(placesScreenFooter())->toEqual($footer)->and(placesScreenAudits())->toBe(0);
+});
+
+it('saves a list an older writer stored under numbers of its own', function (): void {
+    placesScreenPut(['about' => 'Cũ', 'factories' => ['1' => ['key' => 'kho', 'title' => ['vi' => 'Kho']], '4' => ['key' => 'xuong', 'title' => ['vi' => 'Xưởng']]]]);
+    placesScreenOn(fn (Testable $lw) => $lw->set("places.{$lw->instance()->order[1]}.phone", '0912 345 678')->call('save')->assertHasNoErrors()->assertReturned(true));
+    expect(placesScreenFooter()['factories'])->toEqual([['key' => 'kho', 'title' => ['vi' => 'Kho']], ['key' => 'xuong', 'title' => ['vi' => 'Xưởng'], 'phone' => '0912 345 678']]);
+});
+
 it('opens the library only for a member who may see it', function (): void {
     placesScreenAwkward();
     placesScreenOn(fn (Testable $lw) => $lw->call('toggle', $lw->instance()->order[1])->assertSee('Chưa chọn ảnh')->assertDontSee('Chọn từ thư viện ảnh')
@@ -359,6 +406,7 @@ it('refuses every action and every field once the right is gone, and writes noth
 })->with([
     ['save', []], ['resetChanges', []], ['retry', []], ['setLocale', ['vi']], ['add', []], ['toggle', ['b0']], ['close', []], ['move', ['b0', 1]],
     ['remove', ['b0']], ['undoRemove', []], ['typeCoordinates', ['b0']], ['chooseImage', ['b0']], ['showError', []], ['$set', ['places.b0.phone', '1']],
+    ['dismissToast', []], ['openImagePicker', ['single']], ['closeImagePicker', []], ['pickImage', [1]], ['$set', ['pickerSearch', 'kho']],
 ]);
 
 it('takes from the browser only the fields of its own rows', function (): void {

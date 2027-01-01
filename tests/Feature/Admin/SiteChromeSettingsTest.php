@@ -16,6 +16,7 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\StorefrontChrome;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
@@ -510,6 +511,15 @@ it('asks before the first save turns a classic header or footer into the rich on
     'header' => ['header.text_size', true, 'header'],
     'footer' => ['footer.about.vi', 'Gia công cơ khí', 'footer'],
 ]);
+
+it('asks the same of a website that has only saved its places, whose footer is still the classic one', function (): void {
+    chromeScreenPut('footer', ['factories' => [['key' => 'kho', 'title' => ['vi' => 'Kho']]], StorefrontChrome::PLACES_ONLY => true]);
+    chromeScreenOn(function (Testable $lw): void {
+        $lw->assertSet('mainMenuLinks', true)->set('footer.about.vi', 'Gia công cơ khí')->call('save')->assertReturned(false)->assertSet('askFirst', true)
+            ->assertSee(__('admin.chrome.first_footer'))->call('confirmFirst')->assertReturned(true);
+    });
+    expect(StorefrontChrome::hasFooter(chromeScreenGet('footer')))->toBeTrue()->and(chromeScreenGet('footer')['factories'])->toHaveCount(1);
+});
 
 it('checks the fields before it asks, and again when the answer comes', function (): void {
     chromeScreenOn(function (Testable $lw): void {

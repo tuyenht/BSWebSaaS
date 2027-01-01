@@ -132,6 +132,7 @@ function bsSetNav() {
 function bsPlaceList() {
     return {
         q: '',
+        turn: 0, // counts the changes of the list, so `none` is worked out again after one
 
         hit(el) {
             const q = fold(this.q);
@@ -140,13 +141,14 @@ function bsPlaceList() {
         },
 
         get none() {
-            return fold(this.q) !== '' && ![...this.$root.querySelectorAll('[data-find]')].some((el) => this.hit(el));
+            return this.turn >= 0 && fold(this.q) !== '' && ![...this.$root.querySelectorAll('[data-find]')].some((el) => this.hit(el));
         },
 
-        // The first of the named controls that is there and can be used.
+        // The first of the named controls that is shown and can be used (a row the search leaves out is hidden).
         focusOn(ids) {
             this.$nextTick(() => {
-                const el = ids.map((id) => document.getElementById(id)).find((one) => one && !one.disabled);
+                this.turn++;
+                const el = ids.map((id) => document.getElementById(id)).find((one) => one && !one.disabled && one.offsetParent !== null);
                 el?.focus();
                 el?.scrollIntoView({ block: 'nearest' });
             });

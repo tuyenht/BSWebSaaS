@@ -54,6 +54,7 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\ContentSectionCategory;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use App\Modules\Theme\Theming\StorefrontSettings;
@@ -368,6 +369,10 @@ final class Applier
         }
         if ($planned->item->key === Planner::HEADING_ITEM) {
             $value = HeadingDecorInput::fields($value); // keys the item does not own are carried from the live value
+        }
+
+        if ($planned->item->key === 'setting:storefront.footer' && array_diff(array_keys($planned->desired), ['factories', StorefrontChrome::PLACES_ONLY]) !== []) {
+            unset($value[StorefrontChrome::PLACES_ONLY]); // the pack sets the footer itself, not only the places: it shows from now on
         }
 
         $saved = SiteSetting::query()->updateOrCreate(['group_name' => $group, 'key' => $name], ['value' => $value]);

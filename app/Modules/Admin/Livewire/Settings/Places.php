@@ -262,6 +262,7 @@ final class Places extends Component
             foreach ($this->errorKeys() as $key) {
                 if (str_starts_with($key, "places.{$id}.")) {
                     $this->open = $id;
+                    $this->showLanguageOf($key);
                     $this->dispatch('places-first-error', asked: true);
 
                     return;
@@ -492,20 +493,38 @@ final class Places extends Component
         foreach ($problems as $field => $message) {
             $this->addError($field, $message);
         }
-        $first = explode('.', array_key_first($problems));
-        $id = $first[1] ?? '';
+        $first = array_key_first($problems);
+        $id = explode('.', $first)[1] ?? '';
         if (isset($this->places[$id])) {
             $this->open = $id;
-            $default = app(SiteLocale::class)->default();
-            $title = Cast::arr($this->places[$id]['title'] ?? null);
-            if (($first[2] ?? '') === 'title' && trim(Cast::string($title[$default] ?? null)) === '') {
-                $this->locale = $default;   // the name that is missing is the main language's
-            }
+            $this->showLanguageOf($first);
         }
         $this->notify(__('admin.places.toast_invalid', ['count' => count($problems)]), 'error');
         $this->dispatch('places-first-error', asked: true);
 
         return false;
+    }
+
+    /** A field in error is shown in the language its words are wrong in, not in one where they look right. */
+    private function showLanguageOf(string $key): void
+    {
+        $parts = explode('.', $key);
+        $field = $parts[2] ?? '';
+        if (! in_array($field, PlaceDraft::TEXTS, true)) {
+            return;
+        }
+        $texts = array_map(static fn (mixed $text): string => trim(Cast::string($text)), Cast::arr(Cast::arr($this->places[$parts[1]] ?? null)[$field] ?? null));
+        $locales = app(SiteLocale::class);
+        $default = $locales->default();
+        if ($field === 'title' && ($texts[$default] ?? '') === '') {
+            $this->locale = $default;   // the name that is missing is the main language's
+
+            return;
+        }
+        $wrong = array_values(array_filter($locales->enabled(), static fn (string $code): bool => mb_strlen($texts[$code] ?? '') > StorefrontChrome::MAX_FOOTER_TEXT));
+        if ($wrong !== [] && ! in_array($this->locale, $wrong, true)) {
+            $this->locale = $wrong[0];
+        }
     }
 
     /** @return list<string> the fields that show an error */

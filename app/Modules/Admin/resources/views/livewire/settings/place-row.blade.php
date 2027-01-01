@@ -61,7 +61,7 @@
                     @php $err = $errors->first("places.$id.$field"); @endphp
                     <div @class(['col-span-full' => $field === 'address'])>
                         <label class="{{ $lab }}" for="pl-{{ $id }}-{{ $field }}"><span>{{ __('admin.places.f.'.$field) }}</span>@if ($field === 'title')<span class="text-danger-text" aria-hidden="true">*</span>@endif @if ($many)<span class="rounded border border-border-strong px-1.5 py-0.5 text-caption leading-[1.3] font-semibold text-text" title="{{ __('admin.places.per_lang') }}">{{ LangName::short($locale) }}</span>@endif</label>
-                        <input id="pl-{{ $id }}-{{ $field }}" type="text" class="field {{ $input }}" wire:key="pl-{{ $id }}-{{ $field }}-{{ $locale }}" wire:model.live.blur="places.{{ $id }}.{{ $field }}.{{ $locale }}" @if ($field === 'title') aria-required="true" @endif placeholder="{{ __('admin.places.ph.'.$field) }}" @if ($err !== '') aria-invalid="true" @endif @if ($err !== '' || $hinted) aria-describedby="pl-{{ $id }}-{{ $field }}-d" @endif>
+                        <input id="pl-{{ $id }}-{{ $field }}" type="text" class="field {{ $input }}" wire:key="pl-{{ $id }}-{{ $field }}-{{ $locale }}" wire:model.blur.live.blur="places.{{ $id }}.{{ $field }}.{{ $locale }}" @if ($field === 'title') aria-required="true" @endif placeholder="{{ __('admin.places.ph.'.$field) }}" @if ($err !== '') aria-invalid="true" @endif @if ($err !== '' || $hinted) aria-describedby="pl-{{ $id }}-{{ $field }}-d" @endif>
                         @if ($err !== '')<x-bs-admin::field-error id="pl-{{ $id }}-{{ $field }}-d" class="mt-1">{{ $err }}</x-bs-admin::field-error>@elseif ($hinted)<p id="pl-{{ $id }}-{{ $field }}-d" class="{{ $hint }}">{{ __('admin.places.hint.'.$field) }}</p>@endif
                     </div>
                 @endforeach
@@ -71,7 +71,7 @@
                     @php $err = $errors->first("places.$id.$field"); @endphp
                     <div>
                         <label class="{{ $lab }}" for="pl-{{ $id }}-{{ $field }}">{{ __('admin.places.f.'.$field) }}</label>
-                        <input id="pl-{{ $id }}-{{ $field }}" type="text" class="field {{ $input }}" wire:model.live.blur="places.{{ $id }}.{{ $field }}" placeholder="{{ $ph }}" @foreach ($extra as $a => $v) {{ $a }}="{{ $v }}" @endforeach @if ($err !== '') aria-invalid="true" @endif aria-describedby="pl-{{ $id }}-{{ $field }}-d">
+                        <input id="pl-{{ $id }}-{{ $field }}" type="text" class="field {{ $input }}" wire:model.blur.live.blur="places.{{ $id }}.{{ $field }}" placeholder="{{ $ph }}" @foreach ($extra as $a => $v) {{ $a }}="{{ $v }}" @endforeach @if ($err !== '') aria-invalid="true" @endif aria-describedby="pl-{{ $id }}-{{ $field }}-d">
                         @if ($err !== '')<x-bs-admin::field-error id="pl-{{ $id }}-{{ $field }}-d" class="mt-1">{{ $err }}</x-bs-admin::field-error>@else<p id="pl-{{ $id }}-{{ $field }}-d" class="{{ $hint }}">{{ __('admin.places.hint.'.$field) }}</p>@endif
                     </div>
                 @endforeach
@@ -93,7 +93,7 @@
                         @php $err = $errors->first("places.$id.$field"); @endphp
                         <div wire:key="pl-{{ $id }}-{{ $field }}-box">
                             <label class="{{ $lab }}" for="pl-{{ $id }}-{{ $field }}"><span>{{ __('admin.places.f.'.$field) }}</span>@if ($field === 'map_query')<span class="ms-auto text-caption font-normal tabular-nums {{ $queryLen > BranchList::MAX_MAP_QUERY ? 'text-danger-text' : 'text-text-muted' }}">{{ $queryLen }}/{{ BranchList::MAX_MAP_QUERY }}</span>@endif</label>
-                            <input id="pl-{{ $id }}-{{ $field }}" type="text" class="field {{ $input }}" wire:model.live.blur="places.{{ $id }}.{{ $field }}" placeholder="{{ $ph }}" @foreach ($extra as $a => $v) {{ $a }}="{{ $v }}" @endforeach @if ($err !== '') aria-invalid="true" @endif aria-describedby="pl-{{ $id }}-{{ $field }}-d">
+                            <input id="pl-{{ $id }}-{{ $field }}" type="text" class="field {{ $input }}" wire:model.blur.live.blur="places.{{ $id }}.{{ $field }}" placeholder="{{ $ph }}" @foreach ($extra as $a => $v) {{ $a }}="{{ $v }}" @endforeach @if ($err !== '') aria-invalid="true" @endif aria-describedby="pl-{{ $id }}-{{ $field }}-d">
                             @if ($err !== '')<x-bs-admin::field-error id="pl-{{ $id }}-{{ $field }}-d" class="mt-1">{{ $err }}</x-bs-admin::field-error>@else<p id="pl-{{ $id }}-{{ $field }}-d" class="{{ $hint }}">{{ __('admin.places.hint.'.$field) }}@if ($field === 'map_url' && $mapHosts !== '') {{ __('admin.places.hint.map_url_hosts', ['hosts' => $mapHosts]) }}@endif</p>@endif
                         </div>
                     @endforeach

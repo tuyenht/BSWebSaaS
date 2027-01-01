@@ -9,6 +9,12 @@ globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 const doc = dom.window.document;
 dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+// jsdom lays nothing out: an element counts as shown unless it, or what holds it, is display:none
+Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetParent', {
+    get() {
+        return this.closest('[style*="display: none"]') ? null : (this.parentElement ?? null);
+    },
+});
 const parts = {};
 dom.window.Alpine = { data: (name, make) => { parts[name] = make; } };
 await import('../../resources/js/admin-settings-nav.js');
@@ -50,6 +56,26 @@ test('the first named control that can be used takes the focus', () => {
     assert.equal(doc.activeElement.id, 'down');
     it.focusOn(['gone']);
     assert.equal(doc.activeElement.id, 'down');
+});
+
+test('a control of a row the search leaves out is passed over', () => {
+    const { it } = list('<div style="display: none"><button id="next">a</button></div><button id="add">b</button>');
+    it.focusOn(['next', 'add']);
+    assert.equal(doc.activeElement.id, 'add');
+});
+
+test('«nothing found» is worked out again once the only match is removed', () => {
+    const { it, rows } = list(`${ROWS}<button id="add">b</button>`);
+    it.q = 'da nang';
+    const reads = [];
+    const watched = new Proxy(it, { get: (on, name, self) => (reads.push(name), Reflect.get(on, name, self)) });
+    assert.equal(watched.none, false);
+    assert.ok(reads.includes('turn'), 'Alpine redraws only what was read');
+    const before = it.turn;
+    rows[1].remove();
+    it.focusOn(['add']);
+    assert.notEqual(it.turn, before);
+    assert.equal(it.none, true);
 });
 
 test('the first field in error takes the focus; with none on the page the server is asked once', () => {
