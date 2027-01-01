@@ -276,7 +276,7 @@ final class Places extends Component
         foreach ($this->order as $id) {
             foreach ($this->errorKeys() as $key) {
                 if (str_starts_with($key, "places.{$id}.")) {
-                    $this->openRow($id);
+                    $this->openRow($id, toMend: true);
                     $this->showLanguageOf($key);
                     $this->dispatch('places-first-error', asked: true);
 
@@ -415,19 +415,22 @@ final class Places extends Component
     }
 
     /** One row open, or none (''); its words come to the page, to be changed. */
-    private function openRow(string $id): void
+    private function openRow(string $id, bool $toMend = false): void
     {
         $this->byHand = '';
-        if ($id === '' || $this->bringRow($id)) {
+        if ($id === '' || $this->bringRow($id, $toMend)) {
             $this->open = $id;
         }
     }
 
-    /** The words of a row come to the page, to be changed; false when they cannot, and a message says why. */
-    private function bringRow(string $id): bool
+    /**
+     * The words of a row come to the page, to be changed; false when they cannot, and a message says why. A row
+     * that keeps the save from going through ($toMend) always comes: «save first» would be no way out of it.
+     */
+    private function bringRow(string $id, bool $toMend = false): bool
     {
         if (! isset($this->places[$id])) {
-            if ($this->draftIsFull()) {
+            if (! $toMend && $this->draftIsFull()) {
                 return false;
             }
             $row = $this->rowOf($id);
@@ -537,7 +540,7 @@ final class Places extends Component
                 ? PlaceDraft::item($item, $this->places[$id], $this->loadedRow($id), $image !== '' && $image !== ($was[$id] ?? '') ? $image : null, $default)
                 : $item;
         }
-        // also the keys of the places taken off in this visit: what pointed at one of them must not show a new one
+        // also the keys of the places taken off since the last save: what pointed at one of them must not show a new one
         $taken = array_values(array_unique([...array_map(strval(...), array_keys($stored)), ...array_filter(array_column($items, 'key'), is_string(...))]));
         foreach ($items as $id => $item) {
             if (! isset($this->origin[$id])) {
@@ -607,7 +610,7 @@ final class Places extends Component
         $first = array_key_first($problems);
         $id = explode('.', $first)[1] ?? '';
         if ($this->place($id) !== null) {
-            $this->openRow($id);
+            $this->openRow($id, toMend: true);
             $this->showLanguageOf($first);
         }
         $this->notify(__('admin.places.toast_invalid', ['count' => count($problems)]), 'error');

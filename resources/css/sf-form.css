@@ -1024,6 +1024,8 @@
     grid-auto-rows: max-content;
     max-height: 14rem;
     overflow-y: auto;
+    /* room for the outline of a choice the arrow keys bring into the box */
+    scroll-padding: 0.25rem;
 }
 
 @media (min-width: 640px) {
