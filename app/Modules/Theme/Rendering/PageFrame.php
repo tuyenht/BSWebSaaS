@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Theme\Rendering;
 
+use App\Modules\Shared\Support\Cast;
+
 /**
  * «Khung trang»: what stands around the content of one page — the header, the footer, a bar of links to
  * the page's sections and a side column. One choice per page, the same in every language, kept in the
@@ -93,9 +95,7 @@ final class PageFrame
      */
     public static function drawn(string $part): array
     {
-        $now = config('storefront.page_frame.'.$part);
-
-        return array_values(array_intersect($part === 'head' ? self::HEADS : self::FOOTS, is_array($now) ? $now : []));
+        return array_values(array_intersect($part === 'head' ? self::HEADS : self::FOOTS, Cast::strings(config('storefront.page_frame.'.$part))));
     }
 
     /**

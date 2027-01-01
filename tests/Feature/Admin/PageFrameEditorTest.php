@@ -108,7 +108,7 @@ it('offers only the headers and footers the website is really drawn with, and st
     app(Tenancy::class)->enter(1, function () use ($user): void {
         $form = pgFrEdForm($user, pgFrEdPage(pgFrEdBlocks('Một')))->call('openBuilder');
         foreach (PageFrame::PRESETS as $name => $own) {
-$frame = PageFrame::read($own);
+            $frame = PageFrame::read($own);
             $drawn = in_array($frame['head'], PageFrame::drawn('head'), true) && in_array($frame['foot'], PageFrame::drawn('foot'), true);
             $drawn ? $form->assertSeeHtml('data-frame-pick="'.$name.'"')->assertSeeHtml('<option value="'.$name.'"') : $form->assertDontSeeHtml('data-frame-pick="'.$name.'"')->assertDontSeeHtml('<option value="'.$name.'"');
             $before = $form->get('pageFrame');
