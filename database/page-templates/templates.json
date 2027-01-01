@@ -1,1235 +1,12 @@
 {
  "items": [
   {
-   "key": "template:av-home",
-   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
-   "label": "Trang chủ",
-   "desc": "Trang / · 9 khối",
-   "icon": "ri-home-4-line",
-   "body": {
-    "vi": [
-     {
-      "type": "hero_slider",
-      "props": {
-       "slides": [
-        {
-         "image_url": {
-          "media": "hero-1"
-         },
-         "heading": "CÔNG NGHỆ HIỆN ĐẠI - TIÊU CHUẨN TOÀN CẦU",
-         "subheading": "Hệ thống máy móc CNC, gia công đúng dung sai trên bản vẽ cho từng sản phẩm.",
-         "cta_label": "Yêu cầu báo giá",
-         "cta_url": "/lien-he",
-         "cta2_label": "Xem sản phẩm",
-         "cta2_url": "/san-pham"
-        },
-        {
-         "image_url": {
-          "media": "hero-2"
-         },
-         "heading": "THIẾT KẾ & CHẾ TẠO JIG, ĐỒ GÁ",
-         "subheading": "Giải pháp tối ưu cho dây chuyền lắp ráp và kiểm tra sản phẩm trong ngành công nghiệp ô tô, điện tử.",
-         "cta_label": "Yêu cầu báo giá",
-         "cta_url": "/lien-he",
-         "cta2_label": "Xem sản phẩm",
-         "cta2_url": "/san-pham"
-        },
-        {
-         "image_url": {
-          "media": "hero-3"
-         },
-         "heading": "SẢN XUẤT KHUÔN MẪU CHẤT LƯỢNG CAO",
-         "subheading": "Chuyên gia công khuôn dập, khuôn ép nhựa, khuôn đúc áp lực với độ bền và tuổi thọ vượt trội.",
-         "cta_label": "Yêu cầu báo giá",
-         "cta_url": "/lien-he",
-         "cta2_label": "Xem sản phẩm",
-         "cta2_url": "/san-pham"
-        }
-       ],
-       "autoplay": 5,
-       "overlay": 60
-      }
-     },
-     {
-      "type": "about",
-      "props": {
-       "heading": "Chế tác tinh hoa – nâng tầm chính xác",
-       "paragraphs": [
-        ":brand tự hào mang đến các giải pháp toàn diện về thiết kế và gia công đồ gá, jig, khuôn mẫu và các chi tiết máy công nghệ cao.",
-        "Với đội ngũ kỹ sư dày dạn kinh nghiệm, hệ thống máy móc CNC hiện đại và quy trình quản lý chất lượng nghiêm ngặt theo tiêu chuẩn ISO 9001:2015, chúng tôi cam kết mỗi sản phẩm xuất xưởng đều đạt đúng dung sai trên bản vẽ, đáp ứng các yêu cầu kỹ thuật khắt khe của khách hàng trong và ngoài nước."
-       ],
-       "image_url": {
-        "media": "weld-2"
-       },
-       "links": [
-        {
-         "icon": "info",
-         "label": "Về chúng tôi",
-         "url": "/gioi-thieu"
-        },
-        {
-         "icon": "document",
-         "label": "Hồ sơ năng lực",
-         "url": "/ho-so-nang-luc"
-        },
-        {
-         "icon": "video",
-         "label": "Video xưởng",
-         "url": "/nha-xuong-may-moc#video"
-        },
-        {
-         "icon": "building",
-         "label": "Quy trình làm việc",
-         "url": "/nang-luc"
-        }
-       ],
-       "bg": "surface"
-      }
-     },
-     {
-      "type": "features",
-      "props": {
-       "heading": "Dịch vụ của chúng tôi",
-       "description": "Với đội ngũ kỹ sư giàu kinh nghiệm và hệ thống máy móc hiện đại, :brand cung cấp các giải pháp gia công toàn diện, đáp ứng các yêu cầu kỹ thuật khắt khe.",
-       "variant": "icon-cards",
-       "bg": "tint",
-       "layout": "auto",
-       "items": [
-        {
-         "title": "Thiết kế Jig & Đồ gá",
-         "icon": "lock",
-         "text": "Cung cấp các thiết kế đồ gá tối ưu, đảm bảo độ chính xác cao và công năng vượt trội cho dây chuyền.",
-         "url": "/thiet-ke-lap-trinh"
-        },
-        {
-         "title": "Gia công Phay & Tiện CNC",
-         "icon": "adjust",
-         "text": "Gia công phay, tiện CNC trên các vật liệu đa dạng, đáp ứng nhanh nhu cầu khách hàng, tăng năng suất sản xuất.",
-         "url": "/gia-cong-phay-tien-cnc"
-        },
-        {
-         "title": "Hàn & Lắp ráp cơ khí",
-         "icon": "wrench",
-         "text": "Thực hiện đa dạng các phương pháp hàn và lắp ráp cụm chi tiết với độ chính xác và thẩm mỹ cao.",
-         "url": "/han-lap-rap-co-khi"
-        },
-        {
-         "title": "Sản xuất chi tiết máy & OEM",
-         "icon": "machine",
-         "text": "Sản xuất các chi tiết máy, linh kiện thay thế theo yêu cầu bản vẽ kỹ thuật, đảm bảo chất lượng và tiến độ.",
-         "url": "/nang-luc"
-        }
-       ]
-      }
-     },
-     {
-      "type": "product_grid",
-      "props": {
-       "heading": "Sản phẩm tiêu biểu",
-       "description": "Các sản phẩm của chúng tôi là minh chứng cho năng lực kỹ thuật và cam kết về chất lượng, phục vụ các ngành công nghiệp đòi hỏi độ chính xác cao.",
-       "limit": 6,
-       "variant": "overlay",
-       "bg": "surface",
-       "view_all_label": "Xem tất cả sản phẩm",
-       "view_all_url": "/san-pham",
-       "layout": "auto"
-      }
-     },
-     {
-      "type": "features",
-      "props": {
-       "heading": "Năng lực triển khai vượt trội",
-       "description": "Mỗi dự án thành công là kết tinh của một quy trình làm việc chuyên nghiệp, từ khâu thiết kế đến kiểm soát chất lượng, đảm bảo mang lại giá trị tối ưu cho khách hàng.",
-       "variant": "top-rule",
-       "bg": "tint",
-       "items": [
-        {
-         "title": "Tư vấn & thiết kế 3D tối ưu",
-         "icon": "box",
-         "text": "Từ ý tưởng đến bản vẽ 3D chi tiết, chúng tôi mô phỏng và tối ưu hóa mọi khía cạnh để đảm bảo giải pháp hiệu quả và tiết kiệm chi phí."
-        },
-        {
-         "title": "Sản xuất chính xác trên hệ thống CNC",
-         "icon": "wrench",
-         "text": "Với dàn máy phay, tiện, cắt dây CNC, chúng tôi cam kết mọi chi tiết đều đạt dung sai kỹ thuật theo bản vẽ."
-        },
-        {
-         "title": "Lắp ráp & kiểm định chất lượng QA/QC",
-         "icon": "shield",
-         "text": "Quy trình lắp ráp chuyên nghiệp và kiểm định chất lượng nghiêm ngặt trước khi bàn giao."
-        }
-       ]
-      }
-     },
-     {
-      "type": "entry_grid",
-      "props": {
-       "heading": "Dự án nổi bật",
-       "description": "Những dự án thực tế là minh chứng rõ nét cho năng lực và cam kết của :brand về chất lượng.",
-       "taxonomy_slug": "du-an",
-       "limit": 8,
-       "variant": "project-cards",
-       "bg": "dark",
-       "view_all_label": "Xem tất cả dự án",
-       "view_all_url": "/du-an",
-       "layout": "auto"
-      }
-     },
-     {
-      "type": "entry_grid",
-      "props": {
-       "heading": "Tin tức & Sự kiện",
-       "description": "Luôn cập nhật những thông tin mới nhất về hoạt động của :brand cũng như các xu hướng nổi bật trong ngành cơ khí chế tạo.",
-       "taxonomy_slug": "tin-tuc",
-       "limit": 3,
-       "variant": "news-cards",
-       "view_all_label": "Xem tất cả tin tức",
-       "view_all_url": "/tin-tuc",
-       "layout": "auto",
-       "tabs": "auto"
-      }
-     },
-     {
-      "type": "cta",
-      "props": {
-       "heading": "Sẵn sàng nâng tầm dự án của bạn?",
-       "text": "Hãy để các chuyên gia của :brand tư vấn giải pháp cơ khí chính xác phù hợp.",
-       "button_label": "Liên hệ ngay",
-       "button_url": "/lien-he",
-       "variant": "rounded",
-       "button2_label": "Hotline: 0900 000 000",
-       "button2_url_do": {
-        "k": "tel",
-        "phone": "0900000000"
-       },
-       "extra_style": [
-        "pattern-cross"
-       ]
-      }
-     },
-     {
-      "type": "partners",
-      "props": {
-       "heading": "Đối tác tin cậy",
-       "bg": "tint",
-       "description": "Sự tin tưởng và hợp tác của các đối tác là động lực để chúng tôi không ngừng nỗ lực và phát triển.",
-       "layout": "slider",
-       "logos": [
-        {
-         "image_url": {
-          "media": "l1"
-         },
-         "name": "Đối tác 1"
-        },
-        {
-         "image_url": {
-          "media": "l2"
-         },
-         "name": "Đối tác 2"
-        },
-        {
-         "image_url": {
-          "media": "l3"
-         },
-         "name": "Đối tác 3"
-        },
-        {
-         "image_url": {
-          "media": "l4"
-         },
-         "name": "Đối tác 4"
-        },
-        {
-         "image_url": {
-          "media": "l5"
-         },
-         "name": "Đối tác 5"
-        },
-        {
-         "image_url": {
-          "media": "l6"
-         },
-         "name": "Đối tác 6"
-        }
-       ]
-      }
-     }
-    ]
-   }
-  },
-  {
-   "key": "template:av-gioi-thieu",
-   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
-   "label": "Giới thiệu",
-   "desc": "Trang /gioi-thieu · 8 khối",
-   "icon": "ri-information-line",
-   "body": {
-    "vi": [
-     {
-      "type": "page_header",
-      "props": {
-       "title": "Giới thiệu công ty",
-       "subtitle": "Thiết kế, chế tạo Jig & đồ gá, khuôn mẫu và gia công CNC",
-       "image_url": {
-        "media": "about-header"
-       }
-      }
-     },
-     {
-      "type": "stats",
-      "props": {
-       "variant": "floating",
-       "items": [
-        {
-         "kind": "years",
-         "value": 2019,
-         "suffix": "+",
-         "label": "Năm kinh nghiệm"
-        },
-        {
-         "kind": "number",
-         "value": 3,
-         "suffix": "",
-         "label": "Nhà máy sản xuất"
-        },
-        {
-         "kind": "number",
-         "value": 7300,
-         "suffix": "m²",
-         "label": "Diện tích nhà xưởng"
-        },
-        {
-         "kind": "number",
-         "value": 120,
-         "suffix": "+",
-         "label": "Kỹ sư & công nhân"
-        }
-       ]
-      }
-     },
-     {
-      "type": "about",
-      "props": {
-       "heading": "Thư ngỏ từ Ban lãnh đạo",
-       "paragraphs": [
-        "Kính gửi Quý Chủ đầu tư và Khách hàng!",
-        "Lời đầu tiên, thay mặt Ban lãnh đạo Công ty Cơ khí :brand, chúng tôi xin gửi lời chúc sức khỏe, thành đạt, hạnh phúc và lời cảm ơn chân thành tới Quý khách hàng đã, đang và sẽ hợp tác với công ty.",
-        "Được thành lập với sự năng động, sáng tạo và nỗ lực của tập thể cán bộ, công nhân viên, cùng sự hợp tác của Quý vị, :brand không ngừng lớn mạnh và phát triển trong lĩnh vực thiết kế và gia công đồ gá, khuôn mẫu.",
-        "Đội ngũ kỹ thuật viên của :brand giàu kinh nghiệm, có khả năng tư vấn chuyên sâu, tinh thần kỷ luật, đoàn kết và trách nhiệm cao trong chế tạo cơ khí chính xác, gia công khuôn mẫu và đồ gá. Với chiến lược tập trung đầu tư máy móc, trang thiết bị hiện đại cùng kinh nghiệm và ý tưởng sáng tạo trong thiết kế, chúng tôi luôn đáp ứng và làm hài lòng mọi nhu cầu của khách hàng.",
-        "Chúng tôi lấy chất lượng sản phẩm, dịch vụ và sự hài lòng của Quý khách hàng làm tôn chỉ hành động. Đồng hành cùng sự phát triển của :brand là sự thịnh vượng của Quý khách hàng; vì vậy :brand luôn chào đón sự hợp tác của các doanh nghiệp trên cả nước, trên cơ sở chia sẻ lợi ích và cùng hướng tới sự phát triển bền vững, lâu dài.",
-        "Chúng tôi hy vọng nhận được sự hợp tác của Quý vị.",
-        "Xin trân trọng cảm ơn!",
-        "Ban Giám đốc",
-        "Công ty Cơ khí :brand"
-       ],
-       "image_url": {
-        "media": "about-letter"
-       },
-       "variant": "letter",
-       "bg": "surface"
-      }
-     },
-     {
-      "type": "features",
-      "props": {
-       "heading": "Định hướng phát triển",
-       "description": "Với phương châm “Chính xác – Đúng hẹn – Tận tâm”, :brand phát triển theo bốn tiêu chí: chuyên nghiệp, chất lượng, uy tín, tiến bộ.",
-       "variant": "icon-head",
-       "bg": "tint",
-       "items": [
-        {
-         "title": "Tầm nhìn",
-         "text": "Trở thành công ty gia công cơ khí chính xác, thiết kế và gia công đồ gá, khuôn mẫu với trang thiết bị ngày càng hiện đại, tiên tiến. Cung cấp sản phẩm, dịch vụ chất lượng tốt, giá cả cạnh tranh và ngày càng thỏa mãn nhu cầu của khách hàng.",
-         "icon": "eye"
-        },
-        {
-         "title": "Sứ mệnh",
-         "text": "Thiết kế, thi công và sản xuất những sản phẩm có chất lượng tốt, an toàn, đảm bảo tiến độ và hiệu quả kinh tế. Phát huy cao nhất năng lực của đội ngũ cán bộ công nhân viên, cùng với chất lượng cuộc sống vật chất, tinh thần ngày càng được nâng cao.",
-         "icon": "users"
-        }
-       ]
-      }
-     },
-     {
-      "type": "features",
-      "props": {
-       "heading": "Giá trị cốt lõi",
-       "bg": "dark",
-       "items": [
-        {
-         "title": "Uy tín",
-         "text": "Uy tín là quan trọng nhất: nỗ lực đảm bảo chất lượng trên từng công trình, dịch vụ và cam kết đúng tiến độ thực hiện.",
-         "icon": "check"
-        },
-        {
-         "title": "Khách hàng là trọng tâm",
-         "text": "Đặt lợi ích của khách hàng lên đầu và coi sự hài lòng của khách hàng là thước đo thành công.",
-         "icon": "users"
-        },
-        {
-         "title": "Sáng tạo không ngừng",
-         "text": "Tạo sự khác biệt và bản sắc riêng trong từng sản phẩm, dịch vụ.",
-         "icon": "adjust"
-        },
-        {
-         "title": "Trách nhiệm",
-         "text": "Làm việc tận tụy và có trách nhiệm với những gì đã cam kết.",
-         "icon": "lock"
-        },
-        {
-         "title": "Hiệu quả",
-         "text": "Cải tiến liên tục kiến thức, kỹ năng để phục vụ khách hàng với hiệu suất cao nhất, mang lại lợi ích thiết thực.",
-         "icon": "cog"
-        },
-        {
-         "title": "An toàn",
-         "text": "Giữ an toàn cho người lao động và cho sản phẩm trong từng công đoạn, từ vận hành máy đến đóng gói giao hàng.",
-         "icon": "shield"
-        }
-       ],
-       "variant": "top-rule",
-       "heading_decor": "none"
-      }
-     },
-     {
-      "type": "about",
-      "props": {
-       "heading": "Nhà xưởng & máy móc",
-       "paragraphs": [
-        "Nhà xưởng [diện tích] m² tại [địa điểm], chuyên lắp ráp, hàn, dập và gia công cơ khí chính xác.",
-        "Xem địa chỉ từng nhà máy, danh mục máy móc và thiết bị đo kiểm."
-       ],
-       "image_url": {
-        "media": "factory-1"
-       },
-       "cta_label": "Xem nhà xưởng & máy móc",
-       "cta_url": "/nha-xuong-may-moc",
-       "variant": "showcase",
-       "bg": "surface"
-      }
-     },
-     {
-      "type": "about",
-      "props": {
-       "heading": "Cam kết chất lượng theo tiêu chuẩn quốc tế",
-       "paragraphs": [
-        "Hệ thống quản lý chất lượng của :brand được chứng nhận phù hợp tiêu chuẩn ISO 9001:2015.",
-        "Số chứng nhận: [Số chứng nhận] · Cấp bởi [Tổ chức chứng nhận]",
-        "Hiệu lực đến [ngày hết hạn]",
-        "Phạm vi: gia công rèn, dập, hàn; sản xuất đồ gá, khuôn mẫu"
-       ],
-       "image_url": null,
-       "anchor_id": "chung-chi",
-       "cta_label": "Tải hồ sơ năng lực",
-       "cta_url_do": {
-        "k": "file",
-        "file": null
-       }
-      }
-     },
-     {
-      "type": "cta",
-      "props": {
-       "heading": "Tham quan nhà máy",
-       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư :brand.",
-       "button_label": "Đặt lịch tham quan",
-       "button_url": "/lien-he",
-       "variant": "rounded",
-       "extra_style": [
-        "pattern-cross"
-       ]
-      }
-     }
-    ]
-   }
-  },
-  {
-   "key": "template:av-nha-xuong-may-moc",
-   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
-   "label": "Nhà xưởng & máy móc",
-   "desc": "Trang /nha-xuong-may-moc · 9 khối",
-   "icon": "ri-building-4-line",
-   "body": {
-    "vi": [
-     {
-      "type": "page_header",
-      "props": {
-       "title": "Nhà xưởng & máy móc",
-       "subtitle": "Hệ thống nhà xưởng, máy móc và thiết bị đo kiểm",
-       "image_url": {
-        "media": "factory-2"
-       }
-      }
-     },
-     {
-      "type": "branches",
-      "props": {
-       "heading": "Hệ thống nhà xưởng",
-       "layout": "auto",
-       "heading_decor": "line",
-       "heading_align": "left"
-      }
-     },
-     {
-      "type": "features",
-      "props": {
-       "heading": "Máy móc, thiết bị",
-       "items": [
-        {
-         "title": "Máy CNC",
-         "icon": "wrench",
-         "text": "4 máy cỡ lớn, kích thước bàn gia công tới X4200 × Y3200 × Z1000 mm (thêm 1 máy X4200 × Y3000 × Z1250 mm), 15 máy cỡ nhỏ X900 × Y450 × Z450 mm và 10 máy X800 × Y450 × Z400 mm."
-        },
-        {
-         "title": "Máy phay, máy mài",
-         "icon": "cog",
-         "text": "Máy phay giường X6000 × Y1500 × Z1000 mm, 10 máy phay nhỏ và 8 máy mài giường tới X3200 × Y1500 × Z1000 mm."
-        },
-        {
-         "title": "Máy tiện, khoan, taro",
-         "icon": "adjust",
-         "text": "4 máy tiện CNC, 3 máy tiện cơ, 5 máy khoan cần tới X1000 × Y1500 × Z1500 mm, 10 máy khoan nhỏ, 4 máy khoan taro và 5 máy taro."
-        },
-        {
-         "title": "Cắt dây, xung điện (EDM)",
-         "icon": "adjust",
-         "text": "10 máy cắt dây X900 × Y450 × Z300 mm và 2 máy xung X300 × Y250 × Z400 mm."
-        },
-        {
-         "title": "Hàn, dập",
-         "icon": "box",
-         "text": "6 máy hàn MAG, 4 robot hàn MIG/MAG, 3 máy hàn brazing, 4 máy dập 80 – 160 tấn, 1 máy chấn, 3 máy uốn, 3 máy khắc laze, 1 máy cắt tia nước và 1 máy phun bi, phun cát."
-        },
-        {
-         "title": "Thiết bị đo kiểm",
-         "icon": "check",
-         "text": "3 máy đo 3D CMM, 3 tay đo 3D Faro Arm và 1 máy đo C-track."
-        }
-       ],
-       "heading_decor": "line",
-       "heading_align": "left"
-      }
-     },
-     {
-      "type": "video",
-      "props": {
-       "heading": "Video & hình ảnh",
-       "url": "https://www.youtube.com/watch?v=FpYQc5zMLzM",
-       "poster": {
-        "media": "cnc-1"
-       },
-       "anchor_id": "video",
-       "heading_decor": "line",
-       "heading_align": "left",
-       "caption": "Nguồn kênh HackerspaceOL, giấy phép CC BY",
-       "spacing_top": "s",
-       "spacing_bottom": "s",
-       "player_width": "wide"
-      }
-     },
-     {
-      "type": "gallery",
-      "props": {
-       "heading": "Nhà xưởng",
-       "columns": "4",
-       "images": [
-        {
-         "image": {
-          "media": "factory-2"
-         },
-         "caption": "Khu gia công"
-        },
-        {
-         "image": {
-          "media": "n-new-materials"
-         },
-         "caption": "Kho vật tư"
-        },
-        {
-         "image": {
-          "media": "partners-header"
-         },
-         "caption": "Khu kỹ thuật"
-        }
-       ],
-       "heading_decor": "line",
-       "heading_align": "left",
-       "spacing_top": "s",
-       "spacing_bottom": "s",
-       "caption_style": "overlay"
-      }
-     },
-     {
-      "type": "gallery",
-      "props": {
-       "heading": "Máy móc",
-       "columns": "2",
-       "images": [
-        {
-         "image": {
-          "media": "p-cnc-milled"
-         },
-         "caption": "Trung tâm gia công CNC"
-        },
-        {
-         "image": {
-          "media": "cnc-2"
-         },
-         "caption": "Máy tiện CNC"
-        }
-       ],
-       "heading_decor": "line",
-       "heading_align": "left",
-       "spacing_top": "s",
-       "spacing_bottom": "s",
-       "caption_style": "overlay"
-      }
-     },
-     {
-      "type": "gallery",
-      "props": {
-       "heading": "Sản phẩm",
-       "columns": "4",
-       "images": [
-        {
-         "image": {
-          "media": "p-taplo-jig"
-         },
-         "caption": "Đồ gá lắp ráp"
-        },
-        {
-         "image": {
-          "media": "p-weld-jig-frame"
-         },
-         "caption": "Đồ gá hàn"
-        },
-        {
-         "image": {
-          "media": "pr-headlamp-jig"
-         },
-         "caption": "Trạm kiểm tra tự động"
-        }
-       ],
-       "heading_decor": "line",
-       "heading_align": "left",
-       "spacing_top": "s",
-       "spacing_bottom": "s",
-       "caption_style": "overlay"
-      }
-     },
-     {
-      "type": "quick_links",
-      "props": {
-       "heading": "Tìm hiểu thêm",
-       "variant": "pill",
-       "items": [
-        {
-         "icon": "license",
-         "label": "Chứng chỉ & thành tựu",
-         "url": "/chung-chi-thanh-tuu"
-        },
-        {
-         "icon": "link",
-         "label": "Đo kiểm & QA/QC",
-         "url": "/do-kiem-qa-qc"
-        },
-        {
-         "icon": "building",
-         "label": "Giới thiệu công ty",
-         "url": "/gioi-thieu"
-        }
-       ]
-      }
-     },
-     {
-      "type": "cta",
-      "props": {
-       "heading": "Tham quan nhà máy",
-       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư :brand.",
-       "button_label": "Đặt lịch tham quan",
-       "button_url": "/lien-he",
-       "variant": "rounded",
-       "extra_style": [
-        "pattern-cross"
-       ]
-      }
-     }
-    ]
-   }
-  },
-  {
-   "key": "template:av-chung-chi-thanh-tuu",
-   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
-   "label": "Chứng chỉ & thành tựu",
-   "desc": "Trang /chung-chi-thanh-tuu · 5 khối",
-   "icon": "ri-award-line",
-   "body": {
-    "vi": [
-     {
-      "type": "page_header",
-      "props": {
-       "title": "Chứng chỉ & thành tựu",
-       "subtitle": "Chứng nhận ISO 9001:2015, đối tác và các dự án :brand đã thực hiện",
-       "image_url": {
-        "media": "inspect-1"
-       }
-      }
-     },
-     {
-      "type": "about",
-      "props": {
-       "heading": "Chứng nhận ISO 9001:2015",
-       "paragraphs": [
-        "Hệ thống quản lý chất lượng của :brand được đánh giá và chứng nhận phù hợp với các yêu cầu của tiêu chuẩn ISO 9001:2015.",
-        "Số chứng nhận: [Số chứng nhận]",
-        "Tổ chức chứng nhận: [Tổ chức chứng nhận]",
-        "Hiệu lực: [từ ngày] – [đến ngày]",
-        "Phạm vi chứng nhận: gia công các sản phẩm rèn, dập, hàn; sản xuất các sản phẩm cơ khí: đồ gá, khuôn mẫu"
-       ],
-       "image_url": null,
-       "cta_label": "Xem máy móc & thiết bị đo kiểm",
-       "cta_url": "/nha-xuong-may-moc",
-       "anchor_id": "iso-9001"
-      }
-     },
-     {
-      "type": "partners",
-      "props": {
-       "heading": "Đối tác đã tin tưởng :brand",
-       "layout": "grid",
-       "logos": [
-        {
-         "image_url": {
-          "media": "l1"
-         },
-         "name": "Đối tác 1"
-        },
-        {
-         "image_url": {
-          "media": "l2"
-         },
-         "name": "Đối tác 2"
-        },
-        {
-         "image_url": {
-          "media": "l3"
-         },
-         "name": "Đối tác 3"
-        },
-        {
-         "image_url": {
-          "media": "l4"
-         },
-         "name": "Đối tác 4"
-        },
-        {
-         "image_url": {
-          "media": "l5"
-         },
-         "name": "Đối tác 5"
-        },
-        {
-         "image_url": {
-          "media": "l6"
-         },
-         "name": "Đối tác 6"
-        }
-       ]
-      }
-     },
-     {
-      "type": "entry_grid",
-      "props": {
-       "heading": "Dự án đã thực hiện",
-       "description": "Một số dự án Jig & đồ gá, khuôn mẫu và chi tiết máy :brand đã thực hiện cho khách hàng.",
-       "taxonomy_slug": "du-an",
-       "limit": 3,
-       "variant": "project-cards",
-       "view_all_label": "Xem tất cả dự án",
-       "view_all_url": "/du-an",
-       "layout": "auto"
-      }
-     },
-     {
-      "type": "cta",
-      "props": {
-       "heading": "Tham quan nhà máy",
-       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư :brand.",
-       "button_label": "Đặt lịch tham quan",
-       "button_url": "/lien-he",
-       "variant": "rounded",
-       "extra_style": [
-        "pattern-cross"
-       ]
-      }
-     }
-    ]
-   }
-  },
-  {
-   "key": "template:av-ho-so-nang-luc",
-   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
-   "label": "Hồ sơ năng lực & tài liệu",
-   "desc": "Trang /ho-so-nang-luc · 3 khối",
-   "icon": "ri-file-text-line",
-   "body": {
-    "vi": [
-     {
-      "type": "page_header",
-      "props": {
-       "title": "Hồ sơ năng lực & tài liệu",
-       "subtitle": "Tài liệu giúp bộ phận mua hàng đánh giá nhà cung cấp nhanh hơn",
-       "image_url": {
-        "media": "cad-1"
-       }
-      }
-     },
-     {
-      "type": "cta",
-      "props": {
-       "heading": "Hồ sơ năng lực :brand",
-       "text": "Thông tin công ty, thư ngỏ, tầm nhìn và giá trị cốt lõi, chứng nhận chất lượng, đối tác, sản phẩm tiêu biểu, nhà xưởng và danh sách máy móc, thiết bị.",
-       "button_label": "Tải hồ sơ năng lực",
-       "button_url_do": {
-        "k": "file",
-        "file": null
-       },
-       "side": "stats",
-       "side_items": [
-        {
-         "kind": "year",
-         "value": 2019,
-         "suffix": "",
-         "label": "Năm thành lập"
-        },
-        {
-         "kind": "number",
-         "value": 3,
-         "suffix": "",
-         "label": "Nhà máy"
-        },
-        {
-         "kind": "number",
-         "value": 7300,
-         "suffix": "m²",
-         "label": "Nhà xưởng"
-        }
-       ],
-       "extra_style": [
-        "pattern-cross"
-       ]
-      }
-     },
-     {
-      "type": "cta",
-      "props": {
-       "heading": "Tham quan nhà máy",
-       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư :brand.",
-       "button_label": "Đặt lịch tham quan",
-       "button_url": "/lien-he",
-       "variant": "rounded",
-       "extra_style": [
-        "pattern-cross"
-       ]
-      }
-     }
-    ]
-   }
-  },
-  {
-   "key": "template:av-doi-tac",
-   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
-   "label": "Đối tác",
-   "desc": "Trang /doi-tac · 4 khối",
-   "icon": "ri-shake-hands-line",
-   "body": {
-    "vi": [
-     {
-      "type": "page_header",
-      "props": {
-       "title": "Đối tác của chúng tôi",
-       "subtitle": "Cùng nhau xây dựng thành công bền vững",
-       "image_url": {
-        "media": "hero-2"
-       }
-      }
-     },
-     {
-      "type": "partners",
-      "props": {
-       "heading": "Những đối tác đã tin tưởng :brand",
-       "layout": "grid",
-       "logos": [
-        {
-         "image_url": {
-          "media": "l1"
-         },
-         "name": "Đối tác 1"
-        },
-        {
-         "image_url": {
-          "media": "l2"
-         },
-         "name": "Đối tác 2"
-        },
-        {
-         "image_url": {
-          "media": "l3"
-         },
-         "name": "Đối tác 3"
-        },
-        {
-         "image_url": {
-          "media": "l4"
-         },
-         "name": "Đối tác 4"
-        },
-        {
-         "image_url": {
-          "media": "l5"
-         },
-         "name": "Đối tác 5"
-        },
-        {
-         "image_url": {
-          "media": "l6"
-         },
-         "name": "Đối tác 6"
-        }
-       ],
-       "heading_decor": "none",
-       "mobile": "two",
-       "note": "Chỉ đưa logo đối tác đã đồng ý cho dùng tên. Đối tác chưa có tệp logo đủ nét sẽ hiện tên."
-      }
-     },
-     {
-      "type": "features",
-      "props": {
-       "heading": "Lĩnh vực khách hàng",
-       "description": "Jig, đồ gá, khuôn mẫu và chi tiết máy :brand chế tạo đang phục vụ dây chuyền sản xuất của các ngành:",
-       "items": [
-        {
-         "title": "Ô tô & xe máy",
-         "text": "Jig hàn khung, đồ gá kiểm tra thân vỏ, khuôn dập chi tiết."
-        },
-        {
-         "title": "Điện tử",
-         "text": "Jig kiểm tra, dây chuyền lắp ráp linh kiện."
-        },
-        {
-         "title": "Tự động hóa",
-         "text": "Máy chuyên dùng, hệ thống cấp phôi tự động."
-        },
-        {
-         "title": "Hàng không & chính xác",
-         "text": "Chi tiết máy gia công CNC dung sai chặt."
-        }
-       ],
-       "heading_decor": "none"
-      }
-     },
-     {
-      "type": "cta",
-      "props": {
-       "heading": "Hợp tác cùng :brand",
-       "text": "Doanh nghiệp cần nhà cung cấp gia công cơ khí, hoặc đơn vị muốn trở thành nhà cung cấp vật tư, thiết bị cho :brand.",
-       "button_label": "Tôi cần gia công",
-       "button_url": "/lien-he",
-       "button2_label": "Đăng ký nhà cung cấp",
-       "button2_url": "/lien-he",
-       "extra_style": [
-        "pattern-cross"
-       ],
-       "variant": "split"
-      }
-     }
-    ]
-   }
-  },
-  {
-   "key": "template:av-lien-he",
-   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
-   "label": "Liên hệ",
-   "desc": "Trang /lien-he · 3 khối",
-   "icon": "ri-map-pin-line",
-   "body": {
-    "vi": [
-     {
-      "type": "page_header",
-      "props": {
-       "title": "Liên hệ với chúng tôi",
-       "subtitle": "Chúng tôi luôn sẵn sàng lắng nghe và tư vấn giải pháp cho bạn",
-       "image_url": {
-        "media": "contact-header"
-       }
-      }
-     },
-     {
-      "type": "contact",
-      "props": {
-       "variant": "cards",
-       "phone": "0900 000 000",
-       "phone_label": "Điện thoại",
-       "zalo": "https://zalo.me/0900000000",
-       "zalo_label": "Nhắn tin, gửi bản vẽ",
-       "email": "[Email liên hệ]",
-       "email_label": "Email",
-       "address": "[Địa chỉ trụ sở]",
-       "address_label": "Trụ sở & Nhà máy"
-      }
-     },
-     {
-      "type": "form",
-      "props": {
-       "form_key": "contact",
-       "heading": "Gửi yêu cầu tư vấn",
-       "description": "Điền vào biểu mẫu bên dưới và chúng tôi sẽ liên hệ lại với bạn trong thời gian sớm nhất.",
-       "map_embed": "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d12503.468002335805!2d105.85833024594946!3d21.29902948043917!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x31351dc82e015dad%3A0xc3a6d44da6b27bb9!2zQ8O0bmcgdHkgY8ahIGtow60gQW4gVmluaA!5e0!3m2!1svi!2s!4v1762317872785!5m2!1svi!2s",
-       "map_source": "branches"
-      }
-     }
-    ]
-   }
-  },
-  {
-   "key": "template:av-cam-on",
-   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
-   "label": "Cảm ơn bạn",
-   "desc": "Trang /cam-on · 4 khối",
-   "icon": "ri-checkbox-circle-line",
-   "body": {
-    "vi": [
-     {
-      "type": "page_header",
-      "props": {
-       "title": "Cảm ơn bạn đã gửi yêu cầu!",
-       "subtitle": ":brand đã nhận thông tin. Kỹ sư phụ trách sẽ liên hệ lại với bạn trong thời gian sớm nhất.",
-       "mark": "check",
-       "pattern": "on"
-      }
-     },
-     {
-      "type": "process",
-      "props": {
-       "heading": "Bước tiếp theo",
-       "steps": [
-        {
-         "title": "Tiếp nhận & phân tích",
-         "text": "Kỹ sư xem bản vẽ, số lượng, vật liệu bạn gửi."
-        },
-        {
-         "title": "Liên hệ làm rõ",
-         "text": "Gọi điện hoặc Zalo để thống nhất yêu cầu kỹ thuật."
-        },
-        {
-         "title": "Gửi báo giá",
-         "text": "Báo giá chi tiết kèm tiến độ dự kiến qua email."
-        }
-       ],
-       "heading_decor": "none",
-       "variant": "numeral"
-      }
-     },
-     {
-      "type": "cta",
-      "props": {
-       "heading": "Cần gấp? Gọi ngay cho kỹ sư",
-       "button_label": "0900 000 000",
-       "button2_label": "Chat Zalo",
-       "button_url_do": {
-        "k": "tel",
-        "phone": "0900000000"
-       },
-       "button2_url_do": {
-        "k": "zalo",
-        "phone": "0900000000"
-       },
-       "variant": "card",
-       "button2_tone": "zalo"
-      }
-     },
-     {
-      "type": "quick_links",
-      "props": {
-       "heading": "Trong lúc chờ, bạn có thể tham khảo:",
-       "variant": "pill",
-       "items": [
-        {
-         "icon": "none",
-         "label": "Sản phẩm",
-         "url": "/san-pham"
-        },
-        {
-         "icon": "none",
-         "label": "Dự án tiêu biểu",
-         "url": "/du-an"
-        },
-        {
-         "icon": "none",
-         "label": "Về trang chủ",
-         "url": "/"
-        },
-        {
-         "icon": "none",
-         "label": "Hồ sơ năng lực",
-         "url": "/ho-so-nang-luc"
-        }
-       ]
-      }
-     }
-    ]
-   }
-  },
-  {
-   "key": "template:av-chinh-sach-bao-mat",
-   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
-   "label": "Chính sách bảo mật",
-   "desc": "Trang /chinh-sach-bao-mat · 12 khối",
-   "icon": "ri-shield-keyhole-line",
-   "body": {
-    "vi": [
-     {
-      "type": "page_header",
-      "props": {
-       "title": "Chính sách bảo mật",
-       "subtitle": "Cách chúng tôi thu thập, sử dụng và bảo vệ thông tin cá nhân của bạn",
-       "pattern": "on"
-      }
-     },
-     {
-      "type": "richtext",
-      "props": {
-       "heading": "Về chính sách này",
-       "paragraphs": [
-        "Chính sách này cho biết website của Cơ Khí Chính Xác :brand thu thập những thông tin cá nhân nào, dùng vào việc gì, lưu trong bao lâu, chia sẻ với ai và bạn có những quyền gì đối với thông tin của mình. Chính sách được soạn theo quy định của pháp luật Việt Nam về bảo vệ dữ liệu cá nhân."
-       ]
-      }
-     },
-     {
-      "type": "richtext",
-      "props": {
-       "heading": "Đơn vị chịu trách nhiệm về thông tin của bạn",
-       "paragraphs": [
-        "**[Tên công ty đầy đủ theo giấy đăng ký kinh doanh]**\nMã số doanh nghiệp: [Mã số doanh nghiệp]\nĐịa chỉ: [Địa chỉ trụ sở]\nĐiện thoại: 0900 000 000 · Email: [Email liên hệ]",
-        "Công ty trên (gọi tắt là “:brand” hoặc “chúng tôi”) quyết định mục đích và cách xử lý thông tin cá nhân thu thập qua website này."
-       ]
-      }
-     },
-     {
-      "type": "richtext",
-      "props": {
-       "heading": "Thông tin chúng tôi thu thập",
-       "paragraphs": [
-        "Bạn có thể xem toàn bộ website mà không cần cung cấp thông tin cá nhân. Website không có tài khoản cho khách truy cập.",
-        "Khi bạn gửi biểu mẫu liên hệ hoặc yêu cầu báo giá, chúng tôi nhận: họ tên; email và số điện thoại (nếu bạn điền); nội dung bạn viết; và câu xác nhận bạn đã đánh dấu để đồng ý cho chúng tôi lưu thông tin và liên hệ lại.",
-        "Kèm theo mỗi lần gửi, hệ thống tự ghi lại một số thông tin kỹ thuật: địa chỉ IP, loại trình duyệt và thiết bị, trang bạn gửi biểu mẫu và thời điểm gửi. Các thông tin này dùng để chống thư rác và làm bằng chứng cho sự đồng ý của bạn.",
-        "Giống như mọi website, máy chủ và mạng phân phối nội dung tự ghi nhật ký truy cập kỹ thuật (địa chỉ IP, trang được xem, thời gian, loại trình duyệt) để vận hành và bảo vệ website.",
-        "Chúng tôi không yêu cầu thông tin cá nhân nhạy cảm (ví dụ sức khỏe, tài chính, số giấy tờ tùy thân). Xin bạn không gửi các thông tin này qua biểu mẫu."
-       ]
-      }
-     },
-     {
-      "type": "richtext",
-      "props": {
-       "heading": "Chúng tôi dùng thông tin để làm gì",
-       "paragraphs": [
-        "Trả lời câu hỏi, gửi báo giá và trao đổi với bạn về yêu cầu bạn đã gửi.",
-        "Phát hiện và ngăn chặn thư rác, truy cập trái phép và các hành vi gây hại cho website.",
-        "Thực hiện nghĩa vụ theo quy định của pháp luật khi cơ quan nhà nước có thẩm quyền yêu cầu.",
-        "Chúng tôi không bán, không cho thuê thông tin của bạn và không dùng thông tin vào mục đích khác ngoài các mục đích trên khi chưa được bạn đồng ý."
-       ]
-      }
-     },
-     {
-      "type": "richtext",
-      "props": {
-       "heading": "Lưu trữ trong bao lâu",
-       "paragraphs": [
-        "Thông tin bạn gửi qua biểu mẫu được lưu tối đa 24 tháng kể từ ngày gửi, sau đó hệ thống tự động xóa hẳn. Bạn có thể yêu cầu xóa sớm hơn bất cứ lúc nào (xem mục «Quyền của bạn»), trừ trường hợp pháp luật yêu cầu lưu lâu hơn.",
-        "Tin gửi bị xác định là thư rác được xóa hẳn sau 30 ngày. Khi chúng tôi xóa một liên hệ, liên hệ đó nằm trong thùng rác tối đa 30 ngày rồi mới bị xóa hẳn.",
-        "Nhật ký kỹ thuật chỉ được giữ trong thời gian cần cho việc vận hành và bảo vệ website."
-       ]
-      }
-     },
-     {
-      "type": "richtext",
-      "props": {
-       "heading": "Chia sẻ thông tin",
-       "paragraphs": [
-        "Chúng tôi không chia sẻ thông tin cá nhân của bạn với bên khác vì mục đích thương mại. Thông tin chỉ đi qua các đơn vị cung cấp dịch vụ kỹ thuật cần để website hoạt động:",
-        "Đơn vị cung cấp nền tảng website và máy chủ: lưu trữ dữ liệu và vận hành website.",
-        "Cloudflare: mạng phân phối nội dung, bảo vệ website và kiểm tra chống thư rác cho biểu mẫu.",
-        "Dịch vụ thư điện tử: chuyển thông báo có yêu cầu mới đến hộp thư của :brand.",
-        "Các đơn vị này chỉ xử lý thông tin để cung cấp dịch vụ cho chúng tôi. Một số đơn vị có máy chủ đặt ở nước ngoài, nên thông tin có thể được xử lý ngoài lãnh thổ Việt Nam.",
-        "Ngoài ra, chúng tôi chỉ cung cấp thông tin cho cơ quan nhà nước có thẩm quyền khi pháp luật yêu cầu."
-       ]
-      }
-     },
-     {
-      "type": "richtext",
-      "props": {
-       "heading": "Cookie và bản đồ",
-       "paragraphs": [
-        "Website có thể dùng công cụ đếm lượt xem và công cụ quảng cáo của bên khác, như Google, Facebook hoặc TikTok. Các công cụ này có thể đặt cookie trên trình duyệt của bạn.",
-        "Khi cuối trang có mục «Cài đặt cookie», bạn chọn ở đó loại cookie cho phép và đổi lại bất cứ lúc nào.",
-        "Cỡ chữ bạn chọn trên website được lưu ngay trên trình duyệt của bạn để lần sau hiển thị đúng; thông tin này không được gửi về cho chúng tôi.",
-        "Trang Liên hệ có bản đồ do Google Maps cung cấp. Khi bản đồ hiển thị, Google có thể ghi nhận địa chỉ IP và đặt cookie theo chính sách riêng của Google. Cloudflare cũng có thể dùng cookie kỹ thuật để bảo vệ website và kiểm tra chống thư rác.",
-        "Bạn có thể chặn hoặc xóa cookie trong phần cài đặt của trình duyệt."
-       ]
-      }
-     },
-     {
-      "type": "richtext",
-      "props": {
-       "heading": "Bảo vệ thông tin",
-       "paragraphs": [
-        "Website dùng kết nối mã hóa (HTTPS). Chỉ những nhân viên được giao việc trả lời khách hàng mới xem được thông tin bạn gửi, và họ phải đăng nhập bằng tài khoản riêng."
-       ]
-      }
-     },
-     {
-      "type": "richtext",
-      "props": {
-       "heading": "Quyền của bạn",
-       "paragraphs": [
-        "Theo pháp luật về bảo vệ dữ liệu cá nhân, bạn có quyền:",
-        "Được biết thông tin của mình được xử lý như thế nào.",
-        "Xem và nhận bản sao thông tin chúng tôi đang lưu về bạn.",
-        "Yêu cầu sửa thông tin chưa đúng.",
-        "Rút lại sự đồng ý và yêu cầu xóa thông tin. Việc rút lại không ảnh hưởng đến những gì đã được xử lý hợp pháp trước đó.",
-        "Yêu cầu hạn chế hoặc phản đối việc xử lý thông tin của mình.",
-        "Khiếu nại, tố cáo, khởi kiện và yêu cầu bồi thường thiệt hại theo quy định của pháp luật."
-       ]
-      }
-     },
-     {
-      "type": "richtext",
-      "props": {
-       "heading": "Cách liên hệ để thực hiện quyền",
-       "paragraphs": [
-        "Gửi email đến [Email liên hệ] hoặc gọi 0900 000 000. Hãy cho chúng tôi biết bạn muốn làm gì (xem, sửa, xóa thông tin hoặc rút lại sự đồng ý) và thông tin giúp tìm đúng dữ liệu của bạn, ví dụ email hoặc số điện thoại bạn đã dùng khi gửi biểu mẫu.",
-        "Chúng tôi có thể đề nghị bạn xác minh để bảo đảm chỉ chính bạn mới xem hoặc thay đổi được thông tin của mình, và sẽ trả lời trong thời hạn pháp luật quy định."
-       ]
-      }
-     },
-     {
-      "type": "richtext",
-      "props": {
-       "heading": "Thay đổi chính sách",
-       "paragraphs": [
-        "Khi chính sách thay đổi, chúng tôi cập nhật nội dung và ngày hiệu lực trên trang này."
-       ]
-      }
-     }
-    ]
-   }
-  },
-  {
    "key": "template:company-home",
    "group": "Trang cơ bản cho mọi website",
    "label": "Trang chủ doanh nghiệp",
    "desc": "Băng chuyển ảnh · giới thiệu · số liệu · dịch vụ · dự án · đánh giá · tin · đối tác · CTA",
    "icon": "ri-home-4-line",
+   "hot": 1,
    "body": {
     "vi": [
      {
@@ -1238,7 +15,7 @@
        "slides": [
         {
          "image_url": {
-          "media": "sl-s1"
+          "media": "biz-building"
          },
          "heading": "GIẢI PHÁP TRỌN GÓI CHO DOANH NGHIỆP",
          "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng.",
@@ -1249,7 +26,7 @@
         },
         {
          "image_url": {
-          "media": "sl-s2"
+          "media": "biz-team"
          },
          "heading": "SẢN PHẨM & DỊCH VỤ CHẤT LƯỢNG",
          "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng.",
@@ -1260,7 +37,7 @@
         },
         {
          "image_url": {
-          "media": "sl-s3"
+          "media": "biz-windows"
          },
          "heading": "CAM KẾT CHẤT LƯỢNG",
          "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi.",
@@ -1283,7 +60,7 @@
         "Đội ngũ hơn 50 nhân sự, văn phòng tại Hà Nội và TP. Hồ Chí Minh."
        ],
        "image_url": {
-        "media": "about"
+        "media": "biz-office"
        },
        "cta_label": "Tìm hiểu thêm",
        "cta_url": "/gioi-thieu"
@@ -1477,6 +254,7 @@
    "label": "Giới thiệu công ty",
    "desc": "Thư ngỏ · số liệu · giá trị · đội ngũ · chứng nhận · đối tác",
    "icon": "ri-information-line",
+   "hot": 5,
    "body": {
     "vi": [
      {
@@ -1485,7 +263,7 @@
        "title": "Giới thiệu",
        "subtitle": "Câu chuyện, giá trị và con người của chúng tôi.",
        "image_url": {
-        "media": "header"
+        "media": "biz-tower"
        }
       }
      },
@@ -1672,6 +450,7 @@
    "label": "Dịch vụ (tổng quan)",
    "desc": "Lưới dịch vụ · quy trình · đánh giá · hỏi đáp · CTA",
    "icon": "ri-service-line",
+   "hot": 4,
    "body": {
     "vi": [
      {
@@ -1680,7 +459,7 @@
        "title": "Dịch vụ",
        "subtitle": "Giải pháp trọn gói cho nhu cầu của bạn.",
        "image_url": {
-        "media": "header"
+        "media": "biz-meeting"
        }
       }
      },
@@ -1839,7 +618,7 @@
        "title": "Tư vấn & thiết kế giải pháp",
        "subtitle": "Giải pháp phù hợp, chi phí rõ ràng, hỗ trợ tận nơi.",
        "image_url": {
-        "media": "header"
+        "media": "biz-windows"
        }
       }
      },
@@ -1851,7 +630,7 @@
         "Chúng tôi khảo sát nhu cầu, đề xuất phương án vừa ngân sách và theo sát đến khi bàn giao. Phù hợp với doanh nghiệp vừa và nhỏ cần một đầu mối trọn gói."
        ],
        "image_url": {
-        "media": "svc"
+        "media": "biz-board"
        }
       }
      },
@@ -2111,7 +890,7 @@
        "title": "Dự án tiêu biểu",
        "subtitle": "Một số công trình chúng tôi đã thực hiện.",
        "image_url": {
-        "media": "header"
+        "media": "build-engineer"
        }
       }
      },
@@ -2202,6 +981,7 @@
    "label": "Tin tức",
    "desc": "Băng tiêu đề · lưới tin có tab lọc",
    "icon": "ri-article-line",
+   "hot": 8,
    "body": {
     "vi": [
      {
@@ -2231,6 +1011,7 @@
    "label": "Liên hệ",
    "desc": "Thẻ liên hệ · biểu mẫu + bản đồ",
    "icon": "ri-map-pin-line",
+   "hot": 6,
    "body": {
     "vi": [
      {
@@ -2239,7 +1020,7 @@
        "title": "Liên hệ",
        "subtitle": "Chúng tôi luôn sẵn sàng hỗ trợ bạn.",
        "image_url": {
-        "media": "header"
+        "media": "biz-campus"
        }
       }
      },
@@ -2474,7 +1255,7 @@
        "title": "Tuyển dụng",
        "subtitle": "Cùng chúng tôi phát triển sự nghiệp.",
        "image_url": {
-        "media": "header"
+        "media": "biz-office"
        }
       }
      },
@@ -2486,7 +1267,7 @@
         "Môi trường làm việc cởi mở, được đào tạo bài bản và có lộ trình phát triển rõ ràng cho từng vị trí."
        ],
        "image_url": {
-        "media": "office"
+        "media": "biz-team"
        }
       }
      },
@@ -2567,7 +1348,7 @@
        "title": "Đội ngũ",
        "subtitle": "Những con người tạo nên chất lượng dịch vụ.",
        "image_url": {
-        "media": "header"
+        "media": "biz-team"
        }
       }
      },
@@ -2614,6 +1395,219 @@
    }
   },
   {
+   "key": "template:one-page",
+   "group": "Trang cơ bản cho mọi website",
+   "label": "Website một trang",
+   "desc": "Cả công ty trong một trang, có mục lục",
+   "icon": "ri-pages-line",
+   "hot": 10,
+   "frame": {
+    "toc": true
+   },
+   "body": {
+    "vi": [
+     {
+      "type": "hero",
+      "props": {
+       "heading": "Tên công ty và việc bạn làm tốt nhất",
+       "subheading": "Một câu giới thiệu ngắn.",
+       "image_url": {
+        "media": "biz-team"
+       },
+       "cta_label": "Liên hệ",
+       "cta_url": "/lien-he"
+      }
+     },
+     {
+      "type": "about",
+      "props": {
+       "heading": "Về chúng tôi",
+       "paragraphs": [
+        "Thành lập từ năm 2010, chúng tôi cung cấp giải pháp trọn gói cho doanh nghiệp — từ tư vấn, triển khai đến bảo hành tận nơi.",
+        "Đội ngũ hơn 50 nhân sự, văn phòng tại Hà Nội và TP. Hồ Chí Minh."
+       ],
+       "image_url": {
+        "media": "biz-office"
+       },
+       "cta_label": "Tìm hiểu thêm",
+       "cta_url": "/gioi-thieu"
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "variant": "icon-cards",
+       "heading": "Dịch vụ của chúng tôi",
+       "items": [
+        {
+         "icon": "wrench",
+         "title": "Tư vấn & khảo sát",
+         "text": "Lắng nghe nhu cầu, khảo sát thực tế và đề xuất phương án phù hợp ngân sách.",
+         "url": "/dich-vu"
+        },
+        {
+         "icon": "cog",
+         "title": "Thiết kế giải pháp",
+         "text": "Thiết kế chi tiết, dự toán rõ ràng trước khi triển khai.",
+         "url": "/dich-vu"
+        },
+        {
+         "icon": "box",
+         "title": "Triển khai trọn gói",
+         "text": "Một đầu mối lo trọn từ thi công, lắp đặt đến bàn giao.",
+         "url": "/dich-vu"
+        },
+        {
+         "icon": "shield",
+         "title": "Bảo hành & bảo trì",
+         "text": "Theo dõi định kỳ, xử lý sự cố nhanh, có biên bản rõ ràng.",
+         "url": "/dich-vu"
+        },
+        {
+         "icon": "eye",
+         "title": "Đào tạo & chuyển giao",
+         "text": "Hướng dẫn vận hành để đội ngũ của bạn chủ động sử dụng.",
+         "url": "/dich-vu"
+        },
+        {
+         "icon": "users",
+         "title": "Hỗ trợ sau bán hàng",
+         "text": "Luôn có người phụ trách giải đáp và hỗ trợ khi bạn cần.",
+         "url": "/dich-vu"
+        }
+       ]
+      }
+     },
+     {
+      "type": "process",
+      "props": {
+       "variant": "numeral",
+       "heading": "Quy trình làm việc",
+       "steps": [
+        {
+         "title": "Tiếp nhận yêu cầu",
+         "text": "Lắng nghe nhu cầu, khảo sát thực tế."
+        },
+        {
+         "title": "Tư vấn & báo giá",
+         "text": "Phương án và chi phí rõ ràng."
+        },
+        {
+         "title": "Triển khai",
+         "text": "Thực hiện đúng tiến độ đã thống nhất."
+        },
+        {
+         "title": "Bàn giao & bảo hành",
+         "text": "Nghiệm thu, hướng dẫn, hỗ trợ sau bán."
+        }
+       ]
+      }
+     },
+     {
+      "type": "testimonial",
+      "props": {
+       "variant": "grid-3",
+       "heading": "Khách hàng nói về chúng tôi",
+       "items": [
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        },
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        },
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        }
+       ]
+      }
+     },
+     {
+      "type": "faq",
+      "props": {
+       "heading": "Câu hỏi thường gặp",
+       "items": [
+        {
+         "q": "Thời gian thực hiện mất bao lâu?",
+         "a": "Thường từ 3–7 ngày làm việc tuỳ quy mô; lịch cụ thể được gửi ngay khi chốt phương án."
+        },
+        {
+         "q": "Chi phí được tính như thế nào?",
+         "a": "Theo khối lượng công việc thực tế; báo giá chi tiết từng hạng mục, không phát sinh ngoài thoả thuận."
+        },
+        {
+         "q": "Có bảo hành không?",
+         "a": "Có. Thời hạn bảo hành ghi rõ trong hợp đồng, hỗ trợ tận nơi khi cần."
+        },
+        {
+         "q": "Thanh toán bằng hình thức nào?",
+         "a": "Chuyển khoản hoặc tiền mặt, chia theo từng giai đoạn ghi trong hợp đồng."
+        },
+        {
+         "q": "Làm việc ở những khu vực nào?",
+         "a": "Trên toàn quốc; khu vực xa được báo trước chi phí đi lại."
+        }
+       ]
+      }
+     },
+     {
+      "type": "form",
+      "props": {
+       "form_key": "contact",
+       "heading": "Gửi yêu cầu cho chúng tôi",
+       "map_source": "branches"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "template:custom",
+   "group": "Trang cơ bản cho mọi website",
+   "label": "Trang tự thiết kế toàn bộ",
+   "desc": "Khung trống, không đầu trang và chân trang",
+   "icon": "ri-palette-line",
+   "hot": 12,
+   "frame": {
+    "head": "none",
+    "foot": "none"
+   },
+   "body": {
+    "vi": [
+     {
+      "type": "hero",
+      "props": {
+       "heading": "Tiêu đề của bạn",
+       "subheading": "Trang này không có đầu trang, chân trang. Thêm khối nào là trang có khối đó.",
+       "image_url": {
+        "media": "biz-facade"
+       },
+       "cta_label": "Nút chính",
+       "cta_url": "/lien-he"
+      }
+     },
+     {
+      "type": "cta",
+      "props": {
+       "variant": "rounded",
+       "heading": "Bạn cần tư vấn cho dự án?",
+       "text": "Để lại thông tin, chúng tôi sẽ liên hệ lại sớm nhất.",
+       "button_label": "Nhận báo giá",
+       "button_url": "/lien-he"
+      }
+     }
+    ]
+   }
+  },
+  {
    "key": "template:shop-home",
    "group": "Bán hàng & chiến dịch",
    "label": "Trang chủ bán hàng",
@@ -2627,7 +1621,7 @@
        "heading": "Hàng chính hãng, giá tốt — giao nhanh tận nhà",
        "subheading": "Đổi trả dễ dàng, tư vấn tận tình qua Zalo. Thanh toán khi nhận hàng.",
        "image_url": {
-        "media": "hero"
+        "media": "shop-boutique"
        },
        "cta_label": "Nhận báo giá",
        "cta_url": "/lien-he",
@@ -2723,11 +1717,167 @@
    }
   },
   {
+   "key": "template:shop-home-cats",
+   "group": "Bán hàng & chiến dịch",
+   "label": "Trang chủ cửa hàng nhiều mặt hàng",
+   "desc": "Danh mục một bên, băng ảnh, 2 ảnh quảng cáo · sản phẩm nổi bật · cam kết · đánh giá",
+   "icon": "ri-store-2-line",
+   "hot": 3,
+   "body": {
+    "vi": [
+     {
+      "type": "hero_slider",
+      "props": {
+       "slides": [
+        {
+         "image_url": {
+          "media": "shop-clothes"
+         },
+         "heading": "GIẢI PHÁP TRỌN GÓI CHO DOANH NGHIỆP",
+         "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
+        },
+        {
+         "image_url": {
+          "media": "shop-boutique"
+         },
+         "heading": "SẢN PHẨM & DỊCH VỤ CHẤT LƯỢNG",
+         "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
+        },
+        {
+         "image_url": {
+          "media": "shop-shelf"
+         },
+         "heading": "CAM KẾT CHẤT LƯỢNG",
+         "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
+        }
+       ],
+       "autoplay": 6,
+       "overlay": 60,
+       "cat_from": "cats",
+       "cat_title": "Danh mục sản phẩm",
+       "cat_max": 8,
+       "ads": [
+        {
+         "image_url": {
+          "media": "shop-jars"
+         },
+         "url": "/san-pham"
+        },
+        {
+         "image_url": {
+          "media": "warehouse"
+         },
+         "url": "/lien-he"
+        }
+       ]
+      }
+     },
+     {
+      "type": "product_grid",
+      "props": {
+       "heading": "Sản phẩm nổi bật",
+       "limit": 8,
+       "view_all_label": "Xem tất cả sản phẩm",
+       "view_all_url": "/san-pham"
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "variant": "icon-head",
+       "heading": "Cam kết của chúng tôi",
+       "items": [
+        {
+         "icon": "shield",
+         "title": "Bảo hành 12 tháng",
+         "text": "Hỗ trợ kỹ thuật trong suốt thời gian bảo hành."
+        },
+        {
+         "icon": "check",
+         "title": "Hoàn tiền nếu không đạt",
+         "text": "Nêu rõ điều kiện áp dụng."
+        },
+        {
+         "icon": "users",
+         "title": "Hỗ trợ 24/7",
+         "text": "Hotline và Zalo luôn có người trực."
+        }
+       ]
+      }
+     },
+     {
+      "type": "testimonial",
+      "props": {
+       "variant": "grid-3",
+       "heading": "Khách hàng nói về chúng tôi",
+       "items": [
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        },
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        },
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        }
+       ]
+      }
+     },
+     {
+      "type": "entry_grid",
+      "props": {
+       "variant": "news-cards",
+       "heading": "Tin tức & sự kiện",
+       "taxonomy_slug": "tin-tuc",
+       "limit": 3,
+       "view_all_label": "Xem tất cả tin",
+       "view_all_url": "/tin-tuc"
+      }
+     },
+     {
+      "type": "cta",
+      "props": {
+       "variant": "split",
+       "heading": "Liên hệ ngay để được hỗ trợ",
+       "text": "Hotline và Zalo luôn có người trực.",
+       "button_label": "Gọi 0900 000 000",
+       "button_url": "tel:0900000000",
+       "button2_label": "Chat Zalo",
+       "button2_url": "https://zalo.me/0900000000",
+       "button2_tone": "zalo"
+      }
+     }
+    ]
+   }
+  },
+  {
    "key": "template:products-page",
    "group": "Bán hàng & chiến dịch",
    "label": "Danh mục sản phẩm",
    "desc": "Băng tiêu đề · lưới sản phẩm · cam kết · CTA",
    "icon": "ri-shopping-bag-line",
+   "hot": 7,
    "body": {
     "vi": [
      {
@@ -2736,7 +1886,7 @@
        "title": "Sản phẩm",
        "subtitle": "Hàng chính hãng, giao nhanh toàn quốc.",
        "image_url": {
-        "media": "header"
+        "media": "warehouse"
        }
       }
      },
@@ -2793,6 +1943,10 @@
    "label": "Landing khuyến mãi / chiến dịch",
    "desc": "Hero · lợi ích · số liệu · đánh giá · bảng giá · hỏi đáp · đăng ký",
    "icon": "ri-rocket-2-line",
+   "frame": {
+    "head": "mini",
+    "foot": "mini"
+   },
    "body": {
     "vi": [
      {
@@ -2801,7 +1955,7 @@
        "heading": "Ưu đãi đặc biệt — chỉ trong thời gian có hạn",
        "subheading": "Đăng ký sớm để nhận quà tặng và giá tốt nhất của chương trình.",
        "image_url": {
-        "media": "hero"
+        "media": "shop-clothes"
        },
        "cta_label": "Nhận báo giá",
        "cta_url": "/lien-he",
@@ -2982,7 +2136,7 @@
        "heading": "Hội thảo: Chuyển đổi số cho doanh nghiệp nhỏ",
        "subheading": "09:00, Thứ Bảy 14/03/2026 · Hà Nội & trực tuyến",
        "image_url": {
-        "media": "event"
+        "media": "event-hall"
        },
        "cta_label": "Đăng ký ngay",
        "cta_url": "#dang-ky"
@@ -2997,7 +2151,7 @@
         "Thực hành trên tình huống thật, được giải đáp trực tiếp cùng diễn giả."
        ],
        "image_url": {
-        "media": "ev2"
+        "media": "event-room"
        }
       }
      },
@@ -3084,6 +2238,580 @@
    }
   },
   {
+   "key": "template:lead",
+   "group": "Bán hàng & chiến dịch",
+   "label": "Trang thu khách quảng cáo",
+   "desc": "Một việc duy nhất: để lại thông tin. Không trình đơn, không lối thoát",
+   "icon": "ri-focus-3-line",
+   "hot": 9,
+   "frame": {
+    "head": "mini",
+    "foot": "mini"
+   },
+   "body": {
+    "vi": [
+     {
+      "type": "hero",
+      "props": {
+       "heading": "Giải quyết đúng việc bạn đang cần",
+       "subheading": "Nêu kết quả khách nhận được, trong bao lâu.",
+       "image_url": {
+        "media": "biz-meeting"
+       },
+       "cta_label": "Nhận tư vấn",
+       "cta_url": "#dang-ky"
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "variant": "top-rule",
+       "heading": "Bạn đang gặp vấn đề này?",
+       "items": [
+        {
+         "title": "Chờ báo giá quá lâu",
+         "text": "Gửi yêu cầu nhiều nơi mà không ai trả lời rõ."
+        },
+        {
+         "title": "Hàng về không đúng mẫu",
+         "text": "Phải đổi trả, chậm tiến độ của bạn."
+        },
+        {
+         "title": "Không biết hỏi ai khi có lỗi",
+         "text": "Sau khi bán, không còn đầu mối hỗ trợ."
+        }
+       ]
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "variant": "icon-cards",
+       "heading": "Chúng tôi giải quyết thế nào",
+       "items": [
+        {
+         "icon": "document",
+         "title": "Báo giá có hẹn giờ",
+         "text": "Nêu rõ trong bao lâu khách nhận được."
+        },
+        {
+         "icon": "check",
+         "title": "Duyệt mẫu trước khi làm",
+         "text": "Khách xác nhận mẫu rồi mới sản xuất."
+        },
+        {
+         "icon": "users",
+         "title": "Một người phụ trách",
+         "text": "Cùng một đầu mối từ đầu tới bảo hành."
+        }
+       ]
+      }
+     },
+     {
+      "type": "stats",
+      "props": {
+       "items": [
+        {
+         "kind": "years",
+         "value": 2010,
+         "suffix": "",
+         "label": "Năm kinh nghiệm"
+        },
+        {
+         "kind": "number",
+         "value": 500,
+         "suffix": "+",
+         "label": "Khách hàng"
+        },
+        {
+         "kind": "number",
+         "value": 1200,
+         "suffix": "+",
+         "label": "Dự án hoàn thành"
+        },
+        {
+         "kind": "number",
+         "value": 98,
+         "suffix": "%",
+         "label": "Khách hàng hài lòng"
+        }
+       ]
+      }
+     },
+     {
+      "type": "testimonial",
+      "props": {
+       "variant": "grid-3",
+       "heading": "Khách hàng nói về chúng tôi",
+       "items": [
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        },
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        },
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        }
+       ]
+      }
+     },
+     {
+      "type": "faq",
+      "props": {
+       "heading": "Câu hỏi thường gặp",
+       "items": [
+        {
+         "q": "Thời gian thực hiện mất bao lâu?",
+         "a": "Thường từ 3–7 ngày làm việc tuỳ quy mô; lịch cụ thể được gửi ngay khi chốt phương án."
+        },
+        {
+         "q": "Chi phí được tính như thế nào?",
+         "a": "Theo khối lượng công việc thực tế; báo giá chi tiết từng hạng mục, không phát sinh ngoài thoả thuận."
+        },
+        {
+         "q": "Có bảo hành không?",
+         "a": "Có. Thời hạn bảo hành ghi rõ trong hợp đồng, hỗ trợ tận nơi khi cần."
+        },
+        {
+         "q": "Thanh toán bằng hình thức nào?",
+         "a": "Chuyển khoản hoặc tiền mặt, chia theo từng giai đoạn ghi trong hợp đồng."
+        },
+        {
+         "q": "Làm việc ở những khu vực nào?",
+         "a": "Trên toàn quốc; khu vực xa được báo trước chi phí đi lại."
+        }
+       ]
+      }
+     },
+     {
+      "type": "form",
+      "props": {
+       "form_key": "contact",
+       "heading": "Đăng ký nhận tư vấn",
+       "description": "Điền thông tin, chúng tôi sẽ gọi lại cho bạn."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "template:one-product",
+   "group": "Bán hàng & chiến dịch",
+   "label": "Bán một sản phẩm",
+   "desc": "Giới thiệu kỹ một sản phẩm rồi mời đặt mua",
+   "icon": "ri-shopping-cart-2-line",
+   "frame": {
+    "head": "mini",
+    "foot": "mini"
+   },
+   "body": {
+    "vi": [
+     {
+      "type": "hero",
+      "props": {
+       "heading": "Tên sản phẩm và lợi ích lớn nhất",
+       "subheading": "Một câu nói rõ sản phẩm dành cho ai.",
+       "image_url": {
+        "media": "mug-stack"
+       },
+       "cta_label": "Đặt mua",
+       "cta_url": "#dang-ky"
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "variant": "icon-cards",
+       "heading": "Điểm khác biệt",
+       "description": "Những điều khách hàng đánh giá cao nhất khi làm việc với chúng tôi.",
+       "items": [
+        {
+         "icon": "shield",
+         "title": "Chất lượng cam kết",
+         "text": "Quy trình kiểm soát rõ ràng, bảo hành minh bạch."
+        },
+        {
+         "icon": "check",
+         "title": "Đúng tiến độ",
+         "text": "Lịch làm việc rõ ràng, báo cáo thường xuyên."
+        },
+        {
+         "icon": "users",
+         "title": "Đội ngũ chuyên môn",
+         "text": "Nhân sự giàu kinh nghiệm, tư vấn tận tâm."
+        },
+        {
+         "icon": "cog",
+         "title": "Giá hợp lý",
+         "text": "Báo giá chi tiết theo hạng mục, không phát sinh."
+        }
+       ]
+      }
+     },
+     {
+      "type": "gallery",
+      "props": {
+       "heading": "Hình ảnh thật",
+       "columns": "3",
+       "images": [
+        {
+         "image": {
+          "media": "mug-top"
+         },
+         "caption": ""
+        },
+        {
+         "image": {
+          "media": "mug-shelf"
+         },
+         "caption": ""
+        },
+        {
+         "image": {
+          "media": "mug-painted"
+         },
+         "caption": ""
+        },
+        {
+         "image": {
+          "media": "mug-clay"
+         },
+         "caption": ""
+        },
+        {
+         "image": {
+          "media": "mug-dots"
+         },
+         "caption": ""
+        },
+        {
+         "image": {
+          "media": "shop-shelf"
+         },
+         "caption": ""
+        }
+       ]
+      }
+     },
+     {
+      "type": "testimonial",
+      "props": {
+       "variant": "grid-3",
+       "heading": "Khách hàng nói về chúng tôi",
+       "items": [
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        },
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        },
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        }
+       ]
+      }
+     },
+     {
+      "type": "pricing",
+      "props": {
+       "heading": "Bảng giá",
+       "plans": [
+        {
+         "name": "Cơ bản",
+         "price": 1990000,
+         "unit": "/tháng",
+         "features": "Tư vấn & khảo sát miễn phí\nTriển khai trong 7 ngày\nBảo hành 6 tháng",
+         "cta_label": "Chọn gói",
+         "cta_url": "/lien-he"
+        },
+        {
+         "name": "Tiêu chuẩn",
+         "price": 3990000,
+         "unit": "/tháng",
+         "features": "Mọi quyền lợi gói Cơ bản\nHỗ trợ ưu tiên\nBảo hành 12 tháng",
+         "cta_label": "Chọn gói",
+         "cta_url": "/lien-he"
+        },
+        {
+         "name": "Cao cấp",
+         "price": 0,
+         "unit": "",
+         "features": "Thiết kế theo yêu cầu\nHỗ trợ riêng",
+         "cta_label": "Liên hệ",
+         "cta_url": "/lien-he"
+        }
+       ]
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "variant": "icon-head",
+       "heading": "Yên tâm khi mua hàng",
+       "items": [
+        {
+         "icon": "map",
+         "title": "Giao hàng toàn quốc",
+         "text": "Nêu thời gian và phí giao từng khu vực."
+        },
+        {
+         "icon": "check",
+         "title": "Kiểm tra trước khi trả tiền",
+         "text": "Khách mở hàng, đúng mới thanh toán."
+        },
+        {
+         "icon": "shield",
+         "title": "Bảo hành chính hãng",
+         "text": "Nêu thời hạn và nơi tiếp nhận."
+        },
+        {
+         "icon": "phone",
+         "title": "Hỗ trợ sau bán",
+         "text": "Gọi hoặc nhắn, có người trả lời."
+        }
+       ]
+      }
+     },
+     {
+      "type": "faq",
+      "props": {
+       "heading": "Câu hỏi thường gặp",
+       "items": [
+        {
+         "q": "Thời gian thực hiện mất bao lâu?",
+         "a": "Thường từ 3–7 ngày làm việc tuỳ quy mô; lịch cụ thể được gửi ngay khi chốt phương án."
+        },
+        {
+         "q": "Chi phí được tính như thế nào?",
+         "a": "Theo khối lượng công việc thực tế; báo giá chi tiết từng hạng mục, không phát sinh ngoài thoả thuận."
+        },
+        {
+         "q": "Có bảo hành không?",
+         "a": "Có. Thời hạn bảo hành ghi rõ trong hợp đồng, hỗ trợ tận nơi khi cần."
+        },
+        {
+         "q": "Thanh toán bằng hình thức nào?",
+         "a": "Chuyển khoản hoặc tiền mặt, chia theo từng giai đoạn ghi trong hợp đồng."
+        },
+        {
+         "q": "Làm việc ở những khu vực nào?",
+         "a": "Trên toàn quốc; khu vực xa được báo trước chi phí đi lại."
+        }
+       ]
+      }
+     },
+     {
+      "type": "form",
+      "props": {
+       "form_key": "contact",
+       "heading": "Đăng ký nhận tư vấn",
+       "description": "Điền thông tin, chúng tôi sẽ gọi lại cho bạn."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "template:rfq",
+   "group": "Bán hàng & chiến dịch",
+   "label": "Yêu cầu báo giá & tải catalogue",
+   "desc": "Cho khách doanh nghiệp: tài liệu, các bước, biểu mẫu",
+   "icon": "ri-file-download-line",
+   "hot": 11,
+   "body": {
+    "vi": [
+     {
+      "type": "page_header",
+      "props": {
+       "title": "Yêu cầu báo giá",
+       "subtitle": "Gửi bản vẽ hoặc số lượng, chúng tôi trả lời theo giờ đã hẹn.",
+       "pattern": "on"
+      }
+     },
+     {
+      "type": "quick_links",
+      "props": {
+       "variant": "grid-2x2",
+       "heading": "Tải tài liệu",
+       "items": [
+        {
+         "icon": "document",
+         "label": "Hồ sơ năng lực",
+         "url": "/ho-so-nang-luc"
+        },
+        {
+         "icon": "document",
+         "label": "Catalogue sản phẩm",
+         "url": "/catalogue"
+        },
+        {
+         "icon": "document",
+         "label": "Chứng chỉ",
+         "url": "/chung-chi"
+        },
+        {
+         "icon": "document",
+         "label": "Bảng giá",
+         "url": "/bang-gia"
+        }
+       ]
+      }
+     },
+     {
+      "type": "process",
+      "props": {
+       "variant": "numeral",
+       "heading": "Quy trình làm việc",
+       "steps": [
+        {
+         "title": "Tiếp nhận yêu cầu",
+         "text": "Lắng nghe nhu cầu, khảo sát thực tế."
+        },
+        {
+         "title": "Tư vấn & báo giá",
+         "text": "Phương án và chi phí rõ ràng."
+        },
+        {
+         "title": "Triển khai",
+         "text": "Thực hiện đúng tiến độ đã thống nhất."
+        },
+        {
+         "title": "Bàn giao & bảo hành",
+         "text": "Nghiệm thu, hướng dẫn, hỗ trợ sau bán."
+        }
+       ]
+      }
+     },
+     {
+      "type": "form",
+      "props": {
+       "form_key": "contact",
+       "heading": "Đăng ký nhận tư vấn",
+       "description": "Điền thông tin, chúng tôi sẽ gọi lại cho bạn."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "template:coming-soon",
+   "group": "Bán hàng & chiến dịch",
+   "label": "Sắp ra mắt",
+   "desc": "Một màn hình, một biểu mẫu nhận tin",
+   "icon": "ri-timer-line",
+   "frame": {
+    "head": "none",
+    "foot": "none"
+   },
+   "body": {
+    "vi": [
+     {
+      "type": "hero",
+      "props": {
+       "heading": "Chúng tôi sắp ra mắt",
+       "subheading": "Để lại thông tin, bạn sẽ là người biết đầu tiên.",
+       "image_url": {
+        "media": "biz-facade"
+       },
+       "cta_label": "Nhận tin",
+       "cta_url": "#dang-ky"
+      }
+     },
+     {
+      "type": "form",
+      "props": {
+       "form_key": "contact",
+       "heading": "Báo cho tôi khi mở",
+       "description": "Điền thông tin, chúng tôi sẽ gọi lại cho bạn."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "template:links",
+   "group": "Bán hàng & chiến dịch",
+   "label": "Trang liên kết cho mạng xã hội, mã QR",
+   "desc": "Mấy nút lớn, xem trên điện thoại",
+   "icon": "ri-qr-code-line",
+   "frame": {
+    "head": "none",
+    "foot": "none"
+   },
+   "body": {
+    "vi": [
+     {
+      "type": "page_header",
+      "props": {
+       "title": "Tên công ty",
+       "subtitle": "Chọn điều bạn cần",
+       "pattern": "on"
+      }
+     },
+     {
+      "type": "quick_links",
+      "props": {
+       "variant": "grid-2x2",
+       "heading": "",
+       "items": [
+        {
+         "icon": "phone",
+         "label": "Gọi ngay",
+         "url": "/lien-he"
+        },
+        {
+         "icon": "document",
+         "label": "Xem sản phẩm",
+         "url": "/san-pham"
+        },
+        {
+         "icon": "map",
+         "label": "Chỉ đường",
+         "url": "/lien-he"
+        },
+        {
+         "icon": "email",
+         "label": "Gửi yêu cầu",
+         "url": "/lien-he"
+        }
+       ]
+      }
+     },
+     {
+      "type": "contact",
+      "props": {
+       "variant": "cards",
+       "heading": "Thông tin liên hệ",
+       "address": "Số nhà, đường, phường/xã, tỉnh/thành phố",
+       "phone": "0900000000",
+       "email": "info@example.com",
+       "zalo": "https://zalo.me/0900000000",
+       "hours": "8:00 – 17:30, thứ 2 – thứ 7"
+      }
+     }
+    ]
+   }
+  },
+  {
    "key": "template:solar",
    "group": "Ngành mới nổi · nhu cầu đang tăng",
    "label": "Điện mặt trời mái nhà & lưu trữ",
@@ -3098,7 +2826,7 @@
        "heading": "Điện mặt trời mái nhà — tự dùng, tiết kiệm mỗi tháng",
        "subheading": "Khảo sát miễn phí, thiết kế đúng nhu cầu, lo trọn thủ tục thông báo và đấu nối. Có gói kèm pin lưu trữ cho giờ cao điểm.",
        "image_url": {
-        "media": "solar"
+        "media": "solar-roof"
        },
        "cta_label": "Nhận báo giá theo hoá đơn điện",
        "cta_url": "#bao-gia",
@@ -3263,7 +2991,7 @@
        "heading": "Chăm sóc boss từ sức khoẻ đến diện mạo",
        "subheading": "Khám, tiêm phòng, tắm spa và lưu trú trong một nơi — có đưa đón tận nhà. Đặt lịch trước, không phải chờ.",
        "image_url": {
-        "media": "pet"
+        "media": "pet-groom"
        },
        "cta_label": "Đặt lịch ngay",
        "cta_url": "#dat-lich",
@@ -3446,7 +3174,7 @@
        "heading": "Chăm sóc tận tâm để ông bà sống khoẻ, sống vui",
        "subheading": "Chăm sóc bán trú, nội trú và tại nhà — có điều dưỡng, phục hồi chức năng và hoạt động tinh thần mỗi ngày.",
        "image_url": {
-        "media": "elder"
+        "media": "elder-smile"
        },
        "cta_label": "Đăng ký tham quan",
        "cta_url": "#tham-quan",
@@ -3621,7 +3349,7 @@
        "slides": [
         {
          "image_url": {
-          "media": "sl-g1"
+          "media": "court-tennis"
          },
          "heading": "ĐẶT SÂN NHANH — CHƠI NGAY",
          "subheading": "Sân tiêu chuẩn, mái che, đèn chiếu sáng thi đấu.",
@@ -3632,7 +3360,7 @@
         },
         {
          "image_url": {
-          "media": "sl-g2"
+          "media": "court-top"
          },
          "heading": "LỚP HỌC CHO NGƯỜI MỚI",
          "subheading": "Huấn luyện viên kèm từ cầm vợt đến thi đấu đôi.",
@@ -3789,7 +3517,7 @@
        "heading": "Chuyển sang xe điện — êm, tiết kiệm, ít bảo dưỡng",
        "subheading": "Tư vấn chọn xe theo nhu cầu, lái thử tận nơi, hỗ trợ trả góp và lắp sạc tại nhà.",
        "image_url": {
-        "media": "hero"
+        "media": "ev-charge"
        },
        "cta_label": "Đăng ký lái thử",
        "cta_url": "#lai-thu",
@@ -3932,7 +3660,7 @@
        "slides": [
         {
          "image_url": {
-          "media": "farm"
+          "media": "farm-bungalows"
          },
          "heading": "NGHỈ DƯỠNG GIỮA THIÊN NHIÊN",
          "subheading": "Cách thành phố 2 giờ lái xe.",
@@ -3943,7 +3671,7 @@
         },
         {
          "image_url": {
-          "media": "sl-about"
+          "media": "farm-valley"
          },
          "heading": "TRẢI NGHIỆM LÀM NÔNG",
          "subheading": "Thu hoạch rau, câu cá, nấu bữa quê.",
@@ -4020,37 +3748,37 @@
        "images": [
         {
          "image": {
-          "media": "r1"
+          "media": "farm-stilt"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r2"
+          "media": "farm-hut"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r3"
+          "media": "farm-terrace"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r4"
+          "media": "farm-gold"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r5"
+          "media": "hotel-room"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r6"
+          "media": "veg-garden"
          },
          "caption": ""
         }
@@ -4122,7 +3850,7 @@
        "slides": [
         {
          "image_url": {
-          "media": "sl-s1"
+          "media": "cnc-1"
          },
          "heading": "NHÀ CUNG CẤP LINH KIỆN ĐẠT CHUẨN",
          "subheading": "Gia công chính xác cho chuỗi cung ứng của doanh nghiệp FDI.",
@@ -4133,7 +3861,7 @@
         },
         {
          "image_url": {
-          "media": "sl-s2"
+          "media": "inspect-1"
          },
          "heading": "CHẤT LƯỢNG ỔN ĐỊNH — GIAO ĐÚNG HẠN",
          "subheading": "Kiểm soát từng công đoạn, truy vết theo lô.",
@@ -4319,7 +4047,7 @@
        "heading": "Nhà phân phối chính hãng — hàng sẵn kho, giao nhanh",
        "subheading": "Đầy đủ chứng từ, giá tốt cho đại lý và công trình. Hỗ trợ kỹ thuật trước và sau bán.",
        "image_url": {
-        "media": "hero"
+        "media": "warehouse"
        },
        "cta_label": "Nhận bảng giá đại lý",
        "cta_url": "#dai-ly",
@@ -4461,7 +4189,7 @@
        "heading": "Vận chuyển an toàn, đúng hẹn, theo dõi từng chặng",
        "subheading": "Hàng lẻ, nguyên xe, container nội địa và quốc tế. Báo giá cước nhanh trong ngày.",
        "image_url": {
-        "media": "hero"
+        "media": "port"
        },
        "cta_label": "Báo giá cước",
        "cta_url": "#bao-gia",
@@ -4577,7 +4305,7 @@
        "slides": [
         {
          "image_url": {
-          "media": "sl-g5"
+          "media": "farm-gold"
          },
          "heading": "ĐẶC SẢN TỪ VÙNG TRỒNG GỐC",
          "subheading": "Thu hoạch đúng vụ, đóng gói tại vườn.",
@@ -4588,7 +4316,7 @@
         },
         {
          "image_url": {
-          "media": "sl-g3"
+          "media": "veg-crate"
          },
          "heading": "SẢN PHẨM OCOP",
          "subheading": "Rõ nguồn gốc, quét mã xem quy trình.",
@@ -4611,7 +4339,7 @@
         "Mỗi lô hàng ghi rõ vườn trồng, ngày thu hoạch và quy trình chăm sóc."
        ],
        "image_url": {
-        "media": "g5"
+        "media": "veg-farmer"
        }
       }
      },
@@ -4694,7 +4422,7 @@
        "slides": [
         {
          "image_url": {
-          "media": "sl-s1"
+          "media": "hero-1"
          },
          "heading": "GIẢI PHÁP TRỌN GÓI CHO DOANH NGHIỆP",
          "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng.",
@@ -4705,7 +4433,7 @@
         },
         {
          "image_url": {
-          "media": "sl-s2"
+          "media": "factory-2"
          },
          "heading": "SẢN PHẨM & DỊCH VỤ CHẤT LƯỢNG",
          "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng.",
@@ -4716,7 +4444,7 @@
         },
         {
          "image_url": {
-          "media": "sl-s3"
+          "media": "about-letter"
          },
          "heading": "CAM KẾT CHẤT LƯỢNG",
          "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi.",
@@ -4739,7 +4467,7 @@
         "Đội ngũ hơn 50 nhân sự, văn phòng tại Hà Nội và TP. Hồ Chí Minh."
        ],
        "image_url": {
-        "media": "about"
+        "media": "factory-1"
        },
        "cta_label": "Tìm hiểu thêm",
        "cta_url": "/gioi-thieu"
@@ -4886,6 +4614,235 @@
    }
   },
   {
+   "key": "template:fdi-home",
+   "group": "Ngành · Sản xuất, B2B & xuất khẩu",
+   "label": "Công ty nước ngoài / nhà máy tại Việt Nam",
+   "desc": "Ảnh tràn lên đầu trang, số liệu, ngành hàng, cơ sở, chứng chỉ",
+   "icon": "ri-global-line",
+   "hot": 2,
+   "frame": {
+    "head": "over"
+   },
+   "body": {
+    "vi": [
+     {
+      "type": "hero_slider",
+      "props": {
+       "slides": [
+        {
+         "image_url": {
+          "media": "factory-2"
+         },
+         "heading": "GIẢI PHÁP TRỌN GÓI CHO DOANH NGHIỆP",
+         "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
+        },
+        {
+         "image_url": {
+          "media": "cnc-1"
+         },
+         "heading": "SẢN PHẨM & DỊCH VỤ CHẤT LƯỢNG",
+         "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
+        },
+        {
+         "image_url": {
+          "media": "about-letter"
+         },
+         "heading": "CAM KẾT CHẤT LƯỢNG",
+         "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
+        }
+       ],
+       "autoplay": 6,
+       "overlay": 60
+      }
+     },
+     {
+      "type": "stats",
+      "props": {
+       "items": [
+        {
+         "kind": "years",
+         "value": 2010,
+         "suffix": "",
+         "label": "Năm kinh nghiệm"
+        },
+        {
+         "kind": "number",
+         "value": 500,
+         "suffix": "+",
+         "label": "Khách hàng"
+        },
+        {
+         "kind": "number",
+         "value": 1200,
+         "suffix": "+",
+         "label": "Dự án hoàn thành"
+        },
+        {
+         "kind": "number",
+         "value": 98,
+         "suffix": "%",
+         "label": "Khách hàng hài lòng"
+        }
+       ]
+      }
+     },
+     {
+      "type": "about",
+      "props": {
+       "heading": "Về chúng tôi",
+       "paragraphs": [
+        "Thành lập từ năm 2010, chúng tôi cung cấp giải pháp trọn gói cho doanh nghiệp — từ tư vấn, triển khai đến bảo hành tận nơi.",
+        "Đội ngũ hơn 50 nhân sự, văn phòng tại Hà Nội và TP. Hồ Chí Minh."
+       ],
+       "image_url": {
+        "media": "factory-1"
+       },
+       "cta_label": "Tìm hiểu thêm",
+       "cta_url": "/gioi-thieu"
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "variant": "icon-cards",
+       "heading": "Ngành hàng phục vụ",
+       "items": [
+        {
+         "icon": "cog",
+         "title": "Ô tô & xe máy",
+         "text": "Chi tiết, cụm lắp ráp theo bản vẽ."
+        },
+        {
+         "icon": "shield",
+         "title": "Điện & điện tử",
+         "text": "Vỏ hộp, giá đỡ, linh kiện chính xác."
+        },
+        {
+         "icon": "home",
+         "title": "Xây dựng",
+         "text": "Vật tư và cấu kiện cho công trình."
+        },
+        {
+         "icon": "check",
+         "title": "Thực phẩm & đồ uống",
+         "text": "Thiết bị, bao bì theo tiêu chuẩn vệ sinh."
+        },
+        {
+         "icon": "users",
+         "title": "Y tế",
+         "text": "Sản phẩm cần độ sạch và truy xuất lô."
+        },
+        {
+         "icon": "document",
+         "title": "Đóng gói & kho vận",
+         "text": "Giải pháp cho kho và dây chuyền."
+        }
+       ]
+      }
+     },
+     {
+      "type": "branches",
+      "props": {
+       "heading": "Văn phòng & nhà máy",
+       "description": "Địa chỉ, điện thoại và bản đồ của từng cơ sở."
+      }
+     },
+     {
+      "type": "entry_grid",
+      "props": {
+       "variant": "project-cards",
+       "heading": "Dự án tiêu biểu",
+       "taxonomy_slug": "du-an",
+       "limit": 6,
+       "view_all_label": "Xem tất cả dự án",
+       "view_all_url": "/du-an"
+      }
+     },
+     {
+      "type": "partners",
+      "props": {
+       "heading": "Chứng chỉ & tiêu chuẩn",
+       "logos": [
+        {
+         "image_url": null,
+         "name": "Chứng chỉ 1"
+        },
+        {
+         "image_url": null,
+         "name": "Chứng chỉ 2"
+        },
+        {
+         "image_url": null,
+         "name": "Chứng chỉ 3"
+        },
+        {
+         "image_url": null,
+         "name": "Chứng chỉ 4"
+        }
+       ]
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "variant": "icon-cards",
+       "heading": "Phát triển bền vững",
+       "items": [
+        {
+         "icon": "home",
+         "title": "Môi trường",
+         "text": "Giảm nước, điện, chất thải: nêu con số đã đạt."
+        },
+        {
+         "icon": "users",
+         "title": "Con người",
+         "text": "An toàn lao động, đào tạo, phúc lợi."
+        },
+        {
+         "icon": "shield",
+         "title": "Quản trị",
+         "text": "Tuân thủ pháp luật, chống tham nhũng."
+        }
+       ]
+      }
+     },
+     {
+      "type": "entry_grid",
+      "props": {
+       "variant": "news-cards",
+       "heading": "Tin tức & sự kiện",
+       "taxonomy_slug": "tin-tuc",
+       "limit": 3,
+       "view_all_label": "Xem tất cả tin",
+       "view_all_url": "/tin-tuc"
+      }
+     },
+     {
+      "type": "cta",
+      "props": {
+       "variant": "rounded",
+       "heading": "Bạn cần tư vấn cho dự án?",
+       "text": "Để lại thông tin, chúng tôi sẽ liên hệ lại sớm nhất.",
+       "button_label": "Nhận báo giá",
+       "button_url": "/lien-he"
+      }
+     }
+    ]
+   }
+  },
+  {
    "key": "template:clinic",
    "group": "Ngành · Y tế, làm đẹp & sức khoẻ",
    "label": "Phòng khám đa khoa / chuyên khoa",
@@ -4900,7 +4857,7 @@
        "heading": "Khám nhanh, chẩn đoán rõ, chăm sóc tận tâm",
        "subheading": "Bác sĩ chuyên khoa, xét nghiệm và chẩn đoán hình ảnh tại chỗ. Đặt lịch trước để không phải chờ.",
        "image_url": {
-        "media": "about"
+        "media": "clinic-desk"
        },
        "cta_label": "Đặt lịch khám",
        "cta_url": "#dat-lich",
@@ -5050,7 +5007,7 @@
        "heading": "Nụ cười khoẻ — điều trị nhẹ nhàng, chi phí minh bạch",
        "subheading": "Khám và tư vấn phác đồ rõ ràng trước khi điều trị. Báo giá chi tiết, không phát sinh.",
        "image_url": {
-        "media": "s2"
+        "media": "dental-room"
        },
        "cta_label": "Đặt lịch khám",
        "cta_url": "#dat-lich",
@@ -5231,7 +5188,7 @@
        "heading": "Thư giãn trọn vẹn, chăm sóc làn da đúng cách",
        "subheading": "Liệu trình theo tình trạng da, sản phẩm rõ nguồn gốc, không gian riêng tư.",
        "image_url": {
-        "media": "hero"
+        "media": "spa-candles"
        },
        "cta_label": "Đặt lịch",
        "cta_url": "#dat-lich",
@@ -5308,19 +5265,19 @@
        "images": [
         {
          "image": {
-          "media": "g4"
+          "media": "spa-towels"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "g6"
+          "media": "spa-oils"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "g2"
+          "media": "spa-bed"
          },
          "caption": ""
         }
@@ -5379,7 +5336,7 @@
        "heading": "Tập đúng cách, thấy thay đổi sau từng tháng",
        "subheading": "Máy tập hiện đại, lớp nhóm mỗi ngày, huấn luyện viên kèm riêng theo mục tiêu.",
        "image_url": {
-        "media": "hero"
+        "media": "gym-room"
        },
        "cta_label": "Đăng ký tập thử",
        "cta_url": "#tap-thu",
@@ -5515,7 +5472,7 @@
        "slides": [
         {
          "image_url": {
-          "media": "food-hero1"
+          "media": "rest-table"
          },
          "heading": "Tên quán của bạn",
          "subheading": "Ẩm thực Việt · Không gian ấm cúng",
@@ -5526,7 +5483,7 @@
         },
         {
          "image_url": {
-          "media": "food-hero2"
+          "media": "dish-feast"
          },
          "heading": "Món đặc trưng",
          "subheading": "Món đặc trưng của quán",
@@ -5548,51 +5505,51 @@
        "images": [
         {
          "image": {
-          "media": "m1"
+          "media": "dish-pho"
          },
-         "caption": "Gỏi cuốn tôm thịt"
+         "caption": "Phở bò"
         },
         {
          "image": {
-          "media": "m2"
+          "media": "dish-broken-rice"
          },
-         "caption": "Bún chả Hà Nội"
+         "caption": "Cơm tấm"
         },
         {
          "image": {
-          "media": "m3"
+          "media": "dish-noodle-rolls"
          },
-         "caption": "Phở bò tái lăn"
+         "caption": "Bún bò chả giò"
         },
         {
          "image": {
-          "media": "m4"
+          "media": "dish-mushroom"
          },
-         "caption": "Cơm tấm sườn bì"
+         "caption": "Bún nấm"
         },
         {
          "image": {
-          "media": "m5"
+          "media": "dish-noodle-veg"
          },
-         "caption": "Chả giò hải sản"
+         "caption": "Bún rau củ"
         },
         {
          "image": {
-          "media": "m6"
+          "media": "dish-ribs"
          },
-         "caption": "Bánh xèo miền Tây"
+         "caption": "Thịt sốt ăn với cơm"
         },
         {
          "image": {
-          "media": "m7"
+          "media": "dish-tray"
          },
-         "caption": "Lẩu cá kèo"
+         "caption": "Mâm món Việt"
         },
         {
          "image": {
-          "media": "m8"
+          "media": "dish-home"
          },
-         "caption": "Chè khúc bạch"
+         "caption": "Cơm nhà"
         }
        ]
       }
@@ -5632,7 +5589,7 @@
         "Không gian ấm cúng với khu trong nhà, sân vườn và phòng riêng cho nhóm, phù hợp gặp mặt gia đình và tiếp khách."
        ],
        "image_url": {
-        "media": "space"
+        "media": "rest-room"
        }
       }
      },
@@ -5718,7 +5675,7 @@
        "slides": [
         {
          "image_url": {
-          "media": "sea-hero"
+          "media": "hotel-pool-sea"
          },
          "heading": "KỲ NGHỈ TRỌN VẸN",
          "subheading": "Vị trí trung tâm, gần biển và điểm tham quan.",
@@ -5729,7 +5686,7 @@
         },
         {
          "image_url": {
-          "media": "city-hero2"
+          "media": "hotel-pool-palm"
          },
          "heading": "PHÒNG NGHỈ TIỆN NGHI",
          "subheading": "View đẹp, giường êm, dịch vụ chu đáo.",
@@ -5811,37 +5768,37 @@
        "images": [
         {
          "image": {
-          "media": "r1"
+          "media": "hotel-room"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r2"
+          "media": "hotel-terrace"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r3"
+          "media": "home-white"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r4"
+          "media": "rest-table"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r5"
+          "media": "spa-towels"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r6"
+          "media": "home-studio"
          },
          "caption": ""
         }
@@ -5912,7 +5869,7 @@
        "heading": "Hành trình trọn gói — đi nhẹ nhàng, về nhớ mãi",
        "subheading": "Tour trong nước và nước ngoài, tour đoàn công ty, thiết kế theo yêu cầu. Giá rõ ràng, không phát sinh.",
        "image_url": {
-        "media": "hero"
+        "media": "bay-boats"
        },
        "cta_label": "Tư vấn tour",
        "cta_url": "#tu-van",
@@ -6038,7 +5995,7 @@
        "heading": "Học đúng lộ trình, tiến bộ thấy rõ",
        "subheading": "Khoá học từ cơ bản đến nâng cao, lớp nhỏ, giáo viên theo sát từng học viên. Đăng ký để được tư vấn lộ trình miễn phí.",
        "image_url": {
-        "media": "hero"
+        "media": "edu-class"
        },
        "cta_label": "Đăng ký tư vấn",
        "cta_url": "#dang-ky",
@@ -6174,7 +6131,7 @@
        "heading": "Môi trường an toàn để con lớn lên vui vẻ",
        "subheading": "Chương trình học qua chơi, lớp nhỏ, cô giáo yêu trẻ. Phụ huynh xem camera mọi lúc.",
        "image_url": {
-        "media": "hero"
+        "media": "kids-play"
        },
        "cta_label": "Đăng ký tham quan",
        "cta_url": "#tham-quan",
@@ -6244,19 +6201,19 @@
        "images": [
         {
          "image": {
-          "media": "g1"
+          "media": "kids-blocks"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "g2"
+          "media": "kids-train"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "g5"
+          "media": "kids-room"
          },
          "caption": ""
         }
@@ -6334,7 +6291,7 @@
        "heading": "Thiết kế và thi công trọn gói — đúng tiến độ, đúng dự toán",
        "subheading": "Nhà phố, biệt thự, văn phòng, nội thất. Hợp đồng rõ ràng, bảo hành dài hạn.",
        "image_url": {
-        "media": "poster"
+        "media": "build-engineer"
        },
        "cta_label": "Nhận báo giá",
        "cta_url": "#bao-gia",
@@ -6496,7 +6453,7 @@
        "slides": [
         {
          "image_url": {
-          "media": "city-hero1"
+          "media": "city-tower"
          },
          "heading": "TÊN DỰ ÁN CỦA BẠN",
          "subheading": "Vị trí dự án · Tên chủ đầu tư",
@@ -6505,7 +6462,7 @@
         },
         {
          "image_url": {
-          "media": "city-hero2"
+          "media": "hotel-pool-palm"
          },
          "heading": "TIỆN ÍCH ĐẲNG CẤP",
          "subheading": "Hơn 40 tiện ích nội khu cho cả gia đình",
@@ -6551,7 +6508,7 @@
         "Dự án toạ lạc tại vị trí kết nối thuận tiện, quy mô gồm nhiều toà căn hộ và tiện ích nội khu, pháp lý minh bạch, tiến độ bàn giao theo từng giai đoạn."
        ],
        "image_url": {
-        "media": "re3"
+        "media": "home-open"
        }
       }
      },
@@ -6600,7 +6557,7 @@
        "heading": "Video giới thiệu",
        "url": "",
        "poster": {
-        "media": "poster"
+        "media": "city-tower"
        },
        "player_width": "wide",
        "caption": ""
@@ -6614,37 +6571,37 @@
        "images": [
         {
          "image": {
-          "media": "r1"
+          "media": "home-kitchen"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r2"
+          "media": "home-white"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r3"
+          "media": "home-sink"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r4"
+          "media": "home-studio"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r5"
+          "media": "home-empty"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "r6"
+          "media": "home-sofa"
          },
          "caption": ""
         }
@@ -6676,7 +6633,7 @@
        "heading": "Tư vấn pháp lý rõ ràng cho cá nhân và doanh nghiệp",
        "subheading": "Thành lập doanh nghiệp, hợp đồng, đất đai, tranh chấp. Báo phí trước, bảo mật thông tin.",
        "image_url": {
-        "media": "header"
+        "media": "biz-windows"
        },
        "cta_label": "Đặt lịch tư vấn",
        "cta_url": "#tu-van",
@@ -6813,7 +6770,7 @@
        "heading": "Kế toán trọn gói — sổ sách đúng, nộp thuế đúng hạn",
        "subheading": "Dịch vụ cho hộ kinh doanh và doanh nghiệp nhỏ: kê khai, báo cáo tài chính, quyết toán.",
        "image_url": {
-        "media": "office"
+        "media": "acc-desk"
        },
        "cta_label": "Nhận báo giá",
        "cta_url": "#bao-gia",
@@ -6950,7 +6907,7 @@
        "heading": "Chuyển đổi số vừa sức doanh nghiệp vừa và nhỏ",
        "subheading": "Website, phần mềm quản lý, tự động hoá bằng AI — triển khai nhanh, chi phí rõ, hỗ trợ lâu dài.",
        "image_url": {
-        "media": "hero"
+        "media": "code-laptop"
        },
        "cta_label": "Tư vấn giải pháp",
        "cta_url": "#tu-van",
@@ -7125,7 +7082,7 @@
        "heading": "Thợ đến nhanh — báo giá trước, sửa xong mới thu tiền",
        "subheading": "Điện lạnh, điện nước, vệ sinh máy lạnh, chống thấm. Bảo hành sau sửa chữa.",
        "image_url": {
-        "media": "svc"
+        "media": "tool-box"
        },
        "cta_label": "Gọi thợ ngay",
        "cta_url": "tel:0900000000",
@@ -7267,7 +7224,7 @@
        "heading": "Bảo dưỡng đúng hạn, sửa chữa minh bạch",
        "subheading": "Kỹ thuật viên tay nghề cao, phụ tùng rõ nguồn gốc, báo giá trước khi làm. Nhận cả xe điện.",
        "image_url": {
-        "media": "svc"
+        "media": "garage-lift"
        },
        "cta_label": "Đặt lịch bảo dưỡng",
        "cta_url": "#dat-lich",
@@ -7397,7 +7354,7 @@
        "slides": [
         {
          "image_url": {
-          "media": "sl-g4"
+          "media": "wed-bouquet"
          },
          "heading": "LƯU GIỮ KHOẢNH KHẮC ĐẸP NHẤT",
          "subheading": "Ảnh cưới, gia đình, sự kiện.",
@@ -7408,7 +7365,7 @@
         },
         {
          "image_url": {
-          "media": "sl-g6"
+          "media": "wed-seated"
          },
          "heading": "CHỤP NGOẠI CẢNH & STUDIO",
          "subheading": "Ê-kíp trang điểm, váy cưới trọn gói.",
@@ -7429,37 +7386,37 @@
        "images": [
         {
          "image": {
-          "media": "g1"
+          "media": "wed-wild"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "g2"
+          "media": "wed-ring"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "g3"
+          "media": "wed-roses"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "g4"
+          "media": "wed-hands"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "g5"
+          "media": "event-lights"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "g6"
+          "media": "event-room"
          },
          "caption": ""
         }
@@ -7575,7 +7532,7 @@
        "heading": "Cùng nhau tạo nên thay đổi tích cực",
        "subheading": "Giới thiệu sứ mệnh, hoạt động và cách cộng đồng có thể chung tay.",
        "image_url": {
-        "media": "hero"
+        "media": "event-room"
        },
        "cta_label": "Tham gia đồng hành",
        "cta_url": "#tham-gia",
@@ -7593,7 +7550,7 @@
         "Mọi hoạt động được công khai, minh bạch và báo cáo định kỳ."
        ],
        "image_url": {
-        "media": "about"
+        "media": "event-round"
        },
        "cta_label": "Xem điều lệ",
        "cta_url": "/gioi-thieu"
@@ -7710,6 +7667,1230 @@
        "form_key": "contact",
        "heading": "Đăng ký tham gia, đồng hành",
        "anchor_id": "tham-gia"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "template:av-home",
+   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
+   "label": "Trang chủ",
+   "desc": "Trang / · 9 khối",
+   "icon": "ri-home-4-line",
+   "body": {
+    "vi": [
+     {
+      "type": "hero_slider",
+      "props": {
+       "slides": [
+        {
+         "image_url": {
+          "media": "hero-1"
+         },
+         "heading": "CÔNG NGHỆ HIỆN ĐẠI - TIÊU CHUẨN TOÀN CẦU",
+         "subheading": "Hệ thống máy móc CNC, gia công đúng dung sai trên bản vẽ cho từng sản phẩm.",
+         "cta_label": "Yêu cầu báo giá",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem sản phẩm",
+         "cta2_url": "/san-pham"
+        },
+        {
+         "image_url": {
+          "media": "hero-2"
+         },
+         "heading": "THIẾT KẾ & CHẾ TẠO JIG, ĐỒ GÁ",
+         "subheading": "Giải pháp tối ưu cho dây chuyền lắp ráp và kiểm tra sản phẩm trong ngành công nghiệp ô tô, điện tử.",
+         "cta_label": "Yêu cầu báo giá",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem sản phẩm",
+         "cta2_url": "/san-pham"
+        },
+        {
+         "image_url": {
+          "media": "hero-3"
+         },
+         "heading": "SẢN XUẤT KHUÔN MẪU CHẤT LƯỢNG CAO",
+         "subheading": "Chuyên gia công khuôn dập, khuôn ép nhựa, khuôn đúc áp lực với độ bền và tuổi thọ vượt trội.",
+         "cta_label": "Yêu cầu báo giá",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem sản phẩm",
+         "cta2_url": "/san-pham"
+        }
+       ],
+       "autoplay": 5,
+       "overlay": 60
+      }
+     },
+     {
+      "type": "about",
+      "props": {
+       "heading": "Chế tác tinh hoa – nâng tầm chính xác",
+       "paragraphs": [
+        "Chúng tôi tự hào mang đến các giải pháp toàn diện về thiết kế và gia công đồ gá, jig, khuôn mẫu và các chi tiết máy công nghệ cao.",
+        "Với đội ngũ kỹ sư dày dạn kinh nghiệm, hệ thống máy móc CNC hiện đại và quy trình quản lý chất lượng nghiêm ngặt theo tiêu chuẩn ISO 9001:2015, chúng tôi cam kết mỗi sản phẩm xuất xưởng đều đạt đúng dung sai trên bản vẽ, đáp ứng các yêu cầu kỹ thuật khắt khe của khách hàng trong và ngoài nước."
+       ],
+       "image_url": {
+        "media": "weld-2"
+       },
+       "links": [
+        {
+         "icon": "info",
+         "label": "Về chúng tôi",
+         "url": "/gioi-thieu"
+        },
+        {
+         "icon": "document",
+         "label": "Hồ sơ năng lực",
+         "url": "/ho-so-nang-luc"
+        },
+        {
+         "icon": "video",
+         "label": "Video xưởng",
+         "url": "/nha-xuong-may-moc#video"
+        },
+        {
+         "icon": "building",
+         "label": "Quy trình làm việc",
+         "url": "/nang-luc"
+        }
+       ],
+       "bg": "surface"
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "heading": "Dịch vụ của chúng tôi",
+       "description": "Với đội ngũ kỹ sư giàu kinh nghiệm và hệ thống máy móc hiện đại, chúng tôi cung cấp các giải pháp gia công toàn diện, đáp ứng các yêu cầu kỹ thuật khắt khe.",
+       "variant": "icon-cards",
+       "bg": "tint",
+       "layout": "auto",
+       "items": [
+        {
+         "title": "Thiết kế Jig & Đồ gá",
+         "icon": "lock",
+         "text": "Cung cấp các thiết kế đồ gá tối ưu, đảm bảo độ chính xác cao và công năng vượt trội cho dây chuyền.",
+         "url": "/thiet-ke-lap-trinh"
+        },
+        {
+         "title": "Gia công Phay & Tiện CNC",
+         "icon": "adjust",
+         "text": "Gia công phay, tiện CNC trên các vật liệu đa dạng, đáp ứng nhanh nhu cầu khách hàng, tăng năng suất sản xuất.",
+         "url": "/gia-cong-phay-tien-cnc"
+        },
+        {
+         "title": "Hàn & Lắp ráp cơ khí",
+         "icon": "wrench",
+         "text": "Thực hiện đa dạng các phương pháp hàn và lắp ráp cụm chi tiết với độ chính xác và thẩm mỹ cao.",
+         "url": "/han-lap-rap-co-khi"
+        },
+        {
+         "title": "Sản xuất chi tiết máy & OEM",
+         "icon": "machine",
+         "text": "Sản xuất các chi tiết máy, linh kiện thay thế theo yêu cầu bản vẽ kỹ thuật, đảm bảo chất lượng và tiến độ.",
+         "url": "/nang-luc"
+        }
+       ]
+      }
+     },
+     {
+      "type": "product_grid",
+      "props": {
+       "heading": "Sản phẩm tiêu biểu",
+       "description": "Các sản phẩm của chúng tôi là minh chứng cho năng lực kỹ thuật và cam kết về chất lượng, phục vụ các ngành công nghiệp đòi hỏi độ chính xác cao.",
+       "limit": 6,
+       "variant": "overlay",
+       "bg": "surface",
+       "view_all_label": "Xem tất cả sản phẩm",
+       "view_all_url": "/san-pham",
+       "layout": "auto"
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "heading": "Năng lực triển khai vượt trội",
+       "description": "Mỗi dự án thành công là kết tinh của một quy trình làm việc chuyên nghiệp, từ khâu thiết kế đến kiểm soát chất lượng, đảm bảo mang lại giá trị tối ưu cho khách hàng.",
+       "variant": "top-rule",
+       "bg": "tint",
+       "items": [
+        {
+         "title": "Tư vấn & thiết kế 3D tối ưu",
+         "icon": "box",
+         "text": "Từ ý tưởng đến bản vẽ 3D chi tiết, chúng tôi mô phỏng và tối ưu hóa mọi khía cạnh để đảm bảo giải pháp hiệu quả và tiết kiệm chi phí."
+        },
+        {
+         "title": "Sản xuất chính xác trên hệ thống CNC",
+         "icon": "wrench",
+         "text": "Với dàn máy phay, tiện, cắt dây CNC, chúng tôi cam kết mọi chi tiết đều đạt dung sai kỹ thuật theo bản vẽ."
+        },
+        {
+         "title": "Lắp ráp & kiểm định chất lượng QA/QC",
+         "icon": "shield",
+         "text": "Quy trình lắp ráp chuyên nghiệp và kiểm định chất lượng nghiêm ngặt trước khi bàn giao."
+        }
+       ]
+      }
+     },
+     {
+      "type": "entry_grid",
+      "props": {
+       "heading": "Dự án nổi bật",
+       "description": "Những dự án thực tế là minh chứng rõ nét cho năng lực và cam kết của chúng tôi về chất lượng.",
+       "taxonomy_slug": "du-an",
+       "limit": 8,
+       "variant": "project-cards",
+       "bg": "dark",
+       "view_all_label": "Xem tất cả dự án",
+       "view_all_url": "/du-an",
+       "layout": "auto"
+      }
+     },
+     {
+      "type": "entry_grid",
+      "props": {
+       "heading": "Tin tức & Sự kiện",
+       "description": "Luôn cập nhật những thông tin mới nhất về hoạt động của chúng tôi cũng như các xu hướng nổi bật trong ngành cơ khí chế tạo.",
+       "taxonomy_slug": "tin-tuc",
+       "limit": 3,
+       "variant": "news-cards",
+       "view_all_label": "Xem tất cả tin tức",
+       "view_all_url": "/tin-tuc",
+       "layout": "auto",
+       "tabs": "auto"
+      }
+     },
+     {
+      "type": "cta",
+      "props": {
+       "heading": "Sẵn sàng nâng tầm dự án của bạn?",
+       "text": "Hãy để các chuyên gia của chúng tôi tư vấn giải pháp cơ khí chính xác phù hợp.",
+       "button_label": "Liên hệ ngay",
+       "button_url": "/lien-he",
+       "variant": "rounded",
+       "button2_label": "Hotline: 0900 000 000",
+       "button2_url_do": {
+        "k": "tel",
+        "phone": "0900000000"
+       },
+       "extra_style": [
+        "pattern-cross"
+       ]
+      }
+     },
+     {
+      "type": "partners",
+      "props": {
+       "heading": "Đối tác tin cậy",
+       "bg": "tint",
+       "description": "Sự tin tưởng và hợp tác của các đối tác là động lực để chúng tôi không ngừng nỗ lực và phát triển.",
+       "layout": "slider",
+       "logos": [
+        {
+         "image_url": {
+          "media": "l1"
+         },
+         "name": "Đối tác 1"
+        },
+        {
+         "image_url": {
+          "media": "l2"
+         },
+         "name": "Đối tác 2"
+        },
+        {
+         "image_url": {
+          "media": "l3"
+         },
+         "name": "Đối tác 3"
+        },
+        {
+         "image_url": {
+          "media": "l4"
+         },
+         "name": "Đối tác 4"
+        },
+        {
+         "image_url": {
+          "media": "l5"
+         },
+         "name": "Đối tác 5"
+        },
+        {
+         "image_url": {
+          "media": "l6"
+         },
+         "name": "Đối tác 6"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "template:av-gioi-thieu",
+   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
+   "label": "Giới thiệu",
+   "desc": "Trang /gioi-thieu · 8 khối",
+   "icon": "ri-information-line",
+   "body": {
+    "vi": [
+     {
+      "type": "page_header",
+      "props": {
+       "title": "Giới thiệu công ty",
+       "subtitle": "Thiết kế, chế tạo Jig & đồ gá, khuôn mẫu và gia công CNC",
+       "image_url": {
+        "media": "about-header"
+       }
+      }
+     },
+     {
+      "type": "stats",
+      "props": {
+       "variant": "floating",
+       "items": [
+        {
+         "kind": "years",
+         "value": 2019,
+         "suffix": "+",
+         "label": "Năm kinh nghiệm"
+        },
+        {
+         "kind": "number",
+         "value": 3,
+         "suffix": "",
+         "label": "Nhà máy sản xuất"
+        },
+        {
+         "kind": "number",
+         "value": 7300,
+         "suffix": "m²",
+         "label": "Diện tích nhà xưởng"
+        },
+        {
+         "kind": "number",
+         "value": 120,
+         "suffix": "+",
+         "label": "Kỹ sư & công nhân"
+        }
+       ]
+      }
+     },
+     {
+      "type": "about",
+      "props": {
+       "heading": "Thư ngỏ từ Ban lãnh đạo",
+       "paragraphs": [
+        "Kính gửi Quý Chủ đầu tư và Khách hàng!",
+        "Lời đầu tiên, thay mặt Ban lãnh đạo [Tên công ty], chúng tôi xin gửi lời chúc sức khỏe, thành đạt, hạnh phúc và lời cảm ơn chân thành tới Quý khách hàng đã, đang và sẽ hợp tác với công ty.",
+        "Được thành lập với sự năng động, sáng tạo và nỗ lực của tập thể cán bộ, công nhân viên, cùng sự hợp tác của Quý vị, chúng tôi không ngừng lớn mạnh và phát triển trong lĩnh vực thiết kế và gia công đồ gá, khuôn mẫu.",
+        "Đội ngũ kỹ thuật viên của chúng tôi giàu kinh nghiệm, có khả năng tư vấn chuyên sâu, tinh thần kỷ luật, đoàn kết và trách nhiệm cao trong chế tạo cơ khí chính xác, gia công khuôn mẫu và đồ gá. Với chiến lược tập trung đầu tư máy móc, trang thiết bị hiện đại cùng kinh nghiệm và ý tưởng sáng tạo trong thiết kế, chúng tôi luôn đáp ứng và làm hài lòng mọi nhu cầu của khách hàng.",
+        "Chúng tôi lấy chất lượng sản phẩm, dịch vụ và sự hài lòng của Quý khách hàng làm tôn chỉ hành động. Đồng hành cùng sự phát triển của chúng tôi là sự thịnh vượng của Quý khách hàng; vì vậy chúng tôi luôn chào đón sự hợp tác của các doanh nghiệp trên cả nước, trên cơ sở chia sẻ lợi ích và cùng hướng tới sự phát triển bền vững, lâu dài.",
+        "Chúng tôi hy vọng nhận được sự hợp tác của Quý vị.",
+        "Xin trân trọng cảm ơn!",
+        "Ban Giám đốc",
+        "[Tên công ty]"
+       ],
+       "image_url": {
+        "media": "about-letter"
+       },
+       "variant": "letter",
+       "bg": "surface"
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "heading": "Định hướng phát triển",
+       "description": "Với phương châm “Chính xác – Đúng hẹn – Tận tâm”, chúng tôi phát triển theo bốn tiêu chí: chuyên nghiệp, chất lượng, uy tín, tiến bộ.",
+       "variant": "icon-head",
+       "bg": "tint",
+       "items": [
+        {
+         "title": "Tầm nhìn",
+         "text": "Trở thành công ty gia công cơ khí chính xác, thiết kế và gia công đồ gá, khuôn mẫu với trang thiết bị ngày càng hiện đại, tiên tiến. Cung cấp sản phẩm, dịch vụ chất lượng tốt, giá cả cạnh tranh và ngày càng thỏa mãn nhu cầu của khách hàng.",
+         "icon": "eye"
+        },
+        {
+         "title": "Sứ mệnh",
+         "text": "Thiết kế, thi công và sản xuất những sản phẩm có chất lượng tốt, an toàn, đảm bảo tiến độ và hiệu quả kinh tế. Phát huy cao nhất năng lực của đội ngũ cán bộ công nhân viên, cùng với chất lượng cuộc sống vật chất, tinh thần ngày càng được nâng cao.",
+         "icon": "users"
+        }
+       ]
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "heading": "Giá trị cốt lõi",
+       "bg": "dark",
+       "items": [
+        {
+         "title": "Uy tín",
+         "text": "Uy tín là quan trọng nhất: nỗ lực đảm bảo chất lượng trên từng công trình, dịch vụ và cam kết đúng tiến độ thực hiện.",
+         "icon": "check"
+        },
+        {
+         "title": "Khách hàng là trọng tâm",
+         "text": "Đặt lợi ích của khách hàng lên đầu và coi sự hài lòng của khách hàng là thước đo thành công.",
+         "icon": "users"
+        },
+        {
+         "title": "Sáng tạo không ngừng",
+         "text": "Tạo sự khác biệt và bản sắc riêng trong từng sản phẩm, dịch vụ.",
+         "icon": "adjust"
+        },
+        {
+         "title": "Trách nhiệm",
+         "text": "Làm việc tận tụy và có trách nhiệm với những gì đã cam kết.",
+         "icon": "lock"
+        },
+        {
+         "title": "Hiệu quả",
+         "text": "Cải tiến liên tục kiến thức, kỹ năng để phục vụ khách hàng với hiệu suất cao nhất, mang lại lợi ích thiết thực.",
+         "icon": "cog"
+        },
+        {
+         "title": "An toàn",
+         "text": "Giữ an toàn cho người lao động và cho sản phẩm trong từng công đoạn, từ vận hành máy đến đóng gói giao hàng.",
+         "icon": "shield"
+        }
+       ],
+       "variant": "top-rule",
+       "heading_decor": "none"
+      }
+     },
+     {
+      "type": "about",
+      "props": {
+       "heading": "Nhà xưởng & máy móc",
+       "paragraphs": [
+        "Nhà xưởng [diện tích] m² tại [địa điểm], chuyên lắp ráp, hàn, dập và gia công cơ khí chính xác.",
+        "Xem địa chỉ từng nhà máy, danh mục máy móc và thiết bị đo kiểm."
+       ],
+       "image_url": {
+        "media": "factory-1"
+       },
+       "cta_label": "Xem nhà xưởng & máy móc",
+       "cta_url": "/nha-xuong-may-moc",
+       "variant": "showcase",
+       "bg": "surface"
+      }
+     },
+     {
+      "type": "about",
+      "props": {
+       "heading": "Cam kết chất lượng theo tiêu chuẩn quốc tế",
+       "paragraphs": [
+        "Hệ thống quản lý chất lượng của chúng tôi được chứng nhận phù hợp tiêu chuẩn ISO 9001:2015.",
+        "Số chứng nhận: [Số chứng nhận] · Cấp bởi [Tổ chức chứng nhận]",
+        "Hiệu lực đến [ngày hết hạn]",
+        "Phạm vi: gia công rèn, dập, hàn; sản xuất đồ gá, khuôn mẫu"
+       ],
+       "image_url": null,
+       "anchor_id": "chung-chi",
+       "cta_label": "Tải hồ sơ năng lực",
+       "cta_url_do": {
+        "k": "file",
+        "file": null
+       }
+      }
+     },
+     {
+      "type": "cta",
+      "props": {
+       "heading": "Tham quan nhà máy",
+       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư của chúng tôi.",
+       "button_label": "Đặt lịch tham quan",
+       "button_url": "/lien-he",
+       "variant": "rounded",
+       "extra_style": [
+        "pattern-cross"
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "template:av-nha-xuong-may-moc",
+   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
+   "label": "Nhà xưởng & máy móc",
+   "desc": "Trang /nha-xuong-may-moc · 9 khối",
+   "icon": "ri-building-4-line",
+   "body": {
+    "vi": [
+     {
+      "type": "page_header",
+      "props": {
+       "title": "Nhà xưởng & máy móc",
+       "subtitle": "Hệ thống nhà xưởng, máy móc và thiết bị đo kiểm",
+       "image_url": {
+        "media": "factory-2"
+       }
+      }
+     },
+     {
+      "type": "branches",
+      "props": {
+       "heading": "Hệ thống nhà xưởng",
+       "layout": "auto",
+       "heading_decor": "line",
+       "heading_align": "left"
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "heading": "Máy móc, thiết bị",
+       "items": [
+        {
+         "title": "Máy CNC",
+         "icon": "wrench",
+         "text": "4 máy cỡ lớn, kích thước bàn gia công tới X4200 × Y3200 × Z1000 mm (thêm 1 máy X4200 × Y3000 × Z1250 mm), 15 máy cỡ nhỏ X900 × Y450 × Z450 mm và 10 máy X800 × Y450 × Z400 mm."
+        },
+        {
+         "title": "Máy phay, máy mài",
+         "icon": "cog",
+         "text": "Máy phay giường X6000 × Y1500 × Z1000 mm, 10 máy phay nhỏ và 8 máy mài giường tới X3200 × Y1500 × Z1000 mm."
+        },
+        {
+         "title": "Máy tiện, khoan, taro",
+         "icon": "adjust",
+         "text": "4 máy tiện CNC, 3 máy tiện cơ, 5 máy khoan cần tới X1000 × Y1500 × Z1500 mm, 10 máy khoan nhỏ, 4 máy khoan taro và 5 máy taro."
+        },
+        {
+         "title": "Cắt dây, xung điện (EDM)",
+         "icon": "adjust",
+         "text": "10 máy cắt dây X900 × Y450 × Z300 mm và 2 máy xung X300 × Y250 × Z400 mm."
+        },
+        {
+         "title": "Hàn, dập",
+         "icon": "box",
+         "text": "6 máy hàn MAG, 4 robot hàn MIG/MAG, 3 máy hàn brazing, 4 máy dập 80 – 160 tấn, 1 máy chấn, 3 máy uốn, 3 máy khắc laze, 1 máy cắt tia nước và 1 máy phun bi, phun cát."
+        },
+        {
+         "title": "Thiết bị đo kiểm",
+         "icon": "check",
+         "text": "3 máy đo 3D CMM, 3 tay đo 3D Faro Arm và 1 máy đo C-track."
+        }
+       ],
+       "heading_decor": "line",
+       "heading_align": "left"
+      }
+     },
+     {
+      "type": "video",
+      "props": {
+       "heading": "Video & hình ảnh",
+       "url": "https://www.youtube.com/watch?v=FpYQc5zMLzM",
+       "poster": {
+        "media": "cnc-1"
+       },
+       "anchor_id": "video",
+       "heading_decor": "line",
+       "heading_align": "left",
+       "caption": "Nguồn kênh HackerspaceOL, giấy phép CC BY",
+       "spacing_top": "s",
+       "spacing_bottom": "s",
+       "player_width": "wide"
+      }
+     },
+     {
+      "type": "gallery",
+      "props": {
+       "heading": "Nhà xưởng",
+       "columns": "4",
+       "images": [
+        {
+         "image": {
+          "media": "factory-2"
+         },
+         "caption": "Khu gia công"
+        },
+        {
+         "image": {
+          "media": "n-new-materials"
+         },
+         "caption": "Kho vật tư"
+        },
+        {
+         "image": {
+          "media": "partners-header"
+         },
+         "caption": "Khu kỹ thuật"
+        }
+       ],
+       "heading_decor": "line",
+       "heading_align": "left",
+       "spacing_top": "s",
+       "spacing_bottom": "s",
+       "caption_style": "overlay"
+      }
+     },
+     {
+      "type": "gallery",
+      "props": {
+       "heading": "Máy móc",
+       "columns": "2",
+       "images": [
+        {
+         "image": {
+          "media": "p-cnc-milled"
+         },
+         "caption": "Trung tâm gia công CNC"
+        },
+        {
+         "image": {
+          "media": "cnc-2"
+         },
+         "caption": "Máy tiện CNC"
+        }
+       ],
+       "heading_decor": "line",
+       "heading_align": "left",
+       "spacing_top": "s",
+       "spacing_bottom": "s",
+       "caption_style": "overlay"
+      }
+     },
+     {
+      "type": "gallery",
+      "props": {
+       "heading": "Sản phẩm",
+       "columns": "4",
+       "images": [
+        {
+         "image": {
+          "media": "p-taplo-jig"
+         },
+         "caption": "Đồ gá lắp ráp"
+        },
+        {
+         "image": {
+          "media": "p-weld-jig-frame"
+         },
+         "caption": "Đồ gá hàn"
+        },
+        {
+         "image": {
+          "media": "pr-headlamp-jig"
+         },
+         "caption": "Trạm kiểm tra tự động"
+        }
+       ],
+       "heading_decor": "line",
+       "heading_align": "left",
+       "spacing_top": "s",
+       "spacing_bottom": "s",
+       "caption_style": "overlay"
+      }
+     },
+     {
+      "type": "quick_links",
+      "props": {
+       "heading": "Tìm hiểu thêm",
+       "variant": "pill",
+       "items": [
+        {
+         "icon": "license",
+         "label": "Chứng chỉ & thành tựu",
+         "url": "/chung-chi-thanh-tuu"
+        },
+        {
+         "icon": "link",
+         "label": "Đo kiểm & QA/QC",
+         "url": "/do-kiem-qa-qc"
+        },
+        {
+         "icon": "building",
+         "label": "Giới thiệu công ty",
+         "url": "/gioi-thieu"
+        }
+       ]
+      }
+     },
+     {
+      "type": "cta",
+      "props": {
+       "heading": "Tham quan nhà máy",
+       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư của chúng tôi.",
+       "button_label": "Đặt lịch tham quan",
+       "button_url": "/lien-he",
+       "variant": "rounded",
+       "extra_style": [
+        "pattern-cross"
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "template:av-chung-chi-thanh-tuu",
+   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
+   "label": "Chứng chỉ & thành tựu",
+   "desc": "Trang /chung-chi-thanh-tuu · 5 khối",
+   "icon": "ri-award-line",
+   "body": {
+    "vi": [
+     {
+      "type": "page_header",
+      "props": {
+       "title": "Chứng chỉ & thành tựu",
+       "subtitle": "Chứng nhận ISO 9001:2015, đối tác và các dự án chúng tôi đã thực hiện",
+       "image_url": {
+        "media": "inspect-1"
+       }
+      }
+     },
+     {
+      "type": "about",
+      "props": {
+       "heading": "Chứng nhận ISO 9001:2015",
+       "paragraphs": [
+        "Hệ thống quản lý chất lượng của chúng tôi được đánh giá và chứng nhận phù hợp với các yêu cầu của tiêu chuẩn ISO 9001:2015.",
+        "Số chứng nhận: [Số chứng nhận]",
+        "Tổ chức chứng nhận: [Tổ chức chứng nhận]",
+        "Hiệu lực: [từ ngày] – [đến ngày]",
+        "Phạm vi chứng nhận: gia công các sản phẩm rèn, dập, hàn; sản xuất các sản phẩm cơ khí: đồ gá, khuôn mẫu"
+       ],
+       "image_url": null,
+       "cta_label": "Xem máy móc & thiết bị đo kiểm",
+       "cta_url": "/nha-xuong-may-moc",
+       "anchor_id": "iso-9001"
+      }
+     },
+     {
+      "type": "partners",
+      "props": {
+       "heading": "Đối tác đã tin tưởng chúng tôi",
+       "layout": "grid",
+       "logos": [
+        {
+         "image_url": {
+          "media": "l1"
+         },
+         "name": "Đối tác 1"
+        },
+        {
+         "image_url": {
+          "media": "l2"
+         },
+         "name": "Đối tác 2"
+        },
+        {
+         "image_url": {
+          "media": "l3"
+         },
+         "name": "Đối tác 3"
+        },
+        {
+         "image_url": {
+          "media": "l4"
+         },
+         "name": "Đối tác 4"
+        },
+        {
+         "image_url": {
+          "media": "l5"
+         },
+         "name": "Đối tác 5"
+        },
+        {
+         "image_url": {
+          "media": "l6"
+         },
+         "name": "Đối tác 6"
+        }
+       ]
+      }
+     },
+     {
+      "type": "entry_grid",
+      "props": {
+       "heading": "Dự án đã thực hiện",
+       "description": "Một số dự án Jig & đồ gá, khuôn mẫu và chi tiết máy chúng tôi đã thực hiện cho khách hàng.",
+       "taxonomy_slug": "du-an",
+       "limit": 3,
+       "variant": "project-cards",
+       "view_all_label": "Xem tất cả dự án",
+       "view_all_url": "/du-an",
+       "layout": "auto"
+      }
+     },
+     {
+      "type": "cta",
+      "props": {
+       "heading": "Tham quan nhà máy",
+       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư của chúng tôi.",
+       "button_label": "Đặt lịch tham quan",
+       "button_url": "/lien-he",
+       "variant": "rounded",
+       "extra_style": [
+        "pattern-cross"
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "template:av-ho-so-nang-luc",
+   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
+   "label": "Hồ sơ năng lực & tài liệu",
+   "desc": "Trang /ho-so-nang-luc · 3 khối",
+   "icon": "ri-file-text-line",
+   "body": {
+    "vi": [
+     {
+      "type": "page_header",
+      "props": {
+       "title": "Hồ sơ năng lực & tài liệu",
+       "subtitle": "Tài liệu giúp bộ phận mua hàng đánh giá nhà cung cấp nhanh hơn",
+       "image_url": {
+        "media": "cad-1"
+       }
+      }
+     },
+     {
+      "type": "cta",
+      "props": {
+       "heading": "Hồ sơ năng lực [Tên công ty]",
+       "text": "Thông tin công ty, thư ngỏ, tầm nhìn và giá trị cốt lõi, chứng nhận chất lượng, đối tác, sản phẩm tiêu biểu, nhà xưởng và danh sách máy móc, thiết bị.",
+       "button_label": "Tải hồ sơ năng lực",
+       "button_url_do": {
+        "k": "file",
+        "file": null
+       },
+       "side": "stats",
+       "side_items": [
+        {
+         "kind": "year",
+         "value": 2019,
+         "suffix": "",
+         "label": "Năm thành lập"
+        },
+        {
+         "kind": "number",
+         "value": 3,
+         "suffix": "",
+         "label": "Nhà máy"
+        },
+        {
+         "kind": "number",
+         "value": 7300,
+         "suffix": "m²",
+         "label": "Nhà xưởng"
+        }
+       ],
+       "extra_style": [
+        "pattern-cross"
+       ]
+      }
+     },
+     {
+      "type": "cta",
+      "props": {
+       "heading": "Tham quan nhà máy",
+       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư của chúng tôi.",
+       "button_label": "Đặt lịch tham quan",
+       "button_url": "/lien-he",
+       "variant": "rounded",
+       "extra_style": [
+        "pattern-cross"
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "template:av-doi-tac",
+   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
+   "label": "Đối tác",
+   "desc": "Trang /doi-tac · 4 khối",
+   "icon": "ri-shake-hands-line",
+   "body": {
+    "vi": [
+     {
+      "type": "page_header",
+      "props": {
+       "title": "Đối tác của chúng tôi",
+       "subtitle": "Cùng nhau xây dựng thành công bền vững",
+       "image_url": {
+        "media": "hero-2"
+       }
+      }
+     },
+     {
+      "type": "partners",
+      "props": {
+       "heading": "Những đối tác đã tin tưởng chúng tôi",
+       "layout": "grid",
+       "logos": [
+        {
+         "image_url": {
+          "media": "l1"
+         },
+         "name": "Đối tác 1"
+        },
+        {
+         "image_url": {
+          "media": "l2"
+         },
+         "name": "Đối tác 2"
+        },
+        {
+         "image_url": {
+          "media": "l3"
+         },
+         "name": "Đối tác 3"
+        },
+        {
+         "image_url": {
+          "media": "l4"
+         },
+         "name": "Đối tác 4"
+        },
+        {
+         "image_url": {
+          "media": "l5"
+         },
+         "name": "Đối tác 5"
+        },
+        {
+         "image_url": {
+          "media": "l6"
+         },
+         "name": "Đối tác 6"
+        }
+       ],
+       "heading_decor": "none",
+       "mobile": "two",
+       "note": "Chỉ đưa logo đối tác đã đồng ý cho dùng tên. Đối tác chưa có tệp logo đủ nét sẽ hiện tên."
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "heading": "Lĩnh vực khách hàng",
+       "description": "Jig, đồ gá, khuôn mẫu và chi tiết máy chúng tôi chế tạo đang phục vụ dây chuyền sản xuất của các ngành:",
+       "items": [
+        {
+         "title": "Ô tô & xe máy",
+         "text": "Jig hàn khung, đồ gá kiểm tra thân vỏ, khuôn dập chi tiết."
+        },
+        {
+         "title": "Điện tử",
+         "text": "Jig kiểm tra, dây chuyền lắp ráp linh kiện."
+        },
+        {
+         "title": "Tự động hóa",
+         "text": "Máy chuyên dùng, hệ thống cấp phôi tự động."
+        },
+        {
+         "title": "Hàng không & chính xác",
+         "text": "Chi tiết máy gia công CNC dung sai chặt."
+        }
+       ],
+       "heading_decor": "none"
+      }
+     },
+     {
+      "type": "cta",
+      "props": {
+       "heading": "Hợp tác cùng chúng tôi",
+       "text": "Doanh nghiệp cần nhà cung cấp gia công cơ khí, hoặc đơn vị muốn trở thành nhà cung cấp vật tư, thiết bị cho chúng tôi.",
+       "button_label": "Tôi cần gia công",
+       "button_url": "/lien-he",
+       "button2_label": "Đăng ký nhà cung cấp",
+       "button2_url": "/lien-he",
+       "extra_style": [
+        "pattern-cross"
+       ],
+       "variant": "split"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "template:av-lien-he",
+   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
+   "label": "Liên hệ",
+   "desc": "Trang /lien-he · 3 khối",
+   "icon": "ri-map-pin-line",
+   "body": {
+    "vi": [
+     {
+      "type": "page_header",
+      "props": {
+       "title": "Liên hệ với chúng tôi",
+       "subtitle": "Chúng tôi luôn sẵn sàng lắng nghe và tư vấn giải pháp cho bạn",
+       "image_url": {
+        "media": "contact-header"
+       }
+      }
+     },
+     {
+      "type": "contact",
+      "props": {
+       "variant": "cards",
+       "phone": "0900 000 000",
+       "phone_label": "Điện thoại",
+       "zalo": "https://zalo.me/0900000000",
+       "zalo_label": "Nhắn tin, gửi bản vẽ",
+       "email": "[Email liên hệ]",
+       "email_label": "Email",
+       "address": "[Địa chỉ trụ sở]",
+       "address_label": "Trụ sở & Nhà máy"
+      }
+     },
+     {
+      "type": "form",
+      "props": {
+       "form_key": "contact",
+       "heading": "Gửi yêu cầu tư vấn",
+       "description": "Điền vào biểu mẫu bên dưới và chúng tôi sẽ liên hệ lại với bạn trong thời gian sớm nhất.",
+       "map_embed": "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d12503.468002335805!2d105.85833024594946!3d21.29902948043917!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x31351dc82e015dad%3A0xc3a6d44da6b27bb9!2zQ8O0bmcgdHkgY8ahIGtow60gQW4gVmluaA!5e0!3m2!1svi!2s!4v1762317872785!5m2!1svi!2s",
+       "map_source": "branches"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "template:av-cam-on",
+   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
+   "label": "Cảm ơn bạn",
+   "desc": "Trang /cam-on · 4 khối",
+   "icon": "ri-checkbox-circle-line",
+   "body": {
+    "vi": [
+     {
+      "type": "page_header",
+      "props": {
+       "title": "Cảm ơn bạn đã gửi yêu cầu!",
+       "subtitle": "Chúng tôi đã nhận thông tin. Kỹ sư phụ trách sẽ liên hệ lại với bạn trong thời gian sớm nhất.",
+       "mark": "check",
+       "pattern": "on"
+      }
+     },
+     {
+      "type": "process",
+      "props": {
+       "heading": "Bước tiếp theo",
+       "steps": [
+        {
+         "title": "Tiếp nhận & phân tích",
+         "text": "Kỹ sư xem bản vẽ, số lượng, vật liệu bạn gửi."
+        },
+        {
+         "title": "Liên hệ làm rõ",
+         "text": "Gọi điện hoặc Zalo để thống nhất yêu cầu kỹ thuật."
+        },
+        {
+         "title": "Gửi báo giá",
+         "text": "Báo giá chi tiết kèm tiến độ dự kiến qua email."
+        }
+       ],
+       "heading_decor": "none",
+       "variant": "numeral"
+      }
+     },
+     {
+      "type": "cta",
+      "props": {
+       "heading": "Cần gấp? Gọi ngay cho kỹ sư",
+       "button_label": "0900 000 000",
+       "button2_label": "Chat Zalo",
+       "button_url_do": {
+        "k": "tel",
+        "phone": "0900000000"
+       },
+       "button2_url_do": {
+        "k": "zalo",
+        "phone": "0900000000"
+       },
+       "variant": "card",
+       "button2_tone": "zalo"
+      }
+     },
+     {
+      "type": "quick_links",
+      "props": {
+       "heading": "Trong lúc chờ, bạn có thể tham khảo:",
+       "variant": "pill",
+       "items": [
+        {
+         "icon": "none",
+         "label": "Sản phẩm",
+         "url": "/san-pham"
+        },
+        {
+         "icon": "none",
+         "label": "Dự án tiêu biểu",
+         "url": "/du-an"
+        },
+        {
+         "icon": "none",
+         "label": "Về trang chủ",
+         "url": "/"
+        },
+        {
+         "icon": "none",
+         "label": "Hồ sơ năng lực",
+         "url": "/ho-so-nang-luc"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "template:av-chinh-sach-bao-mat",
+   "group": "Bộ website đầy đủ · doanh nghiệp sản xuất — 9 trang liên kết sẵn",
+   "label": "Chính sách bảo mật",
+   "desc": "Trang /chinh-sach-bao-mat · 12 khối",
+   "icon": "ri-shield-keyhole-line",
+   "body": {
+    "vi": [
+     {
+      "type": "page_header",
+      "props": {
+       "title": "Chính sách bảo mật",
+       "subtitle": "Cách chúng tôi thu thập, sử dụng và bảo vệ thông tin cá nhân của bạn",
+       "pattern": "on"
+      }
+     },
+     {
+      "type": "richtext",
+      "props": {
+       "heading": "Về chính sách này",
+       "paragraphs": [
+        "Chính sách này cho biết website của [Tên công ty] thu thập những thông tin cá nhân nào, dùng vào việc gì, lưu trong bao lâu, chia sẻ với ai và bạn có những quyền gì đối với thông tin của mình. Chính sách được soạn theo quy định của pháp luật Việt Nam về bảo vệ dữ liệu cá nhân."
+       ]
+      }
+     },
+     {
+      "type": "richtext",
+      "props": {
+       "heading": "Đơn vị chịu trách nhiệm về thông tin của bạn",
+       "paragraphs": [
+        "**[Tên công ty đầy đủ theo giấy đăng ký kinh doanh]**\nMã số doanh nghiệp: [Mã số doanh nghiệp]\nĐịa chỉ: [Địa chỉ trụ sở]\nĐiện thoại: 0900 000 000 · Email: [Email liên hệ]",
+        "Công ty trên (gọi tắt là “chúng tôi”) quyết định mục đích và cách xử lý thông tin cá nhân thu thập qua website này."
+       ]
+      }
+     },
+     {
+      "type": "richtext",
+      "props": {
+       "heading": "Thông tin chúng tôi thu thập",
+       "paragraphs": [
+        "Bạn có thể xem toàn bộ website mà không cần cung cấp thông tin cá nhân. Website không có tài khoản cho khách truy cập.",
+        "Khi bạn gửi biểu mẫu liên hệ hoặc yêu cầu báo giá, chúng tôi nhận: họ tên; email và số điện thoại (nếu bạn điền); nội dung bạn viết; và câu xác nhận bạn đã đánh dấu để đồng ý cho chúng tôi lưu thông tin và liên hệ lại.",
+        "Kèm theo mỗi lần gửi, hệ thống tự ghi lại một số thông tin kỹ thuật: địa chỉ IP, loại trình duyệt và thiết bị, trang bạn gửi biểu mẫu và thời điểm gửi. Các thông tin này dùng để chống thư rác và làm bằng chứng cho sự đồng ý của bạn.",
+        "Giống như mọi website, máy chủ và mạng phân phối nội dung tự ghi nhật ký truy cập kỹ thuật (địa chỉ IP, trang được xem, thời gian, loại trình duyệt) để vận hành và bảo vệ website.",
+        "Chúng tôi không yêu cầu thông tin cá nhân nhạy cảm (ví dụ sức khỏe, tài chính, số giấy tờ tùy thân). Xin bạn không gửi các thông tin này qua biểu mẫu."
+       ]
+      }
+     },
+     {
+      "type": "richtext",
+      "props": {
+       "heading": "Chúng tôi dùng thông tin để làm gì",
+       "paragraphs": [
+        "Trả lời câu hỏi, gửi báo giá và trao đổi với bạn về yêu cầu bạn đã gửi.",
+        "Phát hiện và ngăn chặn thư rác, truy cập trái phép và các hành vi gây hại cho website.",
+        "Thực hiện nghĩa vụ theo quy định của pháp luật khi cơ quan nhà nước có thẩm quyền yêu cầu.",
+        "Chúng tôi không bán, không cho thuê thông tin của bạn và không dùng thông tin vào mục đích khác ngoài các mục đích trên khi chưa được bạn đồng ý."
+       ]
+      }
+     },
+     {
+      "type": "richtext",
+      "props": {
+       "heading": "Lưu trữ trong bao lâu",
+       "paragraphs": [
+        "Thông tin bạn gửi qua biểu mẫu được lưu tối đa 24 tháng kể từ ngày gửi, sau đó hệ thống tự động xóa hẳn. Bạn có thể yêu cầu xóa sớm hơn bất cứ lúc nào (xem mục «Quyền của bạn»), trừ trường hợp pháp luật yêu cầu lưu lâu hơn.",
+        "Tin gửi bị xác định là thư rác được xóa hẳn sau 30 ngày. Khi chúng tôi xóa một liên hệ, liên hệ đó nằm trong thùng rác tối đa 30 ngày rồi mới bị xóa hẳn.",
+        "Nhật ký kỹ thuật chỉ được giữ trong thời gian cần cho việc vận hành và bảo vệ website."
+       ]
+      }
+     },
+     {
+      "type": "richtext",
+      "props": {
+       "heading": "Chia sẻ thông tin",
+       "paragraphs": [
+        "Chúng tôi không chia sẻ thông tin cá nhân của bạn với bên khác vì mục đích thương mại. Thông tin chỉ đi qua các đơn vị cung cấp dịch vụ kỹ thuật cần để website hoạt động:",
+        "Đơn vị cung cấp nền tảng website và máy chủ: lưu trữ dữ liệu và vận hành website.",
+        "Cloudflare: mạng phân phối nội dung, bảo vệ website và kiểm tra chống thư rác cho biểu mẫu.",
+        "Dịch vụ thư điện tử: chuyển thông báo có yêu cầu mới đến hộp thư của chúng tôi.",
+        "Các đơn vị này chỉ xử lý thông tin để cung cấp dịch vụ cho chúng tôi. Một số đơn vị có máy chủ đặt ở nước ngoài, nên thông tin có thể được xử lý ngoài lãnh thổ Việt Nam.",
+        "Ngoài ra, chúng tôi chỉ cung cấp thông tin cho cơ quan nhà nước có thẩm quyền khi pháp luật yêu cầu."
+       ]
+      }
+     },
+     {
+      "type": "richtext",
+      "props": {
+       "heading": "Cookie và bản đồ",
+       "paragraphs": [
+        "Website có thể dùng công cụ đếm lượt xem và công cụ quảng cáo của bên khác, như Google, Facebook hoặc TikTok. Các công cụ này có thể đặt cookie trên trình duyệt của bạn.",
+        "Khi cuối trang có mục «Cài đặt cookie», bạn chọn ở đó loại cookie cho phép và đổi lại bất cứ lúc nào.",
+        "Cỡ chữ bạn chọn trên website được lưu ngay trên trình duyệt của bạn để lần sau hiển thị đúng; thông tin này không được gửi về cho chúng tôi.",
+        "Trang Liên hệ có bản đồ do Google Maps cung cấp. Khi bản đồ hiển thị, Google có thể ghi nhận địa chỉ IP và đặt cookie theo chính sách riêng của Google. Cloudflare cũng có thể dùng cookie kỹ thuật để bảo vệ website và kiểm tra chống thư rác.",
+        "Bạn có thể chặn hoặc xóa cookie trong phần cài đặt của trình duyệt."
+       ]
+      }
+     },
+     {
+      "type": "richtext",
+      "props": {
+       "heading": "Bảo vệ thông tin",
+       "paragraphs": [
+        "Website dùng kết nối mã hóa (HTTPS). Chỉ những nhân viên được giao việc trả lời khách hàng mới xem được thông tin bạn gửi, và họ phải đăng nhập bằng tài khoản riêng."
+       ]
+      }
+     },
+     {
+      "type": "richtext",
+      "props": {
+       "heading": "Quyền của bạn",
+       "paragraphs": [
+        "Theo pháp luật về bảo vệ dữ liệu cá nhân, bạn có quyền:",
+        "Được biết thông tin của mình được xử lý như thế nào.",
+        "Xem và nhận bản sao thông tin chúng tôi đang lưu về bạn.",
+        "Yêu cầu sửa thông tin chưa đúng.",
+        "Rút lại sự đồng ý và yêu cầu xóa thông tin. Việc rút lại không ảnh hưởng đến những gì đã được xử lý hợp pháp trước đó.",
+        "Yêu cầu hạn chế hoặc phản đối việc xử lý thông tin của mình.",
+        "Khiếu nại, tố cáo, khởi kiện và yêu cầu bồi thường thiệt hại theo quy định của pháp luật."
+       ]
+      }
+     },
+     {
+      "type": "richtext",
+      "props": {
+       "heading": "Cách liên hệ để thực hiện quyền",
+       "paragraphs": [
+        "Gửi email đến [Email liên hệ] hoặc gọi 0900 000 000. Hãy cho chúng tôi biết bạn muốn làm gì (xem, sửa, xóa thông tin hoặc rút lại sự đồng ý) và thông tin giúp tìm đúng dữ liệu của bạn, ví dụ email hoặc số điện thoại bạn đã dùng khi gửi biểu mẫu.",
+        "Chúng tôi có thể đề nghị bạn xác minh để bảo đảm chỉ chính bạn mới xem hoặc thay đổi được thông tin của mình, và sẽ trả lời trong thời hạn pháp luật quy định."
+       ]
+      }
+     },
+     {
+      "type": "richtext",
+      "props": {
+       "heading": "Thay đổi chính sách",
+       "paragraphs": [
+        "Khi chính sách thay đổi, chúng tôi cập nhật nội dung và ngày hiệu lực trên trang này."
+       ]
       }
      }
     ]

@@ -1,6 +1,6 @@
 # database/page-templates — Kho mẫu trang cho Trình dựng
 
-Xuất ngày 30/11/2026 từ bản mẫu canvas (bảng 27 «Trình dựng trang»), đối chiếu với `main` 346004a.
+Xuất ngày 30/11/2026 từ bản mẫu canvas (bảng 27 «Trình dựng trang»), đối chiếu với `main` 346004a. Ngày 02/01/2027: thêm 9 mẫu trang, 12 khối dựng sẵn, trường `hot` và `frame`, và thay hình vẽ minh hoạ bằng ảnh chụp thật.
 Đây là **thư viện dùng chung cho mọi website**, không phải gói dựng một site: **không** thêm `pack.json`,
 **không** cho `PackReader` / `content-pack:load` đọc thư mục này. Quy ước tệp giống `database/content-packs`.
 
@@ -8,13 +8,13 @@ Xuất ngày 30/11/2026 từ bản mẫu canvas (bảng 27 «Trình dựng trang
 
 | Tệp | Nội dung |
 |---|---|
-| `templates.json` | `{"items":[…]}` — 55 mẫu trang. Mỗi mẫu: `key` (`template:<slug>`), `group`, `label`, `desc`, `icon` (Remix Icon), `note?` (lưu ý pháp lý, hiện khi áp mẫu), `body.vi` = mảng khối Page-JSON đúng định dạng repo |
-| `block-presets.json` | `{"items":[…]}` — 28 khối dựng sẵn (cụm khối chèn nhanh), cùng định dạng, có `hint` |
-| `sample-registry.json` | Sổ nội dung mẫu: `err` (202 chuỗi), `warn` (503 chuỗi), `sig` (cặp số liệu/giá), `placeholders` (11 ô giữ chỗ) |
-| `media.json` | `{"slots":[…]}` — 76 ảnh: `slot`, `file`, `alt.vi`, `decorative`, `license` |
-| `media/` | Tệp ảnh (≈4,7 MB): 57 ảnh minh hoạ tự vẽ (51 .jpg + 6 logo mẫu .png, `decorative: true`, alt để trống), 19 ảnh Pexels (.webp, có alt, giấy phép Pexels — dùng thương mại không cần ghi nguồn) |
+| `templates.json` | `{"items":[…]}` — 64 mẫu trang. Mỗi mẫu: `key` (`template:<slug>`), `group`, `label`, `desc`, `icon` (Remix Icon), `note?` (lưu ý pháp lý, hiện khi áp mẫu), `hot?` (thứ tự trong nhóm hay dùng, 1 đứng đầu, không trùng), `frame?` («Khung trang» đi kèm, chỉ ghi phần khác «Theo website»: `head` `foot` `toc` `side` `side_from`, xem `Theme\Rendering\PageFrame`; phải đúng một lựa chọn có sẵn), `body.vi` = mảng khối Page-JSON đúng định dạng repo |
+| `block-presets.json` | `{"items":[…]}` — 42 khối dựng sẵn (cụm khối chèn nhanh), cùng định dạng, có `hint` và `hot?`; không có `frame` |
+| `sample-registry.json` | Sổ nội dung mẫu: `err` (244 chuỗi), `warn` (573 chuỗi), `sig` (cặp số liệu/giá), `placeholders` (12 ô giữ chỗ) |
+| `media.json` | `{"slots":[…]}` — 114 ảnh: `slot`, `file`, `alt.vi`, `decorative`, `license` |
+| `media/` | Tệp ảnh (≈11 MB): 107 ảnh chụp thật (.webp, có alt, giấy phép Pexels: dùng thương mại không cần ghi nguồn; `license` ghi trang gốc của từng ảnh), 1 hình giữ chỗ chân dung `ceo` và 6 logo mẫu `l1`–`l6` tự vẽ (`decorative: true`, alt để trống) |
 
-**Thương hiệu mẫu = `:brand`** (white-label, CLAUDE.md §0): mẫu không viết cứng tên thương hiệu nào. Khi áp mẫu, thay `:brand` bằng tên nền tảng do `Shared\Support\PlatformBrand` trả về (tên lưu ở «Cài đặt › Thông tin» của trang nền tảng; chưa lưu thì `ADMIN_BRAND_NAME`) — trong cả body lẫn các chuỗi của `sample-registry.json` trước khi so khớp, để «Cơ khí Chính xác :brand» vẫn bị chặn đăng tới khi khách đổi.
+**Tên công ty:** từ 02/01/2027 mẫu không còn dùng `:brand` trong nội dung (sổ nội dung mẫu còn giữ các chuỗi cũ). Cơ chế thay tên vẫn có cho các chuỗi đó. **Thương hiệu mẫu = `:brand`** (white-label, CLAUDE.md §0): mẫu không viết cứng tên thương hiệu nào. Khi áp mẫu, thay `:brand` bằng tên nền tảng do `Shared\Support\PlatformBrand` trả về (tên lưu ở «Cài đặt › Thông tin» của trang nền tảng; chưa lưu thì `ADMIN_BRAND_NAME`) — trong cả body lẫn các chuỗi của `sample-registry.json` trước khi so khớp, để «Cơ khí Chính xác :brand» vẫn bị chặn đăng tới khi khách đổi.
 
 Ảnh trong khối ghi `{"media": "<slot>"}`. Khi áp mẫu: chép ảnh vào thư viện ảnh của website **một lần** (trùng tệp thì dùng lại), rồi thay `{"media": slot}` bằng ảnh thư viện theo cách repo đang làm với content-packs.
 
@@ -41,6 +41,8 @@ Kiểm khi **đăng** (`PublishEntry`, kể cả `PublishScheduledEntry`), **kh�
 
 ## Quy tắc nội dung đã áp (để giữ khi sửa gói)
 
-- Không nhắc tên, số liệu, logo, ảnh, tệp của khách hàng thật. Thương hiệu mẫu là `:brand` theo ngành (vd. «Cơ khí Chính xác :brand»); mọi chuỗi chứa `:brand` nằm trong `err`. Pháp nhân, mã số doanh nghiệp, địa chỉ, email, số chứng nhận là ô giữ chỗ — **không** dùng pháp nhân thật của đơn vị vận hành nền tảng.
-- Ảnh nền hero (chữ trái): vật trang trí nằm trong 22% bên phải. Ảnh nền băng chuyển ảnh (chữ giữa): cột giữa 13–87% ngang × 20–80% dọc để trơn (các ảnh `sl-*`, `food-hero*`, `city-hero*`, `sea-hero`, `farm`).
+- Không nhắc tên, số liệu, logo, ảnh, tệp của khách hàng thật. Mẫu xưng «chúng tôi» hoặc để ô giữ chỗ `[Tên công ty]`, không viết tên nền tảng vào trang của khách; chuỗi cũ chứa `:brand` vẫn nằm trong `err`. Pháp nhân, tên công ty, mã số doanh nghiệp, địa chỉ, email, số chứng nhận là ô giữ chỗ — **không** dùng pháp nhân thật của đơn vị vận hành nền tảng.
+- Ảnh phải là ảnh chụp thật, đẹp, đúng chủ đề mẫu; không dùng hình vẽ mảng màu. Chữ trên ảnh nền đọc được nhờ lớp phủ của khối (`overlay`), nên chọn ảnh có chỗ thoáng ở phía đặt chữ. Chú thích và alt nói đúng thứ trong ảnh.
+- Câu hướng dẫn người viết («Nêu thời hạn và nơi tiếp nhận.») nằm trong `err`; câu chung mà doanh nghiệp có thể dùng thật («Hợp tác cùng chúng tôi») chỉ nằm trong `warn`.
+- Chuỗi đã có trong sổ không được bỏ, kể cả khi mẫu đổi chữ: trang áp mẫu cũ vẫn còn chữ cũ.
 - Mẫu y tế, nha khoa, spa, chăm sóc người cao tuổi, điện mặt trời có `note` pháp lý.

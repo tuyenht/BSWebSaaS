@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Builder;
 use App\Modules\Cms\Support\TemplateSamples;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlatformBrand;
+use App\Modules\Theme\Rendering\PageFrame;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -18,7 +19,11 @@ use RuntimeException;
  * and the brand as `:brand`, which becomes the platform's brand (PlatformBrand, white-label)
  * when a template is read. The files never change while the application runs, so they are read once
  * per process and kept (no request state). The search ignores Vietnamese marks and ranks a template by
- * how well its name matches, as the board does.
+ * how well its name matches, as the board does. `hot` is the place of an item among the ones most often
+ * picked (1 first); `frame` is the «Khung trang» a template brings (PageFrame), null when it leaves the
+ * page's own.
+ *
+ * @phpstan-import-type Frame from PageFrame
  */
 final class PageTemplateLibrary
 {
@@ -41,7 +46,7 @@ final class PageTemplateLibrary
      * Every template as the dialog lists it, in the file's order (its groups in the order they first
      * appear): no blocks.
      *
-     * @return list<array{key: string, group: string, label: string, desc: string, icon: string, note: string|null}>
+     * @return list<array{key: string, group: string, label: string, desc: string, icon: string, note: string|null, hot: int|null, frame: Frame|null}>
      */
     public function templates(): array
     {
@@ -51,7 +56,7 @@ final class PageTemplateLibrary
     /**
      * One template with its blocks, `:brand` replaced; null for a key that is not one.
      *
-     * @return array{key: string, group: string, label: string, desc: string, icon: string, note: string|null, blocks: list<array{type: string, props: array<string, mixed>}>}|null
+     * @return array{key: string, group: string, label: string, desc: string, icon: string, note: string|null, hot: int|null, frame: Frame|null, blocks: list<array{type: string, props: array<string, mixed>}>}|null
      */
     public function template(string $key): ?array
     {
@@ -61,7 +66,7 @@ final class PageTemplateLibrary
     /**
      * Every block preset (a group of blocks inserted at once), in the file's order: no blocks.
      *
-     * @return list<array{key: string, group: string, label: string, desc: string, icon: string, note: string|null}>
+     * @return list<array{key: string, group: string, label: string, desc: string, icon: string, note: string|null, hot: int|null, frame: Frame|null}>
      */
     public function presets(): array
     {
@@ -71,7 +76,7 @@ final class PageTemplateLibrary
     /**
      * One block preset with its blocks, `:brand` replaced; null for a key that is not one.
      *
-     * @return array{key: string, group: string, label: string, desc: string, icon: string, note: string|null, blocks: list<array{type: string, props: array<string, mixed>}>}|null
+     * @return array{key: string, group: string, label: string, desc: string, icon: string, note: string|null, hot: int|null, frame: Frame|null, blocks: list<array{type: string, props: array<string, mixed>}>}|null
      */
     public function preset(string $key): ?array
     {
@@ -159,7 +164,7 @@ final class PageTemplateLibrary
 
     /**
      * @param  array<string, mixed>  $item
-     * @return array{key: string, group: string, label: string, desc: string, icon: string, note: string|null}
+     * @return array{key: string, group: string, label: string, desc: string, icon: string, note: string|null, hot: int|null, frame: Frame|null}
      */
     private function card(array $item): array
     {
@@ -172,11 +177,13 @@ final class PageTemplateLibrary
             'desc' => Cast::string($item['desc'] ?? $item['hint'] ?? ''),
             'icon' => Cast::string($item['icon'] ?? ''),
             'note' => is_string($note) && $note !== '' ? $note : null,
+            'hot' => is_int($item['hot'] ?? null) ? $item['hot'] : null,
+            'frame' => is_array($item['frame'] ?? null) ? PageFrame::read($item['frame']) : null,
         ];
     }
 
     /**
-     * @return array{key: string, group: string, label: string, desc: string, icon: string, note: string|null, blocks: list<array{type: string, props: array<string, mixed>}>}|null
+     * @return array{key: string, group: string, label: string, desc: string, icon: string, note: string|null, hot: int|null, frame: Frame|null, blocks: list<array{type: string, props: array<string, mixed>}>}|null
      */
     private function find(string $file, string $key): ?array
     {
