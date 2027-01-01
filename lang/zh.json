@@ -7702,7 +7702,7 @@
     "admin.gs.hint.wardId": "只显示属于 :province 的坊、社。",
     "admin.gs.hint.wardFirst": "请先选择省/市——之后会显示坊、社列表。",
     "admin.gs.hint.address_line": "只填门牌号、街道或区域。坊/社和省/市在上面两个栏中选择。",
-    "admin.gs.hint.address_label": "显示在页脚的地址处。留空则显示“总部”。",
+    "admin.gs.hint.address_label": "显示在页脚的地址处。留空则显示“:name”。",
     "admin.gs.hint.hours_note": "访客与营业时间一起看到的说明——每种语言一个版本。",
     "admin.gs.hint.timezone": "定时发布、通知时间和日志均按此时区计算。默认为越南时间。",
     "admin.gs.hint.dateFormat": "多语言网站建议选“自动”：越南语版显示 31/12/2026，英文版显示 Dec 31, 2026，日文版显示 2026年12月31日。",

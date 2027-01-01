@@ -34,6 +34,8 @@
             $key === 'address_label' && ! $addressInFooter => null,
             // in another language an empty name shows the main language's, when there is one
             $key === 'address_label' && ! $onSource && trim($i18nDraft[$defaultLocale]['address_label'] ?? '') !== '' => __('admin.places.lang_note', ['lang' => Locales::label($lang), 'source' => Locales::label($defaultLocale)]),
+            // what the footer prints instead, in the words of the language being filled in
+            $key === 'address_label' => __('admin.gs.hint.address_label', ['name' => __('storefront.head_office', [], $lang)]),
             Lang::has('admin.gs.hint.'.$key) => __('admin.gs.hint.'.$key),
             default => null,
         };

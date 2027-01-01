@@ -261,7 +261,8 @@ it('draws the fields of the open place alone, and the search words of every one 
 
     placesScreenOn(function (Testable $lw): void {
         [$a, $b] = $lw->instance()->order;
-        $lw->assertDontSeeHtml("id=\"pl-{$a}-title\"")->assertSeeHtml('data-find="Kho Hải Phòng Hai Phong warehouse Số 5 Lê Lợi Ngô Quyền"')->assertSee('2 nơi')
+        $lw->assertSeeHtml('x-text="lost ?')   // «nothing found» counts the head office's row too
+            ->assertDontSeeHtml("id=\"pl-{$a}-title\"")->assertSeeHtml('data-find="Kho Hải Phòng Hai Phong warehouse Số 5 Lê Lợi Ngô Quyền"')->assertSee('2 nơi')
             // on the element x-show is on, a redraw would leave the old words
             ->assertDontSeeHtml("wire:key=\"pl-{$a}\" data-find")->assertSeeHtml("wire:key=\"pl-{$a}\" x-show=\"hit(\$el.firstElementChild)\">")
             ->call('toggle', $a)->assertSeeHtml("id=\"pl-{$a}-title\"")->assertDontSeeHtml("id=\"pl-{$b}-title\"")
