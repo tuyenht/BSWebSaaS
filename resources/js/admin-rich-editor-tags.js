@@ -201,7 +201,7 @@ function pastedValue(el, name, value) {
     switch (name) {
         case 'href':
         case 'src':
-            return /^(?:javascript|vbscript|data(?!:image\/))/i.test(value.replace(/[\0- ]+/g, '')) ? null : value;
+            return /^(?:javascript:|vbscript:|data:(?!image\/))/i.test(value.replace(/[\0- ]+/g, '')) ? null : value;
         case 'style': // where Word says that a paragraph is a list's
             return value.match(/mso-list:[^;]*/gi)?.join(';') ?? null;
         case 'id': // the wrapper Google Docs puts round a text
@@ -215,7 +215,7 @@ function pastedValue(el, name, value) {
 
 /** Text from the clipboard as it may go to the engine: a post's tags with their addresses, and nothing that runs. */
 export function pastedText(text, doc = globalThis.document) {
-    if (typeof text !== 'string' || !/<[a-z!]/i.test(text)) {
+    if (typeof text !== 'string' || !/<[a-z!/?]/i.test(text)) {
         return text;
     }
     const box = doc.implementation.createHTMLDocument('').body;

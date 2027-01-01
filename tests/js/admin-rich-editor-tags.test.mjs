@@ -194,6 +194,18 @@ test('of a pasted tag only its address comes in, and what the next steps read', 
     assert.equal(plain(video.replace('video-embed ', 'fixed video-embed ').replace('<iframe', `<iframe name="n" ${ACTING}`)), video);
 });
 
+test('a text that holds only the end of a tag, or a remark, is read outside the page too', () => {
+    assert.equal(pastedText('</x>A', doc), 'A');
+    assert.equal(pastedText('<?x>A', doc), 'A');
+    assert.equal(pastedText('1 < 2 & 3', doc), '1 < 2 & 3');
+});
+
+test('an address of the same site stays, whatever word it begins with', () => {
+    for (const address of ['data-sheet.html', 'database/a', 'javascript-co-ban.html', '/vbscript', '#data']) {
+        assert.equal(pastedText(`<a href="${address}">A</a>`, doc), `<a href="${address}">A</a>`);
+    }
+});
+
 test('of the clipboard’s remarks only the two that bound the copied part come in', () => {
     assert.equal(pastedText('<!--a--><!--StartFragment--><p>Một<!--b--></p><!--EndFragment--><!--c-->', doc), '<!--StartFragment--><p>Một</p><!--EndFragment-->');
 });
