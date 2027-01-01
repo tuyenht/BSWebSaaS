@@ -102,6 +102,7 @@ use App\Modules\Admin\Livewire\Settings\BillingOrder;
 use App\Modules\Admin\Livewire\Settings\DataExport;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
 use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
+use App\Modules\Admin\Livewire\Settings\Places;
 use App\Modules\Admin\Livewire\Settings\PlanUsage;
 use App\Modules\Admin\Livewire\Settings\PlanUsageLog;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
@@ -549,6 +550,8 @@ Route::prefix(config('admin.prefix', 'admin'))
         // The Livewire components ALSO guard in boot() because the livewire/update endpoint
         // does not pass through this route middleware.
         Route::get('/settings/general', GeneralSettings::class)->middleware('can:settings.manage')->name('admin.settings.general');
+        // «Địa điểm & chi nhánh»: the offices, shops and factories other than the head office, under «Thông tin chung».
+        Route::get('/settings/places', Places::class)->middleware('can:settings.manage')->name('admin.settings.places');
         Route::get('/settings/seo', SeoSettings::class)->middleware('can:settings.manage')->name('admin.settings.seo');
         Route::get('/settings/email', EmailSettings::class)->middleware('can:settings.manage')->name('admin.settings.email');
         Route::get('/settings/social', SocialSettings::class)->middleware('can:settings.manage')->name('admin.settings.social');
@@ -565,7 +568,7 @@ Route::prefix(config('admin.prefix', 'admin'))
         // The website switcher's rows, asked for when its panel opens: any member, their own websites alone. The one
         // read a paused website answers without being reopened (ResumePausedSite).
         Route::get('/websites/mine', MemberWebsitesController::class)->middleware('throttle:60,1,member-websites')->name('admin.websites.mine');
-        // Header, top bar, footer words and branches: the platform's super admins only, on a website through a
+        // Header, top bar and footer words: the platform's super admins only, on a website through a
         // support session; checked by the component (anyone else gets the no-permission card).
         Route::get('/settings/header-footer', SiteChromeSettings::class)->name('admin.settings.chrome');
         Route::get('/settings/appearance', WebsiteAppearanceSettings::class)->middleware('can:settings.manage')->name('admin.settings.appearance');

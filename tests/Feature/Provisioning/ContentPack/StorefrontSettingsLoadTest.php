@@ -15,6 +15,7 @@ use App\Modules\Provisioning\ContentPack\CanonicalHash;
 use App\Modules\Provisioning\ContentPack\Ledger;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Components\BlockReference;
 use Livewire\Livewire;
 use Tests\Fixtures\ContentPacks;
@@ -303,6 +304,36 @@ it('keeps a value staff changed in the admin, shows both at -vv, and writes the 
         ['post_aside' => ['vi' => ['blocks' => [['type' => 'richtext', 'props' => ['paragraphs' => ['Hai']]]]]]],
         ['post_aside' => ['vi' => ['blocks' => []]]]],
 ]);
+
+it('shows the footer a pack sets on a website that had only saved its places, and leaves it classic when the pack sets places alone', function (array $value, ?array $managed, bool $shown): void {
+    $places = [['key' => 'kho', 'title' => ['vi' => 'Kho']]];
+    ContentPacks::in($this->siteId, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'footer', 'value' => ['factories' => $places, StorefrontChrome::PLACES_ONLY => true]]));
+    sfAddSetting($this->folder, 'setting:storefront.footer', $value, $managed === null ? [] : ['managed_keys' => $managed]);
+
+    [$exit, $output] = ContentPacks::load('demo-co', ['setting:storefront.footer']);
+    expect($exit)->toBe(0, $output);
+    $stored = sfStored($this->siteId, 'storefront', 'footer');
+    expect($stored)->toMatchArray($value)->and($stored['factories'])->not->toBeEmpty()->and(StorefrontChrome::hasFooter($stored))->toBe($shown);
+
+    [$exit, $output] = ContentPacks::run();
+    expect($exit)->toBe(0, $output)->and(ContentPacks::verdict($output, 'setting:storefront.footer'))->toBe('unchanged');
+})->with([
+    'the footer itself' => [['about' => ['vi' => 'Giới thiệu']], ['about'], true],
+    'places alone' => [['factories' => [['key' => 'xuong', 'title' => ['vi' => 'Xưởng']]]], ['factories'], false],
+    'places alone, the whole value its own' => [['factories' => [['key' => 'xuong', 'title' => ['vi' => 'Xưởng']]]], null, false],
+    'the whole footer, its own' => [['about' => ['vi' => 'Giới thiệu'], 'factories' => [['key' => 'xuong', 'title' => ['vi' => 'Xưởng']]]], null, true],
+]);
+
+it('leaves the footer of a new website classic when the pack sets places alone', function (?array $managed): void {
+    sfAddSetting($this->folder, 'setting:storefront.footer', ['factories' => [['key' => 'xuong', 'title' => ['vi' => 'Xưởng']]]], $managed === null ? [] : ['managed_keys' => $managed]);
+
+    [$exit, $output] = ContentPacks::load();
+    $stored = sfStored($this->siteId, 'storefront', 'footer');
+    expect($exit)->toBe(0, $output)->and($stored['factories'])->toHaveCount(1)->and(StorefrontChrome::hasFooter($stored))->toBeFalse();
+
+    [, $output] = ContentPacks::run();
+    expect(ContentPacks::verdict($output, 'setting:storefront.footer'))->toBe('unchanged');
+})->with(['the whole value its own' => [null], 'places its only key' => [['factories']]]);
 
 it('plans the change of a setting at -vv without writing', function (): void {
     sfAddSetting($this->folder, 'setting:storefront.floating_contact', ['enabled' => true, 'channels' => [['key' => 'phone', 'on' => true, 'value' => '0901234567']]]);

@@ -174,7 +174,7 @@ it('writes the in-use rows of the branch pictures with the setting, removes them
     expect($rows())->toBe([]);
 });
 
-it('shows a factory photo as used under "Chi nhánh / Nhà máy", keeps it out of the unused filter, and leaves other pictures and site B alone', function (): void {
+it('shows a factory photo as used under "Địa điểm & chi nhánh", keeps it out of the unused filter, and leaves other pictures and site B alone', function (): void {
     app()->setLocale('vi');
     $plant = branchMedia(1, 'plant-2');
     $loose = branchMedia(1, 'loose');
@@ -200,7 +200,7 @@ it('shows a factory photo as used under "Chi nhánh / Nhà máy", keeps it out o
     [$used, $unused, $usages] = $read(1, $plant);
     expect($used)->toBe([$plant->id])
         ->and($unused)->toBe([$loose->id])
-        ->and($usages)->toBe([['kind' => 'site', 'role' => 'content', 'label' => 'Chi nhánh / Nhà máy', 'url' => null]])
+        ->and($usages)->toBe([['kind' => 'site', 'role' => 'content', 'label' => 'Địa điểm & chi nhánh', 'url' => null]])
         ->and($read(1, $loose)[2])->toBe([]);
 
     [$used, $unused] = $read(2, $otherPlant);

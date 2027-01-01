@@ -1,0 +1,661 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Livewire\Settings;
+
+use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
+use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Support\LangBar;
+use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\Settings\BranchList;
+use App\Modules\Admin\Support\Settings\PlaceDraft;
+use App\Modules\Admin\Support\Settings\SetPlaces;
+use App\Modules\Admin\Support\Settings\SetSiteChrome;
+use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
+use App\Modules\Admin\Support\Settings\SiteChromeDraft;
+use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Media\Models\Media;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteIdentity;
+use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Chrome\StorefrontChrome;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\MessageBag;
+use Illuminate\View\View;
+use Livewire\Attributes\Authorize;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Component;
+
+/**
+ * «Địa điểm & chi nhánh» (board c-dau-trang-chan-trang), a screen of its own under «Thông tin chung»: the
+ * website's offices, shops, warehouses and factories other than the head office, which the footer, the map
+ * blocks and the contact page read. The form is a draft (PlaceDraft reads and writes it); «Lưu» sends the whole
+ * list to SetPlaces, and only when it differs from what the page opened with.
+ *
+ * A row is named by an id of this visit («b3»), whose order and whose place in the stored list are kept in
+ * locked properties: the browser fills in fields, the actions move, add and remove. A picture is held by its
+ * library key, never by its row id. One row at a time is open, and only its fields are drawn, so a long list
+ * stays as light as a short one.
+ */
+#[Layout('admin::layouts.app')]
+final class Places extends Component
+{
+    use ShowsSettingsToast;
+    use WithMediaLibraryPicker;
+
+    /** From this many places on, a box above the list finds one. */
+    public const int SEARCH_ABOVE = 8;
+
+    /** @var array<string, array<string, mixed>> row id => PlaceDraft::row() */
+    public array $places = [];
+
+    /** @var list<string> the row ids, in the order shown */
+    #[Locked]
+    public array $order = [];
+
+    /** @var array<string, int> row id => its place in the stored list; a new row has none */
+    #[Locked]
+    public array $origin = [];
+
+    /** @var array<string, string> row id => the library key of its picture */
+    #[Locked]
+    public array $images = [];
+
+    /** @var array<string, mixed> places, order and images as the page opened */
+    #[Locked]
+    public array $loaded = [];
+
+    /** The stored list's fingerprint when the page opened. */
+    #[Locked]
+    public string $seen = '';
+
+    #[Locked]
+    public int $nextRow = 0;
+
+    /** The row whose fields are shown. */
+    #[Locked]
+    public string $open = '';
+
+    /** The row whose coordinates were asked for by hand. */
+    #[Locked]
+    public string $byHand = '';
+
+    /** The language whose words are being edited. */
+    #[Locked]
+    public string $locale = '';
+
+    #[Locked]
+    public string $imageFor = '';
+
+    #[Locked]
+    public bool $failed = false;
+
+    /** «HH:MM» of the last save in this visit. */
+    #[Locked]
+    public string $savedAt = '';
+
+    public function boot(): void
+    {
+        // The livewire/update endpoint bypasses route middleware: the route's own check again, before
+        // anything a later request sends, the fields included.
+        abort_unless(Gate::allows('settings.manage'), 403);
+    }
+
+    public function mount(): void
+    {
+        $this->load();
+    }
+
+    /** The field just left is checked. */
+    public function updated(string $name): void
+    {
+        if ($this->failed || preg_match('/\Aplaces(\.|\z)/', $name) !== 1) {
+            return;
+        }
+        $this->clean();
+        $this->recheck($name);
+    }
+
+    #[Authorize('settings.manage')]
+    public function setLocale(string $locale): void
+    {
+        if (in_array($locale, app(SiteLocale::class)->enabled(), true)) {
+            $this->locale = $locale;
+        }
+    }
+
+    /** The pencil of a row: its fields open, or close when they are. */
+    #[Authorize('settings.manage')]
+    public function toggle(string $id): void
+    {
+        if ($this->place($id) !== null) {
+            $this->open = $this->open === $id ? '' : $id;
+            $this->byHand = '';
+        }
+    }
+
+    #[Authorize('settings.manage')]
+    public function close(): void
+    {
+        $this->open = '';
+    }
+
+    #[Authorize('settings.manage')]
+    public function add(): void
+    {
+        if ($this->failed || count($this->order) >= BranchList::MAX_ITEMS) {
+            return;
+        }
+        $id = 'b'.$this->nextRow++;
+        $this->places[$id] = $this->shape($id);
+        $this->order[] = $id;
+        $this->open = $id;
+        $this->byHand = '';
+        $this->dismissToast();
+        $this->dispatch('places-added', ids: ["pl-{$id}-title"]);
+    }
+
+    /** One place up (-1) or down (+1). */
+    #[Authorize('settings.manage')]
+    public function move(string $id, int $step): void
+    {
+        $i = $this->place($id);
+        if ($i === null || ! in_array($step, [-1, 1], true) || ! isset($this->order[$i + $step])) {
+            return;
+        }
+        $ids = $this->order;
+        [$ids[$i], $ids[$i + $step]] = [$ids[$i + $step], $ids[$i]];
+        $this->order = array_values($ids);
+        $this->undo = null;   // the place it would come back to has moved
+        // the row moved on the page, which takes the focus away; at an end its button is off: the other one
+        $this->dispatch('places-focus', ids: $step < 0 ? ["pl-{$id}-up", "pl-{$id}-down"] : ["pl-{$id}-down", "pl-{$id}-up"]);
+    }
+
+    #[Authorize('settings.manage')]
+    public function remove(string $id): void
+    {
+        $i = $this->place($id);
+        if ($i === null) {
+            return;
+        }
+        $this->clean();
+        $row = $this->places[$id];
+        $this->order = array_values(array_diff($this->order, [$id]));
+        unset($this->places[$id]);
+        if ($this->open === $id) {
+            $this->open = '';
+        }
+        $this->resetErrorBag('places');
+        foreach ($this->errorKeys() as $key) {
+            if (str_starts_with($key, "places.{$id}.") || $key === "places.{$id}") {
+                $this->resetErrorBag($key);
+            }
+        }
+        $this->notify(__('admin.places.removed', ['name' => $this->nameOf($row)]));
+        $this->undo = ['id' => $id, 'at' => $i, 'row' => $row];
+        $next = $this->order[$i] ?? $this->order[$i - 1] ?? null;
+        $this->dispatch('places-focus', ids: $next === null ? ['pl-add'] : ["pl-{$next}-edit", 'pl-add']);
+    }
+
+    /** «Hoàn tác» on the message of a removed row. */
+    #[Authorize('settings.manage')]
+    public function undoRemove(): void
+    {
+        $undo = $this->undo;
+        $this->dismissToast();
+        $id = Cast::string($undo['id'] ?? null);
+        if ($undo === null || $id === '' || in_array($id, $this->order, true) || count($this->order) >= BranchList::MAX_ITEMS) {
+            return;
+        }
+        $this->places[$id] = SiteChromeDraft::clean($undo['row'] ?? null, $this->shape($id));
+        $ids = $this->order;
+        array_splice($ids, max(0, Cast::int($undo['at'] ?? null)), 0, [$id]);
+        $this->order = $ids;
+        // like an added one: its row is a new one on the page, and its name may no longer be what was searched
+        $this->dispatch('places-added', ids: ["pl-{$id}-edit"]);
+    }
+
+    /** «Nhập toạ độ bằng tay»: latitude and longitude of the open row. */
+    #[Authorize('settings.manage')]
+    public function typeCoordinates(string $id): void
+    {
+        if ($this->place($id) !== null) {
+            $this->byHand = $id;
+            $this->dispatch('places-focus', ids: ["pl-{$id}-lat"]);
+        }
+    }
+
+    #[Authorize('settings.manage')]
+    public function chooseImage(string $id): void
+    {
+        if ($this->place($id) === null) {
+            return;
+        }
+        $this->imageFor = $id;
+        $this->openImagePicker('single');
+    }
+
+    protected function pickedSingleImage(Media $media): void
+    {
+        $id = $this->imageFor;
+        if ($this->place($id) === null) {
+            return;
+        }
+        $this->resetErrorBag("places.{$id}.image_media_id");
+        if (! str_starts_with((string) $media->mime, 'image/')) {
+            $this->addError("places.{$id}.image_media_id", __('admin.places.err.image_invalid'));
+
+            return;
+        }
+        $this->images[$id] = (string) $media->storage_key;
+    }
+
+    /** «Xem lỗi đầu tiên» while no field in error is on the page: its row opens. */
+    #[Authorize('settings.manage')]
+    public function showError(): void
+    {
+        foreach ($this->order as $id) {
+            foreach ($this->errorKeys() as $key) {
+                if (str_starts_with($key, "places.{$id}.")) {
+                    $this->open = $id;
+                    $this->showLanguageOf($key);
+                    $this->dispatch('places-first-error', asked: true);
+
+                    return;
+                }
+            }
+        }
+    }
+
+    #[Authorize('settings.manage')]
+    public function save(): bool
+    {
+        if ($this->failed) {
+            return false;
+        }
+        $this->clean();
+        $this->resetErrorBag();
+        if ($this->changeCount() === 0) {
+            return true;
+        }
+        $items = $this->items();
+        if ($items === null) {
+            $this->notify(__('admin.places.err.conflict'), 'error');
+
+            return false;
+        }
+        $problems = $this->problems($items);
+        if ($problems !== []) {
+            return $this->refuse($problems);
+        }
+
+        try {
+            app(SetPlaces::class)->handle(array_values($items), $this->seen);
+        } catch (SettingsChangeRejected $e) {
+            if (in_array($e->reason, ['conflict', 'busy'], true)) {
+                $this->notify(__($e->reason === 'busy' ? 'admin.settings.busy' : 'admin.places.err.conflict'), 'error');
+
+                return false;
+            }
+
+            return $this->refuse([$this->fieldOf($e->field) => $this->message($e)]);
+        }
+
+        $open = (int) array_search($this->open, $this->order, true);
+        $keep = $this->open !== '';
+        $this->load();
+        $this->open = $keep ? ($this->order[$open] ?? '') : '';
+        $this->savedAt = app(SiteTime::class)->now()->format('H:i');
+        $this->notify(__('admin.places.toast_saved'));
+
+        return true;
+    }
+
+    /** Back to the places as they are stored now. */
+    #[Authorize('settings.manage')]
+    public function resetChanges(): void
+    {
+        $this->load();
+        $this->notify(__('admin.fc.toast_reset'));
+    }
+
+    #[Authorize('settings.manage')]
+    public function retry(): void
+    {
+        $this->load();
+    }
+
+    public function render(): View
+    {
+        $locales = app(SiteLocale::class);
+        $phone = '';
+        if (! $this->failed) {
+            $this->clean();
+            if ($this->open !== '') {
+                $business = app(SiteIdentity::class)->for($this->locale);
+                $phone = Cast::string($business['hotline'] ?? null) ?: Cast::string($business['phone'] ?? null);
+            }
+        }
+
+        $view = view('admin::livewire.settings.places', [
+            'changes' => $this->failed ? 0 : $this->changeCount(),
+            'langBar' => $this->failed ? [] : $this->langBar(),
+            'defaultLocale' => $locales->default(),
+            'mapHosts' => implode(', ', Cast::strings(config('cms.map_hosts'))),
+            'sitePhone' => $phone,
+            'canPick' => Gate::allows('media.view'),
+            'wrongLocales' => $this->wrongLocales(...),
+            // the classic footer lists no place: nothing here may say that it does
+            'inFooter' => ! $this->failed && StorefrontChrome::hasFooter(app(SettingsRepository::class)->get('storefront', 'footer')),
+        ]);
+        $view->title(__('admin.places.title'));
+
+        return $view;
+    }
+
+    /** Read the stored list into the form; a failed read leaves the error card. */
+    private function load(): void
+    {
+        $this->resetErrorBag();
+        $this->savedAt = $this->open = $this->byHand = $this->imageFor = '';
+        $locales = app(SiteLocale::class);
+        try {
+            // a savepoint inside the request's tenancy transaction: a failed read leaves it usable
+            [$stored, $pictures, $codes, $default] = DB::transaction(function () use ($locales): array {
+                $stored = $this->stored();
+                $ids = array_filter(array_map(static fn (mixed $item): mixed => Cast::arr($item)['image_media_id'] ?? null, $stored), is_int(...));
+                $pictures = [];
+                foreach ($ids === [] ? [] : Media::withTrashed()->whereIn('id', array_values($ids))->pictures()->get(['id', 'storage_key']) as $media) {
+                    $pictures[$media->id] = $media->storage_key;
+                }
+
+                return [$stored, $pictures, $locales->enabled(), $locales->default()];
+            });
+        } catch (QueryException $e) {
+            report($e);
+            $this->failed = true;
+
+            return;
+        }
+
+        $this->failed = false;
+        if (! in_array($this->locale, $codes, true)) {
+            $this->locale = $default;
+        }
+        $this->places = $this->order = $this->origin = $this->images = [];
+        foreach ($stored as $i => $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $id = 'b'.$this->nextRow++;
+            ['row' => $this->places[$id], 'image' => $image] = PlaceDraft::row($item, $codes, $pictures);
+            if ($image !== '') {
+                $this->images[$id] = $image;
+            }
+            $this->order[] = $id;
+            $this->origin[$id] = $i;
+        }
+        $this->seen = SetSiteChrome::fingerprint($stored);
+        $this->loaded = ['places' => $this->places, 'order' => $this->order, 'images' => $this->images];
+    }
+
+    /** @return list<mixed> the list as stored now */
+    private function stored(): array
+    {
+        return array_values(Cast::arr(app(SettingsRepository::class)->get('storefront', 'footer')['factories'] ?? null));
+    }
+
+    /** How many places differ from what the page opened with; a new order alone counts as one. */
+    private function changeCount(): int
+    {
+        $was = Cast::strings($this->loaded['order'] ?? null);
+        $images = Cast::arr($this->loaded['images'] ?? null);
+        $count = count(array_diff($was, $this->order));
+        foreach ($this->order as $id) {
+            $same = SiteChromeDraft::same($this->places[$id] ?? null, $this->loadedRow($id)) && ($this->images[$id] ?? '') === ($images[$id] ?? '');
+            $count += $same ? 0 : 1;
+        }
+
+        return $count > 0 || $was === $this->order ? $count : 1;
+    }
+
+    /**
+     * The list a save would store, by row id; null when the stored one is no longer the one the page opened with.
+     *
+     * @return array<string, array<string, mixed>>|null
+     */
+    private function items(): ?array
+    {
+        $stored = $this->stored();
+        if (SetSiteChrome::fingerprint($stored) !== $this->seen) {
+            return null;
+        }
+        $default = app(SiteLocale::class)->default();
+        $was = Cast::arr($this->loaded['images'] ?? null);
+        $items = [];
+        foreach ($this->order as $id) {
+            $image = $this->images[$id] ?? '';
+            $items[$id] = PlaceDraft::item(isset($this->origin[$id]) ? Cast::arr($stored[$this->origin[$id]] ?? null) : [], $this->places[$id],
+                $this->loadedRow($id), $image !== '' && $image !== ($was[$id] ?? '') ? $image : null, $default);
+        }
+        $taken = array_values(array_filter(array_column($items, 'key'), is_string(...)));
+        foreach ($items as $id => $item) {
+            if (! isset($this->origin[$id])) {
+                $taken[] = $items[$id]['key'] = PlaceDraft::newKey($item['title'] ?? null, $taken, $default);
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * Every field in error, by the write's own rules: input name => message.
+     *
+     * @param  array<string, array<string, mixed>>  $items
+     * @return array<string, string>
+     */
+    private function problems(array $items): array
+    {
+        $default = app(SiteLocale::class)->default();
+        $out = [];
+        $try = function (string $id, array $item, ?string $default = null) use (&$out): void {
+            try {
+                BranchList::checked([$item], $default);
+            } catch (SettingsChangeRejected $e) {
+                // one item is checked alone, as the list's first: its place is this row's
+                $out["places.{$id}".substr($e->field, strlen('factories.0'))] ??= $this->message($e);
+            }
+        };
+        if (count($items) > BranchList::MAX_ITEMS) {
+            $out['places'] = __('admin.places.full', ['max' => BranchList::MAX_ITEMS]);
+        }
+        foreach ($items as $id => $item) {
+            // field by field, so one save names every field to fix; the title is asked for once
+            $try($id, ['title' => $item['title'] ?? null], $default);
+            foreach ($item as $field => $value) {
+                if ($field !== 'title') {
+                    $try($id, ['title' => '-'] + (in_array($field, ['lat', 'lng'], true) ? array_intersect_key($item, ['lat' => 1, 'lng' => 1]) : [$field => $value]));
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * A refused save: the errors, and the first row that has one opened in the language it is about.
+     *
+     * @param  non-empty-array<string, string>  $problems
+     */
+    private function refuse(array $problems): false
+    {
+        foreach ($problems as $field => $message) {
+            $this->addError($field, $message);
+        }
+        $first = array_key_first($problems);
+        $id = explode('.', $first)[1] ?? '';
+        if (isset($this->places[$id])) {
+            $this->open = $id;
+            $this->showLanguageOf($first);
+        }
+        $this->notify(__('admin.places.toast_invalid', ['count' => count($problems)]), 'error');
+        $this->dispatch('places-first-error', asked: true);
+
+        return false;
+    }
+
+    /** A field in error is shown in the language its words are wrong in, not in one where they look right. */
+    private function showLanguageOf(string $key): void
+    {
+        [, $id, $field] = [...explode('.', $key), '', ''];
+        $wrong = $this->wrongLocales($id, $field);
+        if ($wrong !== [] && ! in_array($this->locale, $wrong, true)) {
+            $this->locale = $wrong[0];
+        }
+    }
+
+    /**
+     * The languages in which a text of a place is wrong, as its message says it: each one it is too long in,
+     * else the main one for a name that is missing. None for a field that has no languages.
+     *
+     * @return list<string>
+     */
+    private function wrongLocales(string $id, string $field): array
+    {
+        if (! in_array($field, PlaceDraft::TEXTS, true)) {
+            return [];
+        }
+        $texts = array_map(static fn (mixed $text): string => trim(Cast::string($text)), Cast::arr(Cast::arr($this->places[$id] ?? null)[$field] ?? null));
+        $locales = app(SiteLocale::class);
+        $long = array_values(array_filter($locales->enabled(), static fn (string $code): bool => mb_strlen($texts[$code] ?? '') > StorefrontChrome::MAX_FOOTER_TEXT));
+
+        return $long === [] && $field === 'title' && ($texts[$locales->default()] ?? '') === '' ? [$locales->default()] : $long;
+    }
+
+    /** @return list<string> the fields that show an error */
+    private function errorKeys(): array
+    {
+        $bag = $this->getErrorBag();
+
+        return $bag instanceof MessageBag ? array_map(strval(...), array_keys($bag->getMessages())) : [];
+    }
+
+    /** After a field is left: its own error shows, and errors that are fixed go away. */
+    private function recheck(string $name): void
+    {
+        $problems = $this->problems($this->items() ?? []);
+        $field = preg_replace('/\A(places\.[^.]+\.[^.]+).*\z/', '$1', $name) ?? $name;
+        $shown = $this->errorKeys();
+        $this->resetErrorBag();
+        foreach ($problems as $key => $message) {
+            if ($key === $field || in_array($key, $shown, true)) {
+                $this->addError($key, $message);
+            }
+        }
+    }
+
+    /** The input a refusal is about: the write names places in the list, the form row ids. */
+    private function fieldOf(string $field): string
+    {
+        return preg_match('/\Afactories\.(\d+)(.*)\z/', $field, $m) === 1 ? 'places.'.($this->order[(int) $m[1]] ?? '').$m[2] : 'places';
+    }
+
+    private function message(SettingsChangeRejected $e): string
+    {
+        $hosts = implode(', ', Cast::strings(config('cms.map_hosts')));
+        $reason = match (true) {
+            $e->reason === 'map_url_invalid' && $hosts !== '' => 'map_url_hosts',
+            $e->reason === 'coordinates_invalid' => str_ends_with($e->field, '.lat') ? 'lat_missing' : 'lng_missing',
+            in_array($e->reason, ['title_required', 'default_required', 'text_invalid', 'phone_invalid', 'area_invalid', 'map_url_invalid',
+                'map_query_invalid', 'lat_invalid', 'lng_invalid', 'image_invalid'], true) => $e->reason,
+            default => 'other',
+        };
+
+        return __('admin.places.err.'.$reason, [
+            'max' => $reason === 'map_query_invalid' ? BranchList::MAX_MAP_QUERY : StorefrontChrome::MAX_FOOTER_TEXT,
+            'hosts' => $hosts,
+            'lang' => Locales::label(app(SiteLocale::class)->default()),
+        ]);
+    }
+
+    private function place(string $id): ?int
+    {
+        $i = $this->failed ? false : array_search($id, $this->order, true);
+
+        return is_int($i) ? $i : null;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function loadedRow(string $id): ?array
+    {
+        $row = Cast::arr($this->loaded['places'] ?? null)[$id] ?? null;
+        if (! is_array($row)) {
+            return null;
+        }
+
+        /** @var array<string, mixed> $row */
+        return $row;
+    }
+
+    /**
+     * A row's fields: as it was read, or a new row's.
+     *
+     * @return array<string, mixed>
+     */
+    private function shape(string $id): array
+    {
+        return $this->loadedRow($id) ?? PlaceDraft::row([], app(SiteLocale::class)->enabled(), [])['row'];
+    }
+
+    /** The form comes from the browser: only its own rows and fields stay. */
+    private function clean(): void
+    {
+        $places = [];
+        foreach ($this->order as $id) {
+            $places[$id] = SiteChromeDraft::clean($this->places[$id] ?? null, $this->shape($id));
+        }
+        $this->places = $places;
+    }
+
+    /** @param  array<string, mixed>  $row */
+    private function nameOf(array $row): string
+    {
+        $name = SiteChromeDraft::current($row['title'] ?? null, $this->locale, app(SiteLocale::class)->default());
+
+        return $name !== '' ? $name : __('admin.places.unnamed');
+    }
+
+    /**
+     * The shared language bar: how many of the words the places have in any language each language has.
+     * Empty while there is no place, or one language.
+     *
+     * @return list<array{code: string, label: string, kind: string, done: int, total: int, href: string, current: bool, source: bool, public: bool, live: bool}>
+     */
+    private function langBar(): array
+    {
+        $locales = app(SiteLocale::class);
+        $codes = $locales->enabled();
+        if ($this->order === [] || count($codes) < 2) {
+            return [];
+        }
+        $done = array_fill_keys($codes, 0);
+        $total = 0;
+        foreach ($this->places as $row) {
+            foreach (PlaceDraft::TEXTS as $field) {
+                $texts = array_filter(array_map(static fn (mixed $text): string => trim(Cast::string($text)), Cast::arr($row[$field] ?? null)), static fn (string $text): bool => $text !== '');
+                $total += $texts === [] ? 0 : 1;
+                foreach (array_keys($texts) as $code) {
+                    $done[$code] = ($done[$code] ?? 0) + 1;
+                }
+            }
+        }
+
+        return LangBar::items(array_map(static fn (int $n): array => ['done' => $n, 'mark' => null, 'live' => false], $done),
+            $codes, $locales->default(), $locales->public(), $this->locale, $total, static fn (): string => '#');
+    }
+}
