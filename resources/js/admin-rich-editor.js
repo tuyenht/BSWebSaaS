@@ -237,6 +237,20 @@ function saveToolbarPref(full) {
     }
 }
 
+// An address of YouTube or Vimeo pasted alone becomes its video; the engine writes the frame as text, so only one
+// whose address is plain is taken, and any other stays a link.
+const A_VIDEO = /^<iframe width="\d+" height="\d+" src="https?:\/\/(?:www\.youtube\.com\/embed|player\.vimeo\.com\/video)\/[\w/-]+" frameborder="0" allowfullscreen><\/iframe>$/;
+
+function videoFrame(url, size) {
+    try {
+        const frame = Jodit.modules.Helpers.convertMediaUrlToVideoEmbed(url, size);
+
+        return A_VIDEO.test(frame) ? frame : url;
+    } catch {
+        return url; // an address that cannot be read
+    }
+}
+
 function editorOptions(placeholder) {
     return {
         toolbar: false,
@@ -250,6 +264,7 @@ function editorOptions(placeholder) {
         // sanitizer is the actual gate, this only keeps the UX quiet.
         askBeforePasteHTML: false,
         defaultActionOnPaste: 'insert_clear_html',
+        video: { parseUrlToVideoEmbed: videoFrame },
         // Text from Word or Excel comes in the same way: headings, lists, tables and bold stay, Word's own
         // styles go, a merged table cell becomes a single one.
         disablePlugins: ['add-new-line'],

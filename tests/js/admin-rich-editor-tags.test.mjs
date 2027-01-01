@@ -200,10 +200,40 @@ test('a text that holds only the end of a tag, or a remark, is read outside the 
     assert.equal(pastedText('1 < 2 & 3', doc), '1 < 2 & 3');
 });
 
+test('a mark that the engine takes out later hides no address', () => {
+    assert.equal(pastedText('<a href="java\uFEFFscript:a()">A</a>', doc), '<a>A</a>');
+});
+
 test('an address of the same site stays, whatever word it begins with', () => {
     for (const address of ['data-sheet.html', 'database/a', 'javascript-co-ban.html', '/vbscript', '#data']) {
         assert.equal(pastedText(`<a href="${address}">A</a>`, doc), `<a href="${address}">A</a>`);
     }
+});
+
+test('the address of a video pasted alone becomes its frame, and only a plain one does', async () => {
+    const pasted = async (address) => {
+        const area = mount('<p>Chữ</p>');
+        await paste(area, address);
+
+        return [area.body.querySelector('iframe')?.getAttribute('src') ?? null, area.body.querySelector('a')?.textContent ?? null];
+    };
+    assert.deepEqual(await pasted('https://www.youtube.com/watch?v=SxwkhMy4Ywo&pp=ygUD%3D%3D'), ['https://www.youtube.com/embed/SxwkhMy4Ywo', null]);
+    assert.deepEqual(await pasted('https://youtu.be/SxwkhMy4Ywo?si=a'), ['https://www.youtube.com/embed/SxwkhMy4Ywo', null]);
+    assert.deepEqual(await pasted('https://vimeo.com/123456789/abc123'), ['https://player.vimeo.com/video/123456789/abc123', null]);
+    for (const address of ['https://www.youtube.com/watch?v=Sxw%22khM', 'https://www.youtube.com/watch?v=Sxw%', 'https://www.youtube.com/@kenh', 'https://c.test/a?v=1']) {
+        assert.deepEqual(await pasted(address), [null, address]);
+    }
+});
+
+test('a step that fails leaves the copied text to nobody', () => {
+    const event = new window.Event('paste', { cancelable: true });
+    const { processPaste } = tagEvents({
+        processPaste: () => {
+            throw new Error('a');
+        },
+    });
+    assert.throws(() => processPaste(event, '<p>A</p>'));
+    assert.ok(event.defaultPrevented);
 });
 
 test('of the clipboard’s remarks only the two that bound the copied part come in', () => {
@@ -242,7 +272,7 @@ test('when none of the copied tags can stay, its words come in', async () => {
         ['<svg></svg><p>Ba</p>', 'Khác', '<p>Ba</p>'],
         ['<svg></svg><img src="a.png">', 'Khác', '<img src="a.png">'],
     ]) {
-        assert.equal(tagEvents().processPaste({ clipboardData: { getData: () => plain } }, html), want);
+        assert.equal(tagEvents().processPaste({ preventDefault() {}, clipboardData: { getData: () => plain } }, html), want);
     }
     const area = mount('<p>Chữ</p>');
     await paste(area, '<svg><text>A</text></svg>');

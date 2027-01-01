@@ -201,7 +201,7 @@ function pastedValue(el, name, value) {
     switch (name) {
         case 'href':
         case 'src':
-            return /^(?:javascript:|vbscript:|data:(?!image\/))/i.test(value.replace(/[\0- ]+/g, '')) ? null : value;
+            return /^(?:javascript:|vbscript:|data:(?!image\/))/i.test(value.replace(/[\0- \uFEFF]+/g, '')) ? null : value;
         case 'style': // where Word says that a paragraph is a list's
             return value.match(/mso-list:[^;]*/gi)?.join(';') ?? null;
         case 'id': // the wrapper Google Docs puts round a text
@@ -262,14 +262,9 @@ export function tagEvents(more = {}) {
         ...more,
         safeHTML: keepPostTags,
         processPaste: (event, text, ...rest) => {
-            let clean;
-            try {
-                clean = pastedText(text);
-                clean = clean === text ? text : orWords(clean, event);
-            } catch (e) {
-                event.preventDefault(); // else the browser puts the text in as it came
-                throw e;
-            }
+            event.preventDefault(); // the engine says so at its end; a step that fails must not leave the text to the browser
+            let clean = pastedText(text);
+            clean = clean === text ? text : orWords(clean, event);
 
             return more.processPaste?.(event, clean, ...rest) ?? (clean === text ? undefined : clean);
         },
