@@ -19,6 +19,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
+use App\Modules\Tenancy\Models\SiteProfileTranslation;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\Rows\RowTemplates;
 use App\Modules\Theme\Chrome\Rows\SiteFacts;
@@ -270,8 +271,14 @@ it('shows every branch, one under another beside other cells', function (): void
     $html = rfFooter($site['host']);
 
     expect(substr_count($html, 'class="sf-rw__place-name"'))->toBe(11)
-        ->and($html)->toContain('<p class="sf-rw__place-name">Trụ sở</p>')->toContain('Xem cả 10 nơi')
+        ->and($html)->toContain('<p class="sf-rw__place-name">Trụ sở chính</p>')->toContain('Xem cả 10 nơi')
         ->and(substr_count($html, 'sf-rw__places--narrow'))->toBe(1);
+
+    app(Tenancy::class)->enter($site['id'], function (): void {
+        $profile = SiteProfile::query()->firstOrFail();
+        SiteProfileTranslation::query()->updateOrCreate(['site_profile_id' => $profile->id, 'locale' => 'vi'], ['address_label' => 'Cửa hàng Mẫu']);
+    });
+    expect(rfFooter($site['host']))->toContain('<p class="sf-rw__place-name">Cửa hàng Mẫu</p>')->not->toContain('Trụ sở chính');
 });
 
 it('prints the last line alone for a footer saved with no rows', function (): void {
@@ -416,7 +423,7 @@ it('puts on the map the places that can be found on one, and nothing without any
     $html = rfFooter($site['host']);
     expect($html)->toContain('<div class="sf-rw__map sf-rw__ground">')->toContain('id="ft_map"')->toContain('loading="lazy"')
         ->and(substr_count($html, 'class="sf-bmap__tab"'))->toBe(2)
-        ->and($html)->toContain('data-name="Trụ sở"')->toContain('data-name="Chi nhánh 1"')->not->toContain('Chi nhánh 2');
+        ->and($html)->toContain('data-name="Trụ sở chính"')->toContain('data-name="Chi nhánh 1"')->not->toContain('Chi nhánh 2');
     $this->get('http://'.$site['host'].'/lien-he-mau')->assertSee('resources/js/sf-branch-map.js', false)->assertSee('resources/css/sf-form.css', false);
 
     $map('noi-1', 'light');

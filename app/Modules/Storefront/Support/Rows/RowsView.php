@@ -314,7 +314,7 @@ final readonly class RowsView
     {
         $address = self::text($this->brand['address'] ?? null);
         $office = $address === null ? [] : [[
-            'key' => null, 'title' => Cast::string(__('storefront.head_office')), 'full_name' => null, 'locality' => null, 'area' => null, 'name' => null,
+            'key' => null, 'title' => self::text($this->brand['address_label'] ?? null) ?? Cast::string(__('storefront.head_office')), 'full_name' => null, 'locality' => null, 'area' => null, 'name' => null,
             'address' => $address, 'phone' => $this->numbers()[0]['number'] ?? null, 'map_url' => null, 'map_query' => $address,
             'lat' => null, 'lng' => null, 'approximate' => false, 'image_media_id' => null,
         ]];
