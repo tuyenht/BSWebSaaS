@@ -10,6 +10,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\StorefrontChrome;
 use Illuminate\Auth\Access\AuthorizationException;
 
 beforeEach(function (): void {
@@ -17,7 +18,6 @@ beforeEach(function (): void {
     seedTenancy();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
-    config(['cms.map_hosts' => ['maps.app.goo.gl']]);
 });
 
 function chromeMember(array $permissions = ['settings.manage']): User
@@ -55,24 +55,21 @@ function chromePut(string $key, array $value, int $site = 1): void
     app(Tenancy::class)->enter($site, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => $key], ['value' => $value]));
 }
 
-/** One save by $user on site 1, with the lists as they are stored now unless $seen says otherwise. */
-function chromeSave(User $user, array $header = [], array $footer = [], ?array $topBar = null, ?array $factories = null, array $seen = []): void
+/** One save by $user on site 1, over the top bar as it is stored now unless $seen says otherwise. */
+function chromeSave(User $user, array $header = [], array $footer = [], ?array $topBar = null, ?string $seen = null): void
 {
-    $seen += [
-        'top_bar' => SetSiteChrome::fingerprint(chromeRow('header')['top_bar']['items'] ?? null),
-        'factories' => SetSiteChrome::fingerprint(chromeRow('footer')['factories'] ?? null),
-    ];
+    $seen ??= SetSiteChrome::fingerprint(chromeRow('header')['top_bar']['items'] ?? null);
     test()->actingAs($user);
-    app(Tenancy::class)->enter(1, fn () => app(SetSiteChrome::class)->handle($header, $footer, $topBar, $factories, $seen));
+    app(Tenancy::class)->enter(1, fn () => app(SetSiteChrome::class)->handle($header, $footer, $topBar, $seen));
 }
 
 it('writes only what changed and keeps the keys the screen does not show, on this site only', function (): void {
     chromePut('header', ['sticky' => true, 'search' => false, 'drawer_tone' => 'dark', 'top_bar' => ['x' => 1, 'items' => []]]);
-    chromePut('footer', ['columns_menu_region' => 'footer', 'legal' => ['license_issuer' => 'Sở', 'other' => 1], 'about' => ['vi' => 'Cũ', 'ja' => '古い']]);
+    chromePut('footer', ['columns_menu_region' => 'footer', 'legal' => ['license_issuer' => 'Sở', 'other' => 1], 'about' => ['vi' => 'Cũ', 'ja' => '古い'], 'factories' => [['key' => 'kho', 'title' => 'Kho']]]);
     chromePut('header', ['sticky' => true], 2);
 
     chromeSave(chromeOperator(), ['sticky' => false], ['legal.license_issuer' => null, 'copyright.start_year' => 2019],
-        [['kind' => 'phone', 'sync' => true]], [['title' => 'Nhà máy 1', 'key' => 'nha-may-1', 'phone' => '0243 000 000', 'lat' => 21.5, 'lng' => 105.4]]);
+        [['kind' => 'phone', 'sync' => true]]);
 
     $header = chromeRow('header');
     expect($header['sticky'])->toBeFalse()->and($header['search'])->toBeFalse()->and($header['drawer_tone'])->toBe('dark')
@@ -80,7 +77,7 @@ it('writes only what changed and keeps the keys the screen does not show, on thi
     $footer = chromeRow('footer');
     expect($footer['columns_menu_region'])->toBe('footer')->and($footer['legal'])->toBe(['other' => 1])
         ->and($footer['copyright'])->toBe(['start_year' => 2019])->and($footer['about'])->toEqual(['vi' => 'Cũ', 'ja' => '古い'])
-        ->and($footer['factories'][0]['phone'])->toBe('0243 000 000')
+        ->and($footer['factories'])->toBe([['key' => 'kho', 'title' => 'Kho']])
         ->and(chromeRow('header', 2))->toBe(['sticky' => true]);
 });
 
@@ -141,41 +138,35 @@ it('takes the year as it is where the website is', function (): void {
     expect(chromeRow('footer')['copyright']['start_year'])->toBe(2027);
 });
 
-it('refuses a list another save changed meanwhile, and writes nothing', function (string $list): void {
+it('refuses a top bar another save changed meanwhile, and writes nothing', function (): void {
     chromePut('header', ['top_bar' => ['items' => []]]);
-    chromePut('footer', ['factories' => []]);
 
-    expect(fn () => chromeSave(chromeOperator(), ['sticky' => false], [], $list === 'top_bar' ? [] : null, $list === 'factories' ? [] : null, [$list => 'stale']))
-        ->toThrow(fn (SettingsChangeRejected $e) => expect([$e->reason, $e->field])->toBe(['conflict', $list]));
+    expect(fn () => chromeSave(chromeOperator(), ['sticky' => false], [], [], 'stale'))
+        ->toThrow(fn (SettingsChangeRejected $e) => expect([$e->reason, $e->field])->toBe(['conflict', 'top_bar']));
     expect(chromeRow('header'))->not->toHaveKey('sticky');
-})->with(['top_bar', 'factories']);
+});
 
-it('names the reason of each refusal and writes nothing', function (string $reason, array $header, array $footer, ?array $topBar, ?array $factories): void {
+it('names the reason of each refusal and writes nothing', function (string $reason, array $header, array $footer, ?array $topBar): void {
     $member = chromeOperator();
 
-    expect(fn () => chromeSave($member, $header, $footer, $topBar, $factories))
+    expect(fn () => chromeSave($member, $header, $footer, $topBar))
         ->toThrow(fn (SettingsChangeRejected $e) => expect($e->reason)->toBe($reason));
     expect(chromeRow('header'))->toBeNull()->and(chromeRow('footer'))->toBeNull();
 })->with([
-    'item without the main language' => ['default_required', [], [], [['kind' => 'address', 'text' => ['en' => 'Hanoi']]], null],
-    'branch without the main language' => ['default_required', [], [], null, [['title' => ['en' => 'Factory 1']]]],
-    'corner' => ['choice_invalid', ['mobile_corner' => 'x'], [], null, null],
-    'unknown header key' => ['choice_invalid', ['search' => true], [], null, null],
-    'long about' => ['text_invalid', [], ['about' => str_repeat('a', 301)], null, null],
-    'old year' => ['year_invalid', [], ['copyright.start_year' => 1890], null, null],
-    'future year' => ['year_invalid', [], ['copyright.start_year' => 2999], null, null],
-    'script link' => ['url_invalid', [], ['credit.url' => 'javascript:alert(1)'], null, null],
-    'unknown footer path' => ['field_invalid', [], ['columns_menu_region' => 'x'], null, null],
-    'five items' => ['items_too_many', [], [], array_fill(0, 5, ['kind' => 'address', 'text' => 'a']), null],
-    'no words' => ['text_required', [], [], [['kind' => 'address', 'text' => ['vi' => ' ']]], null],
-    'long words' => ['text_invalid', [], [], [['kind' => 'address', 'text' => str_repeat('a', 121)]], null],
-    'bad phone' => ['phone_invalid', [], [], [['kind' => 'phone', 'text' => 'a', 'value' => 'abc123']], null],
-    'bad email' => ['email_invalid', [], [], [['kind' => 'email', 'text' => 'a', 'value' => 'a@']], null],
-    'other website' => ['link_invalid', [], [], [['kind' => 'link', 'text' => 'a', 'url' => 'https://elsewhere.test/a']], null],
-    'no title' => ['title_required', [], [], null, [['title' => '']]],
-    'bad branch phone' => ['phone_invalid', [], [], null, [['title' => 'a', 'phone' => 'gọi']]],
-    'other map host' => ['map_url_invalid', [], [], null, [['title' => 'a', 'map_url' => 'https://example.com/m']]],
-    'half a point' => ['coordinates_invalid', [], [], null, [['title' => 'a', 'lat' => 21.0]]],
+    'item without the main language' => ['default_required', [], [], [['kind' => 'address', 'text' => ['en' => 'Hanoi']]]],
+    'corner' => ['choice_invalid', ['mobile_corner' => 'x'], [], null],
+    'unknown header key' => ['choice_invalid', ['search' => true], [], null],
+    'long about' => ['text_invalid', [], ['about' => str_repeat('a', 301)], null],
+    'old year' => ['year_invalid', [], ['copyright.start_year' => 1890], null],
+    'future year' => ['year_invalid', [], ['copyright.start_year' => 2999], null],
+    'script link' => ['url_invalid', [], ['credit.url' => 'javascript:alert(1)'], null],
+    'unknown footer path' => ['field_invalid', [], ['columns_menu_region' => 'x'], null],
+    'five items' => ['items_too_many', [], [], array_fill(0, 5, ['kind' => 'address', 'text' => 'a'])],
+    'no words' => ['text_required', [], [], [['kind' => 'address', 'text' => ['vi' => ' ']]]],
+    'long words' => ['text_invalid', [], [], [['kind' => 'address', 'text' => str_repeat('a', 121)]]],
+    'bad phone' => ['phone_invalid', [], [], [['kind' => 'phone', 'text' => 'a', 'value' => 'abc123']]],
+    'bad email' => ['email_invalid', [], [], [['kind' => 'email', 'text' => 'a', 'value' => 'a@']]],
+    'other website' => ['link_invalid', [], [], [['kind' => 'link', 'text' => 'a', 'url' => 'https://elsewhere.test/a']]],
 ]);
 
 it('marks a footer it creates to fall back to the main menu, keeps the mark, and leaves an older footer unmarked', function (): void {
@@ -187,4 +178,15 @@ it('marks a footer it creates to fall back to the main menu, keeps the mark, and
     chromePut('footer', ['about' => 'Cũ']);
     chromeSave($member, [], ['about' => ['vi' => 'Khác']]);
     expect(chromeRow('footer'))->not->toHaveKey('columns_fallback');
+});
+
+it('takes a website out of the classic footer with the first save of the footer itself, not of its places', function (): void {
+    chromePut('footer', ['factories' => [['key' => 'kho', 'title' => 'Kho']], StorefrontChrome::PLACES_ONLY => true]);
+    $member = chromeOperator();
+    chromeSave($member, ['sticky' => false]);
+    expect(StorefrontChrome::hasFooter(chromeRow('footer')))->toBeFalse();
+
+    chromeSave($member, [], ['about' => ['vi' => 'Mới']]);
+    expect(chromeRow('footer'))->toEqual(['factories' => [['key' => 'kho', 'title' => 'Kho']], 'about' => ['vi' => 'Mới'], 'columns_fallback' => 'primary'])
+        ->and(StorefrontChrome::hasFooter(chromeRow('footer')))->toBeTrue();
 });

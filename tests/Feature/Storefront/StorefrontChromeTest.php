@@ -463,6 +463,12 @@ it('renders the rich footer: factories, dated licence with its issuer, copyright
         ->toContain("Bản quyền © {$year} thuộc về <strong>Xưởng Mẫu</strong>");
 });
 
+it('keeps the classic footer on the pages of a website that has only saved its places', function (): void {
+    $siteId = sfcSite();
+    sfcSetting($siteId, 'footer', ['factories' => sfcFooter()['factories'], StorefrontChrome::PLACES_ONLY => true]);
+    expect($this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent())->toContain('<footer class="site-footer"')->not->toContain('sf-footer');
+});
+
 it('writes the legal line with the enterprise code and its issuer when the issue date is unknown', function (): void {
     $siteId = sfcSite();
     sfcSetting($siteId, 'footer', sfcFooter());

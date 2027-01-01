@@ -66,6 +66,7 @@ it('renders the dialog on a section that passes its change count, named after th
     'website appearance' => ['/admin/settings/appearance', 'Giao diện website'],
     'floating contact' => ['/admin/settings/floating-contact', 'Nút liên hệ nổi'],
     'header and footer' => ['/admin/settings/header-footer', 'Đầu trang & chân trang', null, fn () => udSuperAdmin()],
+    'places' => ['/admin/settings/places', 'Địa điểm & chi nhánh'],
     'integrations' => ['/admin/settings/integrations', 'Tích hợp & Theo dõi'],
     'admin panel appearance' => ['/admin/settings/admin-ui', 'Giao diện mặc định cho thành viên'],
     'catalog' => ['/admin/settings/catalog', 'Sản phẩm'],
