@@ -9,8 +9,8 @@ let load = 0;
 const html = `<nav data-sf-side>
     <button type="button" data-sf-side-toggle aria-expanded="false">Danh mục</button>
     <ul>
-        <li class="sf-hc__row" data-sf-side-row id="a"><a class="sf-hc__link" href="#a">A</a><div class="sf-hc__sub"><a href="#a1" id="a1">A1</a></div></li>
-        <li class="sf-hc__row" data-sf-side-row id="b"><button type="button" class="sf-hc__link">B</button><div class="sf-hc__sub"><a href="#b1">B1</a></div></li>
+        <li class="sf-hc__row" data-sf-side-row id="a"><a class="sf-hc__link" href="#a">A</a><div class="sf-hc__sub"><a href="#a1" id="a1">Under A</a></div></li>
+        <li class="sf-hc__row" data-sf-side-row id="b"><button type="button" class="sf-hc__link">B</button><div class="sf-hc__sub"><a href="#b1">Under B</a></div></li>
         <li class="sf-hc__row sf-hc__row--more" id="c"><a class="sf-hc__link" href="#c">C</a></li>
         <li class="sf-hc__row"><button type="button" class="sf-hc__link" data-sf-side-all>Tất cả</button></li>
     </ul>
