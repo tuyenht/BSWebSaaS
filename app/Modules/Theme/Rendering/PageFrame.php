@@ -67,7 +67,11 @@ final class PageFrame
     public static function read(mixed $value): array
     {
         $given = is_array($value) ? $value : [];
-        $pick = static fn (string $key, array $options): string => is_string($given[$key] ?? null) && in_array($given[$key], $options, true) ? $given[$key] : self::SITE[$key];
+        $pick = static function (string $key, array $options) use ($given): string {
+            $value = $given[$key] ?? null;
+
+            return is_string($value) && in_array($value, $options, true) ? $value : (string) self::SITE[$key];
+        };
 
         return [
             'head' => $pick('head', self::HEADS),
