@@ -58,7 +58,7 @@ it('holds a whole notice under the time its queue gives it', function (): void {
     /** @var array{defaults: array<string, array{timeout: int}>} $horizon */
     $horizon = require dirname(__DIR__, 3).'/config/horizon.php';
 
-    expect(monitoringMailerUnder([])['whole'])->toBeLessThan($horizon['defaults']['supervisor-monitoring']['timeout']);
+    expect(monitoringMailerUnder([])['whole'])->toBeGreaterThan(0)->toBeLessThan($horizon['defaults']['supervisor-monitoring']['timeout']);
 });
 
 it('falls back to the platform sender when no separate notice sender is set', function (): void {

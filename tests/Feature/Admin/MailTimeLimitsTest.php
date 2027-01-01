@@ -85,14 +85,17 @@ it('ends with the whole time of the mail at a server that answers in pieces', fu
     expect(mtlFailsAfter($this->server->ports[$way], answer: 1, whole: 2))->toBeGreaterThan(1)->toBeLessThan(3.5);
 })->with(['a line at a time' => 'trickles', 'a letter at a time' => 'drips']);
 
-it('ends with the whole time of the mail at a server that takes the mail in piece by piece', function (): void {
+it('ends in time at a server that takes the mail in piece by piece, or not at all', function (string $way, float $answer, float $whole, float $from, float $to): void {
     $server = LocalServer::start('slow-fixture-server.php');    // its own: this one goes on reading long after
     try {
-        expect(mtlFailsAfter($server->ports['sips'], answer: 2, whole: 5.5, text: str_repeat(str_repeat('a', 70)."\r\n", 400_000)))->toBeGreaterThan(5)->toBeLessThan(7.5);
+        expect(mtlFailsAfter($server->ports[$way], $answer, $whole, text: str_repeat(str_repeat('a', 70)."\r\n", 400_000)))->toBeGreaterThan($from)->toBeLessThan($to);
     } finally {
         $server->stop();
     }
-});
+})->with([
+    'the whole ends a mail that goes on' => ['sips', 2, 5.5, 5, 7.5],
+    'one that takes nothing more gets the time of one answer, and no goodbye' => ['stands', 2, 12, 1.9, 3.6],
+]);
 
 it('connects anew after a hundred mails, in the time of the next mail and not of the one just taken', function (): void {
     $transport = TimedSmtpTransport::fromMailer(['host' => '127.0.0.1', 'port' => $this->server->ports['counts'], 'timeout' => 5, 'whole' => 20]);

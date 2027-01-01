@@ -18,6 +18,7 @@
  *   trickles  SMTP: greets, then answers the greeting with one more line every 0.3 s and never ends
  *   drips     SMTP: greets one letter every 0.3 s and never ends the line
  *   sips      SMTP: answers at once, but takes the mail itself in 512 KB every 0.3 s
+ *   stands    SMTP: answers at once, but takes nothing of the mail itself
  *   counts    SMTP: answers at once; one line to <dir>/requests.log for each connection and each mail taken
  *
  *   php slow-fixture-server.php <dir>
@@ -27,7 +28,7 @@ declare(strict_types=1);
 
 $dir = $argv[1];
 $servers = $ports = [];
-foreach (['gives', 'takes', 'greets', 'answers', 'confirms', 'hushes', 'refuses', 'encrypts', 'trickles', 'drips', 'sips', 'counts'] as $way) {
+foreach (['gives', 'takes', 'greets', 'answers', 'confirms', 'hushes', 'refuses', 'encrypts', 'trickles', 'drips', 'sips', 'stands', 'counts'] as $way) {
     $server = stream_socket_server('tcp://127.0.0.1:0');
     if ($server === false) {
         fwrite(STDERR, "bind failed\n");
@@ -165,7 +166,13 @@ function drips($conn): void
 }
 
 /** @param resource $conn */
-function sips($conn): void
+function stands($conn): void
+{
+    sips($conn, '', 0);
+}
+
+/** @param resource $conn */
+function sips($conn, string $dir = '', int $bytes = 524_288): void
 {
     fwrite($conn, "220 fixture\r\n");
     while (($line = @fgets($conn)) !== false) {
@@ -176,7 +183,7 @@ function sips($conn): void
         }
         @fwrite($conn, "354 go\r\n");
         while (! feof($conn)) {
-            for ($got = 0; $got < 524_288 && ($piece = @fread($conn, 65536)) !== false && $piece !== ''; $got += strlen($piece));
+            for ($got = 0; $got < $bytes && ($piece = @fread($conn, 65536)) !== false && $piece !== ''; $got += strlen($piece));
             usleep(300_000);
         }
 
