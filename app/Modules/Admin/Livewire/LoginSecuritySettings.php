@@ -218,6 +218,22 @@ final class LoginSecuritySettings extends Component
         ];
     }
 
+    /** @return array<string, list<string>> */
+    protected function storedFields(): array
+    {
+        return [
+            'turnstileLogin' => ['turnstileLogin'],
+            'passkeyOn' => ['passkeyOn', 'passkeySavedOn'],
+            'passwordMin' => ['passwordMin'],
+            'tries' => ['tries'],
+        ];
+    }
+
+    protected function loadStored(): void
+    {
+        $this->load();
+    }
+
     /** The saved values, and the save bar's baseline with them. */
     private function load(): void
     {

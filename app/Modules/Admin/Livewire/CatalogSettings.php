@@ -182,6 +182,28 @@ final class CatalogSettings extends Component
         $this->resetErrorBag();
     }
 
+    /** @return array<string, list<string>> */
+    protected function storedFields(): array
+    {
+        $fields = [
+            'mode' => ['mode'],
+            'referencePrice' => ['referencePrice'],
+            'stockCount' => ['stockCount'],
+            'outOfStock' => ['outOfStock'],
+            'drawerProducts' => ['drawerProducts'],
+        ];
+        foreach ($this->locales() as $locale) {
+            $fields["contactLabel.{$locale}"] = ["contactLabel.{$locale}"];
+        }
+
+        return $fields;
+    }
+
+    protected function loadStored(): void
+    {
+        $this->load();
+    }
+
     private function load(): void
     {
         $catalog = app(CatalogMode::class);

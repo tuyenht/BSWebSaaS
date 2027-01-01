@@ -97,7 +97,7 @@ return function (Preview $preview): void {
     $puRuns = static function (int $units, string $task, int $times): void {
         foreach (range(1, $times) as $n) {
             DB::connection('pgsql_admin')->table('ai_usage_events')->insert(['ulid' => $ulid = (string) Str::ulid(), 'site_id' => 1, 'tenant_id' => 1, 'request_ulid' => $ulid,
-                'attempt' => 1, 'task' => $task, 'channel_id' => 0, 'status' => 'ok', 'book' => 'words', 'units_charged' => $units + $n, 'created_at' => now()->subMinutes(7 * $n)]);
+                'attempt' => 1, 'task' => $task, 'channel_id' => 0, 'status' => 'ok', 'book' => 'words', 'units_charged' => $units + $n, 'created_at' => now()->subMinutes(7 * $n)->max(now('UTC')->startOfMonth())]);   // the ledger has no table for an earlier month here
         }
     };
     $puLoaded = static fn (): Testable => Livewire::actingAs($owner)->test(PlanUsage::class)->call('load');

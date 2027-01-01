@@ -534,7 +534,6 @@ final class ResetPassword extends Component
             'title' => $title,
             'masked' => self::masked($this->email),
             'minutes' => app(ResetLinks::class)->minutes(),
-            'minLength' => Cast::int(PasswordRule::defaults()->appliedRules()['min'], 10),
             'offerResend' => $this->mayOfferResend(),
             'closed' => $closed,
             'providers' => $closed === null ? array_intersect_key(self::linkableProviders(), $this->stillLinked) : [],

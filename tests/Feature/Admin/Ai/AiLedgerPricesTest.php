@@ -27,6 +27,7 @@ use App\Modules\Shared\Ai\Writing\PostKind;
 use App\Modules\Shared\Ai\Writing\PostLength;
 use App\Modules\Shared\Ai\Writing\PostTone;
 use App\Modules\Shared\Contracts\ModelPrices;
+use App\Modules\Shared\Events\AiDailyCeilingReached;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Database\Seeders\AiCatalogSeeder;
@@ -35,6 +36,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -524,7 +526,7 @@ it('records the channel and the key a call used, each only when known for certai
 })->with([
     'the server\'s key' => [fn (): array => [alpChannel()->id, null]],
     'the server\'s key, an organisation reached at an address of its own' => [function (): array {
-        alpChannel($provider = alpProvider());
+        alpPrice(alpChannel($provider = alpProvider()), 3_000_000, 9_000_000);
         $provider->update(['base_url' => 'https://ai.example.test/v1']);
 
         return [0, null];
@@ -589,7 +591,7 @@ it('records the channel and the key a call used, each only when known for certai
         return [$channel->id, alpKey($provider)->id];
     }],
     'a stored key of another organisation than the channel\'s' => [function (): array {
-        alpChannel();
+        alpPrice(alpChannel(), 3_000_000, 9_000_000);
 
         return [0, alpKey(alpProvider())->id];
     }],
@@ -612,6 +614,45 @@ it('charges a call at the price of the channel it went through, whatever another
 })->with([
     'the first' => [false, 1_000 * 3 + 100 * 9],
     'the second' => [true, 1_000 * 7 + 100 * 20],
+]);
+
+it('charges a call with the server\'s key at the price of the organisations it can have gone to, not of one with an address of its own', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    alpOthers();
+    $away = alpProvider();
+    $away->update(['base_url' => 'https://ai.example.test/v1']);
+    alpPrice(alpChannel($away), 7_000_000, 20_000_000);
+    alpPrice(alpChannel(), 3_000_000, 9_000_000);
+    alpAnswers();
+    $slot = alpBegun();
+    alpAsk($slot);
+    alpEnd($slot);
+
+    expect(alpCharged()['cost_micro_usd'])->toBe(3_900)->and(alpWhose())->toBe([0, null]);
+});
+
+it('charges calls made with the keys of two organisations at their one price, and at the configured one when one of them has no channel', function (bool $first, bool $second, int $cost): void {
+    seedTenancy();
+    resetAiLedger();
+    alpOthers();
+    $key = alpKey($one = alpProvider());
+    alpKey($two = alpProvider());
+    foreach (array_keys([$first, $second], true, true) as $priced) {
+        alpPrice(alpChannel([$one, $two][$priced]), 3_000_000, 9_000_000);
+    }
+    alpAnswers();
+    $slot = alpBegun();
+    alpAsk($slot);
+    alpKeyOff($key);
+    alpAsk($slot);
+    alpEnd($slot);
+
+    expect(alpCharged()['cost_micro_usd'])->toBe($cost)->and(alpWhose())->toBe([0, null]);
+})->with([
+    'both have the same price' => [true, true, 2 * 3_900],
+    'the first has no channel' => [false, true, 2 * 1_500],
+    'the second has no channel' => [true, false, 2 * 1_500],
 ]);
 
 it('charges the configured price for a channel that has none yet, whatever another organisation\'s says', function (): void {
@@ -904,4 +945,154 @@ it('counts a call under its provider\'s name in the console\'s month, not under 
 
     expect(app(AiConsoleData::class)->monthSplit(AiConsoleData::BY_PROVIDER, 1_500))
         ->toBe([['kind' => AiConsoleData::NAMED, 'key' => $provider->name, 'micro' => 1_500]]);
+});
+
+/** A provider with the daily ceiling $ceiling and one channel, in a website ready to call; each call costs 1,500. */
+function alpCapped(?int $ceiling): AiProvider
+{
+    seedTenancy();
+    resetAiLedger();
+    $provider = alpProvider();
+    $provider->forceFill(['daily_budget_micro_usd' => $ceiling])->save();
+    alpChannel($provider);
+    alpAnswers();
+
+    return $provider;
+}
+
+/** One part in a request of its own, called and settled: the words its customer has used. */
+function alpPart(): ?int
+{
+    app()->forgetScopedInstances();
+    $slot = alpBegun();
+    alpAsk($slot);
+
+    return alpEnd($slot);
+}
+
+/** @return list<array{string, string, int, int}> what was told, oldest first: threshold, provider, spent, ceiling */
+function alpTold(): array
+{
+    return Event::dispatched(AiDailyCeilingReached::class)
+        ->map(fn (array $args): array => [$args[0]->threshold, $args[0]->provider, $args[0]->spentMicroUsd, $args[0]->ceilingMicroUsd])->values()->all();
+}
+
+it('tells once a UTC day that a provider is near its ceiling and once that it reached it, and again for a raised ceiling and the next day', function (): void {
+    $provider = alpCapped(5_500);
+    Event::fake([AiDailyCeilingReached::class]);
+    alpPart();
+    alpPart();
+    expect(alpTold())->toBe([]);
+    alpPart();
+    expect(alpTold())->toBe([['near', $provider->name, 4_500, 5_500]]);
+    alpPart();
+    expect(alpTold())->toBe([['near', $provider->name, 4_500, 5_500], ['reached', $provider->name, 6_000, 5_500]]);
+
+    // raised on the same day: the AI stops again at the new ceiling, so that one is told too
+    AiProvider::query()->whereKey($provider->id)->update(['daily_budget_micro_usd' => 7_500]);
+    alpPart();
+    expect(array_slice(alpTold(), 2))->toBe([['reached', $provider->name, 7_500, 7_500]]);
+
+    // the next day one step takes it past both: only the second is told, and once
+    foreach ([1, 2] as $part) {
+        app()->forgetScopedInstances();
+        $slot = alpBegun();
+        AiProvider::query()->whereKey($provider->id)->update(['daily_budget_micro_usd' => 90_000]);
+        alpAsk($slot);
+        $this->travelTo(now('UTC')->addDay()->startOfDay());
+        DB::connection('pgsql_admin')->table('ai_usage_daily')->insert([
+            'day' => now('UTC')->toDateString(), 'channel_id' => AiModelChannel::query()->sole()->id, 'task' => 'translate', 'stripe' => $part, 'cost_micro_usd' => 95_000,
+        ]);
+        alpEnd($slot);
+        $this->travelBack();
+    }
+    expect(array_slice(alpTold(), 3))->toBe([['reached', $provider->name, 95_000, 90_000]]);
+});
+
+it('counts and tells a stored key\'s cost for its provider also when the channel is not known, and names it in the month', function (): void {
+    alpOthers();
+    $provider = alpCapped(5_500);
+    // two channels of the model: which one a call goes through is not known
+    alpChannel($provider);
+    alpKey($provider);
+    Event::fake([AiDailyCeilingReached::class]);
+    foreach ([1, 2, 3] as $part) {
+        alpPart();
+    }
+    // another job's model has one channel there: both kinds of cost are one line of the provider
+    DB::connection('pgsql_admin')->table('ai_usage_daily')->insert([
+        'day' => $day = DB::connection('pgsql_admin')->table('ai_usage_daily')->max('day'), 'channel_id' => alpChannel($provider, 'claude-other')->id,
+        'task' => 'seo_pair', 'stripe' => 1, 'cost_micro_usd' => 700,
+    ]);
+
+    expect(DB::connection('pgsql_admin')->table('ai_usage_daily')->where('task', 'translate')->pluck('channel_id')->unique()->all())->toBe([0])
+        ->and(alpTold())->toBe([['near', $provider->name, 4_500, 5_500]]);
+
+    // the hour both the console's month and the ledger's UTC day agree on
+    $this->travelTo(CarbonImmutable::parse($day.' 05:00:00', 'UTC'));
+    expect(app(AiConsoleData::class)->monthSplit(AiConsoleData::BY_PROVIDER, 5_200))
+        ->toBe([['kind' => AiConsoleData::NAMED, 'key' => $provider->name, 'micro' => 5_200]]);
+});
+
+it('tells nothing, and settles without another query, while no ceiling is entered', function (): void {
+    alpCapped(null);
+    Event::fake([AiDailyCeilingReached::class]);
+    $slot = alpBegun();
+    alpAsk($slot);
+    $asked = [];
+    DB::listen(static function ($query) use (&$asked): void {
+        $asked[] = $query->sql;
+    });
+
+    expect(alpEnd($slot))->toBe(10)->and($asked)->not->toBe([])
+        ->and(implode("\n", $asked))->not->toContain('daily_budget')->not->toContain('ai_usage_daily')->and(alpTold())->toBe([]);
+});
+
+it('tells nothing of a settle that was rolled back', function (): void {
+    alpCapped(1_000);
+    Event::fake([AiDailyCeilingReached::class]);
+    $slot = alpBegun();
+    alpAsk($slot);
+    DB::beginTransaction();
+    app(Tenancy::class)->enter(1, fn (): ?int => app(AiGateway::class)->settle($slot, 'ok', 10));
+    DB::rollBack();
+    expect(alpTold())->toBe([]);
+
+    $slot->unsettled();
+    expect(alpEnd($slot))->toBe(10)->and(alpTold())->toHaveCount(1);
+});
+
+it('settles as ever when nobody can be told', function (string $broken): void {
+    alpCapped(1_000);
+    Exceptions::fake();
+    match ($broken) {
+        'mail' => Event::listen(AiDailyCeilingReached::class, fn () => throw new RuntimeException('no mail')),
+        'cost' => DB::connection()->beforeExecuting(static function (string $query, array $bindings, Connection $connection): void {
+            if (str_contains($query, 'from "ai_usage_daily"') || str_contains($query, 'join "ai_usage_daily"')) {
+                $connection->statement('set local search_path to pg_catalog');
+            }
+        }),
+    };
+
+    expect(alpPart())->toBe(10)->and(alpCosts())->toBe([1_500])->and((int) DB::scalar('select 7'))->toBe(7);
+    Exceptions::assertReported($broken === 'mail' ? RuntimeException::class : QueryException::class);
+})->with(['mail', 'cost']);
+
+it('makes no call at the ceiling, charges no words, leaves no hold and does not count toward the website\'s pause', function (): void {
+    alpCapped(1_500);
+    expect(alpPart())->toBe(10);
+    $gateway = app(AiGateway::class);
+    $gateway->clearPause(AiTask::Translate, 1);
+
+    for ($part = 1; $part <= 5; $part++) {
+        app()->forgetScopedInstances();
+        $slot = alpBegun();
+        expect($gateway->translate(['Liên hệ'], 'vi', 'en', null, $slot))->toBe([null]);
+        $gateway->failed(AiTask::Translate, 1);
+        expect(alpEnd($slot, 'failed', 0))->toBe(10);
+    }
+
+    Http::assertSentCount(1);
+    expect($gateway->pausedFor(AiTask::Translate, 1))->toBe(0)->and(alpCosts())->toBe([1_500, 0, 0, 0, 0, 0])
+        ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
 });
