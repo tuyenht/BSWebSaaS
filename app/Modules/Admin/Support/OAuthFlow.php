@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -14,9 +16,22 @@ use RuntimeException;
  * callers pass the resolved client id/secret (decrypted at the boundary); this never
  * touches storage. Used for social login (resolve email) and email sending (refresh
  * token → XOAUTH2 access token).
+ *
+ * Every call has a time limit of its own. One that passes it fails like a provider that cannot be reached
+ * (ConnectionException): what the caller then says is its own.
  */
 final class OAuthFlow
 {
+    /** Seconds to reach the provider: its servers answer a connection in well under one. */
+    public const int CONNECT_SECONDS = 3;
+
+    /**
+     * Seconds for one whole call, its connection included. A provider answers within a second or two; a sign-in
+     * makes two calls in a row (the code, then the person), which together stay under what a request may take
+     * (octane.max_execution_time).
+     */
+    public const int CALL_SECONDS = 8;
+
     /**
      * @return array<string, mixed>
      */
@@ -115,8 +130,8 @@ final class OAuthFlow
     {
         $cfg = $this->provider($provider);
 
-        $response = Http::withToken($accessToken)
-            ->acceptJson()
+        $response = self::client()
+            ->withToken($accessToken)
             ->get(Cast::string($cfg['userinfo_url'] ?? null))
             ->throw()
             ->json();
@@ -138,17 +153,29 @@ final class OAuthFlow
             $payload['client_secret'] = $clientSecret;
         }
 
-        $request = Http::asForm()->acceptJson();
+        $request = self::client()->asForm();
 
         if ($auth === 'basic') {
             $request = $request->withBasicAuth($clientId, $clientSecret);
         }
 
         $tokenUrl = Cast::string($cfg['token_url'] ?? null);
-        $response = ($cfg['token_method'] ?? 'post') === 'get'
-            ? $request->get($tokenUrl, $payload)
-            : $request->post($tokenUrl, $payload);
+        try {
+            $response = ($cfg['token_method'] ?? 'post') === 'get'
+                ? $request->get($tokenUrl, $payload)
+                : $request->post($tokenUrl, $payload);
+        } catch (ConnectionException $e) {
+            // its message names the whole address, where a GET carries what signs the app in: none of it goes on
+            preg_match('/^cURL error \d+/', $e->getMessage(), $error);
+
+            throw new ConnectionException(sprintf('No answer from the token address of %s (%s).', $provider, $error[0] ?? 'no connection'));
+        }
 
         return Cast::arr($response->throw()->json());
+    }
+
+    private static function client(): PendingRequest
+    {
+        return Http::acceptJson()->connectTimeout(self::CONNECT_SECONDS)->timeout(self::CALL_SECONDS);
     }
 }

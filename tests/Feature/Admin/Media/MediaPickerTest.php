@@ -11,12 +11,16 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Actions\UploadMedia;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\MediaFolder;
+use App\Modules\Media\Services\ExternalImageFetcher;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Shared\Support\WaitingPlaces;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use Dom\HTMLDocument;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
@@ -1509,4 +1513,52 @@ it('keeps size and dimensions under the name for a narrow list at a larger text 
 
     expect((string) file_get_contents(resource_path('css/admin-upload.css')))
         ->toMatch('/@container \(width < 40rem\) \{[^@]*\.mp-more-col \{ display: none; \}[^@]*\.mp-more-sub \{ display: block; \}/');
+});
+
+it('fetches no picture by its address and counts none while no place for a long wait is free, and keeps the address', function (string $taken): void {
+    $user = pickerManager(['media.upload']);
+    $held = leaveNoWaitingPlace(1, $taken);
+
+    app(Tenancy::class)->enter(1, function () use ($user, $held): void {
+        Storage::fake('r2');
+        Http::fake(['https://93.184.216.34/a.jpg' => Http::response(pickerPng(), 200)]);
+        $component = Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'editor')
+            ->set('pickerUrlInput', 'https://93.184.216.34/a.jpg')->call('previewPickerUrl')
+            ->assertHasErrors(['pickerUrlInput' => __('media.picker_url_busy')])
+            ->assertSet('pickerUrlInput', 'https://93.184.216.34/a.jpg')->assertSet('pickerUrlPreview', null);
+        Http::assertNothingSent();
+        expect(RateLimiter::attempts('media:url-preview:'.$user->id))->toBe(0);
+
+        array_walk($held, WaitingPlaces::giveBack(...));
+        $component->call('previewPickerUrl')->assertHasNoErrors()->assertSet('pickerSource', 'url');
+        expect(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES);
+    });
+})->with(['all', 'own']);
+
+it('says that a picture took too long, keeps its address, stores nothing and gives its place back', function (): void {
+    $user = pickerManager(['media.upload']);
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        Storage::fake('r2');
+        Http::preventStrayRequests();
+        app()->instance(ExternalImageFetcher::class, new class(app(CurrentSite::class)) extends ExternalImageFetcher
+        {
+            public const int SECONDS = 1;
+
+            protected function resolveHostIps(string $host): array
+            {
+                usleep(1_100_000);    // a lookup that outlasts the limit
+
+                return ['93.184.216.34'];
+            }
+        });
+        Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'editor')
+            ->set('pickerUrlInput', 'https://anh.vi-du.test/a.jpg')->call('previewPickerUrl')
+            ->assertHasErrors(['pickerUrlInput' => __('media.err_fetch_slow')])
+            ->assertSet('pickerUrlInput', 'https://anh.vi-du.test/a.jpg')->assertSet('pickerUrlPreview', null);
+
+        Http::assertNothingSent();
+        expect(Storage::disk('r2')->allFiles())->toBe([])
+            ->and(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES);
+    });
 });

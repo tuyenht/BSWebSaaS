@@ -278,7 +278,7 @@ final readonly class PdfPages
             'Key' => $disk->path($key),
             // one attempt; the streaming handler applies only `timeout` (a wait for bytes) to connecting and each header read
             '@retries' => 0,
-            '@http' => ['stream' => true, 'timeout' => self::READ_IDLE_SECONDS, 'connect_timeout' => self::READ_IDLE_SECONDS, 'read_timeout' => self::READ_IDLE_SECONDS],
+            '@http' => ['stream' => true, 'timeout' => self::READ_IDLE_SECONDS, 'connect_timeout' => self::READ_IDLE_SECONDS, 'read_timeout' => self::READ_IDLE_SECONDS, 'curl' => []],    // the disk's cURL limits mean nothing to a streamed read
         ])->get('Body');
 
         return $body instanceof StreamInterface ? StreamWrapper::getResource($body) : null;

@@ -358,6 +358,18 @@ function holdWaitingPlaces(int $places): array
     return array_map(static fn (int $n): ?array => WaitingPlaces::take(900_000 + $n, 3600), range(1, $places));
 }
 
+/**
+ * Leaves website $site no place: «all» of them are taken by others, or «own», only its own share is.
+ *
+ * @return list<non-empty-list<Lock>|null>
+ */
+function leaveNoWaitingPlace(int $site, string $taken): array
+{
+    return $taken === 'all'
+        ? holdWaitingPlaces(WaitingPlaces::PLACES)
+        : array_map(static fn (): ?array => WaitingPlaces::take($site, 3600), range(1, WaitingPlaces::PER_SITE));
+}
+
 /** How many of those places are free now; they stay free. */
 function freeWaitingPlaces(): int
 {

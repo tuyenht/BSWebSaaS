@@ -51,7 +51,10 @@ return [
             'port' => env('MAIL_PORT', 2525),
             'username' => env('MAIL_USERNAME'),
             'password' => env('MAIL_PASSWORD'),
-            'timeout' => null,
+            // Seconds for one answer of the server and for a whole mail (TimedSmtpTransport), for a mail no sender
+            // was set up for; a mail that has one is held to MailLimits (TenantMailer).
+            'timeout' => 10,
+            'whole' => 25,
             'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
         ],
 
@@ -62,7 +65,7 @@ return [
         // per-tenant mail settings never reach it. Never
         // a fallback for the default mailer: with no host or sender here no notice is sent at all.
         // A short timeout, because a notice is sent by the `monitoring` queue's worker and that
-        // worker waits on the mail host.
+        // worker waits on the mail host; the whole mail stays under the 30 s that queue gives it.
         'monitoring' => [
             'transport' => 'smtp',
             'scheme' => env($monitoringMail.'SCHEME') ?: null, // `smtps` for port 465, else empty
@@ -71,6 +74,7 @@ return [
             'username' => env($monitoringMail.'USERNAME'),
             'password' => env($monitoringMail.'PASSWORD'),
             'timeout' => 5,
+            'whole' => 20,
             'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
             'from' => [
                 'address' => env('MONITORING_MAIL_FROM_ADDRESS') ?: env('MAIL_FROM_ADDRESS'),
