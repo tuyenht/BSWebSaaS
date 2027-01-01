@@ -1,0 +1,249 @@
+{
+    "about": "What cannot be used is left out: unknown, misplaced and repeated items, a bad address, a lost share, a broken phone row.",
+    "part": "header",
+    "locale": "vi",
+    "default": "vi",
+    "saves": false,
+    "stored": {
+        "sticky": true,
+        "rows_version": 1,
+        "later": 1,
+        "rows": [
+            "x",
+            {
+                "id": "a",
+                "bg": "pink",
+                "sticky": true,
+                "cells": [
+                    [
+                        {
+                            "id": "l1",
+                            "t": "logo",
+                            "sz": "xl"
+                        },
+                        {
+                            "id": "l2",
+                            "t": "logo"
+                        },
+                        {
+                            "id": "w",
+                            "t": "weather"
+                        },
+                        {
+                            "id": "m",
+                            "t": "map"
+                        }
+                    ],
+                    [
+                        {
+                            "id": "b",
+                            "t": "btn",
+                            "text": {
+                                "vi": "Gọi"
+                            },
+                            "do": {
+                                "k": "url",
+                                "url": "javascript:x"
+                            }
+                        }
+                    ]
+                ]
+            },
+            {
+                "id": "a",
+                "sticky": true,
+                "over": "yes",
+                "cells": [
+                    [
+                        {
+                            "t": "email"
+                        },
+                        {
+                            "id": "t",
+                            "t": "text",
+                            "text": {
+                                "en": "Words"
+                            }
+                        }
+                    ],
+                    [],
+                    [
+                        {
+                            "id": "p",
+                            "t": "phone",
+                            "pick": "0900 000 000",
+                            "text": "x"
+                        }
+                    ]
+                ]
+            }
+        ],
+        "phone_row": {
+            "cells": "x"
+        },
+        "drawer": {
+            "items": [
+                {
+                    "id": "r",
+                    "t": "btn",
+                    "ref": "b"
+                },
+                {
+                    "id": "n",
+                    "t": "nav"
+                },
+                {
+                    "id": "s",
+                    "t": "social",
+                    "sty": "card"
+                }
+            ]
+        }
+    },
+    "drawn": {
+        "rows": [
+            {
+                "id": "a",
+                "bg": "light",
+                "height": "m",
+                "dev": "desk",
+                "sticky": true,
+                "over": false,
+                "columns": "eq",
+                "titles": "plain",
+                "cells": [
+                    [
+                        {
+                            "id": "l1",
+                            "type": "logo",
+                            "dev": "all",
+                            "style": null,
+                            "size": "m",
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [],
+                    []
+                ]
+            },
+            {
+                "id": "x3",
+                "bg": "light",
+                "height": "m",
+                "dev": "all",
+                "sticky": false,
+                "over": false,
+                "columns": "eq",
+                "titles": "plain",
+                "cells": [
+                    [
+                        {
+                            "id": "x4",
+                            "type": "email",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [],
+                    [
+                        {
+                            "id": "p",
+                            "type": "phone",
+                            "dev": "all",
+                            "style": "auto",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "main",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ]
+                ]
+            }
+        ],
+        "phoneRow": {
+            "id": "phone-row",
+            "bg": "light",
+            "height": "m",
+            "dev": "phone",
+            "sticky": false,
+            "over": false,
+            "columns": "eq",
+            "titles": "plain",
+            "cells": [
+                [
+                    {
+                        "id": "phone-burger",
+                        "type": "burger",
+                        "dev": "all",
+                        "style": null,
+                        "size": null,
+                        "text": null,
+                        "do": null,
+                        "icon": null,
+                        "pick": "",
+                        "pics": [],
+                        "lines": [],
+                        "home": false,
+                        "byCategory": false
+                    }
+                ],
+                [
+                    {
+                        "id": "phone-logo",
+                        "type": "logo",
+                        "dev": "all",
+                        "style": null,
+                        "size": "m",
+                        "text": null,
+                        "do": null,
+                        "icon": null,
+                        "pick": "",
+                        "pics": [],
+                        "lines": [],
+                        "home": false,
+                        "byCategory": false
+                    }
+                ],
+                []
+            ]
+        },
+        "drawer": [
+            {
+                "id": "s",
+                "type": "social",
+                "dev": "all",
+                "style": "icon",
+                "size": null,
+                "text": null,
+                "do": null,
+                "icon": null,
+                "pick": "",
+                "pics": [],
+                "lines": [],
+                "home": false,
+                "byCategory": false
+            }
+        ]
+    }
+}

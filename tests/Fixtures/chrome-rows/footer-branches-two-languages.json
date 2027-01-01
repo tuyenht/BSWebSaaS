@@ -1,0 +1,270 @@
+{
+    "about": "Three branches first, then four columns.",
+    "part": "footer",
+    "locale": "en",
+    "default": "vi",
+    "saves": true,
+    "stored": {
+        "copyright": {
+            "start_year": 2019
+        },
+        "rows_version": 1,
+        "rows": [
+            {
+                "id": "fr1",
+                "bg": "soft",
+                "cells": [
+                    [
+                        {
+                            "id": "f1",
+                            "t": "branch",
+                            "pick": "all",
+                            "tpl": true
+                        }
+                    ]
+                ]
+            },
+            {
+                "id": "fr2",
+                "bg": "dark",
+                "w": "first",
+                "cells": [
+                    [
+                        {
+                            "id": "f2",
+                            "t": "logo",
+                            "tpl": true
+                        },
+                        {
+                            "id": "f3",
+                            "t": "about",
+                            "tpl": true
+                        },
+                        {
+                            "id": "f4",
+                            "t": "title",
+                            "text": {
+                                "vi": "Liên hệ",
+                                "en": "Contact"
+                            },
+                            "tpl": true
+                        },
+                        {
+                            "id": "f5",
+                            "t": "contact",
+                            "tpl": true
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f6",
+                            "t": "menu",
+                            "pick": "g1",
+                            "tpl": true
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f7",
+                            "t": "menu",
+                            "pick": "g2",
+                            "tpl": true
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f8",
+                            "t": "hours",
+                            "tpl": true
+                        },
+                        {
+                            "id": "f9",
+                            "t": "social",
+                            "tpl": true
+                        }
+                    ]
+                ]
+            }
+        ]
+    },
+    "drawn": {
+        "rows": [
+            {
+                "id": "fr1",
+                "bg": "soft",
+                "height": "m",
+                "dev": "all",
+                "sticky": false,
+                "over": false,
+                "columns": "eq",
+                "titles": "plain",
+                "cells": [
+                    [
+                        {
+                            "id": "f1",
+                            "type": "branch",
+                            "dev": "all",
+                            "style": "auto",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "all",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ]
+                ]
+            },
+            {
+                "id": "fr2",
+                "bg": "dark",
+                "height": "m",
+                "dev": "all",
+                "sticky": false,
+                "over": false,
+                "columns": "first",
+                "titles": "plain",
+                "cells": [
+                    [
+                        {
+                            "id": "f2",
+                            "type": "logo",
+                            "dev": "all",
+                            "style": null,
+                            "size": "m",
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "f3",
+                            "type": "about",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "f4",
+                            "type": "title",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": "Contact",
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "f5",
+                            "type": "contact",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [
+                                "address",
+                                "phone",
+                                "more",
+                                "email"
+                            ],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f6",
+                            "type": "menu",
+                            "dev": "all",
+                            "style": "auto",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "g1",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f7",
+                            "type": "menu",
+                            "dev": "all",
+                            "style": "auto",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "g2",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [
+                        {
+                            "id": "f8",
+                            "type": "hours",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "f9",
+                            "type": "social",
+                            "dev": "all",
+                            "style": "icon",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ]
+                ]
+            }
+        ],
+        "phoneRow": null,
+        "drawer": []
+    }
+}
