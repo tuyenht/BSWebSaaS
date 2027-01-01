@@ -14,8 +14,10 @@ use App\Modules\Cms\Routing\PermalinkItem;
 use App\Modules\Cms\Routing\PermalinkKinds;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\Slugger;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\Eloquent\Builder;
@@ -49,10 +51,15 @@ use Throwable;
  *     reason, not tried), until the chunk goes through. Every attempt reads its items afresh, so
  *     nothing a rolled-back attempt changed in memory (a «-2» slug) reaches the next.
  *     Runs inside the caller's Tenancy::enter() (an explicit transaction with SET LOCAL, RLS-scoped).
+ *     What a chunk reads stays as it is until its transaction ends: it takes the lock of the category tree
+ *     (TaxonomyTree::lock), as every change of a category does, and then the rows of its items, by id, which a save of
+ *     a live item holds too. So it waits for such a change under way and reads what that left, and the next one waits
+ *     for this chunk. The order is that of a category change: the tree, the posts, the addresses.
  *   - handle(): the operator command (permalinks:reflow): every section back to flat, clashes
  *     reported, never suffixed. It opens its own transactions, one per chunk, each under the site's
  *     permalink lock; `dryRun` runs the same writes in one transaction (a preview must see every
- *     earlier chunk's moves to report the clashes a real run meets) and rolls it back.
+ *     earlier chunk's moves to report the clashes a real run meets) and rolls it back. It writes nothing that
+ *     stays, so it holds neither the tree nor the items: a whole website would wait for it.
  */
 final readonly class ReflowSitePermalinks
 {
@@ -85,6 +92,7 @@ final readonly class ReflowSitePermalinks
         private SectionResolver $sections,
         private PermalinkKinds $kinds,
         private Tenancy $tenancy,
+        private CurrentSite $site,
     ) {}
 
     /**
@@ -156,12 +164,16 @@ final readonly class ReflowSitePermalinks
      * @param  list<string>|null  $sections  only items of these sections (null: every item)
      * @param  array<string, array{pattern: string, base: string|null}>  $targets
      * @param  array<string, string>  $skip  addresses (route()) an earlier attempt failed on => reason: reported failed, not tried
+     * @param  bool  $hold  false for a preview that is rolled back: categories and items may change meanwhile
      * @return array{last: int|null, rows: list<array{type: string, title: string, locale: string, old: string, new: string, status: string, reason: string|null, section: string|null}>}
      */
-    public function chunk(string $kind, ?array $sections, array $targets, int $after, int $limit = self::CHUNK, bool $suffix = true, array $skip = []): array
+    public function chunk(string $kind, ?array $sections, array $targets, int $after, int $limit = self::CHUNK, bool $suffix = true, array $skip = [], bool $hold = true): array
     {
         if ($sections !== null && ! $this->walks($kind, $sections)) {
             return ['last' => null, 'rows' => []];
+        }
+        if ($hold) {
+            TaxonomyTree::lock($this->site->id());
         }
         // a category may have moved to another section since the chunk before, which ran in a transaction of its own
         $this->sections->flush();
@@ -175,6 +187,10 @@ final readonly class ReflowSitePermalinks
 
         $rows = [];
         if ($ids !== []) {
+            if ($hold) {
+                DB::table($column === 'entry_id' ? 'entries' : 'products')->where('site_id', $this->site->id())
+                    ->whereIntegerInRaw('id', $ids)->orderBy('id')->lock('for no key update')->pluck('id');
+            }
             $rows = $this->permalinks->withTargets($targets, function () use ($kind, $ids, $sections, $suffix, $skip): array {
                 $rows = [];
                 foreach ($this->items($kind, $ids) as ['section' => $section, 'item' => $item]) {
@@ -487,7 +503,7 @@ final readonly class ReflowSitePermalinks
                     foreach ($this->kinds() as $kind) {
                         $after = 0;
                         do {
-                            $chunk = $this->chunk($kind, null, [], $after, $size, suffix: false, skip: $skip);
+                            $chunk = $this->chunk($kind, null, [], $after, $size, suffix: false, skip: $skip, hold: false);
                             self::summarize($summary, $chunk['rows']);
                             $after = $chunk['last'];
                         } while ($after !== null);

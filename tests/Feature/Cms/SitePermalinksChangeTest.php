@@ -20,6 +20,8 @@ use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Cache\Repository as Cache;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Tests\Fixtures\TransactionProbe;
@@ -744,3 +746,102 @@ it('leaves a parent page whose «-2» cannot take its sub-pages along, and its s
     expect($state['failed'])->toBe(1)
         ->and($state['failures'][0])->toMatchArray(['section' => 'pages', 'old' => '/trang/gioi-thieu', 'reason' => ReflowSitePermalinks::TAKEN]);
 });
+
+/** Whether another connection could change a category of website 1 now (what TaxonomyTree::lock guards). */
+function plTreeFree(): bool
+{
+    return DB::connection('pgsql_admin')->scalar("select pg_try_advisory_xact_lock(hashtextextended('taxonomies:1', 0))") === true;
+}
+
+it('keeps the categories and its own items as it read them until the chunk is stored', function (): void {
+    $seen = plIn(function (): array {
+        $category = plSection('news', 'tin-tuc');
+        $posts = [plEntry('post', 'bai-mot', $category), plEntry('post', 'bai-hai', $category)];
+        $shop = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
+        $shop->translations()->create(['locale' => 'vi', 'name' => 'may', 'slug' => 'may']);
+        $product = plProduct('may-hut', $shop);
+        $free = fn (string $table): array => DB::connection('pgsql_admin')->table($table)->where('site_id', 1)
+            ->orderBy('id')->lock('for no key update skip locked')->pluck('id')->all();
+
+        return ['posts' => array_map(fn (Entry $post): int => $post->id, $posts), 'product' => $product->id, 'free' => $free];
+    });
+
+    plIn(function () use ($seen): void {
+        $engine = app(ReflowSitePermalinks::class);
+        DB::enableQueryLog();
+        $engine->chunk(ReflowSitePermalinks::ENTRIES, null, [], 0, 1);
+        $log = array_column(DB::getQueryLog(), 'query');
+        DB::disableQueryLog();
+        $first = static fn (string $part): int => (int) array_find_key($log, static fn (string $sql): bool => str_contains($sql, $part));
+
+        // held before the slugs and the categories are read, the tree first of all
+        expect($log[0])->toContain('pg_advisory_xact_lock')
+            ->and($first('for no key update'))->toBeGreaterThan(0)
+            ->and($first('for no key update'))->toBeLessThan($first('"entry_translations"'))
+            ->and($first('for no key update'))->toBeLessThan($first('"taxonomies"'))
+            ->and(plTreeFree())->toBeFalse()
+            ->and($seen['free']('entries'))->toBe([$seen['posts'][1]])
+            ->and($seen['free']('products'))->toBe([$seen['product']]);
+        $engine->chunk('product', null, [], 0);
+        expect($seen['free']('products'))->toBe([]);
+    });
+
+    expect(plTreeFree())->toBeTrue()
+        ->and($seen['free']('entries'))->toBe($seen['posts'])
+        ->and($seen['free']('products'))->toBe([$seen['product']]);
+});
+
+it('waits for a category or a post that is being changed, and writes the address from what the change left', function (string $holds, string $address): void {
+    [$category, $post] = plIn(function (): array {
+        $category = plSection('news', 'tin-tuc');
+
+        return [$category->id, plEntry('post', 'bai-mot', $category)->id];
+    });
+    $chunk = fn (): mixed => plIn(function (): void {
+        DB::statement("set local lock_timeout = '300ms'");
+        app(ReflowSitePermalinks::class)->chunk(ReflowSitePermalinks::ENTRIES, ['news'], ['news' => ['pattern' => 'category', 'base' => null]], 0);
+    });
+
+    $admin = DB::connection('pgsql_admin');
+    $admin->beginTransaction();
+    try {
+        if ($holds === 'category') {
+            $admin->select("select pg_advisory_xact_lock(hashtextextended('taxonomies:1', 0))");
+            $admin->table('taxonomy_translations')->where('taxonomy_id', $category)->update(['slug' => 'ban-tin']);
+        } else {
+            $admin->table('entries')->where('id', $post)->lockForUpdate()->value('id');
+            $admin->table('entry_translations')->where('entry_id', $post)->update(['slug' => 'bai-moi']);
+        }
+        expect($chunk)->toThrow(QueryException::class, 'lock timeout')
+            ->and(plRoutes(1))->toHaveKey('/bai-mot');
+        $admin->commit();
+    } finally {
+        if ($admin->transactionLevel() > 0) {
+            $admin->rollBack();
+        }
+    }
+
+    $chunk();
+    expect(plRoutes(1))->toHaveKey($address)->not->toHaveKey('/bai-mot');
+})->with([
+    'a category' => ['category', '/ban-tin/bai-mot'],
+    'a post' => ['post', '/tin-tuc/bai-moi'],
+]);
+
+it('holds no category and no item while it only shows what the operator command would do', function (bool $dryRun): void {
+    plIn(function (): void {
+        SiteSetting::query()->create(['group_name' => 'permalinks', 'key' => 'news', 'value' => ['pattern' => 'category', 'base' => null]]);
+        plEntry('post', 'bai-mot', plSection('news', 'tin-tuc'));
+    });
+    $free = [];
+    DB::listen(function (QueryExecuted $query) use (&$free): void {
+        if ($query->connectionName !== 'pgsql_admin' && str_starts_with($query->sql, 'update "routes"')) {
+            $free[] = plTreeFree();
+        }
+    });
+
+    app(ReflowSitePermalinks::class)->handle(1, dryRun: $dryRun);
+
+    expect($free)->toBe([$dryRun])
+        ->and(plRoutes(1))->toHaveKey($dryRun ? '/tin-tuc/bai-mot' : '/bai-mot');
+})->with(['a dry run' => true, 'the real run' => false]);
