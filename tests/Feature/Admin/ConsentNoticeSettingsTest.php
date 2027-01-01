@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\ConsentNoticeSettings;
 use App\Modules\Admin\Livewire\IntegrationsSettings;
+use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\ConsentNoticeAiRun;
 use App\Modules\Admin\Support\Settings\ConsentNoticeWords;
 use App\Modules\Identity\Models\User;
@@ -23,6 +24,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -1037,6 +1039,20 @@ it('refuses before the call, sending nothing, when too few words are left, the l
             ->assertSet('text.en.title', '')
             ->assertSet('aiNote', $busy);
         array_walk($places, WaitingPlaces::giveBack(...));
+    });
+    expect($GLOBALS['cnset_asked'])->toBe([])->and(cnsetUsed())->toBe(0)->and(cnsetEvents())->toBe([]);
+});
+
+it('says the month\'s last AI words are in use elsewhere while another website of the customer holds them, sending nothing', function (): void {
+    cnsetEnglish();
+    cnsetAi();
+    // all but one of the month's words: the one left is too few for the title, though none is used yet
+    DB::connection('pgsql_admin')->table('ai_usage_holds')->insert(['ulid' => (string) Str::ulid(), 'site_id' => 2, 'period' => app(AiQuotaBook::class)->period(),
+        'book' => 'words', 'units' => 999, 'expires_at' => now()->addMinutes(5), 'created_at' => now()->subSecond()]);
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en')->call('translate')
+            ->assertSet('text.en.title', '')
+            ->assertSet('aiNote', 'Những từ AI cuối cùng của tháng đang được dùng ở nơi khác — chưa trừ từ AI nào. Thử lại sau ít phút.');
     });
     expect($GLOBALS['cnset_asked'])->toBe([])->and(cnsetUsed())->toBe(0)->and(cnsetEvents())->toBe([]);
 });
