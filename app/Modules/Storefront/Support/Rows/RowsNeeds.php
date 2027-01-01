@@ -60,6 +60,22 @@ final readonly class RowsNeeds
         return new self($menus, $pictures, $pages, $files, $blocks, $forms);
     }
 
+    /**
+     * The same with what a notice opens.
+     *
+     * @param  array<string, mixed>|null  $do  a ButtonLink value
+     */
+    public function opening(?array $do): self
+    {
+        $page = ($do['k'] ?? null) === 'page' && is_string($do['page'] ?? null) ? [$do['page']] : [];
+        $file = ($do['k'] ?? null) === 'file' ? ButtonLink::fileRef($do) : null;
+
+        return new self(
+            $this->menus, $this->pictures, array_values(array_unique([...$this->pages, ...$page])),
+            array_values(array_unique([...$this->files, ...($file === null ? [] : [$file])])), $this->blocks, $this->forms,
+        );
+    }
+
     /** @return list<ChromeItem> */
     private static function items(?ChromeRows ...$parts): array
     {

@@ -199,7 +199,7 @@ final readonly class RowsView
      *
      * @return array<string, mixed>|null
      */
-    private function item(ChromeItem $item, string $bg, bool $dark, bool $narrow, bool $end): ?array
+    public function item(ChromeItem $item, string $bg, bool $dark, bool $narrow, bool $end): ?array
     {
         return match ($item->type) {
             ItemType::Logo => $this->logo($item, $dark),

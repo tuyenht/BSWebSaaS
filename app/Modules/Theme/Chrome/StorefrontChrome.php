@@ -699,6 +699,12 @@ final class StorefrontChrome
      */
     public static function menuNeedsXl(mixed $menu, bool $search = false): bool
     {
+        return self::menuWidth($menu) > self::MENU_ROOM_LG - ($search ? self::MENU_SEARCH : 0);
+    }
+
+    /** How wide the desktop menu is on one line, in pixels, worked out from its words. */
+    public static function menuWidth(mixed $menu): float
+    {
         $width = 0.0;
         $count = 0;
         foreach (is_array($menu) ? $menu : [] as $item) {
@@ -719,7 +725,7 @@ final class StorefrontChrome
             }
         }
 
-        return $width + self::MENU_GAP * max(0, $count - 1) > self::MENU_ROOM_LG - ($search ? self::MENU_SEARCH : 0);
+        return $width + self::MENU_GAP * max(0, $count - 1);
     }
 
     /**

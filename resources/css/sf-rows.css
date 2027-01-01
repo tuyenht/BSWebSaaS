@@ -888,3 +888,275 @@
         min-height: 2.75rem;
     }
 }
+
+/*
+ * The header. It has no box of its own, so the row that stays at the top does so for the whole page. A later
+ * row lies under an earlier one: a list opened in a row is never behind the row below it.
+ */
+.sf-header.sf-rw__head {
+    display: contents;
+}
+
+.sf-rw__head > .sf-rw {
+    position: relative;
+    z-index: 51;
+    font-size: 0.875rem;
+    line-height: 1.5;
+}
+
+.sf-rw__head > .sf-rw:nth-child(1) {
+    z-index: 55;
+}
+
+.sf-rw__head > .sf-rw:nth-child(2) {
+    z-index: 54;
+}
+
+.sf-rw__head > .sf-rw:nth-child(3) {
+    z-index: 53;
+}
+
+.sf-rw__head > .sf-rw.sf-rw__stick {
+    position: sticky;
+    top: 0;
+}
+
+html:has(.sf-rw__stick.sf-rw--l) {
+    scroll-padding-top: 7rem;
+}
+
+.sf-rw__line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 1.5rem;
+    min-height: 2.75rem;
+    padding-block: 0.5rem;
+}
+
+.sf-rw--s > .sf-rw__line {
+    min-height: 2.25rem;
+    padding-block: 0.125rem;
+}
+
+.sf-rw--l > .sf-rw__line {
+    padding-block: 1.125rem;
+}
+
+.sf-rw__side {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1rem;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.sf-rw__side--m {
+    justify-content: center;
+    margin-inline: auto;
+}
+
+.sf-rw__side--r {
+    justify-content: flex-end;
+    margin-inline-start: auto;
+}
+
+.sf-rw__it {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+/* The middle cell in the true middle: two sides of one width. */
+.sf-rw__mob .sf-rw__line--all {
+    display: grid;
+    grid-template-columns: minmax(min-content, 1fr) auto minmax(min-content, 1fr);
+    gap: 0.5rem;
+}
+
+.sf-rw__line--all > .sf-rw__side--m,
+.sf-rw__line--lg > .sf-rw__side--m,
+.sf-rw__line--xl > .sf-rw__side--m {
+    grid-column: 2;
+}
+
+.sf-rw__line--all > .sf-rw__side--r,
+.sf-rw__line--lg > .sf-rw__side--r,
+.sf-rw__line--xl > .sf-rw__side--r {
+    grid-column: 3;
+}
+
+@media (min-width: 1024px) {
+    .sf-rw__line {
+        flex-wrap: nowrap;
+    }
+
+    .sf-rw__line:is(.sf-rw__line--all, .sf-rw__line--lg) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    }
+}
+
+@media (min-width: 1280px) {
+    .sf-rw__line.sf-rw__line--xl {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    }
+}
+
+/* The rows with the logo or the menu, and the phone row in their place below the menu's width. */
+.sf-rw__main {
+    display: none;
+}
+
+.sf-rw__mob .sf-rw__line {
+    min-height: 3.5rem;
+    padding-block: 0.25rem;
+}
+
+@media (min-width: 1024px) {
+    .sf-rw__head:not(.sf-header--menu-xl) > .sf-rw__main {
+        display: block;
+    }
+
+    .sf-rw__head:not(.sf-header--menu-xl) > .sf-rw__mob {
+        display: none;
+    }
+}
+
+@media (min-width: 1280px) {
+    .sf-rw__head > .sf-rw__main {
+        display: block;
+    }
+
+    .sf-rw__head > .sf-rw__mob {
+        display: none;
+    }
+}
+
+/* The bar at the foot of a phone carries the call: the header's own steps aside there. */
+@media (max-width: 767.98px) {
+    .sf-rw__calls {
+        display: none;
+    }
+
+    .sf-rw__mob .sf-rw__logo {
+        --rw-logo: 2.25rem;
+    }
+}
+
+/* What was drawn for the dark bar of the plain header takes the row's ink. */
+.sf-rw__head .sf-rw__nav {
+    margin: 0;
+    padding: 0;
+}
+
+.sf-rw__side :is(.sf-sbtn, .sf-burger, .sf-fs),
+.sf-rw__nav > .sf-nav__list > .sf-nav__item > :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__chev) {
+    color: inherit;
+}
+
+.sf-rw__side .sf-burger {
+    background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.sf-rw__side .sf-fs {
+    min-height: 2.25rem;
+}
+
+.sf-rw__side :is(.sf-sbtn, .sf-burger, .sf-fs):hover,
+.sf-rw__side :is(.sf-sbtn, .sf-burger)[aria-expanded="true"],
+.sf-rw__nav > .sf-nav__list > .sf-nav__item > :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__chev):is(:hover, [aria-current], .is-trail),
+.sf-rw__nav > .sf-nav__list > .sf-nav__item--parent:is(.is-open, :hover) > :is(.sf-nav__link, .sf-nav__chev) {
+    background: color-mix(in srgb, currentColor 12%, transparent);
+    color: inherit;
+}
+
+.sf-rw .sf-rw__side :is(.sf-sbtn, .sf-burger, .sf-fs, .sf-nav__link, .sf-nav__chev):focus-visible {
+    outline: 2px solid var(--rw-ink);
+    outline-offset: 2px;
+}
+
+.sf-rw__nav--caps > .sf-nav__list > .sf-nav__item > .sf-nav__link {
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+
+.sf-rw__nav--pill > .sf-nav__list > .sf-nav__item > .sf-nav__link:is([aria-current], .is-trail) {
+    border-radius: 999px;
+    background: var(--rw-btn);
+    color: var(--rw-btn-ink);
+}
+
+.sf-rw__nav--under > .sf-nav__list > .sf-nav__item > .sf-nav__link {
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+}
+
+.sf-rw__nav--under > .sf-nav__list > .sf-nav__item > .sf-nav__link:is(:hover, [aria-current], .is-trail) {
+    border-bottom-color: currentColor;
+    background: none;
+}
+
+.sf-rw__nav--sep > .sf-nav__list > .sf-nav__item + .sf-nav__item {
+    border-inline-start: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+}
+
+.sf-rw__nav--home > .sf-nav__list > .sf-nav__item:first-child > .sf-nav__link > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+.sf-rw__nav--home > .sf-nav__list > .sf-nav__item:first-child .sf-icon {
+    width: 20px;
+    height: 20px;
+}
+
+.sf-rw__sbox {
+    width: 22rem;
+    max-width: 100%;
+}
+
+.sf-rw__sbox--s {
+    width: 15rem;
+}
+
+.sf-rw__sbox--l {
+    width: 30rem;
+}
+
+/* The phone menu's foot has the colours of the menu, its button those of the website. */
+.sf-rw__drawer {
+    --rw-bg: transparent;
+    --rw-ink: var(--sf-dw-ink);
+    --rw-btn: var(--color-primary);
+    --rw-btn-ink: var(--color-on-primary);
+    --rw-btn-line: var(--sf-dw-ctl, currentColor);
+}
+
+.sf-rw__drawer .sf-rw__sbox {
+    width: auto;
+}
+
+.sf-rw__notice {
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: center;
+}
+
+.sf-rw__notice p {
+    margin: 0;
+    padding-block: 0.5rem;
+    overflow-wrap: break-word;
+}
+
+.sf-rw__notice .sf-rw__link {
+    display: inline;
+    padding-block: 0.25rem;
+}

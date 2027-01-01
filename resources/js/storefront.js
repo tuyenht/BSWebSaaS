@@ -442,7 +442,8 @@ if (searchPanel) {
     let sheet = false;
     // history.back() from our own close settles later, as a popstate of its own; until then no new entry is pushed
     let pending = 0;
-    const place = () => searchPanel.style.setProperty('--sf-spanel-top', `${Math.max(0, header.getBoundingClientRect().bottom)}px`);
+    // a header made of rows has no box of its own: its lowest row on the screen is its edge
+    const place = () => searchPanel.style.setProperty('--sf-spanel-top', `${Math.max(0, ...[header, ...header.querySelectorAll(':scope > .sf-rw')].map((el) => el.getBoundingClientRect().bottom))}px`);
     const setSearch = (open, from = null, returnFocus = true) => {
         if (open) {
             opener = from;
