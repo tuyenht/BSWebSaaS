@@ -49,7 +49,11 @@
         </div>
         <div>
             <h1 class="auth-title auth-step-title">{{ __('auth.step2_title') }}</h1>
-            <p class="auth-step-sub">{{ $sub }}</p>
+            {{-- the line says how to pass the step: once it is passed there is no code left to ask for, and with
+                 no member left the emailed step is on its way to the sign-in page, with no address to name --}}
+            @if (! in_array($phase, ['offer', 'done'], true) && (! $email || $maskedEmail !== ''))
+                <p class="auth-step-sub">{{ $sub }}</p>
+            @endif
         </div>
 
         @if ($phase === 'done')
@@ -72,7 +76,7 @@
                 };
                 $nudgePasskey = $offerKind === 'pk';
             @endphp
-            <div class="auth-step-ok auth-step-ok--tight">
+            <div class="auth-step-ok auth-step-ok--tight" role="status">
                 <x-bs-admin::icon name="ri-checkbox-circle-line" />
                 <strong>{{ __('auth.step2_done') }}</strong>
             </div>
