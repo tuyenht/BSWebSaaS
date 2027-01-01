@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
+use Tests\Fixtures\WindowOver;
 
 require_once __DIR__.'/helpers.php';
 
@@ -289,6 +290,22 @@ it('gives every place back when the website is closed while the redirects are lo
     mcpToolRefused(mcpTool($this->token, 'import_redirects', ['source_host' => 'cu.example', 'trial' => false, 'from_imported' => true]), 'website_closed');
 
     expect($closed)->toBeTrue()->and(mcpRdtHeld())->toBe([])->and((int) RateLimiter::attempts('mcp-redirects-website:1'))->toBe(0);
+});
+
+it('takes nothing off a new day when redirects counted in the one before were not tried', function (): void {
+    mcpRdtMoved('https://cu.example/cu', '/moi');
+    $key = 'mcp-redirects-website:1';
+    $closed = false;
+    DB::listen(static function (QueryExecuted $query) use (&$closed): void {
+        if (! $closed && str_contains($query->sql, 'from "import_items"')) {
+            $closed = true;
+            DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'paused']);
+        }
+    });
+    $over = WindowOver::atQuery($key, 86_400);
+    mcpToolRefused(mcpTool($this->token, 'import_redirects', ['source_host' => 'cu.example', 'trial' => false, 'from_imported' => true]), 'website_closed');
+
+    expect($over())->toBeTrue()->and((int) RateLimiter::attempts($key))->toBe(1);
 });
 
 it('begins no list once its time is over, says to send the same call again, and counts nothing', function (): void {

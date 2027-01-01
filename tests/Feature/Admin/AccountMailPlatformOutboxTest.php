@@ -14,20 +14,22 @@ use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SocialLinkedNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
+use App\Modules\Admin\Notifications\VerifyEmailLinkNotification;
 use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\MailHostGuard;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Support\SignInVerificationMail;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
-use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Transport\ArrayTransport;
@@ -138,7 +140,7 @@ it('sends the account mails through the platform outbox, not the website\'s own'
     'password reset link' => [fn (User $user) => (new ResetPasswordLinkNotification('https://a.test/admin/reset-password?token=t'))->toMail($user)],
     'sign-in code' => [fn (User $user) => (new EmailOtpNotification('123456', 10))->toMail($user)],
     'sign-in email change code' => [fn (User $user) => (new EmailChangeCodeNotification('123456', 10, true))->toMail($user)],
-    'email verification link' => [fn (User $user) => (new VerifyEmail)->toMail($user)],
+    'email verification link' => [fn (User $user) => (new VerifyEmailLinkNotification('https://a.test/admin/email/verify/u/h?signature=s'))->toMail($user)],
     'member invitation' => [fn (User $user) => (new MemberInvitationNotification('https://a.test/moi/abc', 'Shop A', 'Lan', [], null, '30/12/2026'))->toMail($user)],
     'sign-in email changed' => [fn (User $user) => (new EmailChangedNotification('10:30 17/12/2026', 'l***@moi.test'))->toMail($user)],
     'second step switched off' => [fn (User $user) => (new TwoFactorDisabledNotification('10:30 17/12/2026'))->toMail($user)],
@@ -168,7 +170,7 @@ it('gives an account mail no website Reply-To, so a reply cannot carry its link 
     'password reset link' => [fn (User $user) => (new ResetPasswordLinkNotification('https://a.test/admin/reset-password?token=t'))->toMail($user)],
     'sign-in code' => [fn (User $user) => (new EmailOtpNotification('123456', 10))->toMail($user)],
     'sign-in email change code' => [fn (User $user) => (new EmailChangeCodeNotification('123456', 10, true))->toMail($user)],
-    'email verification link' => [fn (User $user) => (new VerifyEmail)->toMail($user)],
+    'email verification link' => [fn (User $user) => (new VerifyEmailLinkNotification('https://a.test/admin/email/verify/u/h?signature=s'))->toMail($user)],
     'member invitation' => [fn (User $user) => (new MemberInvitationNotification('https://a.test/moi/abc', 'Shop A', 'Lan', [], null, '30/12/2026'))->toMail($user)],
     'sign-in email changed' => [fn (User $user) => (new EmailChangedNotification('10:30 17/12/2026', 'l***@moi.test'))->toMail($user)],
     'second step switched off' => [fn (User $user) => (new TwoFactorDisabledNotification('10:30 17/12/2026'))->toMail($user)],
@@ -490,12 +492,32 @@ it('opens the mailed reset link on the platform subdomain for the member, who re
     expect(Hash::check('a-fresh-secure-pass', $member->fresh()?->password ?? ''))->toBeTrue();
 });
 
+it('sends no verification link, and answers the sign-in as usual, when the website has no verified platform subdomain', function (): void {
+    config(['services.turnstile.secret_key' => '']);
+    $member = amMember();
+    $member->forceFill(['email_verified_at' => null])->save();
+    amOnHost(amCustomDomain());
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'a.test')->update(['verified_at' => null]);
+    Notification::fake();
+    Log::spy();
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::test(Login::class)
+        ->set('email', $member->email)->set('password', 'password')->call('login')
+        ->assertHasErrors('email')->assertSee(__('auth.email_unverified')));
+
+    Notification::assertNothingSent();
+    Log::shouldHaveReceived('error')->withArgs(fn (string $message, array $context): bool => ($context['site_id'] ?? null) === 1)->once();
+});
+
 it('builds the verification link of a sign-in on a website\'s own domain on its platform subdomain, and it verifies there', function (): void {
     $member = amMember();
     $member->forceFill(['email_verified_at' => null])->save();
     amOnHost(amCustomDomain());
 
-    $link = app(Tenancy::class)->enter(1, fn (): string => (string) call_user_func(VerifyEmail::$createUrlCallback, $member));
+    Notification::fake();
+    app(Tenancy::class)->enter(1, fn () => SignInVerificationMail::send($member));
+    $sent = Notification::sent($member, VerifyEmailLinkNotification::class)->sole();
+    $link = Cast::string((new ReflectionProperty($sent, 'verifyUrl'))->getValue($sent));
 
     expect(parse_url($link, PHP_URL_HOST))->toBe('a.test')
         ->and(parse_url(url('/admin/login'), PHP_URL_HOST))->toBe('cong-ty-a.vn');

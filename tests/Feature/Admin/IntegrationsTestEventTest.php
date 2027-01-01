@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Lang;
 use Livewire\Attributes\Authorize;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use Tests\Fixtures\LastPlaceTaken;
 
 /*
  * «Gửi sự kiện thử» on «Tích hợp & Theo dõi»: on a connected tool it checks the SAVED tool without
@@ -169,6 +170,15 @@ it('asks to save first when the tool, its token or the server switch changed in 
     'a new token' => [fn (Testable $page) => $page->call('replaceSecret', 'meta')->set('secrets.meta', 'EAAG-another-token-typed-0002')],
     'switched off' => [fn (Testable $page) => $page->call('toggle', 'meta')],
 ]);
+
+it('tests nothing when another press at the same moment took the last of the minute', function (): void {
+    iteTool('meta', ITE_META, ITE_TOKEN);
+    $admin = iteAdmin();
+    LastPlaceTaken::on('tracking-test:1:'.$admin->id, IntegrationsSettings::TESTS_PER_MINUTE, 60);
+
+    expect(itePage(fn (Testable $page) => $page->call('sendTest', 'meta')->get('toast'), $admin))->toContain('Bạn vừa gửi thử nhiều lần.');
+    Http::assertNothingSent();
+});
 
 it('allows five tests a minute per member and website', function (): void {
     iteTool('meta', ITE_META, ITE_TOKEN);

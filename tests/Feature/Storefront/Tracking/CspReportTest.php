@@ -4,6 +4,7 @@ use App\Modules\Storefront\Http\Controllers\RecordCspReport;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Testing\TestResponse;
+use Tests\Fixtures\LastPlaceTaken;
 
 /*
  * POST /_csp-report: where a browser reports what the page's Report-Only policy would have blocked.
@@ -123,6 +124,15 @@ it('logs at most its ceiling of lines a minute for one website, from any number 
 
     Log::shouldHaveReceived('warning')->withArgs(fn (string $m, array $c): bool => $c['site_id'] === 1)->times(RecordCspReport::MAX_LINES_PER_SITE);
     Log::shouldHaveReceived('warning')->withArgs(fn (string $m, array $c): bool => $c['site_id'] === 2)->once();
+});
+
+it('logs no line when another report at the same moment took the last one of the minute', function (): void {
+    Log::spy();
+    LastPlaceTaken::on('csp-report-lines:1', RecordCspReport::MAX_LINES_PER_SITE, 60);
+
+    cspPost($this, cspOne())->assertNoContent();
+
+    Log::shouldNotHaveReceived('warning');
 });
 
 // The report-uri shape browsers send to this address. (A body typed as JSON is read whole by the

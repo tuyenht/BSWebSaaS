@@ -14,6 +14,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterTake;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\ChatWidget;
@@ -446,12 +447,11 @@ final class IntegrationsSettings extends Component
         // the webhook's test holds a server worker while the member's own address is looked up and
         // answers (TestEvent): its minute is the website's, so more members never mean more waiting
         $key = 'tracking-test:'.app(CurrentSite::class)->id().':'.($tool === TrackingProviders::WEBHOOK ? 'webhook' : (int) auth()->id());
-        if (RateLimiter::tooManyAttempts($key, self::TESTS_PER_MINUTE)) {
+        if (! LimiterTake::one($key, self::TESTS_PER_MINUTE, 60)) {
             $this->notify(__('admin.int.test_wait', ['seconds' => max(1, RateLimiter::availableIn($key))]), 'error');
 
             return;
         }
-        RateLimiter::hit($key, 60);
 
         $result = app(TestEvent::class)->run($tool);
         $outcome = $result['outcome'];
@@ -510,7 +510,7 @@ final class IntegrationsSettings extends Component
         app(SupportSession::class)->forbid();
         $siteId = app(CurrentSite::class)->id();
         $limit = Cast::int(config('support.help_requests_per_hour'), 3);
-        if (! RateLimiter::attempt('tracking-help:'.$siteId, $limit, fn (): bool => true, 3600)) {
+        if (! LimiterTake::one('tracking-help:'.$siteId, $limit, 3600)) {
             $this->notify(__('admin.int.help_wait'), 'error');
 
             return;

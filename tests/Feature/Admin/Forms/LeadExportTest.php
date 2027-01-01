@@ -30,6 +30,7 @@ use Illuminate\Support\Str;
 use Livewire\Livewire;
 use PragmaRX\Google2FA\Google2FA;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Tests\Fixtures\LastPlaceTaken;
 
 /*
  * «Tải danh sách về máy» in «Khách liên hệ»: a member who manages leads types their password (or
@@ -759,6 +760,15 @@ it('gives each member at most ten files an hour', function (): void {
             ->assertNotDispatched('leads-export-ready')
             ->assertSet('exportError', __('leads.export_limit', ['max' => Inbox::EXPORTS_PER_HOUR, 'minutes' => 60]));
     });
+});
+
+it('gives no file when another press at the same moment took the last one of the hour', function (): void {
+    $manager = exportManager();
+    LastPlaceTaken::on('lead-export:'.$manager->id, Inbox::EXPORTS_PER_HOUR);
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($manager)->test(Inbox::class)->call('openExport')->call('confirmExport', 'password')
+        ->assertNotDispatched('leads-export-ready')
+        ->assertSet('exportError', __('leads.export_limit', ['max' => Inbox::EXPORTS_PER_HOUR, 'minutes' => 60])));
 });
 
 it('never lets support staff signed in for a member take the file', function (): void {

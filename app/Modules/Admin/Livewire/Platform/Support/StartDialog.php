@@ -13,6 +13,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterTake;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -25,7 +26,6 @@ use Illuminate\Database\Query\JoinClause;
 use Illuminate\Routing\UrlGenerator;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -312,12 +312,11 @@ final class StartDialog extends Component
     private function issue(User $staff, Site $site): void
     {
         $key = 'support-issue:'.Cast::int($staff->getKey());
-        if (RateLimiter::tooManyAttempts($key, self::TRIES)) {
+        if (! LimiterTake::one($key, self::TRIES, self::TRIES_WINDOW)) {
             $this->failure = 'rate_limited';
 
             return;
         }
-        RateLimiter::hit($key, self::TRIES_WINDOW);
 
         $siteId = Cast::int($site->getKey());
         $member = User::query()->where('ulid', $this->member)->first();

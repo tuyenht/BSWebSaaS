@@ -361,6 +361,8 @@ it('looks the server up once per press of «Kiểm tra & lưu kết nối», and
     app()->instance(MailHostGuard::class, new MailHostGuard(function (string $name) use (&$asked, $answer): array {
         $asked[] = $name;
 
+        usleep(300_000);    // counts in the time of the mail that follows
+
         return count($asked) === 1 ? $answer : ['10.0.0.5'];    // a second lookup would be refused
     }));
     $admin = erlAdmin();
@@ -380,7 +382,8 @@ it('looks the server up once per press of «Kiểm tra & lưu kết nối», and
     expect($asked)->toBe([$host])
         ->and(config('mail.default'))->toBe('smtp')
         ->and(config('mail.mailers.smtp.host'))->toBe($host)
-        ->and(config('mail.mailers.smtp.address'))->toBe($answer[0] ?? null);
+        ->and(config('mail.mailers.smtp.address'))->toBe($answer[0] ?? null)
+        ->and(config('mail.mailers.smtp.spent'))->toBeGreaterThanOrEqual(0.3);
 })->with([
     'a service' => [['93.184.216.34'], 'sendgrid', 'smtp.sendgrid.net', 'ok'],
     'a service whose name has no address right now' => [[], 'sendgrid', 'smtp.sendgrid.net', 'error'],

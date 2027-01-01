@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use Tests\Fixtures\WindowOver;
 
 /*
  * "Nhờ cấp quyền" on the admin's no-permission page (design board 25) and the notice a member gets
@@ -235,6 +236,16 @@ it('gives the request back when nobody could be told', function (): void {
         ->and(app(Tenancy::class)->enter(1, fn (): string => $requests->state($member, 'admin.settings.general')))->toBe('ready')
         ->and(RateLimiter::attempts('access-request:1:'.$member->id))->toBe(0)
         ->and(app(Tenancy::class)->enter(1, fn () => SiteNotification::query()->count()))->toBe(0);
+});
+
+it('takes nothing off a new day when nobody could be told about a request of the day before', function (): void {
+    $member = askMember('media-only', 10, ['media.view']);
+    $day = 'access-request:1:'.$member->id;
+    $over = WindowOver::atQuery($day, 86_400);
+
+    $asked = app(Tenancy::class)->enter(1, fn (): string => app(AccessRequests::class)->ask($member, 'admin.settings.general', 'settings.manage'));
+
+    expect($asked)->toBe('ready')->and($over())->toBeTrue()->and((int) RateLimiter::attempts($day))->toBe(1);
 });
 
 it('has nothing to ask on the platform host', function (): void {

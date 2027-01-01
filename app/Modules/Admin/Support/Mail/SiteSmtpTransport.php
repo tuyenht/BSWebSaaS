@@ -7,8 +7,6 @@ namespace App\Modules\Admin\Support\Mail;
 use App\Modules\Shared\Support\Cast;
 use Override;
 use Symfony\Component\Mailer\Exception\TransportException;
-use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
-use Symfony\Component\Mailer\Transport\Smtp\Stream\SocketStream;
 
 /**
  * SMTP to the server a website typed in: the connection goes only to the address MailHostGuard
@@ -16,7 +14,7 @@ use Symfony\Component\Mailer\Transport\Smtp\Stream\SocketStream;
  * certificate against the server's name. A name that had no address at the check connects nowhere:
  * the send fails like any unreachable server, so a queued mail is tried again.
  */
-final class SiteSmtpTransport extends EsmtpTransport
+final class SiteSmtpTransport extends TimedSmtpTransport
 {
     /** @param  string  $address  the checked address; '' when the name had none */
     public function __construct(private readonly string $server, int $port, bool $tls, private readonly string $address)
@@ -24,7 +22,7 @@ final class SiteSmtpTransport extends EsmtpTransport
         parent::__construct($server, $port, $tls);
 
         $stream = $this->getStream();
-        if ($address !== '' && $stream instanceof SocketStream) {
+        if ($address !== '' && $stream instanceof TimedSocketStream) {
             $stream->setHost(str_contains($address, ':') ? '['.$address.']' : $address);
             $stream->setStreamOptions(['ssl' => ['peer_name' => rtrim(trim(trim($server), '[]'), '.')]]);
         }
@@ -41,15 +39,11 @@ final class SiteSmtpTransport extends EsmtpTransport
         );
         $transport->setUsername(Cast::string($config['username'] ?? null));
         $transport->setPassword(Cast::string($config['password'] ?? null));
-        $stream = $transport->getStream();
-        if (is_numeric($config['timeout'] ?? null) && $stream instanceof SocketStream) {
-            $stream->setTimeout((float) $config['timeout']);
-        }
         if (is_string($config['local_domain'] ?? null)) {
             $transport->setLocalDomain($config['local_domain']);
         }
 
-        return $transport;
+        return $transport->limitedBy($config);
     }
 
     #[Override]

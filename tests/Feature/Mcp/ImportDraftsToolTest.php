@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
+use Tests\Fixtures\WindowOver;
 
 require_once __DIR__.'/helpers.php';
 require_once __DIR__.'/at-parsing.php';
@@ -393,6 +394,15 @@ it('writes nothing for a website that was paused while its old one was read', fu
     mcpToolRefused(mcpTool($this->token, 'import_drafts', mcpDrfAsk([['old_id' => 7]])), 'website_closed');
 
     expect(mcpDrfRows())->toBe($before);
+});
+
+it('takes nothing off a new day when drafts counted in the one before were not tried', function (): void {
+    $key = 'mcp-drafts-website:1';
+    mcpDrfFake([7 => [], 8 => ['parent' => 99]]);
+    $over = WindowOver::atQuery($key, 86_400);
+    mcpTool($this->token, 'import_drafts', mcpDrfAsk([['old_id' => 7], ['old_id' => 8]]));
+
+    expect($over())->toBeTrue()->and((int) RateLimiter::attempts($key))->toBe(1);
 });
 
 it('limits the drafts a website tries in a day, looks again before it writes, and gives back what was not tried', function (): void {

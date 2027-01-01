@@ -527,18 +527,16 @@ final class PendingSignups
 
     /**
      * Counts one sign-up form post from the network of $ip and says whether it is within
-     * config(signup.posts_per_ip_per_minute) this minute. A post over the limit is not counted.
+     * config(signup.posts_per_ip_per_minute) this minute.
      */
     public function mayPost(string $ip): bool
     {
         $key = 'signup:posts:'.$this->network($ip);
+        $limit = max(1, Cast::int(config('signup.posts_per_ip_per_minute'), 20));
         $limiter = $this->limiter();
-        if ($limiter->tooManyAttempts($key, max(1, Cast::int(config('signup.posts_per_ip_per_minute'), 20)))) {
-            return false;
-        }
-        $limiter->hit($key, 60);
 
-        return true;
+        // the look frees a full counter whose minute is over; the count then decides, so posts at the same moment cannot pass together
+        return ! $limiter->tooManyAttempts($key, $limit) && $limiter->hit($key, 60) <= $limit;
     }
 
     public function forget(string $token): void

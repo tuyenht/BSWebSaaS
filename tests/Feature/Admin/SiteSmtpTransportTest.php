@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Support\Mail\SiteSmtpTransport;
+use App\Modules\Admin\Support\Mail\TimedSocketStream;
 use App\Modules\Admin\Support\MailHostGuard;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
@@ -9,7 +10,6 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Mailer\Exception\TransportException;
-use Symfony\Component\Mailer\Transport\Smtp\Stream\SocketStream;
 use Symfony\Component\Mime\Email;
 use Tests\Fixtures\LocalServer;
 
@@ -41,7 +41,7 @@ function siteSmtp(LocalServer $server, string $port, string $name, string $addre
 {
     $transport = SiteSmtpTransport::fromConfig(['host' => $name, 'port' => $server->ports[$port], 'scheme' => $port, 'address' => $address]);
     $stream = $transport->getStream();
-    assert($stream instanceof SocketStream);
+    assert($stream instanceof TimedSocketStream);
     $stream->setTimeout(3);
     $stream->setStreamOptions(array_replace_recursive($stream->getStreamOptions(), ['ssl' => ['cafile' => $server->ca()]]));
 

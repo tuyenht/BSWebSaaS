@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
 use App\Modules\Admin\Livewire\Concerns\TranslatesMailTemplates;
 use App\Modules\Admin\Models\MailTemplate;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\Mail\MailLimits;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\MailTemplateCatalog;
 use App\Modules\Admin\Support\Mail\MailTemplateCopies;
@@ -19,6 +20,7 @@ use App\Modules\Admin\Support\MailBrand;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -255,10 +257,26 @@ final class EmailTemplates extends Component
 
             return;
         }
-        RateLimiter::hit($minute, 60);
+        // The page waits for the mail server: with no place free nothing is tried and nothing counted.
+        $place = WaitingPlaces::take(app(CurrentSite::class)->id(), MailLimits::PLACE_SECONDS);
+        if ($place === null) {
+            $this->notify(__('admin.int.test_wh.busy'), 'error');
 
+            return;
+        }
+        try {
+            RateLimiter::hit($minute, 60);
+            $this->deliverTest($this->editing, $to, $subject, $body);
+        } finally {
+            WaitingPlaces::giveBack($place);
+        }
+    }
+
+    /** The send of sendTest(), once it has its place. */
+    private function deliverTest(string $key, string $to, string $subject, string $body): void
+    {
         $mailer = app(TenantMailer::class);
-        $platformSent = in_array($this->editing, MailTemplateCatalog::PLATFORM_SENT, true);
+        $platformSent = in_array($key, MailTemplateCatalog::PLATFORM_SENT, true);
         // The place to look when it fails: a platform-sent mail never leaves from the website's own outbox.
         $failed = Cast::string(__($platformSent ? 'admin.mt_test_failed_platform' : 'admin.mt_test_failed'));
         if (! ($platformSent ? $mailer->applyPlatform() : $mailer->apply(fallback: false))) {
@@ -273,7 +291,7 @@ final class EmailTemplates extends Component
         }
 
         try {
-            $mail = $this->sampleMail($this->editing, $this->lang, $subject, $body);
+            $mail = $this->sampleMail($key, $this->lang, $subject, $body);
             $message = (new MailMessage)->subject($mail['subject'])->markdown('notifications::email', [
                 'templateHtml' => new HtmlString($mail['html']),
                 'templateText' => MailTemplateRenderer::text($mail['html']),

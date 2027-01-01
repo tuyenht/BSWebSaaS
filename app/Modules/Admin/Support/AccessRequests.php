@@ -146,8 +146,10 @@ final readonly class AccessRequests
         if (! Cache::add($screenKey, 1, self::WINDOW)) {
             return 'sent';
         }
-        if (RateLimiter::hit($dayKey, self::WINDOW) > self::PER_DAY) {
-            self::giveBack($dayKey, $screenKey); // lost the race for the last request: its count goes back too
+        $asked = RateLimiter::hit($dayKey, self::WINDOW);
+        $endsBy = LimiterGiveBack::endsBy(self::WINDOW);
+        if ($asked > self::PER_DAY) {
+            self::giveBack($dayKey, $screenKey, $endsBy); // lost the race for the last request: its count goes back too
 
             return 'limited';
         }
@@ -159,26 +161,27 @@ final readonly class AccessRequests
                 $told = $this->tell($user, $this->ownerRoles($user), $facts);
             }
         } catch (Throwable $e) {
-            self::giveBack($dayKey, $screenKey);
+            self::giveBack($dayKey, $screenKey, $endsBy);
 
             throw $e;
         }
         if ($told === 0) { // nobody left to tell since the page was drawn: nothing was sent
-            self::giveBack($dayKey, $screenKey);
+            self::giveBack($dayKey, $screenKey, $endsBy);
 
             return 'ready';
         }
         // the notices go with the request's transaction, so the mark that they were sent does too
-        DB::afterRollBack(static fn () => rescue(static fn () => self::giveBack($dayKey, $screenKey)));
+        DB::afterRollBack(static fn () => rescue(static fn () => Cache::forget($screenKey)));
+        LimiterGiveBack::onRollBack($dayKey, $endsBy);
 
         return 'sent';
     }
 
     /** Gives back the screen and the day's count when nothing went out (the insert failed, or nobody to tell). */
-    private static function giveBack(string $dayKey, string $screenKey): void
+    private static function giveBack(string $dayKey, string $screenKey, int $endsBy): void
     {
         Cache::forget($screenKey);
-        LimiterGiveBack::apply($dayKey, 1);
+        LimiterGiveBack::apply($dayKey, 1, $endsBy);
     }
 
     /**

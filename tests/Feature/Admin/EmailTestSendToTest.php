@@ -8,14 +8,22 @@ use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Support\WaitingPlaces;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Symfony\Component\Mailer\Exception\TransportException;
+use Symfony\Component\Mailer\SentMessage;
+use Symfony\Component\Mailer\Transport\AbstractTransport;
+use Symfony\Component\Mailer\Transport\TransportInterface;
 use Tests\Fixtures\FakeDns;
 
 /*
@@ -316,4 +324,54 @@ it('ties the field to its label and to the line under it: the hint, the error, t
             ->assertSee('Đã gửi tới khach@ngoai.vn lúc')
             ->assertSee(__('admin.em_test_again'));
     });
+});
+
+it('tries nothing and counts nothing while no place for a long wait is free, and keeps the address typed', function (string $taken): void {
+    etsOwnOutbox();
+    $admin = etsAdmin();
+    $held = leaveNoWaitingPlace(1, $taken);
+
+    $page = etsSend($admin, 'khach@ngoai.vn');
+
+    $page->assertHasErrors('testTo')->assertSet('testTo', 'khach@ngoai.vn')->assertSet('testResult', null)
+        ->assertSee(__('admin.int.test_wh.busy'));
+    expect(etsSent())->toBe([])
+        ->and(RateLimiter::attempts('mail-test-send:1:'.$admin->id))->toBe(0)
+        ->and(RateLimiter::attempts('mail-test-day:1:'.app(SiteTime::class)->now()->toDateString()))->toBe(0);
+
+    array_walk($held, WaitingPlaces::giveBack(...));
+    etsSend($admin, 'khach@ngoai.vn')->assertHasNoErrors()->assertSet('testResult', 'ok');
+})->with(['all', 'own']);
+
+it('says a test mail did not leave when the server takes too long, keeps the address typed and gives its place back', function (): void {
+    etsOwnOutbox();
+    $admin = etsAdmin();
+    Event::forget(MessageSending::class);
+    $places = new ArrayObject;
+    Mail::extend('site_smtp', fn (): TransportInterface => new class($places) extends AbstractTransport
+    {
+        /** @param  ArrayObject<int, int>  $places */
+        public function __construct(private readonly ArrayObject $places)
+        {
+            parent::__construct();
+        }
+
+        protected function doSend(SentMessage $message): void
+        {
+            $this->places[] = freeWaitingPlaces();
+            throw new TransportException('Connection to "ssl://93.184.216.34:465" timed out.');
+        }
+
+        public function __toString(): string
+        {
+            return 'slow';
+        }
+    });
+
+    etsSend($admin, 'khach@ngoai.vn')->assertSet('testResult', 'error')->assertSet('testTo', 'khach@ngoai.vn')
+        ->assertSee(__('admin.test_email_failed'));
+
+    expect($places->getArrayCopy())->toBe([WaitingPlaces::PLACES - 1])
+        ->and(freeWaitingPlaces())->toBe(WaitingPlaces::PLACES)
+        ->and(RateLimiter::attempts('mail-test-day:1:'.app(SiteTime::class)->now()->toDateString()))->toBe(1);
 });

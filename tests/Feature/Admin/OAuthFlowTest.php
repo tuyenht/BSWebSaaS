@@ -1,13 +1,19 @@
 <?php
 
+use App\Modules\Admin\Support\OAuthError;
 use App\Modules\Admin\Support\OAuthFlow;
 use App\Modules\Admin\Support\OAuthState;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Support\SocialLinkGrant;
+use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -463,3 +469,59 @@ it('shows the expired-request sentence on the sign-in page it lands on', functio
         ->assertOk()
         ->assertSee(__('admin.oauth_state_mismatch'));
 });
+
+it('holds each call to the provider to its own time', function (): void {
+    $limits = [];
+    Http::fake(function (Request $request, array $options) use (&$limits): PromiseInterface {
+        $limits[] = [$options['connect_timeout'] ?? null, $options['timeout'] ?? null];
+
+        return Http::response(['access_token' => 'at']);
+    });
+    $flow = app(OAuthFlow::class);
+    $flow->exchangeCode('google', 'code', 'id', 'secret', 'https://console.test/oauth/callback');
+    $flow->refreshToken('google', 'refresh', 'id', 'secret');
+    $flow->userInfo('google', 'at');
+
+    expect($limits)->toHaveCount(3)->each->toBe([OAuthFlow::CONNECT_SECONDS, OAuthFlow::CALL_SECONDS])
+        ->and(2 * OAuthFlow::CALL_SECONDS)->toBeLessThan(config('octane.max_execution_time'));
+});
+
+it('keeps the address of a token call that got no answer out of the fault it reports', function (string $provider): void {
+    Http::fake(fn (Request $request): PromiseInterface => throw new ConnectionException('cURL error 28: Operation timed out for '.$request->url()));
+
+    $fault = null;
+    try {
+        app(OAuthFlow::class)->exchangeCode($provider, 'the-code', 'the-id', 'the-secret', 'https://console.test/oauth/callback');
+    } catch (ConnectionException $e) {
+        $fault = $e;
+    }
+
+    expect($fault)->not->toBeNull()
+        ->and($fault->getMessage())->toContain($provider)->toContain('cURL error 28')->not->toContain('the-')
+        ->and($fault->getPrevious())->toBeNull();
+})->with(['google', 'facebook']);
+
+it('says that the connection was not completed when the provider does not answer in time', function (string $purpose, string $silent): void {
+    configureEmailOAuth(1);
+    configureSocialGoogle(1);
+    $manager = oauthMember(1, ['settings.manage']);
+    Http::fake(fn (Request $request): PromiseInterface => str_contains($request->url(), $silent)
+        ? throw new ConnectionException('cURL error 28: Operation timed out')
+        : Http::response(['access_token' => 'at', 'refresh_token' => 'rt']));
+    $before = siteEmailConfig(1);
+
+    if ($purpose !== 'login') {
+        $this->actingAs($manager)->withSession([SocialLinkGrant::KEY => ['user' => $manager->id, 'provider' => 'google', 'host' => 'a.test', 'until' => now()->getTimestamp() + 300]]);
+    }
+    $start = $this->get('http://a.test/admin/oauth/google/start?purpose='.$purpose);
+    parse_str((string) parse_url((string) $start->headers->get('Location'), PHP_URL_QUERY), $query);
+    $back = $this->get('http://a.test/oauth/callback?code=the-code&state='.$query['state']);
+
+    $back->assertRedirectContains('oauth_error='.OAuthError::Failed->value);
+    expect(OAuthError::Failed->message())->toBe(__('admin.oauth_failed'))
+        ->and(siteEmailConfig(1))->toBe($before)
+        ->and(SocialIdentity::query()->where('user_id', $manager->id)->exists())->toBeFalse();
+    if ($purpose === 'login') {
+        $this->assertGuest();
+    }
+})->with(['login', 'connect', 'email'])->with(['the code' => 'oauth2.googleapis.com', 'the person' => 'openidconnect.googleapis.com']);

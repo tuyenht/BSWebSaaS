@@ -25,7 +25,7 @@ final class AuditCatalog
             'auth.login.platform_denied', 'auth.otp.locked', 'auth.otp.send_failed', 'auth.otp.throttled',
             'auth.password.reset', 'auth.password.forgot_throttled', 'auth.password.reset_send_failed',
             'auth.password.changed', 'auth.session.signed_out', 'auth.2fa.enabled', 'auth.2fa.disabled', 'auth.2fa.recovery_regenerated', 'auth.2fa.moved', 'auth.2fa.locked', 'auth.screen_lock.throttled', 'auth.passkey.added', 'auth.passkey.renamed', 'auth.passkey.removed', 'auth.social.linked', 'auth.social.notice_failed', 'auth.social.unlinked', 'auth.social.facebook_deletion',
-            'identity.email.changed', 'identity.email.change_locked', 'identity.email.code_throttled', 'identity.email.code_send_failed',
+            'identity.email.changed', 'identity.email.change_locked', 'identity.email.code_throttled', 'identity.email.code_send_failed', 'identity.email.verify_send_failed',
             'identity.email.notice_failed', 'identity.email.reversed', 'identity.email.given_back', 'signup.code.send_failed', 'signup.account.returned',
         ],
         'members' => [
@@ -288,6 +288,7 @@ final class AuditCatalog
         'identity.email.change_locked',
         'identity.email.code_throttled',
         'identity.email.code_send_failed',
+        'identity.email.verify_send_failed',
         'identity.email.notice_failed',
         'identity.email.reversed',
         'identity.email.given_back',

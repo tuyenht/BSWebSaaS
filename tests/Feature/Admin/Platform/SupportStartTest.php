@@ -21,6 +21,7 @@ use Illuminate\Support\Js;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
+use Tests\Fixtures\LastPlaceTaken;
 
 /*
  * Starting a support sign-in from the console (design 20's box, opened from design 04's website list
@@ -364,6 +365,15 @@ it('sends the browser to a one-time link on the website\'s platform subdomain, e
     // the link signs the same browser in (the test client's own user agent, as the box's request had), on the website's host
     $this->get($link)->assertRedirect(route('admin.dashboard'))->assertStatus(303);
     $this->assertAuthenticatedAs($editor);
+});
+
+it('makes no link when another ask at the same moment took the last one', function (): void {
+    stMember(1, 'owner');
+    $staff = stStaff('support');
+    LastPlaceTaken::on('support-issue:'.$staff->id, StartDialog::TRIES, 600);
+
+    stBox($staff)->set('reason', 'Lần cuối')->call('submit')->assertNoRedirect()->assertSet('failure', 'rate_limited');
+    expect(stIssued())->toBe(0);
 });
 
 it('stops a staff member who asks for more than 10 links in 10 minutes, keeping what they wrote', function (): void {
