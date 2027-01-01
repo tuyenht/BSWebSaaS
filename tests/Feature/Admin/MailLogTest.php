@@ -10,6 +10,7 @@ use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
+use App\Modules\Admin\Notifications\VerifyEmailLinkNotification;
 use App\Modules\Admin\Support\Mail\MailKinds;
 use App\Modules\Admin\Support\Mail\MailReason;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
@@ -25,7 +26,6 @@ use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
-use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\QueryException;
 use Illuminate\Mail\Transport\ArrayTransport;
@@ -201,7 +201,7 @@ it('sends the email verification mail through the platform outbox, even when the
     mlogOwnOutbox('93.184.216.34');
     $user = User::factory()->create();
 
-    app(Tenancy::class)->enter(1, fn () => $user->notifyNow(new VerifyEmail));
+    app(Tenancy::class)->enter(1, fn () => $user->notifyNow(new VerifyEmailLinkNotification('https://a.test/admin/email/verify/u/h?signature=s')));
 
     $rows = mlogRows();
     expect($this->mlogTransport->messages())->toHaveCount(1)
@@ -218,6 +218,7 @@ it('logs a queued account mail that failed for good under the platform outbox, a
         new EmailOtpNotification('123456', 10),
         new EmailChangeCodeNotification('123456', 10, true),
         new ResetPasswordLinkNotification('https://a.test/admin/reset-password?token=t'),
+        new VerifyEmailLinkNotification('https://a.test/admin/email/verify/u/h?signature=s'),
         new MemberInvitationNotification('https://a.test/moi/abc', 'A', 'B', [], null, '30/12/2026'),
         new EmailChangedNotification('28/11/2026 10:00', 'l***@moi.test'),
         new TwoFactorDisabledNotification('28/11/2026 10:00'),
@@ -229,9 +230,9 @@ it('logs a queued account mail that failed for good under the platform outbox, a
         $note->failed(new TransportException('down'));
     }
 
-    expect(mlogRows()->pluck('via')->all())->toBe([...array_fill(0, 8, 'platform'), 'own'])
+    expect(mlogRows()->pluck('via')->all())->toBe([...array_fill(0, 9, 'platform'), 'own'])
         ->and(mlogRows()->pluck('status')->unique()->all())->toBe(['failed'])
-        ->and(mlogDay('platform')->failed)->toBe(8)
+        ->and(mlogDay('platform')->failed)->toBe(9)
         ->and(mlogDay('own')->failed)->toBe(1);
 });
 
@@ -345,7 +346,7 @@ it('keeps the rows of each website to that website', function (): void {
 });
 
 it('knows the kind of every website mail, and the database accepts every kind and reason', function (): void {
-    $classes = [VerifyEmail::class, NewLeadNotification::class];
+    $classes = [NewLeadNotification::class];
     foreach (File::allFiles(app_path('Modules')) as $file) {
         $source = $file->getContents();
         if (! str_contains($source, 'use QueuesTenantMail;')) {

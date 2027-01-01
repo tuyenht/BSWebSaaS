@@ -7,6 +7,7 @@ use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\MailHostGuard;
+use App\Modules\Admin\Support\SignInVerificationMail;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Role;
@@ -128,6 +129,30 @@ it('queues a reset link only once its request commits', function (bool $fails): 
         ->and((int) RateLimiter::attempts('admin-forgot-account:'.sha1('user|'.$member->id)))->toBe($fails ? 0 : 1);
 })->with(['fault' => [true], 'success' => [false]]);
 
+it('queues a verification link only once its request commits', function (bool $fails): void {
+    $member = mailCommitMember('viewer');
+    $member->forceFill(['email_verified_at' => null])->save();
+
+    $early = mailCommitRequest(fn () => SignInVerificationMail::send($member), $fails);
+
+    expect($early)->toBe(0)
+        ->and($this->queue->pushed)->toHaveCount($fails ? 0 : 1)
+        // only mails queued count toward the account's hour
+        ->and((int) RateLimiter::attempts('email-verify-send:'.$member->id))->toBe($fails ? 0 : 1);
+})->with(['fault' => [true], 'success' => [false]]);
+
+it('answers as usual when the verification link cannot be queued, and does not count it toward the hour', function (): void {
+    Exceptions::fake();
+    $member = mailCommitMember('viewer');
+    $member->forceFill(['email_verified_at' => null])->save();
+    $this->queue->fault = new RuntimeException('the queue is down');
+
+    mailCommitRequest(fn () => SignInVerificationMail::send($member), false);
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'the queue is down');
+    expect((int) RateLimiter::attempts('email-verify-send:'.$member->id))->toBe(0);
+});
+
 it('queues a passkey notice only once its request commits', function (bool $fails): void {
     $member = mailCommitMember('viewer');
     $key = new SoftPasskey('a.test');
@@ -169,6 +194,12 @@ it('answers as usual, and puts it on record, when the notice of a saved change c
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'the queue is down');
     expect(DB::connection('pgsql_admin')->table('user_passkeys')->count())->toBe(1)
         ->and(DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'auth.2fa.passkey_added_notice_failed')->count())->toBe(1);
+});
+
+it('queues a verification link at once where no transaction is open', function (): void {
+    SignInVerificationMail::send(User::factory()->unverified()->create());
+
+    expect($this->queue->pushed)->toHaveCount(1);
 });
 
 it('queues a reset link and a passkey notice at once where no transaction is open', function (): void {

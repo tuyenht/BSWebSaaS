@@ -10,13 +10,14 @@ use App\Modules\Admin\Notifications\ServiceQuoteRequestedNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
+use App\Modules\Admin\Notifications\VerifyEmailLinkNotification;
 use App\Modules\Admin\Support\AccountPasskeys;
+use App\Modules\Admin\Support\SignInVerificationMail;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
-use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Contracts\Translation\HasLocalePreference;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Notifications\AnonymousNotifiable;
@@ -102,10 +103,10 @@ it('writes a notice about one’s own account in the language of the screen, wha
     app(Tenancy::class)->enter(1, function () use ($user): void {
         (new ReflectionMethod(AccountPasskeys::class, 'tell'))->invoke(app(AccountPasskeys::class), $user, true, (new Passkey)->forceFill(['rp_id' => 'site-a.test']));
     });
-    $user->sendEmailVerificationNotification();
+    SignInVerificationMail::send($user);
 
     Notification::assertSentTo($user, TwoFactorDisabledNotification::class, fn (TwoFactorDisabledNotification $n): bool => $n->locale === 'zh');
-    Notification::assertSentTo($user, VerifyEmail::class, fn (VerifyEmail $n): bool => $n->locale === 'zh');
+    Notification::assertSentTo($user, VerifyEmailLinkNotification::class, fn (VerifyEmailLinkNotification $n): bool => $n->locale === 'zh');
 });
 
 it('writes the reset link in the language of the screen that asked for it', function (): void {

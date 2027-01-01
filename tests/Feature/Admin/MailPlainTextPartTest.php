@@ -22,6 +22,7 @@ use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Notifications\UpgradeRequestedNotification;
+use App\Modules\Admin\Notifications\VerifyEmailLinkNotification;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Billing\Notifications\InvoiceIssued;
 use App\Modules\Billing\Notifications\PaymentReceived;
@@ -90,6 +91,7 @@ function mptCases(): array
         'paused website' => [fn () => new PausedSiteNotification(1, 'Lan', 'An *Vinh*', 60, 'p1'), ['https://a.test/admin/login']],
         'platform staff invitation' => [fn () => new PlatformStaffInvitationNotification(1, 'lan@anvinh.test', 'Hà', 'support', 'https://console.test/staff/invitations/abc', '24/12/2026'), ['https://console.test/staff/invitations/abc']],
         'reset password' => [fn () => new ResetPasswordLinkNotification('https://a.test/admin/reset/abc'), ['https://a.test/admin/reset/abc']],
+        'email verification' => [fn () => new VerifyEmailLinkNotification('https://a.test/admin/email/verify/u/h?signature=s'), ['https://a.test/admin/email/verify/u/h?signature=s']],
         'site owner invitation' => [fn () => new SiteOwnerInvitationNotification('https://a.test/admin/set-password/abc', 'An Vinh', '24/12/2026'), ['https://a.test/admin/set-password/abc']],
         'storage near its limit' => [fn () => new StorageNearLimitNotification(80, 80 * 1048576, 100 * 1048576, true), ['20 MB']],
         'storage used up' => [fn () => new StorageNearLimitNotification(95, 100 * 1048576, 100 * 1048576, true), ['100 MB']],

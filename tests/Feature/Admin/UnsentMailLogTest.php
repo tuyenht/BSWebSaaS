@@ -11,6 +11,7 @@ use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
+use App\Modules\Admin\Notifications\VerifyEmailLinkNotification;
 use App\Modules\Admin\Support\MailHostGuard;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
@@ -115,6 +116,7 @@ it('logs only the kind and the reason of a mail no outbox could carry', function
 })->with([
     'invitation' => [umInvite(...), 'invitation', ['ma-bi-mat', 'Lời nhắn riêng']],
     'password reset link' => [fn () => new ResetPasswordLinkNotification('https://a.test/admin/reset-password?token=ma-bi-mat'), 'password_reset', ['ma-bi-mat']],
+    'email verification link' => [fn () => new VerifyEmailLinkNotification('https://a.test/admin/email/verify/u/h?signature=ma-bi-mat'), 'email_verification', ['ma-bi-mat']],
     'sign-in code' => [fn () => new EmailOtpNotification('739154', 10), 'email_otp', ['739154']],
     'sign-in email change code' => [fn () => new EmailChangeCodeNotification('739154', 10, true), 'email_change_code', ['739154']],
     'sign-in email changed' => [fn () => new EmailChangedNotification('10:30 17/12/2026', 'l***@moi.test'), 'email_changed', ['l***@moi.test']],
