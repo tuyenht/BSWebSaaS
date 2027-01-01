@@ -190,7 +190,7 @@ it('refuses a value it cannot keep, naming its place, and writes nothing', funct
     $this->actingAs(contactAdmin());
     $before = contactRead();
     try {
-        contactSave([...$changes, 'description' => ['vi' => 'Mô tả mới']]);
+        contactSave(['description' => ['vi' => 'Mô tả mới'], ...$changes]);
         $this->fail('saved');
     } catch (SettingsChangeRejected $e) {
         expect([$e->reason, $e->field])->toBe([$reason, $field]);
