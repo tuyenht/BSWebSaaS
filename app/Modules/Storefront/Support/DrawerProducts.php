@@ -8,6 +8,8 @@ use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Database\Query\JoinClause;
 
 /**
@@ -17,10 +19,11 @@ use Illuminate\Database\Query\JoinClause;
  * Two reads for the whole tree (the categories below the products section, then their names and
  * addresses in the page's language and the site's default, from the routes), none at all unless the site has a product
  * list and a category under it. Names fall back to the site's default language per category, with
- * that language's address. A category with no route or no name in either language is left out together with its subtree. A SCOPED binding like ProductIndexLink: it keeps nothing between
- * requests (Octane), the readonly dependencies are the only state.
+ * that language's address. A category with no route or no name in either language is left out together with its subtree.
+ * The category column beside the home slider (SliderSideLists) draws the same tree: branch() is worked out once per
+ * site and language for a request or job. A SCOPED binding like ProductIndexLink: flushed with the request (Octane).
  */
-final readonly class DrawerProducts
+final class DrawerProducts
 {
     /** Most categories read for the tree, the top level first. */
     public const int MAX_CATEGORIES = 200;
@@ -28,9 +31,13 @@ final readonly class DrawerProducts
     /** Levels of categories shown under the products section. */
     private const int DEPTH = 3;
 
+    /** @var array<string, array{url: string, items: list<array{label: string, url: string, cover: int|null, children: list<array<string, mixed>>}>}|null> per "site id|language|default language" */
+    private array $branches = [];
+
     public function __construct(
-        private ProductIndexLink $products,
-        private PathBuilder $paths,
+        private readonly ProductIndexLink $products,
+        private readonly PathBuilder $paths,
+        private readonly CurrentSite $site,
     ) {}
 
     /**
@@ -38,6 +45,32 @@ final readonly class DrawerProducts
      * @return array{url: string, items: list<array<string, mixed>>}|null null when there is no product list or no category under it
      */
     public function tree(string $locale, string $default, string $requestPath): ?array
+    {
+        $branch = $this->branch($locale, $default);
+
+        return $branch === null ? null : ['url' => $branch['url'], 'items' => $this->rows($branch['items'], 1, $requestPath)];
+    }
+
+    /**
+     * The categories under the products section as plain data: each its name, its address, its picture's media id
+     * and the categories below it, and the product list's own address.
+     *
+     * @return array{url: string, items: list<array{label: string, url: string, cover: int|null, children: list<array<string, mixed>>}>}|null null when there is no product list or no category under it
+     */
+    public function branch(string $locale, string $default): ?array
+    {
+        $key = ($this->site->hasId() ? $this->site->id() : 0).'|'.$locale.'|'.$default;
+        if (! array_key_exists($key, $this->branches)) {
+            $this->branches[$key] = $this->read($locale, $default);
+        }
+
+        return $this->branches[$key];
+    }
+
+    /**
+     * @return array{url: string, items: list<array{label: string, url: string, cover: int|null, children: list<array<string, mixed>>}>}|null
+     */
+    private function read(string $locale, string $default): ?array
     {
         // The cheapest question first: a site with no products section stops after one read.
         $root = $this->products->catalogRoot();
@@ -57,7 +90,7 @@ final readonly class DrawerProducts
             ->orderBy('taxonomies.position')
             ->orderBy('taxonomies.id')
             ->limit(self::MAX_CATEGORIES)
-            ->get(['taxonomies.id', 'taxonomies.parent_id']);
+            ->get(['taxonomies.id', 'taxonomies.parent_id', 'taxonomies.cover_media_id']);
         if ($rows->isEmpty()) {
             return null;
         }
@@ -85,11 +118,13 @@ final readonly class DrawerProducts
         }
 
         $children = [];
+        $covers = [];
         foreach ($rows as $row) {
             $children[(int) $row->parent_id][] = (int) $row->id;
+            $covers[(int) $row->id] = $row->cover_media_id;
         }
 
-        $items = $this->level($children[$root] ?? [], 1, $children, $names, $locale, $default, $requestPath);
+        $items = $this->level($children[$root] ?? [], 1, $children, $names, $covers);
 
         return $items === [] ? null : ['url' => $url, 'items' => $items];
     }
@@ -98,9 +133,10 @@ final readonly class DrawerProducts
      * @param  list<int>  $ids
      * @param  array<int, list<int>>  $children
      * @param  array<int, array{locale: string, name: string, path: string}>  $names
-     * @return list<array<string, mixed>>
+     * @param  array<int, int|null>  $covers
+     * @return list<array{label: string, url: string, cover: int|null, children: list<array<string, mixed>>}>
      */
-    private function level(array $ids, int $depth, array $children, array $names, string $locale, string $default, string $requestPath): array
+    private function level(array $ids, int $depth, array $children, array $names, array $covers): array
     {
         $items = [];
         foreach ($ids as $id) {
@@ -108,16 +144,39 @@ final readonly class DrawerProducts
             if ($translation === null) {
                 continue;   // no name or no route in either language: the row is left out, with what is under it
             }
-            $url = $this->paths->publicUrl($translation['path'], $translation['locale']);
-            $sub = $depth < self::DEPTH ? $this->level($children[$id] ?? [], $depth + 1, $children, $names, $locale, $default, $requestPath) : [];
+            $items[] = [
+                'label' => $translation['name'],
+                'url' => $this->paths->publicUrl($translation['path'], $translation['locale']),
+                'cover' => $covers[$id] ?? null,
+                'children' => $depth < self::DEPTH ? $this->level($children[$id] ?? [], $depth + 1, $children, $names, $covers) : [],
+            ];
+        }
 
-            $item = ['label' => $translation['name'], 'url' => $url, 'active' => $url === $requestPath, 'children' => $sub];
+        return $items;
+    }
+
+    /**
+     * The categories as rows of the phone menu.
+     *
+     * @param  array<mixed>  $categories
+     * @return list<array<string, mixed>>
+     */
+    private function rows(array $categories, int $depth, string $requestPath): array
+    {
+        $items = [];
+        foreach ($categories as $category) {
+            if (! is_array($category)) {
+                continue;
+            }
+            $url = $category['url'] ?? '';
+            $sub = $this->rows(is_array($category['children'] ?? null) ? $category['children'] : [], $depth + 1, $requestPath);
+            $item = ['label' => $category['label'] ?? '', 'url' => $url, 'active' => $url === $requestPath, 'children' => $sub];
             if ($depth <= 2 && $sub !== []) {
                 // A row with children opens its sub-list (a button); its own page is the first row inside.
                 $item['url'] = '#';
                 $item['active'] = false;
                 array_unshift($item['children'], [
-                    'label' => __('storefront.category_all', ['name' => $translation['name']]),
+                    'label' => __('storefront.category_all', ['name' => Cast::string($item['label'])]),
                     'url' => $url, 'active' => $url === $requestPath, 'children' => [],
                 ]);
             }

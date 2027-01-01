@@ -129,6 +129,7 @@ use App\Modules\Admin\Support\Builder\EntryPicker;
 use App\Modules\Admin\Support\Builder\FormPicker;
 use App\Modules\Admin\Support\Builder\ListCount;
 use App\Modules\Admin\Support\Builder\ProductPicker;
+use App\Modules\Admin\Support\Builder\SliderListPicker;
 use App\Modules\Admin\Support\CompactListHtml;
 use App\Modules\Admin\Support\IdleLock;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
@@ -260,6 +261,7 @@ final class AdminServiceProvider extends ServiceProvider
         $this->app->scoped(ProductPicker::class);
         $this->app->scoped(EntryPicker::class);
         $this->app->scoped(FormPicker::class);
+        $this->app->scoped(SliderListPicker::class);
         // How many items the page draws in each list block, read once for the panel that says it.
         $this->app->scoped(ListCount::class);
         // Where the open screen sits in the side menu, said by the screen and read by the layout.

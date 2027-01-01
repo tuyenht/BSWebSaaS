@@ -18,7 +18,7 @@
     $hintId = $id.'-h';
     $desc = $hintId.($err !== null ? ' '.$errId : '');
     $kindLabel = __('entries.btn_kind_'.$b['kind']);
-    $title = $b['label'] !== '' ? __('entries.btn_when_named', ['label' => $b['label']]) : __('entries.btn_when');
+    $title = ($btnTitle ?? null) ?: ($b['label'] !== '' ? __('entries.btn_when_named', ['label' => $b['label']]) : __('entries.btn_when'));
     $group = $b['label'] !== '' ? __('entries.btn_group_named', ['label' => $b['label']]) : __('entries.btn_group');
     $fieldEdge = $err !== null ? ' border-danger-text btn-act__in--bad' : ' border-border-input';
     // an older address says so only when it could not be matched to a page or to a kind that works, and
