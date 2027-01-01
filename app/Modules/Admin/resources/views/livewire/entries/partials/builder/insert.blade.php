@@ -8,7 +8,13 @@
      loaded lazily). Drawn while the builder is open; takes $availableTypes, $kinds and $sharedPicker. --}}
 @php
     $insGroups = [];
-    foreach (app(\App\Modules\Admin\Support\Builder\PageTemplateLibrary::class)->presets() as $insItem) {
+    $insLibrary = app(\App\Modules\Admin\Support\Builder\PageTemplateLibrary::class);
+    // a block that lists product categories has nothing to show on a website without one
+    $insWithout = app(\App\Modules\Admin\Support\Builder\CategoryPicker::class)->hasProductCategories() ? [] : $insLibrary->presetsReadingCategories();
+    foreach ($insLibrary->presets() as $insItem) {
+        if (in_array($insItem['key'], $insWithout, true)) {
+            continue;
+        }
         $insGroup = array_search($insItem['group'], array_column($insGroups, 'label'), true);
         if ($insGroup === false) {
             $insGroup = count($insGroups);

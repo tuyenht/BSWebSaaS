@@ -74,6 +74,29 @@ final class PageTemplateLibrary
     }
 
     /**
+     * The block presets that list the website's product categories (a side list of the slider, filter
+     * tabs of the products): with no category to list, they are not offered.
+     *
+     * @return list<string>
+     */
+    public function presetsReadingCategories(): array
+    {
+        $keys = [];
+        foreach ($this->presets() as $card) {
+            foreach ($this->preset($card['key'])['blocks'] ?? [] as $block) {
+                $props = $block['props'];
+                if (($block['type'] === 'hero_slider' && ($props['cat_from'] ?? null) === 'cats')
+                    || ($block['type'] === 'product_grid' && ($props['tabs'] ?? 'off') !== 'off')) {
+                    $keys[] = $card['key'];
+                    break;
+                }
+            }
+        }
+
+        return $keys;
+    }
+
+    /**
      * One block preset with its blocks, `:brand` replaced; null for a key that is not one.
      *
      * @return array{key: string, group: string, label: string, desc: string, icon: string, note: string|null, hot: int|null, frame: Frame|null, blocks: list<array{type: string, props: array<string, mixed>}>}|null

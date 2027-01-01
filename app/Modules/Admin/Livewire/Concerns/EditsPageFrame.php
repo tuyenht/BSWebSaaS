@@ -157,6 +157,33 @@ trait EditsPageFrame
         $this->pageFrame = $this->kindHome ? PageFrame::forHome($frame) : $frame;
     }
 
+    /**
+     * The frame the page would take from a ready-made page that brings $frame (put in place of the page's
+     * blocks, or onto an empty page); null when the page keeps its own: the template has none, the page has
+     * no frame to change here (a post, a form that did not read it, another language than the default:
+     * nothing is said then), or it would be the one it has. As a pick: the side column's source stays, the
+     * Home page keeps a footer, and a legal text keeps the parts it does not offer.
+     *
+     * @param  Frame|null  $frame
+     * @return Frame|null
+     */
+    private function frameFromTemplate(?array $frame): ?array
+    {
+        if ($frame === null || $this->type !== 'page' || $this->pageFrame === [] || $this->sharedLocked()) {
+            return null;
+        }
+        $now = PageFrame::read($this->pageFrame);
+        $next = PageFrame::read(['side_from' => $now['side_from']] + $frame);
+        if ($this->frameLegal()) {
+            $next = PageFrame::read(['toc' => $now['toc'], 'side' => $now['side']] + $next);
+        }
+        if ($this->kindHome) {
+            $next = PageFrame::forHome($next);
+        }
+
+        return $next === $now ? null : $next;
+    }
+
     /** In another language, and on a form that did not read the frame, nothing changes; why is said. */
     private function frameLocked(): bool
     {
