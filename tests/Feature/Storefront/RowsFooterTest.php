@@ -309,13 +309,44 @@ it('offers no map of a head office whose address is a province alone', function 
 });
 
 it('keeps a footer with two hundred places light enough to send with every page', function (): void {
-    $site = rfSite('hai-tram.platform.test', branches: 200);
+    $site = rfSite('hai-tram.platform.test');
+    // addresses as unlike one another as real ones, since equal texts weigh nothing once packed
+    $words = ['An', 'Bình', 'Châu', 'Dương', 'Giang', 'Hòa', 'Khánh', 'Lộc', 'Minh', 'Nghĩa', 'Phú', 'Quang', 'Sơn', 'Thạnh', 'Uyên', 'Vĩnh', 'Xuân', 'Yên', 'Đông', 'Tây'];
+    $name = static fn (int $n): string => $words[($n * 7 + 3) % 20].' '.$words[($n * 13 + intdiv($n, 20)) % 20].' '.$words[($n * 3 + intdiv($n, 7)) % 20];
+    rfSetting($site['id'], ['factories' => array_map(static function (int $n) use ($name): array {
+        $address = ($n * 37 % 499).' Đường '.$name($n + 211).', Phường '.$name($n + 503).', Tỉnh '.$name($n * 5);
+
+        return ['key' => 'noi-'.$n, 'title' => 'Chi nhánh '.$name($n), 'address' => $address, 'map_query' => $address, 'phone' => '09'.str_pad((string) ($n * 7919 % 10 ** 8), 8, '0', STR_PAD_LEFT)];
+    }, range(1, 200))]);
     rfSave($site['id'], [rfRow([[['t' => 'branch', 'pick' => 'allhq']]]), rfRow([[['t' => 'map', 'pick' => 'allhq']]])]);
     $footer = rfFooter($site['host']);
 
     expect(substr_count($footer, '<li class="sf-rw__place'))->toBe(201)
         ->and($footer)->toContain('Xem cả 201 nơi')
-        ->and(strlen((string) gzencode($footer, 6)))->toBeLessThan(20 * 1024);
+        ->and(substr_count($footer, 'class="sf-bmap__tab"'))->toBe(201)
+        ->and(strlen((string) gzencode($footer, 6)))->toBeLessThan(40 * 1024);
+});
+
+it('writes the name of the head office as plain text, on its own website and in its language', function (): void {
+    $site = rfSite('ten-rieng.platform.test');
+    $other = rfSite('ten-khac.platform.test');
+    foreach ([$site, $other] as $each) {
+        rfSave($each['id'], [rfRow([[['t' => 'branch', 'pick' => 'hq']]]), rfRow([[['t' => 'map', 'pick' => 'allhq']]])]);
+        rfSetting($each['id'], ['factories' => [['key' => 'noi-1', 'title' => 'Chi nhánh 1', 'address' => 'Lô 1', 'map_query' => 'Lô 1, KCN Thử']]]);
+    }
+    app(Tenancy::class)->enter($site['id'], function (): void {
+        $profile = SiteProfile::query()->firstOrFail();
+        foreach (['vi' => ' Cửa hàng <b>"Mẫu"</b> ', 'en' => 'Sample & Co'] as $locale => $name) {
+            SiteProfileTranslation::query()->updateOrCreate(['site_profile_id' => $profile->id, 'locale' => $locale], ['address_label' => $name]);
+        }
+    });
+
+    $vi = rfFooter($site['host']);
+    expect($vi)->toContain('<p class="sf-rw__place-name">Cửa hàng &lt;b&gt;&quot;Mẫu&quot;&lt;/b&gt;</p>')
+        ->toContain('data-name="Cửa hàng &lt;b&gt;&quot;Mẫu&quot;&lt;/b&gt;"')
+        ->not->toContain('<b>"Mẫu"')->not->toContain('Trụ sở chính')
+        ->and(rfFooter($site['host'], '/en/contact-sample'))->toContain('<p class="sf-rw__place-name">Sample &amp; Co</p>')->not->toContain('Cửa hàng')
+        ->and(rfFooter($other['host']))->toContain('<p class="sf-rw__place-name">Trụ sở chính</p>')->not->toContain('Mẫu&quot;');
 });
 
 it('prints the last line alone for a footer saved with no rows', function (): void {
