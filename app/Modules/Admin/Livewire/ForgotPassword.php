@@ -101,8 +101,12 @@ final class ForgotPassword extends Component
      */
     public static function tooFast(string $prefix): bool
     {
-        // counted and compared in one step: sends at the same moment cannot pass together; the minute runs from the first
-        return RateLimiter::hit(self::fastKey($prefix), 60) > self::FLOORS_PER_IP_MINUTE;
+        $key = self::fastKey($prefix);
+
+        // The first question also frees a full count whose minute is gone; the second counts and compares in one
+        // step, so that sends at the same moment cannot pass together.
+        return RateLimiter::tooManyAttempts($key, self::FLOORS_PER_IP_MINUTE)
+            || RateLimiter::hit($key, 60) > self::FLOORS_PER_IP_MINUTE;
     }
 
     public static function fastKey(string $prefix): string

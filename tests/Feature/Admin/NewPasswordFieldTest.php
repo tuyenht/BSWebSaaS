@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Livewire\AcceptInvitation;
+use App\Modules\Admin\Livewire\ForgotPassword;
 use App\Modules\Admin\Livewire\Platform\Staff\Accept;
 use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Support\PlatformSettings;
@@ -18,6 +19,7 @@ use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -198,3 +200,20 @@ it('names the invited address to a password manager, out of sight', function (st
 it('keeps the invitation in the address out of the browser\'s hands on both pages', function (string $page): void {
     npfOn($page, fn (Testable $form) => expect(fn () => $form->set('token', 'x'))->toThrow(CannotUpdateLockedPropertyException::class));
 })->with(['member', 'staff']);
+
+it('counts ten sends from one place whoever asks at the same moment, and frees a full count whose minute is gone', function (): void {
+    $key = ForgotPassword::fastKey('npf-limit:');
+    $passed = 0;
+    for ($i = 0; $i < 12; $i++) {
+        $passed += ForgotPassword::tooFast('npf-limit:') ? 0 : 1;
+    }
+    expect($passed)->toBe(10)->and(RateLimiter::availableIn($key))->toBeGreaterThan(0)->toBeLessThanOrEqual(60);
+
+    Cache::forget($key.':timer');   // a count left behind without its minute
+    expect(ForgotPassword::tooFast('npf-limit:'))->toBeFalse();
+
+    // another send reached ten between this one's question and its count
+    RateLimiter::shouldReceive('tooManyAttempts')->once()->andReturnFalse();
+    RateLimiter::shouldReceive('hit')->once()->andReturn(11);
+    expect(ForgotPassword::tooFast('npf-limit:'))->toBeTrue();
+});
