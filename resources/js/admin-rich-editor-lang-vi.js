@@ -75,9 +75,6 @@ export default {
     'Clean': 'Làm sạch',
     'Insert as Text': 'Dán thành chữ thường',
     'Insert only Text': 'Chỉ dán chữ',
-    'Word Paste Detected': 'Phát hiện dán từ Word',
-    'The pasted content is coming from a Microsoft Word/Excel document. Do you want to keep the format or clean it up?':
-        'Nội dung dán ra từ Word/Excel. Bạn muốn giữ định dạng hay làm sạch?',
     'Paste from clipboard': 'Dán từ bộ nhớ tạm',
     "Your browser doesn't support direct access to the clipboard.": 'Trình duyệt không cho phép truy cập trực tiếp bộ nhớ tạm.',
     // Table menu

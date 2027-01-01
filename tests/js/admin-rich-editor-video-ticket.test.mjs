@@ -132,10 +132,13 @@ test('a pasted box is a card only when it is still a box once the cleaning is do
     const stored = titled('</xmp><b>THÊM</b>');
     const old = encodeURIComponent(insideOf(stored));
     const rows = [
-        `<xm<col>p>${stored}</xmp>`, `<xm<col>p a="">${stored}${stored}</xmp>`, `<xm<meta rel=x>p a="">${stored}${stored}</xmp>`, `<xmp>${titled('a')}</xmp>`,
-        ...['<col>', '<meta x>'].flatMap((piece) => [ticketOf(stored), old].map((mark) => `<xmp><div data-bs-${piece}card="${mark}"></div></xmp>`)),
+        // the browser knows no tag of that name: what stands in it is a box like any other
+        [`<xm<col>p>${stored}</xmp>`, 2], [`<xm<col>p a="">${stored}${stored}</xmp>`, 3], [`<xm<meta rel=x>p a="">${stored}${stored}</xmp>`, 3],
+        // words
+        [`<xmp>${titled('a')}</xmp>`, 1],
+        ...['<col>', '<meta x>'].flatMap((piece) => [ticketOf(stored), old].map((mark) => [`<xmp><div data-bs-${piece}card="${mark}"></div></xmp>`, 1])),
     ];
-    for (const row of rows) {
+    for (const [row, cards] of rows) {
         const at = await mountAt(`<p>Một¦</p>${A}`);
         clip(place(), 'paste', { 'text/html': `<p>chữ</p>${row}<p>x</p>` });
         await drawn();
@@ -143,7 +146,7 @@ test('a pasted box is a card only when it is still a box once the cleaning is do
         await wait();
         await setAnew();
         assert.ok(at.body.textContent.includes('chữ'), row);
-        assert.equal(videoCards(at.body).length, 1, `${row}: ${at.body.innerHTML}`);
+        assert.equal(videoCards(at.body).length, cards, `${row}: ${at.body.innerHTML}`);
         assert.ok(!/THÊM|bs-video/.test(at.body.innerHTML), `${row}: ${at.body.innerHTML}`);
     }
 });

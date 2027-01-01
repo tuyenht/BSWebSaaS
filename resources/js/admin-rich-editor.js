@@ -29,6 +29,7 @@ import { Jodit } from 'jodit';
 import 'jodit/es2021/jodit.min.css';
 import { engines, formText, keepNewest } from './admin-area-words.js';
 import { clearText, countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, sameText, showBarOnAutoplay, simpleHtml, simplify, unquote, pointInside } from './admin-rich-editor-text.js';
+import { bindDrop, tagEvents } from './admin-rich-editor-tags.js';
 import { bindVideoCards, changeVideo, guardCards, holdVideos, leaveCards, videoCards, videoEvents, videoOf } from './admin-rich-editor-video.js';
 import { applyImage, buildImageSheet, fileName, imageHtml, linkOk as imageLinkOk, readImage, removeImage } from './admin-rich-editor-image.js';
 // The bare `jodit` entry (esm/index.js → esm/plugins/index.js) ships only the "essential"
@@ -44,7 +45,6 @@ import 'jodit/esm/plugins/select-cells/select-cells.js'; // fires the cell popup
 import 'jodit/esm/plugins/resize-cells/resize-cells.js'; // drag column widths
 import 'jodit/esm/plugins/table-keyboard-navigation/table-keyboard-navigation.js';
 import 'jodit/esm/plugins/paste/paste.js'; // consumes askBeforePasteHTML/defaultActionOnPaste
-import 'jodit/esm/plugins/paste-from-word/paste-from-word.js';
 import jaPack from 'jodit/esm/langs/ja.js';
 import zhPack from 'jodit/esm/langs/zh_cn.js';
 import viPack from './admin-rich-editor-lang-vi.js';
@@ -237,6 +237,19 @@ function saveToolbarPref(full) {
     }
 }
 
+// Only a plain address of YouTube or Vimeo pasted alone becomes its video; any other stays a link.
+const A_VIDEO = /^<iframe width="\d+" height="\d+" src="https?:\/\/(?:www\.youtube\.com\/embed|player\.vimeo\.com\/video)\/[\w/-]+" frameborder="0" allowfullscreen><\/iframe>$/;
+
+function videoFrame(url, size) {
+    try {
+        const frame = Jodit.modules.Helpers.convertMediaUrlToVideoEmbed(url, size);
+
+        return A_VIDEO.test(frame) ? frame : url;
+    } catch {
+        return url; // an address that cannot be read
+    }
+}
+
 function editorOptions(placeholder) {
     return {
         toolbar: false,
@@ -250,11 +263,9 @@ function editorOptions(placeholder) {
         // sanitizer is the actual gate, this only keeps the UX quiet.
         askBeforePasteHTML: false,
         defaultActionOnPaste: 'insert_clear_html',
-        // Text from Word or Excel is cleaned the same way, with no question («insert_as_text» is Jodit's
-        // name for its "Clean" choice: headings, lists, tables and bold stay, Word's own styles go; a
-        // merged table cell becomes a single one).
-        askBeforePasteFromWord: false,
-        defaultActionOnPasteFromWord: 'insert_as_text',
+        video: { parseUrlToVideoEmbed: videoFrame },
+        // Text from Word or Excel comes in the same way: headings, lists, tables and bold stay, Word's own
+        // styles go, a merged table cell becomes a single one.
         disablePlugins: ['add-new-line'],
         // Source view stays a plain textarea: 'ace' (the default) AND beautifyHTML both load
         // libraries from cdnjs at runtime — a white-label/CSP violation.
@@ -310,9 +321,10 @@ function mountFrame(wrap) {
     const videoWords = words.video || {};
     el.value = holdVideos(showBarOnAutoplay(el.value), videoWords);
     // The cards are this frame's own: the builder's text areas take editorOptions as they are.
-    const editor = Jodit.make(el, { ...editorOptions(el.dataset.richPlaceholder), events: videoEvents(videoWords) });
+    const editor = Jodit.make(el, { ...editorOptions(el.dataset.richPlaceholder), events: tagEvents(videoEvents(videoWords)) });
     guardCards(editor);
     const body = editor.editor;
+    bindDrop(editor);
     // The writing area is what a screen reader lands on: give it the field's name.
     const name = el.getAttribute('aria-label') || document.querySelector(`label[for="${el.id}"]`)?.textContent?.trim();
     if (name) {
@@ -1544,14 +1556,17 @@ export function proseAreas(root) {
             // the engine's own «change» as one writes is no field left: heard outside, each would be a request
             ta.addEventListener('change', (e) => e.stopPropagation());
         }
-        const editor = Jodit.make(ta, { ...editorOptions(host.dataset.pvPh), minHeight: Number(host.dataset.pvMin) || 180 });
+        const simple = card.dataset.pvSimple !== undefined;
+        // a simple text holds no video, so the address of one stays a link
+        const more = simple ? { link: { processVideoLink: false } } : {};
+        const editor = Jodit.make(ta, { ...editorOptions(host.dataset.pvPh), ...more, minHeight: Number(host.dataset.pvMin) || 180, events: tagEvents() });
         const body = editor.editor;
         body.setAttribute('role', 'textbox');
         body.setAttribute('aria-multiline', 'true');
         if (host.dataset.pvLabel) {
             body.setAttribute('aria-label', host.dataset.pvLabel);
         }
-        const st = { host, card, editor, body, saved: null, told: true, simple: card.dataset.pvSimple !== undefined };
+        const st = { host, card, editor, body, saved: null, told: true, simple };
         st.row = card.querySelector('[data-pv-link]');
         st.url = st.row?.querySelector('[data-pv-url]');
         st.lines = card.querySelectorAll('[data-pv-say]');
@@ -1627,6 +1642,7 @@ export function proseAreas(root) {
         };
         PV_WRITES.forEach((name) => body.addEventListener(name, st.onWrite, true));
         body.addEventListener('keydown', st.onKey, true);
+        bindDrop(editor);
         editor.events.on('beforeCommand', (name) => {
             if (String(name).toLowerCase() !== 'selectall') {
                 st.wrote = true;

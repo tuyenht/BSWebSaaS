@@ -175,3 +175,17 @@ it('still strips what the allowlist widening must NOT open (script, positioning,
         ->not->toContain('evil.example.com')
         ->toContain('margin-left'); // the inert prop survives right next to the stripped one
 });
+
+it('lets the same tags into a writing area as the server keeps', function (): void {
+    preg_match('/POST_TAGS = \[(.*?)\];/s', (string) file_get_contents(resource_path('js/admin-rich-editor-tags.js')), $m);
+    preg_match_all("/'([a-z0-9]+)'/", $m[1] ?? '', $area);
+    preg_match_all('/(?:^|,)([a-z0-9]+)/', (string) preg_replace('/\[[^]]*]/', '', RichTextSanitizer::CMS_ALLOWED), $server);
+
+    expect($area[1])->toEqualCanonicalizing($server[1])->not->toBeEmpty();
+});
+
+it('takes the same frames into a writing area as the server keeps', function (): void {
+    preg_match('#const PLAYER = /(.*)/;#', (string) file_get_contents(resource_path('js/admin-rich-editor-tags.js')), $m);
+
+    expect(str_replace('\\/', '/', $m[1] ?? ''))->toBe(trim(RichTextSanitizer::SAFE_IFRAME, '%'));
+});
