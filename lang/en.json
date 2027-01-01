@@ -13661,7 +13661,7 @@
     "entries.ai.cancel_some": "Cancelled — kept the :done finished versions; only their :words AI words were used.",
     "entries.ai.cancel_none": "Translation cancelled — no AI words were used.",
     "entries.ai.done_many": "Translated :count versions — :words AI words used, :left left.",
-    "entries.ai.err_held": "Other translations of this website are using the month's last AI words right now — no AI words were used. Try again when they finish.",
+    "entries.ai.err_held": "The last AI words of this month are being used elsewhere — no AI words were used here. Try again in a few minutes.",
     "admin.platform_pricing": "Pricing & sales",
     "admin.pricing_desc": "Plan prices, add-on packs, plan names per language and the public pricing page. Prices exclude VAT; 10% VAT is added at checkout.",
     "admin.pricing_noperm_title": "You do not have access to Pricing & sales",
