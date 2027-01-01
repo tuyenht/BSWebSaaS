@@ -286,11 +286,8 @@ final readonly class RowsView
     /** @return array<string, mixed>|null */
     private function phones(ChromeItem $item, bool $end): ?array
     {
-        $numbers = match ($item->pick) {
-            'all' => $this->numbers(),
-            'main' => array_slice($this->numbers(), 0, 1),
-            default => [],   // a number that is gone
-        };
+        // a picked number that is gone gives way to the main one, so the place never loses its call
+        $numbers = $item->pick === 'all' ? $this->numbers() : array_slice($this->numbers(), 0, 1);
 
         return $numbers === [] ? null : ['rwPhones' => $numbers, 'rwLook' => $item->style ?? 'auto', 'rwHeader' => false, 'rwEnd' => $end];
     }

@@ -276,7 +276,7 @@
     padding: 0.25rem 0.875rem;
     background: var(--rw-btn);
     border: 1px solid var(--rw-btn-line, transparent);
-    border-radius: 999px;
+    border-radius: min(var(--rc, 999px), 1.75rem);
     color: var(--rw-btn-ink);
 }
 

@@ -246,7 +246,7 @@ it('leaves out what is deleted, not published, of another website or not known',
     rfSave($site['id'], [rfRow([
         [['t' => 'img', 'pics' => [$site['pictures'][0], $other['pictures'][0]]], $open($draft, 'Nút nháp'), $open($other['page'], 'Nút lạ'), $open('01JGZZZZZZZZZZZZZZZZZZZZZZ', 'Nút mất')],
         [['t' => 'title', 'text' => ['vi' => 'Tên cột mồ côi']], ['t' => 'menu', 'pick' => 'g9']],
-        [['t' => 'branch', 'pick' => 'da-xoa'], ['t' => 'phone', 'pick' => 'so-la'], ['t' => 'app']],
+        [['t' => 'branch', 'pick' => 'da-xoa'], ['t' => 'app']],
         [['t' => 'text', 'text' => ['vi' => 'Còn lại']]],
     ], ['w' => 'first'])]);
     $html = rfFooter($site['host']);
@@ -254,6 +254,13 @@ it('leaves out what is deleted, not published, of another website or not known',
     expect(substr_count($html, '<div class="sf-rw__cell'))->toBe(1)
         ->and($html)->toContain('<p>Còn lại</p>')->toContain('--rw-dc:minmax(0,1fr);--rw-tc:minmax(0,1fr);--rw-da:center;--rw-ta:center')
         ->not->toContain('Nút ')->not->toContain('mồ côi')->not->toContain('<img');
+});
+
+it('shows the main number where the picked one is gone', function (): void {
+    $site = rfSite('so-da-xoa.platform.test');
+    rfSave($site['id'], [rfRow([[['t' => 'phone', 'pick' => 'so-la']]])]);
+
+    expect(rfFooter($site['host']))->toContain('href="tel:0901234567"')->toContain('0901 234 567');
 });
 
 it('shows every branch, one under another beside other cells', function (): void {

@@ -260,7 +260,6 @@ it('has every storefront corner follow the choice, or says why it does not', fun
         'sf-rail .sf-rail__dots > span' => 'a slider dot',
         'sf-rows .sf-rw__btn--pill' => 'the round look the editor chose for this button',
         'sf-rows .sf-rw__lang img' => $mark,
-        'sf-rows .sf-rw__phones--btn > li > .sf-rw__phone, .sf-rw__phones--btn summary.sf-rw__phone' => 'the "pill" look the editor chose for the phone numbers',
         'sf-search .sf-ssug__bar' => $mark,
         'sf-search .sf-ssug__keys kbd' => $mark,
         'sf-slider .sf-slider__btn' => $circle,
@@ -314,6 +313,7 @@ it('caps the corner of a control with a label of any length', function (string $
     'sf-consent .sf-cookie__btn', 'sf-search .sf-search__more', 'sf-search .sf-search__btn',
     'sf-search .sf-search .sf-bnr .sf-btn', 'sf-search .sf-ssug__all', 'sf-blocks .sf-branch__chip',
     'sf-trial .sf-ad__link', 'storefront .sf-bar__quote',
+    'sf-rows .sf-rw__phones--btn > li > .sf-rw__phone, .sf-rw__phones--btn summary.sf-rw__phone', 'sf-rows .sf-rw__btn',
 ]);
 
 it('keeps the language screen\'s back button the same shape under keyboard focus', function (): void {

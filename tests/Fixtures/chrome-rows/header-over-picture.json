@@ -215,8 +215,8 @@
             "bg": "light",
             "height": "m",
             "dev": "phone",
-            "sticky": false,
-            "over": false,
+            "sticky": true,
+            "over": true,
             "columns": "eq",
             "titles": "plain",
             "cells": [

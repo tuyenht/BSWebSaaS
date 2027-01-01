@@ -169,6 +169,7 @@ enum ItemType: string
     public function suits(SiteFacts $site): bool
     {
         return match ($this) {
+            self::Search, self::SearchBox => $site->search,
             self::Cart => $site->cart,
             self::Categories => $site->categories,
             self::Language => count($site->languages) > 1,
