@@ -110,5 +110,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     }
 
     // a floor, not the exact number: branches that each add a screen do not all have to edit this line
-    expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(261);
+    expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(263);
 });

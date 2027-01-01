@@ -7,6 +7,8 @@ use App\Modules\Admin\Livewire\Settings\AiVoice;
 use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
 use App\Modules\Admin\Models\SiteExport;
+use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
@@ -385,6 +387,39 @@ return function (Preview $preview): void {
         ->and($cameraPane->querySelector('[data-cam-send-err][role="alert"]'))->not->toBeNull()
         ->and($cameraPane->querySelector('[hidden]'))->toBeNull();
     file_put_contents($dir.'/media-picker-camera.html', $cameraDoc->saveHtml());
+    // «Google Drive» (board 13), with the platform's picture keys set: the sources with its tile open, then the
+    // pane with its three states and the sentence of a pick that ended without files. The rows of the files are
+    // drawn by media-picker-gdrive.js and are not in the page the server sends.
+    app(PlatformSettings::class)->put('picture_sources', 'google', ['client_id' => 'preview-pictures.apps.googleusercontent.com',
+        'client_secret' => SecretCipher::encrypt('preview-only-not-a-secret'), 'drive' => true]);
+    $picker = fn () => Livewire::actingAs($owner)->test(Editor::class, ['ulid' => $post->ulid])->call('openCoverPicker')->call('setPickerTab', 'upload');
+    $sources = app(Tenancy::class)->enter(1, fn (): string => $picker()->html());
+    expect($sources)->toContain("openPickerSource('gdrive')");
+    file_put_contents($dir.'/media-picker-sources-drive.html', str_replace('</body>', $sources.'</body>', $html));
+    $drive = app(Tenancy::class)->enter(1, fn (): string => $picker()->call('openPickerSource', 'gdrive')->assertSet('pickerSource', 'gdrive')->html());
+    $driveDoc = HTMLDocument::createFromString(str_replace('</body>', $drive.'</body>', $html), LIBXML_NOERROR);
+    $drivePane = $driveDoc->querySelector('[data-picker-gdrive]');
+    expect($drivePane)->not->toBeNull();
+    $driveStates = [];
+    foreach ($drivePane->querySelectorAll('[data-gd-state]') as $state) {
+        $driveStates[] = $state->getAttribute('data-gd-state');
+    }
+    $driveLabels = json_decode((string) $drivePane->getAttribute('data-labels'), true, flags: JSON_THROW_ON_ERROR);
+    $driveNote = $drivePane->querySelector('[data-gd-note]');
+    $driveNote->setAttribute('data-k', 'warn');
+    $driveNote->setAttribute('role', 'alert');
+    $driveNote->querySelector('[data-gd-note-text]')->textContent = $driveLabels['blocked'];
+    $drivePane->querySelector('[data-gd-head]')->textContent = strtr($driveLabels['headDone'], [':n' => '3', ':ok' => '2']);
+    foreach ($drivePane->querySelectorAll('[hidden]') as $part) {
+        // the start button shows one of its two icons at a time
+        if (! $part->hasAttribute('data-gd-start-icon')) {
+            $part->removeAttribute('hidden');
+        }
+    }
+    expect($driveStates)->toBe(['start', 'wait', 'list'])
+        ->and($drivePane->querySelectorAll('[hidden]')->length)->toBe(1);
+    file_put_contents($dir.'/media-picker-drive.html', $driveDoc->saveHtml());
+    app(PlatformSettings::class)->put('picture_sources', 'google', ['drive' => false]);
     $coverGone = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(Editor::class, ['ulid' => $post->ulid])
         ->call('clearCover')->html());
     expect($coverGone)->toContain(e(__('entries.ed.cover_removed')), 'wire:click="undoCoverRemoval"', 'border-dashed');
