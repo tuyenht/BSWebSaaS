@@ -79,8 +79,9 @@ function nearest(el, to, edge) {
         while (node.nodeType === 1 && node[edge] && !node.matches(LINE_ENDS)) {
             node = node[edge];
         }
-        if (node.nodeType === 3 && /[^\u200B\uFEFF]/.test(node.data)) {
-            return node.data;
+        const words = node.nodeType === 3 && node.data.replace(/[\u200B\uFEFF]/g, ''); // without the engine's own marks
+        if (words) {
+            return words;
         }
         if (node.nodeType === 1 && node.matches(`img,${LINE_ENDS}`)) {
             return node.localName === 'img' ? 'img' : '';
@@ -88,12 +89,13 @@ function nearest(el, to, edge) {
     }
 }
 
-// Inside a line, the words before and after a block that goes stay apart.
+// Words that stood before, in and after a block that goes stay apart.
 function spaced(el) {
-    if (/\S$/.test(nearest(el, 'previousSibling', 'lastChild'))) {
+    const inside = { nextSibling: el.firstChild, previousSibling: el.lastChild };
+    if (/\S$/.test(nearest(el, 'previousSibling', 'lastChild')) && /^\S/.test(nearest(inside, 'nextSibling', 'firstChild'))) {
         el.before(' ');
     }
-    if (/^\S/.test(nearest(el, 'nextSibling', 'firstChild'))) {
+    if (/\S$/.test(nearest(inside, 'previousSibling', 'lastChild')) && /^\S/.test(nearest(el, 'nextSibling', 'firstChild'))) {
         el.after(' ');
     }
 }
@@ -158,10 +160,16 @@ export function keepPostTags(root) {
             if (table && root.contains(table)) {
                 table.before(el); // words stand in no table outside its cells
             }
-            if (el.parentElement?.closest(IN_A_LINE)) {
+            if (!/\S/.test(el.textContent) && !el.querySelector(`img,${HOLDS_LINES}`)) {
+                // nothing to read in it: a space, without a look at what may be many more of them
+                if (![el.previousSibling, el.nextSibling].some((node) => node?.nodeType === 1 && node.matches(LINE_ENDS))) {
+                    el.before(' ');
+                }
+            } else if (el.parentElement?.closest(IN_A_LINE)) {
                 spaced(el);
             } else if (el.querySelector(HOLDS_LINES)) {
                 bareLines(el);
+                spaced(el);
             } else if (/\S/.test(el.textContent)) {
                 rename(el, 'p');
                 continue;

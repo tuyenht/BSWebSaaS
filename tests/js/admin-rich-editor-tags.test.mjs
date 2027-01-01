@@ -65,7 +65,19 @@ test('words of blocks inside a line stay apart, whatever stands between them', (
         ['<h3>Một<a><section>Hai</section></a><b>ba</b></h3>', '<h3>Một<a> Hai </a><b>ba</b></h3>'],
         ['<h3>Một<span>\uFEFF</span><section>Hai</section></h3>', '<h3>Một<span>\uFEFF</span> Hai</h3>'],
         ['<h1>Một<section><header>Hai</header></section>ba</h1>', '<h2>Một Hai ba</h2>'],
+        ['<h6>Một<section>Hai</section></h6>', '<h5>Một Hai</h5>'],
         ['<del>Một<section>Hai</section></del>', '<s>Một Hai</s>'],
+        ['<strike>Một<section>Hai</section></strike>', '<s>Một Hai</s>'],
+        ['<ins>Một<section>Hai</section></ins>', '<u>Một Hai</u>'],
+        ['<b>Một\uFEFF<section>Hai</section></b>', '<b>Một\uFEFF Hai</b>'],
+        ['<b><img src="a.png"><section>Hai</section></b>', '<b><img src="a.png"> Hai</b>'],
+        // a block with nothing in it, in a line and outside one, and words left at the edge of a block that held others
+        ['<b>Một<section></section>Hai</b>', '<b>Một Hai</b>'],
+        ['<b><span>Một<section></section></span>Hai</b>', '<b><span>Một </span>Hai</b>'],
+        ['Một<section></section>Hai', 'Một Hai'],
+        ['<details>Một<section></section>Hai</details>', '<p>Một Hai</p>'],
+        ['<p>Một</p><section></section><p>Hai</p>', '<p>Một</p><p>Hai</p>'],
+        ['<header><b><h3>Một</h3><section>Hai</section></b></header>Ba', '<b><h3>Một</h3>Hai</b> Ba'],
         // no word beside it in its line: nothing is added
         ['<ul><li><p>Một</p><a><section>Hai</section></a></li><li>Ba</li></ul>', '<ul><li><p>Một</p><a>Hai</a></li><li>Ba</li></ul>'],
         ['<b>Một<br><section>Hai</section><br>ba</b>', '<b>Một<br>Hai<br>ba</b>'],
@@ -83,6 +95,11 @@ test('a table’s foot stands under its rows wherever it was written', () => {
     assert.equal(
         kept('<table><tfoot><tr><td>1</td></tr></tfoot><tfoot><tr><td>2</td></tr></tfoot><tbody><tr><td>B</td></tr></tbody></table>'),
         '<table><tbody><tr><td>B</td></tr></tbody><tbody><tr><td>1</td></tr></tbody><tbody><tr><td>2</td></tr></tbody></table>',
+    );
+    // a table in a cell has a foot of its own
+    assert.equal(
+        kept('<table><tfoot><tr><td><table><tfoot><tr><td>1</td></tr></tfoot><tbody><tr><td>A</td></tr></tbody></table></td></tr></tfoot><tbody><tr><td>B</td></tr></tbody></table>'),
+        '<table><tbody><tr><td>B</td></tr></tbody><tbody><tr><td><table><tbody><tr><td>A</td></tr></tbody><tbody><tr><td>1</td></tr></tbody></table></td></tr></tbody></table>',
     );
 });
 
@@ -108,6 +125,25 @@ test('the parts of a very long block are moved a few at a time, as a call takes 
         kinds.forEach(([on, name], i) => (on[name] = real[i]));
     }
     assert.ok(most > 0 && most < 5, `${most}`);
+});
+
+test('many blocks in one line are each looked at once, not once for every other', () => {
+    const real = Object.getOwnPropertyDescriptor(window.Node.prototype, 'previousSibling');
+    let steps = 0;
+    Object.defineProperty(window.Node.prototype, 'previousSibling', { ...real, get() {
+        steps += 1;
+
+        return real.get.call(this);
+    } });
+    try {
+        for (const one of ['<section></section>', '<section></section><!-- c -->', '<span><section><b></b></section></span>', '<section>a</section>']) {
+            steps = 0;
+            kept(`<a>Một${one.repeat(400)}</a>`);
+            assert.ok(steps > 0 && steps < 400 * 12, `${one}: ${steps}`);
+        }
+    } finally {
+        Object.defineProperty(window.Node.prototype, 'previousSibling', real);
+    }
 });
 
 test('a text that cannot be cleaned is not left to the browser', () => {
