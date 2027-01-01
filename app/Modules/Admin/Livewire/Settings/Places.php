@@ -43,7 +43,8 @@ use Livewire\Component;
  * library key, never by its row id. One row at a time is open, and only its fields are drawn. The page carries
  * the words of the open row and of the changed ones alone; every other row is read from the stored list when it
  * is drawn, so what goes back and forth stays as small with two hundred places as with two. Changed rows do add up,
- * and a request over the server's limit would be refused, «Lưu» too: past MAX_DRAFT no further row opens before a save.
+ * and a request over the server's limit would be refused, «Lưu» too: past MAX_DRAFT no further row opens before a save,
+ * but for one the save is refused for.
  */
 #[Layout('admin::layouts.app')]
 final class Places extends Component
