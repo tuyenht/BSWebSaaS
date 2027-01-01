@@ -92,10 +92,10 @@ final class SitePlaces
     /**
      * Whether a place of the list is the head office typed a second time, as a website did before the head office
      * had a place of its own: its address, with its area, is the whole address, or it is the street and every
-     * area written after it, in the address or beside it, is one of the office's own, with or without the word for
-     * its kind («Cửa Nam», «Phường Cửa Nam»). Whole names are compared, so «Phường 1» is not «Phường 10», and a
-     * house number as it is written, so 1/2 is not 12. The same street in another province is another place. Said
-     * to whoever edits the list; a page leaves neither out, since two places can share an address.
+     * area written after it, in the address or beside it, is one of the office's own: the same whole name, of the
+     * same kind where both say one. A last area without its kind is read as the province, whose name a ward
+     * elsewhere can carry («Phú Thọ»). A house number counts as it is written, so 1/2 is not 12. In doubt the
+     * answer is no. Said to whoever edits the list; a page leaves neither out, since two places can share an address.
      *
      * @param  string  $address  the place's address in the language of $business
      * @param  string  $locality  its area, '' when it gives none
@@ -114,15 +114,17 @@ final class SitePlaces
 
         $line = Cast::string($business['address_line'] ?? null);
         $street = self::words($line);
-        $areas = array_map(self::words(...), array_slice(explode(',', Cast::string($business['address'] ?? null)), count(explode(',', $line))));
+        $areas = self::areas(array_slice(explode(',', Cast::string($business['address'] ?? null)), count(explode(',', $line))));
         $parts = explode(',', $address);
         for ($i = 1; $street !== '' && $i <= count($parts); $i++) {
             if (self::words(implode(',', array_slice($parts, 0, $i))) === $street) {
-                return array_all([...array_slice($parts, $i), ...explode(',', $locality)], static function (string $area) use ($areas): bool {
-                    $area = self::words($area);
+                $said = self::areas([...array_slice($parts, $i), ...explode(',', $locality)]);
+                $last = array_key_last($said);
 
-                    return $area === '' || array_any($areas, static fn (string $own): bool => str_ends_with(" {$own}", " {$area}"));
-                });
+                return array_all($said, static fn (array $area, int $at): bool => array_any(
+                    $at === $last && $area[0] === '' ? array_slice($areas, -1) : $areas,
+                    static fn (array $own): bool => $own[1] === $area[1] && ($own[0] === $area[0] || $own[0] === '' || $area[0] === ''),
+                ));
             }
         }
 
@@ -130,11 +132,34 @@ final class SitePlaces
     }
 
     /**
-     * An address as words to compare: small letters, one space between words, the stroke or dash inside a house
-     * number kept (1/2, 12-14), the tone mark in one of its two customary places (hoà, hòa), and the usual short
-     * forms of an area written out, the words «tỉnh» and «thành phố» left out.
+     * The areas of an address, each as its kind ('' when it says none; a city counts as a province) and its name.
+     *
+     * @param  list<string>  $parts
+     * @return list<array{string, string}>
      */
+    private static function areas(array $parts): array
+    {
+        $areas = [];
+        foreach ($parts as $part) {
+            if (preg_match('~^(?:(tỉnh|thành phố|phường|xã|thị trấn|thị xã|quận|huyện|đặc khu)(?= ))?(.*)$~u', self::letters($part), $found) === 1 && $found[2] !== '') {
+                $areas[] = [$found[1] === 'thành phố' ? 'tỉnh' : $found[1], trim($found[2])];
+            }
+        }
+
+        return $areas;
+    }
+
+    /** An address as words to compare whole: its letters, the words «tỉnh» and «thành phố» left out. */
     private static function words(string $text): string
+    {
+        return trim((string) preg_replace(['~(?<!\S)(?:thành phố|tỉnh)(?!\S)~u', '~\s+~u'], ['', ' '], self::letters($text)));
+    }
+
+    /**
+     * Small letters, one space between words, the stroke or dash inside a house number kept (1/2, 12-14), the tone
+     * mark in one of its two customary places (hoà, hòa), and the usual short forms of an area written out.
+     */
+    private static function letters(string $text): string
     {
         $composed = \Normalizer::normalize($text, \Normalizer::FORM_C);
         $text = strtr(mb_strtolower(is_string($composed) ? $composed : $text), [
@@ -142,9 +167,8 @@ final class SitePlaces
             'uỳ' => 'ùy', 'uý' => 'úy', 'uỷ' => 'ủy', 'uỹ' => 'ũy', 'uỵ' => 'ụy',
         ]);
         $text = (string) preg_replace(['~(?<=\d)\s*([/-])\s*(?=\d)~u', '~(?<!\d)[/-]|[/-](?!\d)|[^\p{L}\p{N}/-]+~u'], ['$1', ' '], $text);
-        $short = ['tp' => '', 'tphcm' => 'hồ chí minh', 'hcm' => 'hồ chí minh', 'p' => 'phường', 'q' => 'quận'];
-        $text = implode(' ', array_map(static fn (string $word): string => $short[$word] ?? $word, explode(' ', $text)));
+        $short = ['tp' => 'thành phố', 'tphcm' => 'thành phố hồ chí minh', 'hcm' => 'hồ chí minh', 'p' => 'phường', 'q' => 'quận'];
 
-        return trim((string) preg_replace(['~(?<!\S)(?:thành phố|tỉnh)(?!\S)~u', '~\s+~u'], ['', ' '], $text));
+        return implode(' ', array_map(static fn (string $word): string => $short[$word] ?? $word, preg_split('~\s+~u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: []));
     }
 }

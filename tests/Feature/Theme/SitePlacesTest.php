@@ -69,6 +69,7 @@ it('compares addresses by their words, as people write them', function (string $
     $office = static fn (string $street, string $area): array => ['address' => "{$street}, {$area}", 'address_line' => $street];
     $business = match (true) {
         str_contains($address, 'Trãi') => $office('12 Nguyễn Trãi', 'Phường 10, TP Hà Nội'),
+        str_contains($address, 'Hùng') => $office('12 Hùng Vương', 'Phường Phú Thọ, Thành phố Hồ Chí Minh'),
         str_contains($address, 'Phủ') => $office('12 Điện Biên Phủ', 'Phường Tân Sơn Nhất, Thành phố Hải Phòng'),
         str_contains($address, 'Bình') => $office('12/3 Hoà Bình', 'Phường 10, Quận 1, Thành phố Hồ Chí Minh'),
         default => $office('Lô A12, đường số 3', 'Xã Hai, Thành phố Hà Nội'),
@@ -86,7 +87,11 @@ it('compares addresses by their words, as people write them', function (string $
     'the city without its title, in the address itself' => ['12 Nguyễn Trãi, Hà Nội', '', true],
     'a ward whose name begins another’s' => ['12 Điện Biên Phủ', 'Phường Tân Sơn', false],
     'a province whose name is in the street’s' => ['12 Điện Biên Phủ', 'Điện Biên', false],
-    'the ward without the word for it' => ['12 Điện Biên Phủ', 'Tân Sơn Nhất', true],
+    'the ward without the word for it' => ['12 Điện Biên Phủ', 'Tân Sơn Nhất, Hải Phòng', true],
+    'another area whose name ends the ward’s' => ['12 Điện Biên Phủ', 'Sơn Nhất, Hải Phòng', false],
+    'the province that has the name of the office’s ward' => ['12 Hùng Vương', 'Tỉnh Phú Thọ', false],
+    'that province without the word for it' => ['12 Hùng Vương, Phú Thọ', '', false],
+    'the ward that has the name of a province' => ['12 Hùng Vương, Phường Phú Thọ', '', true],
     'a street with a comma in it' => ['Lô A12, đường số 3, Xã Hai', 'Hà Nội', true],
     'that street in another commune' => ['Lô A12, đường số 3, Xã Ba', '', false],
 ]);
