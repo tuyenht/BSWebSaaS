@@ -4,6 +4,7 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\Permalinks\ChangeSitePermalinks;
 use App\Modules\Cms\Actions\Permalinks\ReflowSitePermalinks;
 use App\Modules\Cms\Exceptions\PermalinkChangeRejectedException;
+use App\Modules\Cms\Exceptions\PermalinkChunkBusyException;
 use App\Modules\Cms\Jobs\ReflowPermalinks;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
@@ -21,9 +22,9 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Database\Events\QueryExecuted;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use Tests\Fixtures\TransactionProbe;
 
 /*
@@ -775,7 +776,7 @@ it('keeps the categories and its own items as it read them until the chunk is st
         $first = static fn (string $part): int => (int) array_find_key($log, static fn (string $sql): bool => str_contains($sql, $part));
 
         // held before the slugs and the categories are read, the tree first of all
-        expect($log[0])->toContain('pg_advisory_xact_lock')
+        expect($first('pg_advisory_xact_lock'))->toBeLessThan($first('"routes"'))
             ->and($first('for no key update'))->toBeGreaterThan(0)
             ->and($first('for no key update'))->toBeLessThan($first('"entry_translations"'))
             ->and($first('for no key update'))->toBeLessThan($first('"taxonomies"'))
@@ -791,15 +792,14 @@ it('keeps the categories and its own items as it read them until the chunk is st
         ->and($seen['free']('products'))->toBe([$seen['product']]);
 });
 
-it('waits for a category or a post that is being changed, and writes the address from what the change left', function (string $holds, string $address): void {
+it('leaves a chunk whose category or post is being changed, and later writes the address from what the change left', function (string $holds, string $address): void {
+    Queue::fake();
     [$category, $post] = plIn(function (): array {
         $category = plSection('news', 'tin-tuc');
+        $post = plEntry('post', 'bai-mot', $category);
+        app(ChangeSitePermalinks::class)->handle(['news' => ['pattern' => 'category', 'base' => null]]);
 
-        return [$category->id, plEntry('post', 'bai-mot', $category)->id];
-    });
-    $chunk = fn (): mixed => plIn(function (): void {
-        DB::statement("set local lock_timeout = '300ms'");
-        app(ReflowSitePermalinks::class)->chunk(ReflowSitePermalinks::ENTRIES, ['news'], ['news' => ['pattern' => 'category', 'base' => null]], 0);
+        return [$category->id, $post->id];
     });
 
     $admin = DB::connection('pgsql_admin');
@@ -812,7 +812,9 @@ it('waits for a category or a post that is being changed, and writes the address
             $admin->table('entries')->where('id', $post)->lockForUpdate()->value('id');
             $admin->table('entry_translations')->where('entry_id', $post)->update(['slug' => 'bai-moi']);
         }
-        expect($chunk)->toThrow(QueryException::class, 'lock timeout')
+        plFreeQueue();
+        expect(plRun())->toBeFalse()
+            ->and(plDelayed())->toBeTrue()
             ->and(plRoutes(1))->toHaveKey('/bai-mot');
         $admin->commit();
     } finally {
@@ -821,12 +823,63 @@ it('waits for a category or a post that is being changed, and writes the address
         }
     }
 
-    $chunk();
-    expect(plRoutes(1))->toHaveKey($address)->not->toHaveKey('/bai-mot');
+    plFreeQueue();
+    expect(plRun())->toBeTrue()
+        ->and(plRoutes(1))->toHaveKey($address)->not->toHaveKey('/bai-mot')
+        ->and(plState())->toBeNull();
 })->with([
     'a category' => ['category', '/ban-tin/bai-mot'],
     'a post' => ['post', '/tin-tuc/bai-moi'],
 ]);
+
+it('leaves a chunk with a sub-page while a page above it is being changed', function (): void {
+    [$top, $middle] = plIn(function (): array {
+        $top = plEntry('page', 'gioi-thieu');
+        $middle = plEntry('page', 'doi-ngu', parent: $top);
+        plEntry('page', 'ky-su', parent: $middle);
+
+        return [$top->id, $middle->id];
+    });
+    $chunk = fn (): mixed => plIn(fn (): array => app(ReflowSitePermalinks::class)
+        ->chunk(ReflowSitePermalinks::ENTRIES, ['pages'], ['pages' => ['pattern' => 'nested', 'base' => null]], $middle));
+
+    $admin = DB::connection('pgsql_admin');
+    $admin->beginTransaction();
+    try {
+        $admin->table('entries')->where('id', $top)->lockForUpdate()->value('id');
+        $admin->table('entry_translations')->where('entry_id', $top)->update(['slug' => 've-chung-toi']);
+        expect($chunk)->toThrow(PermalinkChunkBusyException::class);
+        $admin->commit();
+    } finally {
+        if ($admin->transactionLevel() > 0) {
+            $admin->rollBack();
+        }
+    }
+
+    $chunk();
+    expect(plRoutes(1))->toHaveKey('/ve-chung-toi/doi-ngu/ky-su');
+});
+
+/** Whether a run left its chunk for one that starts a little later. */
+function plDelayed(): bool
+{
+    return Queue::pushed(ReflowPermalinks::class, static fn (ReflowPermalinks $job): bool => $job->delay === ReflowPermalinks::BUSY_PAUSE)->isNotEmpty();
+}
+
+it('lets the operator command try a chunk again after a pause', function (): void {
+    Sleep::fake();
+    $post = plIn(fn (): int => plEntry('post', 'bai-mot', plSection('news', 'tin-tuc'))->id);
+    $admin = DB::connection('pgsql_admin');
+    $admin->beginTransaction();
+    $admin->table('entries')->where('id', $post)->lockForUpdate()->value('id');
+    Sleep::whenFakingSleep(static fn () => $admin->transactionLevel() > 0 ? $admin->rollBack() : null);
+
+    $summary = app(ReflowSitePermalinks::class)->handle(1);
+
+    Sleep::assertSleptTimes(1);
+    expect(array_column($summary, 'status'))->toBe(['unchanged'])
+        ->and(plIn(fn (): string => (string) DB::scalar("select current_setting('lock_timeout')")))->toBe('0');
+});
 
 it('holds no category and no item while it only shows what the operator command would do', function (bool $dryRun): void {
     plIn(function (): void {
