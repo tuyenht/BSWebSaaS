@@ -49,7 +49,10 @@
         </div>
         <div>
             <h1 class="auth-title auth-step-title">{{ __('auth.step2_title') }}</h1>
-            <p class="auth-step-sub">{{ $sub }}</p>
+            {{-- the line says how to pass the step: once it is passed there is no code left to ask for --}}
+            @if (! in_array($phase, ['offer', 'done'], true))
+                <p class="auth-step-sub">{{ $sub }}</p>
+            @endif
         </div>
 
         @if ($phase === 'done')

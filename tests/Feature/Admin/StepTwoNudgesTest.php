@@ -133,6 +133,27 @@ it('reminds a member who came in by the emailed code to turn on the authenticato
         ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
 });
 
+it('stops saying how to pass the step once the step is passed', function (string $by): void {
+    [$user, $secret] = $by === 'app' ? ndAppMember(1) : [ndSiteMember(User::factory()->create()), ''];
+    ndStage($user);
+    // while the code is asked for, the line under the heading says which one
+    Livewire::test($by === 'app' ? TwoFactorChallenge::class : EmailOtpChallenge::class)
+        ->assertSet('phase', 'code')
+        ->assertSeeHtml('class="auth-step-sub"');
+
+    // passed: the reminder, then «opening the admin», both without a line that still asks for a code
+    ($by === 'app' ? ndPassApp($user, $secret) : ndPassEmail($user))
+        ->assertSet('phase', 'offer')
+        ->assertSee(__('auth.step2_done'))
+        ->assertDontSeeHtml('class="auth-step-sub"')
+        ->call('offerLater')
+        ->assertSet('phase', 'done')
+        // the answer that leaves the page draws nothing: ask for the drawing itself
+        ->call('$refresh')
+        ->assertSee(__('auth.step2_opening'))
+        ->assertDontSeeHtml('class="auth-step-sub"');
+})->with(['app', 'email']);
+
 it('hands the reminder that stays on screen the form token of the new session', function (string $by): void {
     session()->regenerateToken();
     $before = session()->token();
