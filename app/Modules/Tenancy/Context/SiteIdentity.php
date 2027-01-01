@@ -257,7 +257,7 @@ final readonly class SiteIdentity
     {
         $filled = [];
         foreach ($values as $key => $value) {
-            if ($value !== null && $value !== [] && ! (is_string($value) && trim($value) === '')) {
+            if ($value !== null && $value !== [] && ! (is_string($value) && mb_trim($value) === '')) {
                 $filled[(string) $key] = $value;
             }
         }
