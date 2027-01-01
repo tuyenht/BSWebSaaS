@@ -139,6 +139,14 @@ export function keepPostTags(root) {
     if (!root?.querySelectorAll) {
         return;
     }
+    // before any element goes: one that is taken out is still there for whoever holds it
+    for (const el of [root, ...root.querySelectorAll('*')]) {
+        for (const { name } of [...el.attributes ?? []]) {
+            if (ACTS.test(name)) {
+                el.removeAttribute(name);
+            }
+        }
+    }
     for (const el of root.querySelectorAll(GONE)) {
         if (!el.matches(OURS)) {
             el.remove();
@@ -185,13 +193,6 @@ export function keepPostTags(root) {
         }
         unwrap(el);
     }
-    for (const el of root.querySelectorAll('*')) {
-        for (const { name } of [...el.attributes]) {
-            if (ACTS.test(name)) {
-                el.removeAttribute(name);
-            }
-        }
-    }
 }
 
 // What a pasted element keeps of one of its attributes, null for nothing: its address, and what the steps after this
@@ -221,7 +222,8 @@ export function pastedText(text, doc = globalThis.document) {
     box.innerHTML = text;
     keepPostTags(box);
     // a card is known by its attributes, so all are judged before any goes
-    const judged = [...box.querySelectorAll('*')].map((el) => [el, [...el.attributes].map(({ name, value }) => [name, value, pastedValue(el, name, value)])]);
+    // (the engine edits the text it gets by patterns, so no value holds what looks like a tag)
+    const judged = [...box.querySelectorAll('*')].map((el) => [el, [...el.attributes].map(({ name, value }) => [name, value, pastedValue(el, name, value)?.replace(/</g, '%3C').replace(/>/g, '%3E') ?? null])]);
     for (const [el, attrs] of judged) {
         for (const [name, value, keep] of attrs) {
             if (keep === null) {
@@ -231,6 +233,8 @@ export function pastedText(text, doc = globalThis.document) {
             }
         }
     }
+    // no browser shows the words in a frame, and one without an address shows nothing
+    box.querySelectorAll('iframe').forEach((el) => (el.getAttribute('src') ? el.replaceChildren() : el.remove()));
     const walker = box.ownerDocument.createTreeWalker(box, 128); // comments
     const notes = [];
     while (walker.nextNode()) {

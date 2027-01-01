@@ -174,7 +174,7 @@ test('the clipboard’s text is read outside the page, and nothing in it runs', 
     };
     const out = pastedText('<p onclick="a()">Một</p><img src="https://b.test/a.png" onerror="a()"><iframe srcdoc="<p>x</p>"></iframe>', doc);
     doc.createElement = create;
-    assert.equal(out, '<p>Một</p><img src="https://b.test/a.png"><iframe></iframe>');
+    assert.equal(out, '<p>Một</p><img src="https://b.test/a.png">');
     assert.deepEqual(made, []);
     assert.equal(pastedText('1 < 2 & 3', doc), '1 < 2 & 3');
 });
@@ -185,7 +185,7 @@ test('of a pasted tag only its address comes in, and what the next steps read', 
     const plain = (html) => pastedText(html, doc);
     assert.equal(plain(`<p ${ACTING} class="d" id="e" style="position:fixed;color:red" tabindex="0" contenteditable="false" data-rte-cmd="undo">Một</p>`), '<p>Một</p>');
     assert.equal(plain(`<a href="https://c.test/" target="_top" ping="https://b.test/" ${ACTING}>Hai</a><img src="a.png" srcset="b.png 2x" usemap="#m">`), '<a href="https://c.test/">Hai</a><img src="a.png">');
-    assert.equal(plain('<a href=" java\tscript:a()">Ba</a><a href="vbscript:a">Bốn</a><iframe src="data:text/html,a"></iframe>'), '<a>Ba</a><a>Bốn</a><iframe></iframe>');
+    assert.equal(plain('<a href=" java\tscript:a()">Ba</a><a href="vbscript:a">Bốn</a><iframe src="data:text/html,a"></iframe>'), '<a>Ba</a><a>Bốn</a>');
     assert.equal(plain('<a href="mailto:a@b.test">Năm</a><img src="data:image/png;base64,AA==">'), '<a href="mailto:a@b.test">Năm</a><img src="data:image/png;base64,AA==">');
     // Word's lists, the wrapper of Google Docs, and a video
     assert.equal(plain('<p style="color:red;mso-list:l0 level1 lfo1;position:fixed">A</p>'), '<p style="mso-list:l0 level1 lfo1">A</p>');
@@ -204,6 +204,22 @@ test('a changed source leaves no attribute that acts', async () => {
     (await engine()).value = `<p ${ACTING} style="color:red">Một</p>`;
     await wait();
     assert.equal(area.body.innerHTML, '<p style="color:red">Một</p>');
+});
+
+test('an element that goes loses its acting attributes too, and so does the one that is cleaned', () => {
+    const box = doc.createElement('div');
+    box.innerHTML = `<details ${ACTING}>A</details><video ${ACTING}></video><section ${ACTING}><p>B</p></section>`;
+    const all = [box, ...box.querySelectorAll('*')];
+    box.setAttribute('onclick', 'a()');
+    keepPostTags(box);
+    assert.deepEqual(all.flatMap((el) => [...el.attributes].map(({ name }) => name)), []);
+    assert.equal(box.innerHTML, '<p>A</p><p>B</p>');
+});
+
+test('a pasted frame comes in empty or not at all, and no kept value holds what looks like a tag', () => {
+    assert.equal(pastedText(`<iframe src="${YT}"><p>A</p></iframe>`, doc), `<iframe src="${YT}"></iframe>`);
+    assert.equal(pastedText('<p>A</p><iframe src="javascript:a()"></iframe><iframe></iframe>', doc), '<p>A</p>');
+    assert.equal(pastedText('<a href="https://c.test/<b>?q=1">A</a><img src="a<b>.png">', doc), '<a href="https://c.test/%3Cb%3E?q=1">A</a><img src="a%3Cb%3E.png">');
 });
 
 test('when none of the copied tags can stay, its words come in', async () => {
