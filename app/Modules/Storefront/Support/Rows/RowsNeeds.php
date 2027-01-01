@@ -23,12 +23,14 @@ final readonly class RowsNeeds
      * @param  list<string>  $files  the media ulids of the files they open, in upper case
      * @param  array<string, string>  $blocks  item id → the ulid of the shared block it shows
      * @param  array<string, string>  $forms  item id → the ulid of the form it shows
+     * @param  bool  $products  the groups of products are listed
      */
-    private function __construct(public array $menus, public array $pictures, public array $pages, public array $files, public array $blocks, public array $forms) {}
+    private function __construct(public array $menus, public array $pictures, public array $pages, public array $files, public array $blocks, public array $forms, public bool $products) {}
 
     public static function of(?ChromeRows ...$parts): self
     {
         $menus = $pictures = $pages = $files = $blocks = $forms = [];
+        $products = false;
         foreach ($parts as $part) {
             $policies = $part->copyright->links ?? '';
             if ($policies !== '') {
@@ -42,6 +44,8 @@ final readonly class RowsNeeds
                 $blocks[$item->id] = $item->pick;
             } elseif ($item->type === ItemType::Form) {
                 $forms[$item->id] = $item->pick;
+            } elseif ($item->type === ItemType::Categories) {
+                $products = true;
             }
             foreach ($item->pics as $picture) {
                 $pictures[] = strtoupper($picture);
@@ -58,7 +62,7 @@ final readonly class RowsNeeds
 
         [$menus, $pictures, $pages, $files] = array_map(static fn (array $list): array => array_values(array_unique($list)), [$menus, $pictures, $pages, $files]);
 
-        return new self($menus, $pictures, $pages, $files, $blocks, $forms);
+        return new self($menus, $pictures, $pages, $files, $blocks, $forms, $products);
     }
 
     /**
@@ -73,7 +77,7 @@ final readonly class RowsNeeds
 
         return new self(
             $this->menus, $this->pictures, array_values(array_unique([...$this->pages, ...$page])),
-            array_values(array_unique([...$this->files, ...($file === null ? [] : [$file])])), $this->blocks, $this->forms,
+            array_values(array_unique([...$this->files, ...($file === null ? [] : [$file])])), $this->blocks, $this->forms, $this->products,
         );
     }
 

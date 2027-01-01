@@ -1,21 +1,28 @@
 <?php
 
+use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\RouteSync;
+use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\Rows\RowTemplates;
 use App\Modules\Theme\Chrome\Rows\SiteFacts;
 use App\Modules\Theme\Chrome\Rows\TemplateFitter;
+use App\Modules\Theme\Chrome\StorefrontChrome;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Tests\Fixtures\StorefrontCards;
@@ -93,6 +100,25 @@ function rhSite(string $host, bool $rich = true, int $links = 4): array
 function rhSetting(string $group, string $key, array $value): void
 {
     SiteSetting::query()->updateOrCreate(['group_name' => $group, 'key' => $key], ['value' => $value]);
+}
+
+/** Gives a website a product list with two groups. */
+function rhProducts(int $siteId): void
+{
+    app(Tenancy::class)->enter($siteId, function (): void {
+        SiteModule::query()->updateOrCreate(['module_key' => 'catalog'], ['enabled' => true]);
+        $root = null;
+        foreach (['san-pham' => 'Sản phẩm', 'may-cua' => 'Máy cưa', 'may-tien' => 'Máy tiện'] as $slug => $name) {
+            $group = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'parent_id' => $root?->id, 'position' => 0]);
+            $group->translations()->create(['locale' => 'vi', 'name' => $name, 'slug' => $slug]);
+            app(TaxonomyPaths::class)->refreshBranch($group->id);
+            app(RouteSync::class)->syncTaxonomy($group, 'vi', $slug);
+            $root ??= $group;
+        }
+        ContentSection::query()->updateOrCreate(['key' => 'products'], ['label' => 'Sản phẩm', 'entry_type' => 'post', 'taxonomy_id' => $root->id]);
+        Product::query()->create(['status' => 'published', 'published_at' => now()])
+            ->translations()->create(['locale' => 'vi', 'name' => 'Sản phẩm 1', 'slug' => 'sp-1']);
+    });
 }
 
 /** @param array<string, mixed> $settings the storefront settings by key */
@@ -235,7 +261,11 @@ it('shows a group of links along the row, a button, a picture and the text size'
     ]]])]);
 
     expect(rhTop($site['host']))->toMatch('~sf-rw__links--row".*?Bảo hành~s')->toContain('alt="Chứng nhận"')
-        ->toMatch('~<a class="sf-rw__btn sf-rw__btn--solid" href="[^"]*/lien-he-mau">~')->toContain('data-fs-toggle');
+        ->toMatch('~<a class="sf-rw__btn sf-rw__btn--solid" href="[^"]*/lien-he-mau" *>~')->toContain('data-fs-toggle');
+    // a page opens in the size the visitor chose, where the header offers one
+    expect((string) $this->get('http://'.$site['host'].'/lien-he-mau')->getContent())->toContain(StorefrontChrome::TEXT_SIZE_BOOT);
+    rhSave($site['id'], ['header' => rhHeader([['cells' => [[['t' => 'logo']], [], []]]])]);
+    expect((string) $this->get('http://'.$site['host'].'/lien-he-mau')->getContent())->not->toContain(StorefrontChrome::TEXT_SIZE_BOOT);
 });
 
 it('puts the saved items under the links of the phone menu, in their order', function (): void {
@@ -253,7 +283,7 @@ it('offers the call once where the bar at the foot of a phone has it', function 
     $header = rhHeader([['cells' => [[['t' => 'phone']], [], []]]], [[['t' => 'burger']], [['t' => 'logo']], [['t' => 'phone']]], [['t' => 'phone'], ['t' => 'email']]);
     rhSave($site['id'], ['header' => $header]);
     expect(rhTop($site['host']))->toContain('sf-drawer__call')->not->toContain('sf-rw__calls');
-    rhSave($site['id'], ['floating_contact' => ['enabled' => true, 'layout' => 'bar', 'phone' => '0901 234 567']]);
+    rhSave($site['id'], ['floating_contact' => ['enabled' => true, 'theme' => 'horizontal', 'position' => 'right', 'channels' => [['key' => 'phone', 'on' => true, 'value' => '0901234567']]]]);
     expect(rhTop($site['host']))->toContain('sf-rw__calls')->not->toContain('sf-drawer__call');
 });
 
@@ -273,6 +303,7 @@ it('shows the notice up to the end of its last day where the website is, and kee
     $left = [];
     foreach (['day before' => '2027-02-19 10:00', 'last minute' => '2027-02-20 23:59', 'next day' => '2027-02-21 00:00'] as $when => $at) {
         $this->travelTo(CarbonImmutable::parse($at, 'Asia/Ho_Chi_Minh'));
+        app()->forgetInstance(PageEndTime::class);
         $html = rhTop($site['host']);
         $left[$when] = [str_contains($html, 'Nghỉ lễ đến hết tuần'), app(PageEndTime::class)->secondsLeft()];
     }
@@ -314,4 +345,38 @@ it('reads what header and footer point at once for both', function (): void {
     rhSave($site['id'], ['footer' => ['rows_version' => 1, 'rows' => [['id' => 'f1', 'cells' => [[['id' => 'f2', ...$button], ['id' => 'f3', ...$strip]], [['id' => 'f4', 't' => 'menu', 'pick' => 'g1']]]]]]]);
 
     expect(['header' => $header - $plain, 'with footer' => $count() - $plain])->toBe(['header' => 2, 'with footer' => 2]);
+});
+
+it('lists the product groups from one button, and looks them up only for an item some screen shows', function (): void {
+    $site = rhSite('nhom-hang.platform.test');
+    rhProducts($site['id']);
+    $header = static fn (string $dev): array => rhHeader([
+        ['cells' => [[['t' => 'logo']], [], [['t' => 'nav']]]],
+        ['dev' => 'desk', 'cells' => [[['t' => 'cats', 'dev' => $dev], ['t' => 'email']], [], []]],
+    ], more: ['drawer_products' => false]);
+    $read = function () use ($site): array {
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $html = rhTop($site['host']);
+        $queries = implode("\n", array_column(DB::getQueryLog(), 'query'));
+        DB::disableQueryLog();
+
+        return [$html, $queries];
+    };
+    rhSave($site['id'], ['header' => $header('all')]);
+    [$html, $queries] = $read();
+    expect($html)->toMatch('~<summary class="sf-rw__btn">.*?Máy cưa.*?Máy tiện~s')->and($queries)->toContain('nlevel(root.path)');
+    rhSave($site['id'], ['header' => $header('phone')]);
+    [$html, $queries] = $read();
+    expect($html)->not->toContain('Máy cưa')->toContain('lienhe@mau.test')->and($queries)->not->toContain('nlevel(root.path)');
+});
+
+it('does not count an item no screen shows: the call and the quote button keep their place', function (): void {
+    $site = rhSite('khong-hien.platform.test');
+    app(Tenancy::class)->enter($site['id'], fn () => MenuAssignment::query()->where('region_key', 'primary')->delete());
+    $button = ['t' => 'btn', 'dev' => 'phone', 'text' => ['vi' => 'Nút bị ẩn'], 'do' => ['k' => 'page', 'page' => $site['page']]];
+    rhSave($site['id'], ['header' => rhHeader([['cells' => [[['t' => 'logo']], [['t' => 'phone', 'dev' => 'phone'], $button], [['t' => 'nav']]]]])]);
+
+    expect(rhTop($site['host']))->not->toContain('Nút bị ẩn')
+        ->toMatch('~sf-rw__side--r.*?href="tel:.*?sf-rw__btn~s');
 });

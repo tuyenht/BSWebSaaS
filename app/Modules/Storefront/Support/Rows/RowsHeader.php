@@ -78,9 +78,10 @@ final readonly class RowsHeader
 
     /**
      * `wide`: the menu needs a screen of 1280px, and the phone row stays up to there. `drawerLanguages`:
-     * the phone menu lists the languages the way it does on a website without rows.
+     * the phone menu lists the languages the way it does on a website without rows. `size`: the text size is offered
+     * somewhere, so a page opens in the one the visitor chose.
      *
-     * @return array{notice: array{style: string, text: string, to: array<string, mixed>|null}|null, rows: list<HeaderRow>, phone: HeaderRow|null, drawer: list<HeaderItem>, drawerLanguages: bool, wide: bool, sticky: bool, opens: bool, panel: bool}
+     * @return array{notice: array{style: string, text: string, to: array<string, mixed>|null}|null, rows: list<HeaderRow>, phone: HeaderRow|null, drawer: list<HeaderItem>, drawerLanguages: bool, wide: bool, sticky: bool, opens: bool, panel: bool, size: bool}
      */
     public function print(ChromeRows $rows, ?ChromeNotice $notice): array
     {
@@ -97,6 +98,7 @@ final readonly class RowsHeader
         }
         $phone = $rows->phoneRow === null ? null : $this->row($rows->phoneRow, 'phone', $rows, $opens)[0];
         $all = [...$printed, ...($phone === null ? [] : [$phone])];
+        $views = array_column([...array_merge(...array_column(array_merge(...array_column($all, 'cells')), 'items')), ...$drawer], 'view');
 
         return [
             'notice' => $notice === null ? null : ['style' => RowTones::style($notice->bg, $this->roles), 'text' => $notice->text, 'to' => $this->opens($notice)],
@@ -107,7 +109,8 @@ final readonly class RowsHeader
             'wide' => $wide,
             'sticky' => in_array(true, array_column($all, 'sticky'), true),
             'opens' => $opens,
-            'panel' => $this->search !== null && in_array('theme::partials.sf-search-button', array_column(array_merge(...array_column(array_merge(...array_column($all, 'cells')), 'items')), 'view'), true),
+            'panel' => $this->search !== null && in_array('theme::partials.sf-search-button', $views, true),
+            'size' => array_intersect($views, ['theme::partials.rows.items.size', 'theme::partials.drawer-size']) !== [],
         ];
     }
 
@@ -122,8 +125,8 @@ final readonly class RowsHeader
         foreach ($row->cells as $index => $stored) {
             $items = [];
             foreach ($stored as $item) {
-                // a row with the logo or the menu is never on a phone, and the phone row is only there
-                if (($main && $item->dev === 'phone') || ($item->type === ItemType::Burger && ! $opens)) {
+                // an item no screen shows is left out: a row with the logo or the menu is for computers only
+                if (! RowsNeeds::shown($row, $item) || ($item->type === ItemType::Burger && ! $opens)) {
                     continue;
                 }
                 $one = $this->item($item, $place, $row->bg, $dark, $index === 2, $rows);
@@ -316,12 +319,16 @@ final readonly class RowsHeader
         return new ChromeItem('', $type, 'all', null, null, $text, $do, null, $pick, [], [], false, false);
     }
 
-    /** @param  list<ChromeRow>  $rows */
+    /**
+     * Whether some screen shows an item of these kinds.
+     *
+     * @param  list<ChromeRow>  $rows
+     */
     private static function holds(array $rows, ItemType ...$types): bool
     {
         foreach ($rows as $row) {
             foreach (array_merge(...$row->cells) as $item) {
-                if (in_array($item->type, $types, true)) {
+                if (in_array($item->type, $types, true) && RowsNeeds::shown($row, $item)) {
                     return true;
                 }
             }

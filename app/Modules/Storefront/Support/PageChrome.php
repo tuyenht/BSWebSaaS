@@ -23,7 +23,6 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Chrome\FloatingContact;
 use App\Modules\Theme\Chrome\Rows\ChromeNotice;
 use App\Modules\Theme\Chrome\Rows\ChromeRows;
-use App\Modules\Theme\Chrome\Rows\ItemType;
 use App\Modules\Theme\Chrome\SiteVerification;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Chrome\TrialNotices;
@@ -111,7 +110,7 @@ final readonly class PageChrome
         // The phone menu's product tab (null: no tab). Read only when the header has a phone menu to put it in.
         $hasDrawer = ($menus['handheld'] ?? []) !== [] || ($menus['primary'] ?? []) !== [];
         $wantsTab = $header !== null && $header['drawer_products'] && $hasDrawer;
-        $products = $wantsTab || in_array(ItemType::Categories, array_column(array_merge(...array_merge(...array_column($headerRows->rows ?? [], 'cells'))), 'type'), true)
+        $products = $wantsTab || $rowsNeeds->products
             ? app(DrawerProducts::class)->tree($locale, $default, $requestPath)
             : null;
         $drawerProducts = $wantsTab ? $products : null;
