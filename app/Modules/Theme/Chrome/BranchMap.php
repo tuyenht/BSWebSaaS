@@ -7,18 +7,20 @@ namespace App\Modules\Theme\Chrome;
 use App\Modules\Media\Services\MediaLibraryUrls;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
+use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Theming\StorefrontSettings;
 
 /**
- * The branches and factories of the site (the `storefront.footer.factories` list, read through
- * StorefrontChrome::branches) shaped for the pages that draw them: a map with a chooser beside a
- * form, and a list of cards. Every map address is built here from fixed Google Maps templates and
+ * The places of the site (SitePlaces: the head office and the branches) shaped for the pages that
+ * draw them: a map with a chooser beside a form, and a list of cards. Every map address is built here from fixed Google Maps templates and
  * the stored text or coordinates, each value through rawurlencode; an address typed by an author is
  * never stored or printed, so there is no raw iframe address to inject into. The settings are the
- * request's one memoized read, so a page that only draws the map adds no query; the cards add one
+ * request's one memoized read and the identity is the one the page's chrome read, so a page that only draws the map adds no query; the cards add one
  * (their pictures, in one batched lookup).
+ *
+ * @phpstan-import-type Place from SitePlaces
  */
 final readonly class BranchMap
 {
@@ -31,21 +33,23 @@ final readonly class BranchMap
 
     public function __construct(
         private StorefrontSettings $settings,
+        private SiteIdentity $identity,
         private SiteLocale $locales,
         private MediaLibraryUrls $media,
     ) {}
 
     /**
-     * The branches that can be shown on a map (a search text or a coordinate pair), each with its
+     * The places that can be shown on a map (a search text or a coordinate pair), each with its
      * three map addresses and `tel`, the link that dials its own number (null: the caller uses the company's,
-     * callLink()). Pure but for the settings read (memoized per request): no query of its own.
+     * callLink()).
      *
+     * @param  string  $pick  SitePlaces: allhq, all, hq or the key of one place
      * @return list<array{title: string, short: string, full_name: string, locality: string, area: string|null, role: string|null, address: string|null, tel: string|null, approximate: bool, embed: string, dir: string, open: string}>
      */
-    public function places(string $locale): array
+    public function places(string $locale, string $pick = 'allhq'): array
     {
         $places = [];
-        foreach ($this->branches($locale) as $branch) {
+        foreach ($this->of($pick, $locale) as $branch) {
             $urls = self::urls($branch, $locale);
             if ($urls === null) {
                 continue;
@@ -70,11 +74,12 @@ final readonly class BranchMap
      * The branches for a list of cards, each with its picture (one lookup for all of them, none when no
      * branch has one).
      *
+     * @param  string  $pick  SitePlaces: allhq, all, hq or the key of one place
      * @return list<array{key: string|null, title: string, full_name: string, locality: string, area: string|null, role: string|null, address: string|null, image: string|null, srcset: string|null, alt: string, width: int, height: int}>
      */
-    public function cards(string $locale): array
+    public function cards(string $locale, string $pick = 'all'): array
     {
-        $branches = $this->branches($locale);
+        $branches = $this->of($pick, $locale);
         $resolved = $this->media->resolve(array_column($branches, 'image_media_id'), self::CARD_WIDTH, self::CARD_SRCSET_WIDTHS);
 
         $cards = [];
@@ -102,9 +107,9 @@ final readonly class BranchMap
     }
 
     /** How many cards cards() gives, without looking up their pictures: no query of its own. */
-    public function count(string $locale): int
+    public function count(string $locale, string $pick = 'all'): int
     {
-        return count($this->branches($locale));
+        return count($this->of($pick, $locale));
     }
 
     /**
@@ -161,15 +166,18 @@ final readonly class BranchMap
         ];
     }
 
-    /**
-     * @return list<array{key: string|null, title: string, full_name: string|null, locality: string|null, area: int|null, name: string|null, address: string|null, phone: string|null, map_url: string|null, map_query: string|null, lat: float|null, lng: float|null, approximate: bool, image_media_id: int|null}>
-     */
-    private function branches(string $locale): array
+    /** @return list<Place> */
+    private function of(string $pick, string $locale): array
     {
         /** @var list<string> $mapHosts */
         $mapHosts = config('cms.map_hosts', []);
+        $business = match (true) {
+            $pick !== 'hq' && $pick !== 'allhq' => null,
+            request()->attributes->has('sf_brand') => request()->attributes->get('sf_brand'),   // the page's chrome has read it
+            default => $this->identity->for($locale),
+        };
 
-        return StorefrontChrome::branches($this->settings->get('storefront', 'footer'), $locale, $this->locales->default(), $mapHosts);
+        return SitePlaces::of($this->settings->get('storefront', 'footer'), is_array($business) ? $business : null, $pick, $locale, $this->locales->default(), $mapHosts);
     }
 
     /** The chooser's short name: the full name up to its dash ("Nhà máy 1 – Xuân Sơn" reads "Nhà máy 1"), else the title. */

@@ -7708,7 +7708,7 @@
     "admin.gs.hint.wardId": "Only the wards and communes of :province are listed.",
     "admin.gs.hint.wardFirst": "Choose the province/city first — the list of wards and communes appears next.",
     "admin.gs.hint.address_line": "Only the house number, street or area. The ward/commune and province/city are chosen in the two fields above.",
-    "admin.gs.hint.address_label": "Shown with the address in the footer. Left empty, it says “:name”.",
+    "admin.gs.hint.address_label": "Shown with the address in the footer and on the map. Left empty, it says “:name”.",
     "admin.gs.hint.hours_note": "A line visitors read with the opening hours — one version per language.",
     "admin.gs.hint.timezone": "Scheduled posts, notification times and the activity log use this time zone. Vietnam time by default.",
     "admin.gs.hint.dateFormat": "A multilingual website should keep “Automatic”: the Vietnamese version shows 31/12/2026, the English one Dec 31, 2026, the Japanese one 2026年12月31日.",

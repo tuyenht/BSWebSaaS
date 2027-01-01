@@ -7708,7 +7708,7 @@
     "admin.gs.hint.wardId": "Chỉ hiện phường, xã thuộc :province.",
     "admin.gs.hint.wardFirst": "Chọn Tỉnh/Thành phố trước — danh sách phường, xã hiện ra sau.",
     "admin.gs.hint.address_line": "Chỉ ghi số nhà, tên đường hoặc khu. Phường/Xã và Tỉnh/Thành phố chọn ở hai ô bên trên.",
-    "admin.gs.hint.address_label": "Hiện trên thẻ địa chỉ ở chân trang. Để trống thì ghi «:name».",
+    "admin.gs.hint.address_label": "Hiện trên thẻ địa chỉ ở chân trang và bản đồ. Để trống thì ghi «:name».",
     "admin.gs.hint.hours_note": "Dòng chữ khách đọc kèm giờ làm việc — mỗi ngôn ngữ một bản.",
     "admin.gs.hint.timezone": "Giờ hẹn đăng bài, giờ trên thông báo và nhật ký tính theo múi giờ này. Mặc định giờ Việt Nam.",
     "admin.gs.hint.dateFormat": "Website nhiều ngôn ngữ nên để “Tự động”: bản Việt hiện 31/12/2026, bản Anh hiện Dec 31, 2026, bản Nhật hiện 2026年12月31日.",
