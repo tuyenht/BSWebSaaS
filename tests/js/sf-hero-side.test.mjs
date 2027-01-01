@@ -1,0 +1,86 @@
+// The list beside the home slider (resources/js/sf-hero-side.js), in a DOM without a browser:
+// `node --test tests/js/sf-hero-side.test.mjs`.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { JSDOM } from 'jsdom';
+
+let load = 0;
+
+const html = `<nav data-sf-side>
+    <button type="button" data-sf-side-toggle aria-expanded="false">Danh mục</button>
+    <ul>
+        <li class="sf-hc__row" data-sf-side-row id="a"><a class="sf-hc__link" href="#a">A</a><div class="sf-hc__sub"><a href="#a1" id="a1">A1</a></div></li>
+        <li class="sf-hc__row" data-sf-side-row id="b"><button type="button" class="sf-hc__link">B</button><div class="sf-hc__sub"><a href="#b1">B1</a></div></li>
+        <li class="sf-hc__row sf-hc__row--more" id="c"><a class="sf-hc__link" href="#c">C</a></li>
+        <li class="sf-hc__row"><button type="button" class="sf-hc__link" data-sf-side-all>Tất cả</button></li>
+    </ul>
+</nav><p id="out">x</p>`;
+
+async function start(wide) {
+    const dom = new JSDOM(`<!doctype html><body>${html}</body>`);
+    globalThis.window = dom.window;
+    dom.window.matchMedia = () => ({ matches: wide });
+    globalThis.document = dom.window.document;
+    await import(`../../resources/js/sf-hero-side.js?run=${++load}`);
+    const $ = (q) => dom.window.document.querySelector(q);
+    const fire = (el, type, init = {}) => {
+        const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
+        Object.assign(event, init);
+        el.dispatchEvent(event);
+        return event;
+    };
+    return { $, fire };
+}
+
+test('the phone button folds and unfolds the list', async () => {
+    const { $, fire } = await start(false);
+    fire($('[data-sf-side-toggle]'), 'click');
+    assert.equal($('[data-sf-side-toggle]').getAttribute('aria-expanded'), 'true');
+    fire($('[data-sf-side-toggle]'), 'click');
+    assert.equal($('[data-sf-side-toggle]').getAttribute('aria-expanded'), 'false');
+});
+
+test('a phone follows a link at the first tap and folds the rows of a heading', async () => {
+    const { $, fire } = await start(false);
+    fire($('#a .sf-hc__link'), 'pointerdown', { pointerType: 'touch' });
+    assert.equal(fire($('#a .sf-hc__link'), 'click').defaultPrevented, false);
+    fire($('#b .sf-hc__link'), 'click');
+    assert.equal($('#b').classList.contains('is-folded'), true);
+    assert.equal($('#b .sf-hc__link').getAttribute('aria-expanded'), 'false');
+});
+
+test('on a wide touch screen the first tap opens the row, the second follows it', async () => {
+    const { $, fire } = await start(true);
+    const link = $('#a .sf-hc__link');
+    fire(link, 'pointerdown', { pointerType: 'touch' });
+    assert.equal(fire(link, 'click').defaultPrevented, true);
+    assert.equal($('#a').classList.contains('is-open'), true);
+    assert.equal(fire(link, 'click').defaultPrevented, false);
+    fire($('#b .sf-hc__link'), 'click');
+    assert.equal($('#a').classList.contains('is-open'), false);
+    assert.equal($('#b').classList.contains('is-open'), true);
+    fire($('#out'), 'pointerdown', { pointerType: 'touch' });
+    assert.equal($('#b').classList.contains('is-open'), false);
+});
+
+test('a mouse click follows the link at once', async () => {
+    const { $, fire } = await start(true);
+    fire($('#a .sf-hc__link'), 'pointerdown', { pointerType: 'mouse' });
+    assert.equal(fire($('#a .sf-hc__link'), 'click').defaultPrevented, false);
+});
+
+test('Esc closes the panel and gives the focus back to its row', async () => {
+    const { $, fire } = await start(true);
+    $('#a1').focus();
+    fire($('#a1'), 'keydown', { key: 'Escape' });
+    assert.equal($('#a').classList.contains('is-shut'), true);
+    assert.equal(document.activeElement, $('#a .sf-hc__link'));
+});
+
+test('the rest of a long menu opens in place, with the focus on its first row', async () => {
+    const { $, fire } = await start(true);
+    fire($('[data-sf-side-all]'), 'click');
+    assert.equal($('[data-sf-side]').classList.contains('is-all'), true);
+    assert.equal($('[data-sf-side-all]'), null);
+    assert.equal(document.activeElement, $('#c .sf-hc__link'));
+});

@@ -18,6 +18,8 @@
     that holds something is drawn too (blank), so a slide just added can be shown and each card in
     «Nội dung» finds its slide; «Ảnh n/N» counts the slides drawn, every slide of the list until
     five hold something. A list with nothing in any slide still draws nothing.
+    A block that asks for a list of links (`$side`, HeroSliderComponent) or holds advertising photos puts them
+    beside the slides in one row of equal height (.sf-hs, sf-hero-side.css); any other block draws the band alone.
 --}}
 @php
     $sfSlides = [];
@@ -54,8 +56,33 @@
     $sfAutoplay = \App\Modules\Theme\Components\SectionProps::clampInt($props, 'autoplay', 0, 15, 0);
     $sfInterval = $sfCount > 1 && $sfAutoplay > 0 && ! $sfBuilder ? max(5, $sfAutoplay) * 1000 : 0;
     $sfOverlay = \App\Modules\Theme\Components\SectionProps::clampInt($props, 'overlay', 55, 80, 60);
+    $sfSide = $side ?? null;
+    $sfAds = [];
+    foreach (array_slice((array) ($props['ads'] ?? []), 0, \App\Modules\Theme\Components\SectionProps::SLIDER_ADS_MAX) as $sfAd) {
+        $sfAd = (array) $sfAd;
+        $sfAdRaw = is_string($sfAd['image_url'] ?? null) ? $sfAd['image_url'] : null;
+        $sfAdImage = \App\Modules\Shared\Support\SafeLink::href($sfAdRaw);
+        // a photo not chosen yet keeps its place in the builder only
+        if ($sfAdImage !== null || $sfBuilder) {
+            $sfAds[] = ['image' => $sfAdImage, 'raw' => (string) $sfAdRaw, 'alt' => \App\Modules\Theme\Components\SectionProps::text($sfAd, 'alt'), 'link' => \App\Modules\Theme\Components\ButtonLink::of($sfAd, 'url')];
+        }
+    }
+    $sfBeside = $sfSide !== null || $sfAds !== [];
+    // the slides' own width on each screen (sf-hero-side.css), so the browser picks a photo of that size
+    $sfSizes = match (true) {
+        $sfSide !== null && $sfAds !== [] => '(min-width: 1280px) 768px, (min-width: 1024px) calc(100vw - 512px), (min-width: 768px) calc(100vw - 276px), 100vw',
+        $sfSide !== null => '(min-width: 1280px) 964px, (min-width: 1024px) calc(100vw - 316px), (min-width: 768px) calc(100vw - 276px), 100vw',
+        $sfAds !== [] => '(min-width: 1280px) 1004px, (min-width: 1024px) calc(100vw - 276px), 100vw',
+        default => '100vw',
+    };
 @endphp
 @if ($sfCount > 0)
+@if ($sfBeside)
+<div class="sf-hs sf-container{{ $sfSide !== null ? ' sf-hs--cats' : '' }}{{ $sfAds !== [] ? ' sf-hs--ads' : '' }}{{ \App\Modules\Theme\Components\SectionProps::choice($props, 'cat_side', \App\Modules\Theme\Components\SectionProps::SLIDER_LIST_SIDES) === 'right' ? ' sf-hs--right' : '' }}">
+@if ($sfSide !== null)
+@include('theme::partials.hero-side-list', ['side' => $sfSide, 'title' => \App\Modules\Theme\Components\SectionProps::text($props, 'cat_title')])
+@endif
+@endif
 <section class="sf-slider"@if ($sfCount > 1) data-sf-slider data-interval="{{ $sfInterval }}"@endif aria-roledescription="carousel" aria-label="{{ __('storefront.slider') }}">
 @if ($sfCount > 1)
     <div class="sf-slider__controls" hidden>
@@ -83,7 +110,7 @@
         <div class="sf-slide{{ $sfSlide['image'] === null ? ' sf-slide--plain' : '' }}{{ $sfIndex === 0 ? ' is-active' : '' }}"@if ($sfBuilder) data-pb-slide="{{ (int) $sfSlide['at'] }}"@endif role="group" aria-roledescription="slide" aria-label="{{ __('storefront.slide_of', ['n' => $sfIndex + 1, 'total' => $sfCount]) }}">
 @if ($sfSlide['image'] !== null)
             <div class="sf-slide__media"@if ($sfIndex > 0) hidden @endif>
-                @include('theme::partials.sf-img', ['src' => $sfSlide['image'], 'srcset' => $sfSlide['srcset'], 'sizes' => '100vw', 'w' => 1600, 'h' => 900, 'priority' => $sfIndex === 0 && ! empty($props['_high']) ? 'high' : 'lazy', 'class' => 'sf-slide__img'])
+                @include('theme::partials.sf-img', ['src' => $sfSlide['image'], 'srcset' => $sfSlide['srcset'], 'sizes' => $sfSizes, 'w' => 1600, 'h' => 900, 'priority' => $sfIndex === 0 && ! empty($props['_high']) ? 'high' : 'lazy', 'class' => 'sf-slide__img'])
             </div>
             <div class="sf-slide__overlay" style="opacity:{{ $sfOverlay / 100 }}"></div>
 @endif
@@ -109,4 +136,33 @@
 @endforeach
     </div>
 </section>
+@if ($sfBeside)
+@if ($sfAds !== [])
+<div class="sf-ha">
+@foreach ($sfAds as $sfAd)
+@php
+    $sfAdLink = $sfAd['image'] !== null ? $sfAd['link'] : null;
+    $sfAdTag = $sfAdLink !== null ? 'a' : 'div';
+    $sfAdOpens = match (true) {
+        $sfAdLink === null => '',
+        $sfAdLink['blank'] => ' target="_blank" rel="noopener"',
+        $sfAdLink['download'] => ' download=""',
+        default => '',
+    };
+@endphp
+    <{{ $sfAdTag }} class="sf-ha__item"@if ($sfAdLink !== null) href="{{ $sfAdLink['href'] }}"{!! $sfAdOpens !!}@endif>
+@if ($sfAd['image'] !== null)
+        @include('theme::partials.sf-img', ['src' => $sfAd['image'], 'srcset' => count($sfAds) > 1 ? (($thumbs ?? [])[$sfAd['raw']] ?? null) : (($srcsets ?? [])[$sfAd['raw']] ?? null), 'sizes' => count($sfAds) > 1 ? '(min-width: 1024px) 220px, 50vw' : '(min-width: 1024px) 432px, 100vw', 'w' => 600, 'h' => 600, 'alt' => $sfAd['alt'] !== '' || $sfAdLink === null ? $sfAd['alt'] : __('storefront.ad_photo', ['n' => $loop->iteration]), 'class' => 'sf-ha__img'])
+@if ($sfAdLink !== null && $sfAdLink['blank'])
+        <span class="sr-only"> {{ __('storefront.new_tab') }}</span>
+@endif
+@else
+        <span class="sf-ha__empty">{{ __('storefront.ad_choose', ['n' => $loop->iteration]) }}</span>
+@endif
+    </{{ $sfAdTag }}>
+@endforeach
+</div>
+@endif
+</div>
+@endif
 @endif

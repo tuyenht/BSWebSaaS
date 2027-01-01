@@ -3,6 +3,7 @@
 namespace App\Modules\Cms\Navigation;
 
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\MenuItemTranslation;
@@ -114,6 +115,36 @@ final readonly class MenuResolver
         }
 
         return $this->withPanels($trees, $locale);
+    }
+
+    /**
+     * One menu by its ulid, whatever region it is assigned to (or none): in the page's language, else in the
+     * default one when nothing in it has a label and an address in the page's language. No large panels: the
+     * nodes come without `panel`. An unknown, malformed or foreign ulid gives an empty list (RLS and the
+     * site scope).
+     *
+     * @param  array<string, mixed>  $contact  the site's details in the page's language, for the special links
+     * @return list<array<string, mixed>>
+     */
+    public function one(string $ulid, string $locale, string $defaultLocale, array $contact = []): array
+    {
+        $menu = Menu::query()->where('ulid', strtoupper($ulid))->value('id');
+        if (! is_numeric($menu)) {
+            return [];
+        }
+        $items = MenuItem::query()->where('menu_id', (int) $menu)->with('translations')->orderBy('position')->orderBy('id')->get();
+        if ($items->isEmpty()) {
+            return [];
+        }
+        $now = CarbonImmutable::now();
+        foreach (array_unique([$locale, $defaultLocale]) as $effective) {
+            $tree = $this->buildTree($items, null, $effective, null, request()->getHost(), $this->resolveUrls($items, $effective, $contact), $this->resolveFallbackTitles($items, $effective), 0, $now);
+            if ($tree !== []) {
+                return $tree;
+            }
+        }
+
+        return [];
     }
 
     /**

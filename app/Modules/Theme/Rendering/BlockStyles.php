@@ -26,6 +26,7 @@ final class BlockStyles
     public const array FILES = [
         'resources/css/sf-hero.css' => ['hero'],
         'resources/css/sf-slider.css' => ['sf-slider', 'sf-slide'],
+        'resources/css/sf-hero-side.css' => ['sf-hs', 'sf-hc', 'sf-ha'],
         'resources/css/sf-about.css' => ['about', 'about-band'],
         'resources/css/sf-cta.css' => ['cta'],
         'resources/css/sf-decor.css' => ['sf-decor'],
