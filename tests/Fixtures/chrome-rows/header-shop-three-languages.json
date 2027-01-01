@@ -1,0 +1,504 @@
+{
+    "about": "A shop: the second colour (drawn as the brand one), a link the phone menu shares, words missing in the page's language.",
+    "part": "header",
+    "locale": "ja",
+    "default": "vi",
+    "saves": true,
+    "stored": {
+        "drawer_accent": "brand",
+        "rows_version": 1,
+        "rows": [
+            {
+                "id": "top",
+                "bg": "second",
+                "h": "s",
+                "dev": "desk",
+                "cells": [
+                    [
+                        {
+                            "id": "slogan",
+                            "t": "text",
+                            "text": {
+                                "vi": "Làm việc cả thứ Bảy",
+                                "en": "Open on Saturdays"
+                            }
+                        }
+                    ],
+                    [],
+                    [
+                        {
+                            "id": "track",
+                            "t": "link",
+                            "text": {
+                                "vi": "Tra cứu đơn hàng"
+                            },
+                            "do": {
+                                "k": "url",
+                                "url": "https://example.com/tra-cuu"
+                            },
+                            "ico": "search"
+                        },
+                        {
+                            "id": "help",
+                            "t": "menu",
+                            "pick": "g2"
+                        }
+                    ]
+                ]
+            },
+            {
+                "id": "hr1",
+                "bg": "brand",
+                "cells": [
+                    [
+                        {
+                            "id": "h1",
+                            "t": "logo",
+                            "tpl": true
+                        }
+                    ],
+                    [
+                        {
+                            "id": "h2",
+                            "t": "sbox",
+                            "cat": true,
+                            "tpl": true
+                        }
+                    ],
+                    [
+                        {
+                            "id": "h3",
+                            "t": "phone",
+                            "sty": "two",
+                            "tpl": true
+                        },
+                        {
+                            "id": "h4",
+                            "t": "cart",
+                            "sty": "total",
+                            "tpl": true
+                        }
+                    ]
+                ]
+            },
+            {
+                "id": "hr2",
+                "bg": "light",
+                "h": "s",
+                "sticky": true,
+                "cells": [
+                    [
+                        {
+                            "id": "h5",
+                            "t": "nav",
+                            "tpl": true
+                        }
+                    ],
+                    [],
+                    [
+                        {
+                            "id": "h6",
+                            "t": "lang",
+                            "tpl": true
+                        }
+                    ]
+                ]
+            }
+        ],
+        "phone_row": {
+            "id": "h-phone",
+            "bg": "light",
+            "cells": [
+                [
+                    {
+                        "id": "h7",
+                        "t": "burger",
+                        "tpl": true
+                    }
+                ],
+                [
+                    {
+                        "id": "h8",
+                        "t": "logo",
+                        "tpl": true
+                    }
+                ],
+                [
+                    {
+                        "id": "h9",
+                        "t": "search",
+                        "tpl": true
+                    },
+                    {
+                        "id": "h10",
+                        "t": "cart",
+                        "tpl": true
+                    }
+                ]
+            ]
+        },
+        "drawer": {
+            "items": [
+                {
+                    "id": "h11",
+                    "t": "phone",
+                    "pick": "all",
+                    "tpl": true
+                },
+                {
+                    "id": "h12",
+                    "t": "social",
+                    "tpl": true
+                },
+                {
+                    "id": "h13",
+                    "t": "lang",
+                    "tpl": true
+                },
+                {
+                    "id": "track-phone",
+                    "t": "link",
+                    "ref": "track"
+                }
+            ]
+        }
+    },
+    "drawn": {
+        "rows": [
+            {
+                "id": "top",
+                "bg": "brand",
+                "height": "s",
+                "dev": "desk",
+                "sticky": false,
+                "over": false,
+                "columns": "eq",
+                "titles": "plain",
+                "cells": [
+                    [
+                        {
+                            "id": "slogan",
+                            "type": "text",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": "Làm việc cả thứ Bảy",
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [],
+                    [
+                        {
+                            "id": "track",
+                            "type": "link",
+                            "dev": "all",
+                            "style": null,
+                            "size": null,
+                            "text": "Tra cứu đơn hàng",
+                            "do": {
+                                "k": "url",
+                                "url": "https://example.com/tra-cuu"
+                            },
+                            "icon": "search",
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "help",
+                            "type": "menu",
+                            "dev": "all",
+                            "style": "auto",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "g2",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ]
+                ]
+            },
+            {
+                "id": "hr1",
+                "bg": "brand",
+                "height": "m",
+                "dev": "desk",
+                "sticky": false,
+                "over": false,
+                "columns": "eq",
+                "titles": "plain",
+                "cells": [
+                    [
+                        {
+                            "id": "h1",
+                            "type": "logo",
+                            "dev": "all",
+                            "style": null,
+                            "size": "m",
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [
+                        {
+                            "id": "h2",
+                            "type": "sbox",
+                            "dev": "all",
+                            "style": null,
+                            "size": "m",
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": true
+                        }
+                    ],
+                    [
+                        {
+                            "id": "h3",
+                            "type": "phone",
+                            "dev": "all",
+                            "style": "two",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "main",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        },
+                        {
+                            "id": "h4",
+                            "type": "cart",
+                            "dev": "all",
+                            "style": "total",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ]
+                ]
+            },
+            {
+                "id": "hr2",
+                "bg": "light",
+                "height": "s",
+                "dev": "desk",
+                "sticky": true,
+                "over": false,
+                "columns": "eq",
+                "titles": "plain",
+                "cells": [
+                    [
+                        {
+                            "id": "h5",
+                            "type": "nav",
+                            "dev": "all",
+                            "style": "plain",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
+                    [],
+                    [
+                        {
+                            "id": "h6",
+                            "type": "lang",
+                            "dev": "all",
+                            "style": "auto",
+                            "size": null,
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ]
+                ]
+            }
+        ],
+        "phoneRow": {
+            "id": "h-phone",
+            "bg": "light",
+            "height": "m",
+            "dev": "phone",
+            "sticky": true,
+            "over": false,
+            "columns": "eq",
+            "titles": "plain",
+            "cells": [
+                [
+                    {
+                        "id": "h7",
+                        "type": "burger",
+                        "dev": "all",
+                        "style": null,
+                        "size": null,
+                        "text": null,
+                        "do": null,
+                        "icon": null,
+                        "pick": "",
+                        "pics": [],
+                        "lines": [],
+                        "home": false,
+                        "byCategory": false
+                    }
+                ],
+                [
+                    {
+                        "id": "h8",
+                        "type": "logo",
+                        "dev": "all",
+                        "style": null,
+                        "size": "m",
+                        "text": null,
+                        "do": null,
+                        "icon": null,
+                        "pick": "",
+                        "pics": [],
+                        "lines": [],
+                        "home": false,
+                        "byCategory": false
+                    }
+                ],
+                [
+                    {
+                        "id": "h9",
+                        "type": "search",
+                        "dev": "all",
+                        "style": null,
+                        "size": null,
+                        "text": null,
+                        "do": null,
+                        "icon": null,
+                        "pick": "",
+                        "pics": [],
+                        "lines": [],
+                        "home": false,
+                        "byCategory": false
+                    },
+                    {
+                        "id": "h10",
+                        "type": "cart",
+                        "dev": "all",
+                        "style": "icon",
+                        "size": null,
+                        "text": null,
+                        "do": null,
+                        "icon": null,
+                        "pick": "",
+                        "pics": [],
+                        "lines": [],
+                        "home": false,
+                        "byCategory": false
+                    }
+                ]
+            ]
+        },
+        "drawer": [
+            {
+                "id": "h11",
+                "type": "phone",
+                "dev": "all",
+                "style": "auto",
+                "size": null,
+                "text": null,
+                "do": null,
+                "icon": null,
+                "pick": "all",
+                "pics": [],
+                "lines": [],
+                "home": false,
+                "byCategory": false
+            },
+            {
+                "id": "h12",
+                "type": "social",
+                "dev": "all",
+                "style": "icon",
+                "size": null,
+                "text": null,
+                "do": null,
+                "icon": null,
+                "pick": "",
+                "pics": [],
+                "lines": [],
+                "home": false,
+                "byCategory": false
+            },
+            {
+                "id": "h13",
+                "type": "lang",
+                "dev": "all",
+                "style": "auto",
+                "size": null,
+                "text": null,
+                "do": null,
+                "icon": null,
+                "pick": "",
+                "pics": [],
+                "lines": [],
+                "home": false,
+                "byCategory": false
+            },
+            {
+                "id": "track-phone",
+                "type": "link",
+                "dev": "all",
+                "style": null,
+                "size": null,
+                "text": "Tra cứu đơn hàng",
+                "do": {
+                    "k": "url",
+                    "url": "https://example.com/tra-cuu"
+                },
+                "icon": "search",
+                "pick": "",
+                "pics": [],
+                "lines": [],
+                "home": false,
+                "byCategory": false
+            }
+        ],
+        "copyright": null
+    }
+}
