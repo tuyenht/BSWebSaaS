@@ -10,6 +10,7 @@ use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\LeadFileStorage;
 use App\Modules\Shared\Contracts\Component;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LeadForms;
 use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Theme\Chrome\BranchMap;
@@ -32,6 +33,16 @@ final class FormComponent implements Component
     /** What the id of every form's block starts with. */
     public const string ID_PREFIX = 'lf-';
 
+    /** A prop no page can save: the ulid of the form to show, for a place that points at a form and not at its key. */
+    public const string BY_ULID = 'form_ulid';
+
+    /**
+     * What a form of the footer adds to the address it is sent to: which of them it is (`ft`, `ft2`…), as the
+     * page's body may hold the same form. In the address and not in a field: a post over PHP's size limit
+     * arrives with no fields at all. No form field can have this name: theirs start with a letter.
+     */
+    public const string FROM = '_from';
+
     /** The id a form's block prints (sections/form): the key reduced to [a-z0-9_]. */
     public static function domId(string $key): string
     {
@@ -41,6 +52,15 @@ final class FormComponent implements Component
     public function view(): string
     {
         return 'theme::sections.form';
+    }
+
+    /**
+     * The name a sent form goes by in the session, so only the form that was used shows what came of it: its
+     * key, after the place it stands in when that is the footer.
+     */
+    public static function sentName(string $key, mixed $from): string
+    {
+        return is_string($from) && preg_match('/\Aft[2-9]?\z/', $from) === 1 ? $from.':'.$key : $key;
     }
 
     /**
@@ -69,8 +89,10 @@ final class FormComponent implements Component
     {
         $key = is_string($props['form_key'] ?? null) && $props['form_key'] !== '' ? $props['form_key'] : self::DEFAULT_KEY;
 
-        $form = Form::query()
-            ->where('key', $key)
+        $ulid = $props[self::BY_ULID] ?? null;
+
+        $form = LeadForms::closed() ? null : Form::query()
+            ->where(is_string($ulid) ? 'ulid' : 'key', is_string($ulid) ? strtoupper($ulid) : $key)
             ->where('status', 'active')
             ->with('fields')
             ->first();

@@ -211,6 +211,15 @@ it('paints a background photo as a sized image under an overlay, in the one medi
         ->and($mediaQueries)->toBe(1);
 });
 
+it('leaves no photo where a form is gone, nor the page’s first place in the queue with it', function (): void {
+    $photo = app(Tenancy::class)->enter($this->siteId, fn () => StorefrontCards::media('band', 1600, 900))->id;
+    $look = ['bg' => 'image', 'bg_image' => $photo];
+    $blocks = [['type' => 'form', 'props' => ['form_key' => 'khong-con', ...$look]], ['type' => 'richtext', 'props' => ['heading' => 'Hai', ...$look]]];
+    $html = app(Tenancy::class)->enter($this->siteId, fn (): string => app(BlockRenderer::class)->renderBodies([['blocks' => $blocks]], leadAnyBlock: true)[0]['html']);
+
+    expect(substr_count($html, 'sf-s__bg'))->toBe(1)->and($html)->toContain('fetchpriority="high"');
+});
+
 it('falls back to the colour set when the background photo is missing', function (): void {
     $html = styleRender([['type' => 'richtext', 'props' => ['heading' => 'Một', 'bg' => 'image', 'bg_image' => 999999]]]);
 

@@ -269,6 +269,9 @@ it('drops the three tables on down() and builds them again on up()', function ()
             $migration->down();
             $afterDown = $tables();
             $migration->up();
+            // the newer CHECKs of block_usages, as this database had them
+            (require database_path('migrations/2205_01_01_000000_let_a_header_or_footer_place_a_shared_block.php'))->up();
+            (require database_path('migrations/2206_01_01_000000_validate_the_places_of_shared_blocks.php'))->up();
         });
     } finally {
         DB::setDefaultConnection($original);

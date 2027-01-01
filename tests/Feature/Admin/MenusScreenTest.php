@@ -865,4 +865,5 @@ it('does not call the footer empty where it lists the main menu’s links', func
     'the classic footer' => [null, false],
     'a rich footer that falls back' => [['columns_fallback' => 'primary'], false],
     'a rich footer that does not' => [['about' => 'Cũ'], true],
+    'the classic footer of a website that only saved its places' => [['factories' => [['key' => 'kho', 'title' => 'Kho']], 'places_only' => true], false],
 ]);

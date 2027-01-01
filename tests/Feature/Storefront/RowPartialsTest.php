@@ -158,6 +158,10 @@ it('draws the focus ring of a thing with its own fill in the ink of the row behi
     }
 });
 
+it('writes the mark of a required field in the ink of its row, not in a red some rows are too close to', function (): void {
+    expect((string) file_get_contents(resource_path('css/sf-rows.css')))->toContain(".sf-rw__set .lead-form:not(.lead-form--map) {\n    --lf-req: var(--sch-head);\n}");
+});
+
 it('has a picture on disk for every flag it names', function (): void {
     foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
         expect(public_path((string) RowItems::flag($locale)))->toBeFile();

@@ -186,6 +186,7 @@ use App\Modules\Tenancy\Events\DomainNeedsAttention;
 use App\Modules\Tenancy\Events\PrimaryDomainMoved;
 use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\Rows\RowSources;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use Illuminate\Auth\Events\CurrentDeviceLogout;
 use Illuminate\Auth\Events\Login as SignedIn;
@@ -324,8 +325,8 @@ final class AdminServiceProvider extends ServiceProvider
                 ->by(Cast::int($request->user()?->getAuthIdentifier()).':'.($site->hasId() ? $site->id() : 0));
         });
 
-        // The block slots setting, the footer (its branch pictures) and the floating contact (its
-        // channels' icon pictures) own "in use" rows in the
+        // The block slots setting, the header and the footer (what their rows show, the footer's branch
+        // pictures too) and the floating contact (its channels' icon pictures) own "in use" rows in the
         // library (polymorphic, no FK cascade): a deleted row takes them with it. app(), not
         // $this->app: under Octane each request runs in a clone of the booted app.
         // Where the admin may be opened from is kept in the shared cache per website
@@ -354,7 +355,7 @@ final class AdminServiceProvider extends ServiceProvider
         PlatformSetting::deleted($forgetBrand);
 
         SiteSetting::deleted(function (SiteSetting $setting): void {
-            if ($setting->group_name === LayoutSlots::SETTING_GROUP && $setting->key === LayoutSlots::SETTING_KEY) {
+            if ($setting->group_name === LayoutSlots::SETTING_GROUP && in_array($setting->key, [LayoutSlots::SETTING_KEY, ...RowSources::SETTINGS], true)) {
                 app(BlockMediaUsage::class)->forget('site_setting', [Cast::int($setting->getKey())]);
             }
             if ($setting->group_name === 'storefront' && $setting->key === 'footer') {

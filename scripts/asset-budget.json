@@ -98,7 +98,7 @@
     },
     "resources/css/sf-rows.css": {
       "js": 0,
-      "css": 1848
+      "css": 3186
     },
     "resources/css/sf-floating.css": {
       "js": 0,
@@ -255,7 +255,7 @@
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 56219,
+      "js": 58012,
       "css": 0
     },
     "resources/js/admin-new-plan.js": {
@@ -347,7 +347,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 55119,
+      "js": 56902,
       "css": 0
     },
     "resources/js/admin-site-switcher.js": {
