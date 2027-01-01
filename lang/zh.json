@@ -7079,6 +7079,7 @@
     "storefront.language_others": "其他语言",
     "storefront.language_none": "没有匹配的语言。",
     "storefront.head_office": "总部",
+    "storefront.representative": "法定代表人",
     "storefront.license_full": "企业代码：:number，由 :issuer 于 :date 签发",
     "storefront.license_no_date": "企业代码：:number，由 :issuer 签发",
     "storefront.factory_area": "面积: :area m²",
