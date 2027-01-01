@@ -91,11 +91,12 @@ final class SitePlaces
 
     /**
      * Whether a place of the list is the head office typed a second time, as a website did before the head office
-     * had a place of its own: its address, with its area, is the whole address, or it is the street and every
-     * area written after it, in the address or beside it, is one of the office's own: the same whole name, of the
-     * same kind where both say one. A last area without its kind is read as the province, whose name a ward
-     * elsewhere can carry («Phú Thọ»). A house number counts as it is written, so 1/2 is not 12. In doubt the
-     * answer is no. Said to whoever edits the list; a page leaves neither out, since two places can share an address.
+     * had a place of its own: its address, with its area, is the whole address, or it is the street and the areas
+     * after it, in the address or beside it, are the office's own in the same order, some perhaps left out. An area
+     * is the same when its whole name is, and its kind where both say one («TP Thanh Hóa» is not «Tỉnh Thanh Hóa»);
+     * a last area without its kind is read as the province, whose name a ward elsewhere can carry («Phú Thọ»). A
+     * house number counts as it is written, so 1/2 is not 12. The reminder is better missed than wrong: it offers
+     * to delete the place. A page leaves neither out, since two places can share an address.
      *
      * @param  string  $address  the place's address in the language of $business
      * @param  string  $locality  its area, '' when it gives none
@@ -103,36 +104,64 @@ final class SitePlaces
      */
     public static function isHeadOffice(string $address, string $locality, array $business): bool
     {
-        $typed = self::words($address);
-        $whole = self::words(Cast::string($business['address'] ?? null));
-        if ($typed === '' || $whole === '') {
+        $whole = Cast::string($business['address'] ?? null);
+        if (self::letters($address) === '' || self::letters($whole) === '') {
             return false;
         }
-        if ($typed === $whole || trim($typed.' '.self::words($locality)) === $whole) {
+        if (self::sameWhole($address, $whole) || self::sameWhole($address.', '.$locality, $whole)) {
             return true;
         }
 
         $line = Cast::string($business['address_line'] ?? null);
-        $street = self::words($line);
-        $areas = self::areas(array_slice(explode(',', Cast::string($business['address'] ?? null)), count(explode(',', $line))));
+        $street = self::letters($line);
         $parts = explode(',', $address);
         for ($i = 1; $street !== '' && $i <= count($parts); $i++) {
-            if (self::words(implode(',', array_slice($parts, 0, $i))) === $street) {
-                $said = self::areas([...array_slice($parts, $i), ...explode(',', $locality)]);
-                $last = array_key_last($said);
-
-                return array_all($said, static fn (array $area, int $at): bool => array_any(
-                    $at === $last && $area[0] === '' ? array_slice($areas, -1) : $areas,
-                    static fn (array $own): bool => $own[1] === $area[1] && ($own[0] === $area[0] || $own[0] === '' || $area[0] === ''),
-                ));
+            if (self::letters(implode(',', array_slice($parts, 0, $i))) === $street) {
+                return self::within(
+                    self::areas([...array_slice($parts, $i), ...explode(',', $locality)]),
+                    self::areas(array_slice(explode(',', $whole), count(explode(',', $line)))),
+                );
             }
         }
 
         return false;
     }
 
+    /** Two whole addresses, the word «tỉnh» or the word «thành phố» perhaps left out of one of them. */
+    private static function sameWhole(string $one, string $other): bool
+    {
+        $without = static fn (string $text, string $word): string => trim((string) preg_replace(["~(?<!\\S){$word}(?!\\S)(?! \\d)~u", '~\s+~u'], ['', ' '], self::letters($text)));
+
+        return array_any(['tỉnh', 'thành phố'], static fn (string $word): bool => $without($one, $word) === $without($other, $word));
+    }
+
     /**
-     * The areas of an address, each as its kind ('' when it says none; a city counts as a province) and its name.
+     * Whether the areas are among the office's, in their order, each of the office's answering for one at most.
+     *
+     * @param  list<array{string, string}>  $areas
+     * @param  list<array{string, string}>  $office
+     */
+    private static function within(array $areas, array $office): bool
+    {
+        // the province is written last, by its name alone or with its kind: the office's last area, unless that is a smaller one
+        [$kind, $name] = $areas === [] ? ['phường', ''] : $areas[count($areas) - 1];
+        [$itsKind, $itsName] = $office === [] ? ['phường', ''] : $office[count($office) - 1];
+        if (in_array($kind, ['', 'tỉnh'], true) && ($name !== $itsName || ! in_array($itsKind, ['', 'tỉnh', 'thành phố'], true))) {
+            return false;
+        }
+        while ($areas !== [] && $office !== []) {
+            [$kind, $name] = $areas[count($areas) - 1];
+            [$itsKind, $itsName] = array_pop($office);
+            if ($name === $itsName && ($kind === $itsKind || $kind === '' || $itsKind === '')) {
+                array_pop($areas);
+            }
+        }
+
+        return $areas === [];
+    }
+
+    /**
+     * The areas of an address, each as its kind ('' when it says none) and its name.
      *
      * @param  list<string>  $parts
      * @return list<array{string, string}>
@@ -141,18 +170,12 @@ final class SitePlaces
     {
         $areas = [];
         foreach ($parts as $part) {
-            if (preg_match('~^(?:(tỉnh|thành phố|phường|xã|thị trấn|thị xã|quận|huyện|đặc khu)(?= ))?(.*)$~u', self::letters($part), $found) === 1 && $found[2] !== '') {
-                $areas[] = [$found[1] === 'thành phố' ? 'tỉnh' : $found[1], trim($found[2])];
+            if (preg_match('~^(?:(tỉnh|thành phố|phường|xã|thị trấn|thị xã|quận|huyện|đặc khu) )?(.+)$~u', self::letters($part), $found) === 1) {
+                $areas[] = [$found[1], $found[2]];
             }
         }
 
         return $areas;
-    }
-
-    /** An address as words to compare whole: its letters, the words «tỉnh» and «thành phố» left out. */
-    private static function words(string $text): string
-    {
-        return trim((string) preg_replace(['~(?<!\S)(?:thành phố|tỉnh)(?!\S)~u', '~\s+~u'], ['', ' '], self::letters($text)));
     }
 
     /**
