@@ -771,7 +771,7 @@ describe('a category being moved', function (): void {
         $report = iedImport($batch, $this->writer, trial: $trial);
         $left = ['not_reached', __('import.not_reached')];
         expect(iedSaid($report))->toBe([['created', null], ['failed', __('entries.conflict_again')], $left, $left])
-            ->and(iedCodes($report))->toBe([null, 'fault', 'not_reached', 'not_reached'])
+            ->and(iedCodes($report))->toBe([null, 'fault', 'fault', 'fault'])   // never that the time was up
             ->and($this->waits)->toBe(2);
         Exceptions::assertNothingReported();
 
@@ -782,6 +782,37 @@ describe('a category being moved', function (): void {
             ->and(array_column(iedSaid(iedImport($batch, $this->writer)), 0))->toBe([$trial ? 'created' : 'skipped', 'created', 'created', 'created'])
             ->and(iedRows('entries'))->toHaveCount(4);
     })->with(['an import' => false, 'a trial' => true]);
+
+    it('judges a post at its second try by the section its category is in by then', function (): void {
+        $this->move->rollBack();
+        $closed = iedCategory('muc-dong');
+        app(Tenancy::class)->enter(1, fn () => ContentSection::query()->create([
+            'key' => 'posts', 'label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $closed->id, 'permission_prefix' => 'entries', 'sort_order' => 1,
+        ]));
+        $post = ($this->post)('a');
+        // the move brings the post's category under that of the section the plan does not give, and ends
+        Event::listen(TransactionRolledBack::class, function (TransactionRolledBack $e) use ($post, $closed): void {
+            if ($e->connectionName === 'pgsql' && $e->connection->transactionLevel() === 0 && $this->move->transactionLevel() > 0) {
+                $this->move->table('taxonomies')->where('ulid', $post->categoryUlid)->update(['parent_id' => $closed->id]);
+                $this->move->commit();
+            }
+        });
+
+        iedCapped(5, function () use ($post): void {
+            $this->move->beginTransaction();
+            try {
+                $this->move->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['document_sections:1']);
+                $report = iedImport([$post], $this->writer);
+                expect($this->move->transactionLevel())->toBe(0);   // the first try met the move
+            } finally {
+                $this->move->transactionLevel() > 0 && $this->move->rollBack();
+            }
+
+            expect(iedSaid($report))->toBe([['failed', __('entries.err_plan_section_read_only', ['section' => 'Tin tức'])]])
+                ->and(iedCodes($report))->toBe(['plan_full'])
+                ->and(iedRows('entries'))->toBe([]);
+        }, pages: 5);
+    });
 });
 
 it('reads the website\'s languages again for each item', function (): void {

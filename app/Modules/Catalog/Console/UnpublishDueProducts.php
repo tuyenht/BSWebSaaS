@@ -13,6 +13,7 @@ use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -20,7 +21,8 @@ use Throwable;
  * come, through UnpublishExpiredProduct. The same shape as entries:unpublish-due: only
  * the websites that have one (DueSites), per site through Tenancy::eachSite, every minute (the product page already answers 404 from that moment, ProductPage),
  * due rows found by a partial index on (site_id, expires_at). One product that fails is reported and
- * stays due; a lock conflict, or a lock not free within LOCK_TIMEOUT, leaves that site for the next run; any other fault of a site is reported with
+ * stays due; a lock conflict, or a lock not free within LOCK_TIMEOUT, leaves that site for the next run, which the output and the log
+ * say with its id (only the conflict is reported as a fault); any other fault of a site is reported with
  * its id and ends the run with a failure code, after the sites that follow.
  */
 final class UnpublishDueProducts extends Command
@@ -54,12 +56,18 @@ final class UnpublishDueProducts extends Command
         };
 
         // a lock conflict is momentary: told, and the site stays due for the next run
-        $putOff = static function (Throwable $e) use (&$deferred): bool {
+        $putOff = function (Throwable $e, int $siteId) use (&$deferred): bool {
             if (! self::isMomentary($e)) {
                 return false;
             }
 
-            report($e);
+            // a lock that was only not free in time is ordinary work of a colleague, not a fault
+            if (! ConcurrencyError::lockNotFree($e)) {
+                report($e);
+            }
+            // which website waits is told every time; the schedule keeps no output, so the log has it too
+            $this->line("Website {$siteId} is left for the next run after a lock conflict.");
+            Log::info('products:unpublish-due left a website for the next run after a lock conflict.', ['site_id' => $siteId]);
             $deferred++;
 
             return true;

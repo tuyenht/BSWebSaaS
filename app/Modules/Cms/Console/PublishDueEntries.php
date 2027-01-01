@@ -5,7 +5,6 @@ namespace App\Modules\Cms\Console;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\PublishScheduledEntry;
 use App\Modules\Cms\Actions\UnpublishExpiredEntry;
-use App\Modules\Cms\Exceptions\CategoryMoveUnderWayException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
@@ -33,7 +32,8 @@ use Throwable;
  * batch: it is momentary, so it is not counted against one entry. So does a statement refused because an
  * earlier failure aborted the transaction: nothing more can run in it (all three: Shared\Support\ConcurrencyError).
  * The site is rolled back
- * as one and its entries stay due for the next minute's run, which the output and the log say with the site's id;
+ * as one and its entries stay due for the next minute's run, which the output and the log say with the site's id
+ * (a lock that was only not free in time is not reported as a fault);
  * the sites after it are swept as usual. Any other fault outside one entry's work (the read of the due rows, the commit, a step
  * after it) costs that site only too, but is a failure: reported with the site's id, and the run ends with
  * a failure code (Tenancy::eachSite).
@@ -92,8 +92,9 @@ class PublishDueEntries extends Command
                 return false;
             }
 
-            // a category moved meanwhile, or still being moved, is ordinary work of a colleague, not a fault
-            if (! $e instanceof SectionChangedMeanwhileException && ! $e instanceof CategoryMoveUnderWayException) {
+            // a lock that was only not free in time (a category still being moved, a post being saved), or a category
+            // moved meanwhile, is ordinary work of a colleague, not a fault
+            if (! $e instanceof SectionChangedMeanwhileException && ! ConcurrencyError::lockNotFree($e)) {
                 report($e);
             }
             // which website waits is told every time; the schedule keeps no output, so the log has it too

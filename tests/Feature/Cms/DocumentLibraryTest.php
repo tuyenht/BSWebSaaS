@@ -83,10 +83,10 @@ use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\WorkflowState;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
@@ -2853,19 +2853,27 @@ it('puts a website off when a post of its run is held by another write, and publ
     $admin = DB::connection('pgsql_admin');
 
     Exceptions::fake();
+    Log::spy();
+    $heldAt = null;
+    DB::connection('pgsql')->beforeExecuting(static function (string $sql) use (&$heldAt): void {
+        if (str_contains($sql, 'for update')) {
+            $heldAt ??= $sql;
+        }
+    });
     $admin->beginTransaction();
     try {
         $admin->table('entries')->where('id', $here[1])->lockForUpdate()->first(['id']);   // as an editor saving it holds it
         $this->artisan('entries:publish-due')
+            ->expectsOutputToContain('Website 1 is left for the next run after a lock conflict.')
             ->expectsOutputToContain('Published 1 scheduled entr(y/ies), skipped 0 governed by an approval workflow, 0 failed, 1 site(s) left for the next run after a lock conflict.')
             ->assertSuccessful();
     } finally {
         $admin->rollBack();
     }
-    // stopped where the run locks all its posts, before the first of them
-    Exceptions::assertReported(static fn (QueryException $e): bool => str_contains($e->getMessage(), 'lock timeout') && str_contains($e->getSql(), 'order by "id" asc for update'));
-    Exceptions::assertReportedCount(1);
-    expect($statuses(1, $here))->toBe(['scheduled', 'scheduled'])
+    Exceptions::assertNothingReported();   // a colleague's ordinary work, not a fault
+    Log::shouldHaveReceived('info')->withArgs(static fn (string $line, array $about = []): bool => str_starts_with($line, 'entries:publish-due left a website') && $about === ['site_id' => 1])->once();
+    expect($heldAt)->toContain('order by "id" asc for update')   // where the run locks all its posts, before the first of them
+        ->and($statuses(1, $here))->toBe(['scheduled', 'scheduled'])
         ->and($statuses(2, [$there]))->toBe(['published']);
 
     $this->artisan('entries:publish-due')->assertSuccessful();
@@ -2886,16 +2894,20 @@ it('puts a website off when content past its end time is held by another write, 
     $statuses = static fn (int ...$ids): array => $admin->table($table)->whereIn('id', $ids)->orderBy('id')->pluck('status')->all();
 
     Exceptions::fake();
+    Log::spy();
     $admin->beginTransaction();
     try {
         $admin->statement("set local idle_in_transaction_session_timeout = '20s'");   // a run that waits for ever fails here, it does not hang
         $admin->table($table)->where('id', $here[1])->lockForUpdate()->first(['id']);   // as an editor saving it holds it
-        $this->artisan($command)->expectsOutputToContain('0 failed, 1 site(s) left for the next run after a lock conflict.')->assertSuccessful();
+        $this->artisan($command)
+            ->expectsOutputToContain('Website 1 is left for the next run after a lock conflict.')
+            ->expectsOutputToContain('0 failed, 1 site(s) left for the next run after a lock conflict.')
+            ->assertSuccessful();
     } finally {
         $admin->rollBack();
     }
-    Exceptions::assertReported(static fn (QueryException $e): bool => str_contains($e->getMessage(), 'lock timeout'));
-    Exceptions::assertReportedCount(1);
+    Exceptions::assertNothingReported();   // a colleague's ordinary work, not a fault
+    Log::shouldHaveReceived('info')->withArgs(static fn (string $line, array $about = []): bool => str_starts_with($line, $command.' left a website') && $about === ['site_id' => 1])->once();
     expect($statuses(...$here))->toBe(['published', 'published'])   // its whole batch waits
         ->and($statuses($there))->toBe(['archived']);
 

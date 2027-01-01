@@ -330,17 +330,22 @@ it('an every-minute sweep stops at once when the isolation is broken', function 
     expect(sweepRows($table, "status = '{$after}'"))->toBe([1 => 1]);
 })->with('due sweeps');
 
-it('an every-minute sweep leaves a website for the next run after a lock conflict, and does not fail', function (string $command, string $table, string $after, string $done): void {
+it('an every-minute sweep leaves a website for the next run after a lock conflict, and does not fail', function (string $command, string $table, string $after, string $done, string $rest, string $state, string $message): void {
     Exceptions::fake();
     sweepSeedDue($command);
-    sweepFaultOnEntryOfSiteTwo(new PDOException('SQLSTATE[40P01]: Deadlock detected: 7 ERROR:  deadlock detected'));
+    $conflict = new PDOException($message);
+    (new ReflectionProperty(Exception::class, 'code'))->setValue($conflict, $state);   // as PDO gives the SQLSTATE
+    sweepFaultOnEntryOfSiteTwo($conflict);
 
     expect(Artisan::call($command))->toBe(0)
-        ->and(Artisan::output())->toContain($done)->toContain('1 site(s) left for the next run after a lock conflict')
+        ->and(Artisan::output())->toContain($done)->toContain('1 site(s) left for the next run after a lock conflict')->toContain('Website 2 is left for the next run after a lock conflict.')
         ->and(sweepRows($table, "status = '{$after}'"))->toBe([1 => 1, 3 => 1]);
     Exceptions::assertReportedCount(1);
     Exceptions::assertReported(PDOException::class);
-})->with('due sweeps');
+})->with('due sweeps')->with([
+    'a deadlock' => ['40P01', 'SQLSTATE[40P01]: Deadlock detected: 7 ERROR:  deadlock detected'],
+    'a statement after one that failed' => ['25P02', 'SQLSTATE[25P02]: In failed sql transaction: 7 ERROR:  current transaction is aborted, commands ignored until end of transaction block'],
+]);
 
 it('counts a website whose work was kept, though a step after the commit failed', function (): void {
     Exceptions::fake();

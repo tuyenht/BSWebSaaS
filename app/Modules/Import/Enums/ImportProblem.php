@@ -86,6 +86,6 @@ enum ImportProblem: string
     /** The database connection dropped while this item was written. */
     case ConnectionLost = 'connection_lost';
 
-    /** A problem on our side, logged. */
+    /** A problem on our side, logged, or a category that was still being moved; the same call may work later. */
     case Fault = 'fault';
 }

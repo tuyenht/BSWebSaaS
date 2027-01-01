@@ -13,6 +13,7 @@ use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -24,7 +25,8 @@ use Throwable;
  *
  * The due rows are taken in keyset batches, each in its own short transaction. One entry that fails is
  * reported and stays due for the next run; a lock conflict, or a lock not free within LOCK_TIMEOUT, is no
- * fault of that entry, so it rolls back the batch and the site's rest is swept again the next minute. Any other fault outside one entry's
+ * fault of that entry, so it rolls back the batch and the site's rest is swept again the next minute, which the
+ * output and the log say with the site's id; a lock that was only not free in time is not reported as a fault. Any other fault outside one entry's
  * work does the same, but is reported with the site's id and ends the run with a failure code, after the
  * sites that follow.
  */
@@ -58,12 +60,18 @@ final class UnpublishDueEntries extends Command
         };
 
         // a lock conflict is momentary: told, and the site stays due for the next run
-        $putOff = static function (Throwable $e) use (&$deferred): bool {
+        $putOff = function (Throwable $e, int $siteId) use (&$deferred): bool {
             if (! self::isMomentary($e)) {
                 return false;
             }
 
-            report($e);
+            // a lock that was only not free in time is ordinary work of a colleague, not a fault
+            if (! ConcurrencyError::lockNotFree($e)) {
+                report($e);
+            }
+            // which website waits is told every time; the schedule keeps no output, so the log has it too
+            $this->line("Website {$siteId} is left for the next run after a lock conflict.");
+            Log::info('entries:unpublish-due left a website for the next run after a lock conflict.', ['site_id' => $siteId]);
             $deferred++;
 
             return true;
