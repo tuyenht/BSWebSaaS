@@ -23,7 +23,10 @@ use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionRolledBack;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
@@ -876,7 +879,11 @@ it('leaves a chunk whose page was moved under another one before it was held', f
     DB::listen(function (QueryExecuted $query) use (&$moved, $page, $sub): void {
         if (! $moved && $query->connectionName !== 'pgsql_admin' && str_starts_with($query->sql, 'with recursive above')) {
             $moved = true;
-            DB::connection('pgsql_admin')->table('entries')->where('id', $sub)->update(['parent_id' => $page]);
+            // were the page held by now, this update would end and the test fail, where it would else wait for ever
+            DB::connection('pgsql_admin')->transaction(function (Connection $admin) use ($page, $sub): void {
+                $admin->statement("set local lock_timeout = '5s'");   // gone with this transaction
+                $admin->table('entries')->where('id', $sub)->update(['parent_id' => $page]);
+            });
         }
     });
     $chunk = fn (): mixed => plIn(fn (): array => app(ReflowSitePermalinks::class)
@@ -905,6 +912,116 @@ it('starts again later when the place of the run itself is being written', funct
     } finally {
         $admin->rollBack();
     }
+});
+
+/** Hold, on another connection, what a step of the run of website 1 needs: its turn, or the stored place of the run. */
+function plHold(Connection $admin, string $what): void
+{
+    if ($what === 'turn') {
+        $admin->select("select pg_advisory_xact_lock(hashtextextended('permalinks:1', 0))");
+    } else {
+        $admin->table('site_settings')->where('site_id', 1)->lockForUpdate()->pluck('id');
+    }
+}
+
+it('hands over within a moment when a step without a chunk meets something held, and ends right after', function (string $holds): void {
+    Queue::fake();
+    plIn(function (): void {
+        plEntry('post', 'bai-mot', plSection('news', 'tin-tuc'));
+        app(ChangeSitePermalinks::class)->handle(['news' => ['pattern' => 'category', 'base' => null]]);
+    });
+    plFreeQueue();
+    expect(plRun(seconds: 0))->toBeFalse();   // every post has moved: the next step makes the format live
+    $admin = plHolder();
+    try {
+        plHold($admin, $holds);
+        plFreeQueue();
+        $from = microtime(true);
+        expect(plRun())->toBeFalse()
+            ->and(microtime(true) - $from)->toBeLessThan(5.0)
+            ->and(plDelayed())->toBeTrue();
+    } finally {
+        $admin->rollBack();
+    }
+    expect(plState()['phase'])->toBe(ReflowPermalinks::MOVE);
+
+    plFreeQueue();
+    expect(plRun())->toBeTrue()
+        ->and(plState())->toBeNull()
+        ->and(plIn(fn (): string => app(PermalinkConfig::class)->pattern('news', 'posts')))->toBe('category')
+        ->and(plRoutes(1))->toHaveKey('/tin-tuc/bai-mot');
+})->with(['its turn' => 'turn', 'the stored run' => 'run']);
+
+it('hands over when it cannot store the address that failed, and a later run stores it and ends', function (string $holds): void {
+    Queue::fake();
+    [$first, $failing, $last] = plIn(fn (): array => array_map(fn (string $slug): int => plEntry('page', $slug)->id, ['gioi-thieu', 'bang-gia', 'lien-he']));
+    plIn(fn () => app(ChangeSitePermalinks::class)->handle(['pages' => ['pattern' => 'base', 'base' => 'trang']]));
+    plFreeQueue();
+    expect(plRun(size: 1, seconds: 0))->toBeFalse();   // the place of the run is stored
+    $admin = null;
+    $tries = 0;
+    SiteRoute::updating(function (SiteRoute $route) use (&$tries): void {
+        if ($route->path === '/trang/bang-gia') {
+            $tries++;
+            DB::select('select 1/0');
+        }
+    });
+    // taken between the chunk that failed and the step that stores why
+    Event::listen(TransactionRolledBack::class, function (TransactionRolledBack $event) use (&$admin, $holds): void {
+        if ($admin === null && $event->connectionName !== 'pgsql_admin') {
+            $admin = plHolder();
+            plHold($admin, $holds);
+        }
+    });
+    try {
+        plFreeQueue();
+        $from = microtime(true);
+        expect(plRun(size: 1))->toBeFalse()
+            ->and(microtime(true) - $from)->toBeLessThan(5.0)
+            ->and($tries)->toBe(1)
+            ->and(plDelayed())->toBeTrue();
+        Queue::assertPushed(ReflowPermalinks::class, fn (ReflowPermalinks $next): bool => $next->busy === 1);
+    } finally {
+        $admin?->rollBack();
+    }
+    expect(plState()['skip']['routes'])->toBe([])->and(plRoutes(1))->toHaveKeys(['/trang/gioi-thieu', '/bang-gia', '/lien-he']);
+
+    plFreeQueue();
+    expect(plRun(size: 1, seconds: 0))->toBeFalse()
+        ->and(plState()['skip']['routes'])->toBe([ReflowSitePermalinks::route('entry_id', $failing, 'vi') => ReflowSitePermalinks::ERROR]);
+    plFreeQueue();
+    expect(plRun(size: 1))->toBeTrue()
+        ->and(plState())->toMatchArray(['phase' => 'done', 'failed' => 1])
+        ->and(plRoutes(1))->toBe(['/bang-gia' => 'e'.$failing, '/trang/gioi-thieu' => 'e'.$first, '/trang/lien-he' => 'e'.$last]);
+})->with(['its turn' => 'turn', 'the stored run' => 'run']);
+
+it('hands another database error on unchanged, from the operator command and from a run', function (): void {
+    Sleep::fake();
+    Queue::fake();
+    plIn(function (): void {
+        plEntry('post', 'bai-mot', plSection('news', 'tin-tuc'));
+        app(ChangeSitePermalinks::class)->handle(['news' => ['pattern' => 'category', 'base' => null]]);
+    });
+    plFreeQueue();
+    DB::listen(function (QueryExecuted $query): void {
+        if ($query->connectionName !== 'pgsql_admin' && str_starts_with($query->sql, 'select distinct "entry_id" from "routes"')) {
+            DB::select('select 1/0');
+        }
+    });
+    $error = function (Closure $run): string {
+        try {
+            $run();
+        } catch (QueryException $e) {
+            return (string) $e->getCode();
+        }
+
+        return 'none';
+    };
+
+    expect($error(fn (): bool => plRun()))->toBe('22012')
+        ->and(plDelayed())->toBeFalse()
+        ->and($error(fn (): array => app(ReflowSitePermalinks::class)->handle(1)))->toBe('22012');
+    Sleep::assertNeverSlept();
 });
 
 /** Whether a run left its chunk for one that starts a little later. */
@@ -952,6 +1069,26 @@ it('ends the operator command in plain words when a post is never free, and says
         Sleep::assertSleptTimes(9);
     } finally {
         $admin->rollBack();
+    }
+});
+
+it('lets the operator command read again what it could not read in time, and then says so in plain words', function (): void {
+    Sleep::fake();
+    plIn(fn (): Entry => plEntry('post', 'bai-mot', plSection('news', 'tin-tuc')));
+    $command = fn (): mixed => $this->artisan('permalinks:reflow', ['--host' => 'a.test', '--force' => true]);
+    $admin = plHolder();
+    try {
+        $admin->statement('lock table routes in access exclusive mode');   // as a change of the table does: even a read waits
+        $command()->expectsOutputToContain('Run the command again')->assertFailed();
+        Sleep::assertSleptTimes(9);
+
+        Sleep::whenFakingSleep(static fn () => $admin->transactionLevel() > 0 ? $admin->rollBack() : null);
+        $command()->assertSuccessful();
+        Sleep::assertSleptTimes(10);
+    } finally {
+        if ($admin->transactionLevel() > 0) {
+            $admin->rollBack();
+        }
     }
 });
 
