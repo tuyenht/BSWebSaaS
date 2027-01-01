@@ -1016,6 +1016,14 @@
     background: color-mix(in srgb, var(--color-surface) 92%, var(--color-dark));
 }
 
+/* More places than one row can name: rows of them, in a box that scrolls. */
+.sf-bmap__tabs--many {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+    max-height: 14rem;
+    overflow-y: auto;
+}
+
 /* The chooser, the card's address lines and the copy button are printed hidden: the display above must not win. */
 .sf-bmap__tabs[hidden],
 .sf-bmap__addr[hidden],

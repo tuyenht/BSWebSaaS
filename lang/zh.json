@@ -8264,6 +8264,7 @@
     "admin.places.err.lng_missing": "请同时填写经度，或清除纬度。",
     "admin.places.err.image_invalid": "此图片已不在图库中，请选择其他图片。",
     "admin.places.err.other": "此处包含本页面无法编辑的数据，请联系网站支持人员检查。",
+    "admin.places.err.save_first": "有许多地点的更改尚未保存。请先保存，然后再继续。",
     "admin.chrome.removed": "已移除“:name”，点击保存后生效。",
     "admin.chrome.toast_saved": "已保存页眉和页脚",
     "admin.chrome.toast_invalid": "尚未保存，还有 :count 处需要修改。",

@@ -135,7 +135,7 @@ final readonly class PageChrome
             'languages' => StorefrontChrome::languages($hreflang, $locale, $this->siteLocale->public(), fn (string $to): string => $this->paths->publicUrl('/', $to)),
             'brand' => $brand,
             // The first branches with an address or a position, for the business's structured data, whose own address is the head office's (every page carries it; no query: the footer setting is already read).
-            'branchPlaces' => self::branchPlaces(SitePlaces::of($footerRaw, $brand, 'all', $locale, $default, $mapHosts, StorefrontChrome::MAX_LINKED_PLACES)),
+            'branchPlaces' => self::branchPlaces(SitePlaces::of(StorefrontChrome::located($footerRaw), $brand, 'all', $locale, $default, $mapHosts, StorefrontChrome::MAX_LINKED_PLACES)),
             // Site-ownership meta tags (Google, Bing, Facebook), read with the other storefront settings.
             'verification' => SiteVerification::tags($this->settings->get('storefront', 'verification')),
             // The site's Cloudflare Web Analytics token, for the beacon that closes the page (null = none,

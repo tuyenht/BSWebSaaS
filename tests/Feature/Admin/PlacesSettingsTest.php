@@ -10,6 +10,7 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLocaleContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -287,6 +288,50 @@ it('counts and writes only the other places, the head office aside', function ()
     expect(placesScreenFooter()['factories'] ?? null)->toHaveCount(1);
 });
 
+it('asks for a save before the changes outgrow one request, and the save goes through', function (): void {
+    $long = str_repeat('Đường Mẫu ', 25);
+    placesScreenEnglish();
+    placesScreenPut(['factories' => array_map(static fn (array $place): array => [...$place, 'address' => ['vi' => $long, 'en' => $long], 'name' => ['vi' => $long, 'en' => $long]], placesScreenMany(200))]);
+
+    placesScreenOn(function (Testable $lw): void {
+        $changed = 0;
+        foreach ($lw->instance()->order as $id) {
+            $lw->call('toggle', $id);
+            if ($lw->instance()->open !== $id) {
+                break;
+            }
+            $lw->set("places.{$id}.phone", '0912 345 678');
+            $changed++;
+        }
+        expect($changed)->toBeGreaterThan(20)->toBeLessThan(200);
+        $lw->assertSee(__('admin.places.err.save_first'))->call('add')->assertCount('order', 200);
+        expect(strlen((string) json_encode(json_encode($lw->snapshot))))->toBeLessThan(Cast::int(config('livewire.payload.max_size')) * 9 / 10);
+
+        $lw->call('save')->assertHasNoErrors()->assertReturned(true)->call('toggle', $lw->instance()->order[199])->assertSet('open', $lw->instance()->order[199]);
+        expect(array_filter(array_column(placesScreenFooter()['factories'], 'phone')))->toHaveCount($changed);
+    });
+});
+
+it('gives a new place a key of its own, also when it has the name of one just taken off', function (): void {
+    placesScreenPut(['factories' => [['key' => 'kho', 'title' => ['vi' => 'Kho']], ['title' => ['vi' => 'Xưởng']]]]);
+
+    placesScreenOn(function (Testable $lw): void {
+        [$store, $shop] = $lw->instance()->order;
+        // a place stored without a key keeps the one it is read under, whatever it is called from now on
+        $lw->call('remove', $store)->call('toggle', $shop)->set("places.{$shop}.title.vi", 'Cửa hàng')->call('add');
+        $lw->set("places.{$lw->instance()->open}.title.vi", 'Kho')->call('save')->assertHasNoErrors()->assertReturned(true);
+    });
+    expect(placesScreenFooter()['factories'])->toEqual([['key' => 'xuong', 'title' => ['vi' => 'Cửa hàng']], ['key' => 'kho-2', 'title' => ['vi' => 'Kho']]]);
+});
+
+it('offers back a removed place nobody had opened', function (): void {
+    placesScreenPut(['factories' => placesScreenMany(3)]);
+    placesScreenOn(function (Testable $lw): void {
+        $ids = $lw->instance()->order;
+        $lw->call('remove', $ids[1])->call('undoRemove')->assertSet('order', $ids)->call('toggle', $ids[1])->assertSet("places.{$ids[1]}.title.vi", 'Nơi 2');
+    });
+});
+
 it('offers a removed place back where it was, with what was typed in it', function (): void {
     placesScreenPut(['factories' => placesScreenMany(3)]);
 
@@ -419,6 +464,20 @@ it('puts a picture of the library on a place by its key, never its row id', func
     expect($stored[1]['image_media_id'])->toBe($new->id)->and($stored[0])->toEqual($footer['factories'][0]);
 });
 
+it('keeps the picture picked for a place when another was opened before the library came', function (): void {
+    placesScreenPut(['factories' => placesScreenMany(2)]);
+    $picture = placesScreenPicture('kho');
+
+    placesScreenOn(function (Testable $lw) use ($picture): void {
+        [$a, $b] = $lw->instance()->order;
+        $lw->call('toggle', $a)->call('chooseImage', $a)->call('toggle', $b)->set("places.{$b}.phone", '')
+            ->call('pickImage', $picture->id)->assertSet('open', $b)->assertSet("images.{$a}", $picture->storage_key)
+            ->call('save')->assertHasNoErrors()->assertReturned(true);
+    });
+    expect(placesScreenFooter()['factories'][0]['image_media_id'] ?? null)->toBe($picture->id)
+        ->and(placesScreenFooter()['factories'][1])->not->toHaveKey('image_media_id');
+});
+
 it('takes no picture of another website and none from the trash', function (): void {
     $footer = placesScreenAwkward();
     $theirs = placesScreenPicture('cua-site-hai', site: 2);
@@ -487,7 +546,7 @@ it('opens the library only for a member who may see it', function (): void {
 it('keeps the classic footer of a website that never saved its own, and still gives it the places', function (): void {
     placesScreenOn(function (Testable $lw): void {
         $lw->call('add');
-        $lw->call('toggle', $lw->instance()->order[0])->set("places.{$lw->instance()->order[0]}.title.vi", 'Kho Hải Phòng')->call('save')->assertReturned(true);
+        $lw->set("places.{$lw->instance()->open}.title.vi", 'Kho Hải Phòng')->call('save')->assertReturned(true);
     });
 
     $footer = placesScreenFooter();

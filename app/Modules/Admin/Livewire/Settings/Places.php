@@ -42,7 +42,8 @@ use Livewire\Component;
  * locked properties: the browser fills in fields, the actions move, add and remove. A picture is held by its
  * library key, never by its row id. One row at a time is open, and only its fields are drawn. The page carries
  * the words of the open row and of the changed ones alone; every other row is read from the stored list when it
- * is drawn, so what goes back and forth stays as small with two hundred places as with two.
+ * is drawn, so what goes back and forth stays as small with two hundred places as with two. Changed rows do add up,
+ * and a request over the server's limit would be refused, «Lưu» too: past MAX_DRAFT no further row opens before a save.
  */
 #[Layout('admin::layouts.app')]
 final class Places extends Component
@@ -52,6 +53,9 @@ final class Places extends Component
 
     /** From this many places on, a box above the list finds one. */
     public const int SEARCH_ABOVE = 8;
+
+    /** Characters of changed rows a visit may hold unsaved: well within one request (livewire.payload.max_size, 1 MB), with room for the last row opened. */
+    public const int MAX_DRAFT = 600_000;
 
     /** @var array<string, array<string, mixed>> row id => PlaceDraft::row(), of the open row and the changed ones */
     public array $places = [];
@@ -155,6 +159,9 @@ final class Places extends Component
         if ($this->failed || count($this->order) >= BranchList::MAX_ITEMS) {
             return;
         }
+        if ($this->draftIsFull()) {
+            return;
+        }
         $id = 'b'.$this->nextRow++;
         $this->places[$id] = $this->shape($id);
         $this->order[] = $id;
@@ -250,7 +257,7 @@ final class Places extends Component
     protected function pickedSingleImage(Media $media): void
     {
         $id = $this->imageFor;
-        if ($this->place($id) === null) {
+        if ($this->place($id) === null || ! $this->bringRow($id)) {   // another row may have been opened while the library was
             return;
         }
         $this->resetErrorBag("places.{$id}.image_media_id");
@@ -411,23 +418,48 @@ final class Places extends Component
     private function openRow(string $id): void
     {
         $this->byHand = '';
-        if ($id !== '' && ! isset($this->places[$id])) {
+        if ($id === '' || $this->bringRow($id)) {
+            $this->open = $id;
+        }
+    }
+
+    /** The words of a row come to the page, to be changed; false when they cannot, and a message says why. */
+    private function bringRow(string $id): bool
+    {
+        if (! isset($this->places[$id])) {
+            if ($this->draftIsFull()) {
+                return false;
+            }
             $row = $this->rowOf($id);
             if ($row === null) {   // somebody took it off the list meanwhile
                 $this->notify(__('admin.places.err.conflict'), 'error');
 
-                return;
+                return false;
             }
+            $loaded = $this->loaded;
             $this->places[$id] = $row;
-            $this->loaded['places'] = [$id => $row] + Cast::arr($this->loaded['places'] ?? null);
+            $loaded['places'] = [$id => $row] + Cast::arr($loaded['places']);
             $picture = $this->byKey()[$this->origin[$id] ?? '']['image_media_id'] ?? null;
             $media = is_int($picture) ? Media::withTrashed()->whereKey($picture)->pictures()->first(['id', 'storage_key']) : null;
             if ($media !== null) {
                 $this->images[$id] = $media->storage_key;
-                $this->loaded['images'] = [$id => $media->storage_key] + Cast::arr($this->loaded['images'] ?? null);
+                $loaded['images'] = [$id => $media->storage_key] + Cast::arr($loaded['images']);
             }
+            $this->loaded = $loaded;
         }
-        $this->open = $id;
+
+        return true;
+    }
+
+    private function draftIsFull(): bool
+    {
+        $this->clean();
+        if (strlen((string) json_encode([$this->places, $this->loaded])) <= self::MAX_DRAFT) {
+            return false;
+        }
+        $this->notify(__('admin.places.err.save_first'), 'error');
+
+        return true;
     }
 
     /**
@@ -505,7 +537,8 @@ final class Places extends Component
                 ? PlaceDraft::item($item, $this->places[$id], $this->loadedRow($id), $image !== '' && $image !== ($was[$id] ?? '') ? $image : null, $default)
                 : $item;
         }
-        $taken = array_values(array_filter(array_column($items, 'key'), is_string(...)));
+        // also the keys of the places taken off in this visit: what pointed at one of them must not show a new one
+        $taken = array_values(array_unique([...array_map(strval(...), array_keys($stored)), ...array_filter(array_column($items, 'key'), is_string(...))]));
         foreach ($items as $id => $item) {
             if (! isset($this->origin[$id])) {
                 $taken[] = $items[$id]['key'] = PlaceDraft::newKey($item['title'] ?? null, $taken, $default);
