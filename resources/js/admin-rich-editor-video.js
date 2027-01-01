@@ -10,8 +10,8 @@
 //
 // Both write on the text, so what they do not touch stays as it was, byte for byte. But whether a tag in a text is
 // one is for the browser to say: a box or a ticket counts only where the browser, reading the text, has that
-// element. What is written is read once more, and where it does not read as it should, the browser's own reading
-// is written out instead.
+// element. What is written is read once more, and where it does not read as it should, a mark that stands on no
+// element gets another name and the text is written again.
 //
 // Only a box that holds one video and nothing else becomes a card: a card is changed and removed whole, so
 // words or a second video in its box would go with it. Such a box stays the engine's, marked so that the
@@ -34,8 +34,7 @@ const TAG = new RegExp(`<([a-z][\\w-]*)(${ATTRS})>((?:${GAP}|<br>)*)|</div>`, 'g
 const HELD_INSIDE = new RegExp(`<input data-bs-card-del=""${ATTRS}>|<jodit-media${ATTRS}>(?:<hr>)?|</jodit-media>`, 'gi');
 const MINE = /^(?:data-bs-card|data-bs-line|data-bs-mixed|contenteditable|tabindex|role|aria-label)$/i;
 const PLAYER = /^(?:https?:)?\/\/(?:www\.youtube(?:-nocookie)?\.com\/embed\/(?!videoseries|live_stream)([\w-]{5,20})|player\.vimeo\.com\/video\/\d{6,12})(?=[/?#]|$)/i;
-const HELD = /^data-bs-(?:card|card-del|line|mixed)$/i;
-const RAW = /^(?:IFRAME|NOEMBED|NOFRAMES|PLAINTEXT|SCRIPT|STYLE|XMP)$/; // what the browser reads as text, tags and all
+const MARK = /data-bs-(?=card|line|mixed)/gi;
 const VIDEO_CLASS = new RegExp(`(?:^|${GAP})video-embed(?:${GAP}|$)`, 'i');
 const CARD = '[data-bs-card]';
 
@@ -187,8 +186,33 @@ export function releaseVideos(html) {
     const text = storedText(html);
     const tree = storedTree(read(html)).innerHTML;
 
-    return read(text).innerHTML === tree ? text : tree;
+    if (read(text).innerHTML === tree) {
+        return text;
+    }
+    const named = marksOnElements(html);
+    if (named !== html) {
+        return releaseVideos(named);
+    }
+
+    // Written out, a few odd trees read as other elements the next time. Such a text stays as it came, without its marks.
+    return elements(read(tree)) === elements(storedTree(read(html))) ? tree : html.replace(MARK, 'data-was-');
 }
+
+// The text with its marks only where the browser has an element. Any other gets a name that means nothing: a name
+// for a name changes nothing in how the text is read.
+function marksOnElements(html) {
+    let n = 0;
+    const body = read(html.replace(MARK, () => `data-n${n++}-`));
+    const real = new Set([...body.querySelectorAll('*')].filter(shown)
+        .flatMap((el) => [...el.attributes].map(({ name }) => /^data-n(\d+)-/.exec(name)?.[1])));
+    n = 0;
+
+    return html.replace(MARK, (mark) => (real.has(String(n++)) ? mark : 'data-was-'));
+}
+
+// Every element of a tree with its attributes, without the words.
+const elements = (root) => [...root.querySelectorAll('*')]
+    .map((el) => (el.nodeName === 'TEMPLATE' ? el.innerHTML : el.cloneNode(false).outerHTML)).join('');
 
 // The stored form, written on the text itself.
 function storedText(html) {
@@ -213,7 +237,7 @@ function storedText(html) {
 }
 
 // The stored form, made of the elements the browser has: what the text above has to read as.
-function storedTree(root, live = true) {
+function storedTree(root) {
     for (const part of root.querySelectorAll('input[data-bs-card-del=""], jodit-media')) {
         if (part.firstChild?.nodeName === 'HR') {
             part.firstChild.remove();
@@ -225,7 +249,7 @@ function storedTree(root, live = true) {
         const ticket = el.getAttribute('data-bs-card');
         const mine = ticket === null ? /^data-bs-mixed$/ : MINE;
         [...el.attributes].filter(({ name }) => mine.test(name)).forEach(({ name }) => el.removeAttribute(name));
-        const video = live && el.nodeName === 'DIV' && shown(el) && videos.get(ticket);
+        const video = el.nodeName === 'DIV' && shown(el) && videos.get(ticket);
         if (video) {
             for (let first = el.firstChild; first?.nodeName === 'BR' || first?.nodeType === 3; first = el.firstChild) {
                 first.data = first.data?.replace(/^[ \t\n\f\r]+/, '');
@@ -239,15 +263,6 @@ function storedTree(root, live = true) {
             el.after(...rest);
         }
     }
-    // a mark among words the browser reads as text: a space stays where it stood, so that nothing else moves together
-    const walker = root.ownerDocument.createTreeWalker(root, 4 | 128); // text and comments
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (node.data.includes('data-bs-') && (node.nodeType === 8 || RAW.test(node.parentNode.nodeName))) {
-            node.data = node.data.replace(TAG, (tag, name, attrs, gap) => (name
-                ? `<${name}${attrs.replace(ATTR, (attr, key) => (HELD.test(key) ? ' ' : attr))}>${gap}` : tag));
-        }
-    }
-    root.querySelectorAll('template').forEach(({ content }) => storedTree(content, false));
 
     return root;
 }

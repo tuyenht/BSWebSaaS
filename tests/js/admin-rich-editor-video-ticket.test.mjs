@@ -39,18 +39,19 @@ test('a ticket counts only where the browser has that box', () => {
     for (const [name, [open, end]] of Object.entries(PLACES)) {
         const stored = titled(`${end.trim()}<b>THÊM</b>`);
         const held = holdVideos(stored, WORDS);
-        const old = `<div class="video-embed" data-bs-card="${encodeURIComponent(insideOf(stored))}"></div>`;
+        const coded = encodeURIComponent(insideOf(stored)); // a mark that says the video itself: words, and they stay words
+        const old = `<div class="video-embed" data-bs-card="${coded}"></div>`;
         for (const piece of [held, `<div data-bs-card="${ticketOf(stored)}"></div>`, old, old.replace(' class="video-embed"', '')]) {
             const text = `<p>Một</p>${open}${piece}${end}`;
             const released = releaseVideos(text);
             const again = holdVideos(text, WORDS);
             for (const now of [released, again, releaseVideos(again), holdVideos(released, WORDS), releaseVideos(holdVideos(released, WORDS))]) {
-                assert.ok(!/AAAAAAAAAAA|THÊM|data-bs-/.test(now), `${name}: ${now}`);
+                assert.ok(!/AAAAAAAAAAA|THÊM|data-bs-/.test(now.replace(coded, '')), `${name}: ${now}`);
                 assert.equal(tagsIn(now).replace(/ (?:INPUT|JODIT-MEDIA|HR)/g, ''), tagsIn(text).replace(/ (?:INPUT|JODIT-MEDIA|HR)/g, ''), `${name}: ${now}`);
             }
             // a real card in the same text is its video all the same
             const both = releaseVideos(`${holdVideos(B, WORDS)}${text}`);
-            assert.ok(both.startsWith(B) && !both.includes('AAAAAAAAAAA'), `${name}: ${both}`);
+            assert.ok(both.startsWith(B) && !both.replace(coded, '').includes('AAAAAAAAAAA'), `${name}: ${both}`);
         }
     }
 });
@@ -78,6 +79,26 @@ test('what is taken out of a text moves no other words together', () => {
         assert.ok(!tagsIn(released).split(' ').includes('B'), released);
         assert.ok(!tagsIn(holdVideos(released, WORDS)).split(' ').includes('B'), released);
     }
+});
+
+test('a text that reads as another one once it is written out stays as it came, without its marks', () => {
+    const odd = '<form><math><mtext></form><form><mglyph><style></math><b>THÊM</b></style></mglyph></form></mtext></math></form>';
+    const tags = (html) => tagsIn(html).replace(/ (?:INPUT|JODIT-MEDIA|HR|IFRAME)/g, '');
+    const card = holdVideos(B, WORDS);
+    for (const row of [`<div data-bs-card="">${odd}</div><!-- <p data-bs-card=""></p> -->`, `<div data-bs-mixed="">${odd}</div><xmp><p data-bs-card=""></p></xmp>`,
+        `<div data-bs-card="">${odd}</div><xmp><jodit-media></xmp>`, `<div class="video-embed" data-bs-card="${ticketOf(B)}">${odd}chữ</div>`,
+        `${card}<div data-bs-card="x">${odd}</div><!-- <p data-bs-mixed=""></p> -->`]) {
+        const released = releaseVideos(row);
+        for (const now of [released, holdVideos(row, WORDS), releaseVideos(holdVideos(row, WORDS))]) {
+            assert.equal(tags(now), tags(row), now);
+        }
+        assert.ok(!/data-bs-/.test(released), released);
+        assert.equal(releaseVideos(released), released);
+        assert.ok(!row.startsWith(card) || released.startsWith(B), released);
+    }
+    // a line break the browser leaves out makes no text odd
+    const block = `${holdVideos(B, WORDS)}<pre>\n\nchữ</pre><!-- <p data-bs-card=""></p> -->`;
+    assert.ok(releaseVideos(block).startsWith(B), releaseVideos(block));
 });
 
 // Undo, redo, and the source view and back: each sets the whole text anew.
