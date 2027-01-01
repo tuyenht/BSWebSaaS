@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Support\Mail\MailLimits;
+use App\Modules\Admin\Support\Mail\MailReason;
 use App\Modules\Admin\Support\Mail\TimedSmtpTransport;
 use App\Modules\Admin\Support\MailHostGuard;
 use App\Modules\Admin\Support\PlatformSettings;
@@ -39,13 +40,22 @@ beforeEach(function () use (&$slowMail): void {
 });
 
 /** @return float the seconds after which the send to 127.0.0.1:$port failed */
-function mtlFailsAfter(int $port, float $answer, float $whole, string $scheme = 'smtp', float $spent = 0): float
+function mtlFailsAfter(int $port, float $answer, float $whole, string $scheme = 'smtp', float $spent = 0, string $text = 'Thử', string $reason = 'connection'): float
 {
     $transport = TimedSmtpTransport::fromMailer(['host' => '127.0.0.1', 'port' => $port, 'scheme' => $scheme, 'timeout' => $answer, 'whole' => $whole, 'spent' => $spent]);
     $began = hrtime(true);
-    expect(fn () => $transport->send(new Email()->from('a@vi-du.test')->to('b@vi-du.test')->subject('Thử')->text('Thử')))->toThrow(TransportException::class);
+    $failed = null;
+    try {
+        $transport->send(new Email()->from('a@vi-du.test')->to('b@vi-du.test')->subject('Thử')->text($text));
+    } catch (TransportException $e) {
+        $failed = $e;
+    }
+    $took = (hrtime(true) - $began) / 1e9;
+    // the mail log says that the server could not be reached in time, not «another fault»
+    expect($failed)->not->toBeNull()
+        ->and(MailReason::of($failed))->toBe($reason);
 
-    return (hrtime(true) - $began) / 1e9;
+    return $took;
 }
 
 it('ends with the time of one answer at a server that takes the connection and says nothing', function (string $scheme): void {
@@ -71,6 +81,33 @@ it('stops a mail whose every answer is slow once its whole time is used', functi
         ->and($this->server->received())->toBe([]);
 });
 
+it('ends with the whole time of the mail at a server that answers in pieces', function (string $way): void {
+    expect(mtlFailsAfter($this->server->ports[$way], answer: 1, whole: 2))->toBeGreaterThan(1)->toBeLessThan(3.5);
+})->with(['a line at a time' => 'trickles', 'a letter at a time' => 'drips']);
+
+it('ends with the whole time of the mail at a server that takes the mail in piece by piece', function (): void {
+    $server = LocalServer::start('slow-fixture-server.php');    // its own: this one goes on reading long after
+    try {
+        expect(mtlFailsAfter($server->ports['sips'], answer: 2, whole: 5.5, text: str_repeat(str_repeat('a', 70)."\r\n", 400_000)))->toBeGreaterThan(5)->toBeLessThan(7.5);
+    } finally {
+        $server->stop();
+    }
+});
+
+it('connects anew after a hundred mails, in the time of the next mail and not of the one just taken', function (): void {
+    $transport = TimedSmtpTransport::fromMailer(['host' => '127.0.0.1', 'port' => $this->server->ports['counts'], 'timeout' => 5, 'whole' => 20]);
+    $connections = fn (): int => count(array_filter($this->server->received(), fn (array $line): bool => isset($line['connection'])));
+    $mail = new Email()->from('a@vi-du.test')->to('b@vi-du.test')->subject('Thử')->text('Thử');
+    foreach (range(1, 100) as $_) {
+        $transport->send($mail);
+    }
+    expect($connections())->toBe(1)->and($transport->getStream()->hasPendingData())->toBeFalse();
+
+    $transport->send($mail);
+    $transport->stop();
+    expect($connections())->toBe(2)->and($this->server->received())->toHaveCount(103);
+});
+
 it('counts the setting up of the outbox in the time of the mail', function (): void {
     expect(mtlFailsAfter($this->server->ports['answers'], answer: 1, whole: 8, spent: 7))->toBeLessThan(3);
 });
@@ -87,7 +124,8 @@ it('waits no longer than what is left of the whole, and says no goodbye to a ser
 });
 
 it('holds the older greeting to what is left of the whole too', function (): void {
-    expect(mtlFailsAfter($this->server->ports['refuses'], answer: 5, whole: 5))->toBeLessThan(6);
+    // it did answer the first greeting, with a no: that is what the log says
+    expect(mtlFailsAfter($this->server->ports['refuses'], answer: 5, whole: 5, reason: 'rejected'))->toBeLessThan(6);
 });
 
 it('does not begin the mail itself with little time left to hear that it was taken', function (): void {

@@ -486,6 +486,21 @@ it('holds each call to the provider to its own time', function (): void {
         ->and(2 * OAuthFlow::CALL_SECONDS)->toBeLessThan(config('octane.max_execution_time'));
 });
 
+it('keeps the address of a token call that got no answer out of the fault it reports', function (string $provider): void {
+    Http::fake(fn (Request $request): PromiseInterface => throw new ConnectionException('cURL error 28: Operation timed out for '.$request->url()));
+
+    $fault = null;
+    try {
+        app(OAuthFlow::class)->exchangeCode($provider, 'the-code', 'the-id', 'the-secret', 'https://console.test/oauth/callback');
+    } catch (ConnectionException $e) {
+        $fault = $e;
+    }
+
+    expect($fault)->not->toBeNull()
+        ->and($fault->getMessage())->toContain($provider)->toContain('cURL error 28')->not->toContain('the-')
+        ->and($fault->getPrevious())->toBeNull();
+})->with(['google', 'facebook']);
+
 it('says that the connection was not completed when the provider does not answer in time', function (string $purpose, string $silent): void {
     configureEmailOAuth(1);
     configureSocialGoogle(1);

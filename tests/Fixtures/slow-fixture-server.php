@@ -15,6 +15,11 @@
  *   refuses   SMTP: refuses the greeting after 2 s, then never says another word
  *   encrypts  SMTP: gives every answer after 0.8 s, offers STARTTLS, then never begins it
  *
+ *   trickles  SMTP: greets, then answers the greeting with one more line every 0.3 s and never ends
+ *   drips     SMTP: greets one letter every 0.3 s and never ends the line
+ *   sips      SMTP: answers at once, but takes the mail itself in 512 KB every 0.3 s
+ *   counts    SMTP: answers at once; one line to <dir>/requests.log for each connection and each mail taken
+ *
  *   php slow-fixture-server.php <dir>
  */
 
@@ -22,7 +27,7 @@ declare(strict_types=1);
 
 $dir = $argv[1];
 $servers = $ports = [];
-foreach (['gives', 'takes', 'greets', 'answers', 'confirms', 'hushes', 'refuses', 'encrypts'] as $way) {
+foreach (['gives', 'takes', 'greets', 'answers', 'confirms', 'hushes', 'refuses', 'encrypts', 'trickles', 'drips', 'sips', 'counts'] as $way) {
     $server = stream_socket_server('tcp://127.0.0.1:0');
     if ($server === false) {
         fwrite(STDERR, "bind failed\n");
@@ -139,6 +144,51 @@ function encrypts($conn): void
         }
         @fwrite($conn, "250-fixture\r\n250 STARTTLS\r\n");
     }
+}
+
+/** @param resource $conn */
+function trickles($conn): void
+{
+    fwrite($conn, "220 fixture\r\n");
+    fgets($conn);
+    for ($i = 0; $i < 60 && @fwrite($conn, "250-more\r\n") !== false; $i++) {
+        usleep(300_000);
+    }
+}
+
+/** @param resource $conn */
+function drips($conn): void
+{
+    for ($i = 0; $i < 60 && @fwrite($conn, '2') !== false; $i++) {
+        usleep(300_000);
+    }
+}
+
+/** @param resource $conn */
+function sips($conn): void
+{
+    fwrite($conn, "220 fixture\r\n");
+    while (($line = @fgets($conn)) !== false) {
+        if (! str_starts_with($line, 'DATA')) {
+            @fwrite($conn, "250 ok\r\n");
+
+            continue;
+        }
+        @fwrite($conn, "354 go\r\n");
+        while (! feof($conn)) {
+            for ($got = 0; $got < 524_288 && ($piece = @fread($conn, 65536)) !== false && $piece !== ''; $got += strlen($piece));
+            usleep(300_000);
+        }
+
+        return;
+    }
+}
+
+/** @param resource $conn */
+function counts($conn, string $dir): void
+{
+    file_put_contents($dir.'/requests.log', json_encode(['connection' => true])."\n", FILE_APPEND);
+    answers($conn, $dir, 0, 0);
 }
 
 /** @param resource $conn */

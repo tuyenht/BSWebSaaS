@@ -6,7 +6,6 @@ namespace App\Modules\Admin\Support\Mail;
 
 use App\Modules\Shared\Support\Cast;
 use Override;
-use ReflectionProperty;
 use Symfony\Component\Mailer\Envelope;
 use Symfony\Component\Mailer\Exception\InvalidArgumentException;
 use Symfony\Component\Mailer\Exception\TransportException;
@@ -14,14 +13,14 @@ use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
 use Symfony\Component\Mailer\SentMessage;
 use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
-use Symfony\Component\Mailer\Transport\Smtp\Stream\SocketStream;
 use Symfony\Component\Mime\RawMessage;
 
 /**
  * SMTP held to two limits: seconds for one answer, and seconds for one whole mail (MailLimits). The mailer itself
  * knows only the first, and a mail takes some ten answers.
  *
- * No answer is waited for longer than what is left of the whole, and with next to nothing left no command is sent.
+ * No answer is waited for longer than what is left of the whole, in however many pieces it comes (TimedSocketStream),
+ * and with next to nothing left no command is sent.
  * The answer after the mail's last dot may take all that is left: the server has the mail by then, and one given up
  * there is sent a second time by the queue's next try; so the mail itself is not begun with little time left. Once an
  * answer did not come, nothing more is asked over that connection, neither the older greeting nor the goodbye: each
@@ -38,7 +37,13 @@ class TimedSmtpTransport extends EsmtpTransport
     /** The part of the whole by which a handshake slower than any seen in practice may pass it. */
     private const float HANDSHAKE_OVER = 0.15;
 
+    /** «timed out» tells the mail log that the server was not reached (MailReason). */
+    private const string TOO_LONG = 'Connection to the mail server timed out: the time for the whole mail is used up.';
+
     private const string LAST_DOT = "\r\n.\r\n";
+
+    /** One connection carries so many mails; the next one connects anew, in its own time. */
+    private const int MAILS_A_CONNECTION = 100;
 
     /** Seconds for one answer; null: PHP's own default_socket_timeout. */
     private ?float $answer = null;
@@ -55,8 +60,18 @@ class TimedSmtpTransport extends EsmtpTransport
     /** Seconds the connection that is open was given to be reached; the handshake of STARTTLS waits as long. */
     private float $reach = 0.0;
 
-    /** An answer did not come over the connection that is open. */
+    /** An answer did not come over the connection that is open, or the mail could not be handed over. */
     private bool $lost = false;
+
+    /** Mails sent over the connection that is open. */
+    private int $mails = 0;
+
+    public function __construct(string $host, int $port, bool $tls)
+    {
+        parent::__construct($host, $port, $tls, stream: new TimedSocketStream);
+        // the mailer's own count connects anew right after a mail was taken, in what is left of that mail's time
+        $this->setRestartThreshold(PHP_INT_MAX);
+    }
 
     /** @param  array<array-key, mixed>  $config  the mailer's config; encrypted from the start with scheme smtps, and always on port 465 */
     public static function fromMailer(array $config): self
@@ -87,7 +102,7 @@ class TimedSmtpTransport extends EsmtpTransport
         $this->whole = is_numeric($config['whole'] ?? null) ? (float) $config['whole'] : null;
         $this->spent = is_numeric($config['spent'] ?? null) ? (float) $config['spent'] : 0.0;
         $stream = $this->getStream();
-        if ($this->answer !== null && $stream instanceof SocketStream) {
+        if ($this->answer !== null && $stream instanceof TimedSocketStream) {
             $stream->setTimeout($this->answer);
         }
 
@@ -102,20 +117,40 @@ class TimedSmtpTransport extends EsmtpTransport
         }
         $this->began = self::now() - $this->spent;
         $this->spent = 0.0;
+        if ($this->mails >= self::MAILS_A_CONNECTION) {
+            $this->stop();
+        }
 
-        return parent::send($message, $envelope);
+        $sent = parent::send($message, $envelope);
+        $this->mails++;
+
+        return $sent;
+    }
+
+    #[Override]
+    protected function doSend(SentMessage $message): void
+    {
+        try {
+            parent::doSend($message);
+        } catch (TransportExceptionInterface $e) {
+            $this->lost = $this->lost || ! $e instanceof UnexpectedResponseException;
+
+            throw $e;
+        }
     }
 
     #[Override]
     public function start(): void
     {
         $this->lost = false;
+        $this->mails = 0;
         $stream = $this->getStream();
-        if ($this->answer !== null && $this->whole !== null && $stream instanceof SocketStream) {
+        if ($this->answer !== null && $this->whole !== null && $stream instanceof TimedSocketStream) {
             // the connection and the greeting each wait as long (a stream takes one limit for both), and so does
             // an encryption from the start, which takes next to no time at a server that answers
             $this->reach = min($this->answer, max(0.1, $this->left() / 2));
             $stream->setTimeout($this->reach);
+            $stream->waitAtMost($this->reach, $this->left());
         }
 
         try {
@@ -131,7 +166,7 @@ class TimedSmtpTransport extends EsmtpTransport
     public function executeCommand(string $command, array $codes): string
     {
         if ($this->lost) {
-            throw new TransportException('The mail server gave no answer.');
+            throw new TransportException('Connection to the mail server timed out: it gave no answer.');
         }
         $greeting = str_starts_with($command, 'EHLO ');
         $this->allow($command, $greeting);
@@ -162,19 +197,12 @@ class TimedSmtpTransport extends EsmtpTransport
         if ($left - $handshake < ($command === "DATA\r\n" ? self::FOR_THE_MAIL : self::LEAST)) {
             $this->lost = true;
 
-            throw $greeting ? new SmtpConnectionLost('The mail server took too long.') : new TransportException('The mail server took too long.');
+            throw $greeting ? new SmtpConnectionLost(self::TOO_LONG) : new TransportException(self::TOO_LONG);
         }
         $left -= $handshake;
-        $this->waitAtMost($command === self::LAST_DOT ? $left : min($this->answer ?? $left, $left));
-    }
-
-    /** For the next answer over the connection that is open: the stream sets its own limit only when it opens one. */
-    private function waitAtMost(float $seconds): void
-    {
         $stream = $this->getStream();
-        $open = new ReflectionProperty($stream, 'stream')->getValue($stream);
-        if (is_resource($open)) {
-            stream_set_timeout($open, (int) $seconds, (int) (($seconds - (int) $seconds) * 1e6));
+        if ($stream instanceof TimedSocketStream) {
+            $stream->waitAtMost($command === self::LAST_DOT ? $left : min($this->answer ?? $left, $left), $left);
         }
     }
 

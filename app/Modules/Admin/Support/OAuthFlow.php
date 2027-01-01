@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -159,9 +160,16 @@ final class OAuthFlow
         }
 
         $tokenUrl = Cast::string($cfg['token_url'] ?? null);
-        $response = ($cfg['token_method'] ?? 'post') === 'get'
-            ? $request->get($tokenUrl, $payload)
-            : $request->post($tokenUrl, $payload);
+        try {
+            $response = ($cfg['token_method'] ?? 'post') === 'get'
+                ? $request->get($tokenUrl, $payload)
+                : $request->post($tokenUrl, $payload);
+        } catch (ConnectionException $e) {
+            // its message names the whole address, where a GET carries what signs the app in: none of it goes on
+            preg_match('/^cURL error \d+/', $e->getMessage(), $error);
+
+            throw new ConnectionException(sprintf('No answer from the token address of %s (%s).', $provider, $error[0] ?? 'no connection'));
+        }
 
         return Cast::arr($response->throw()->json());
     }

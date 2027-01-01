@@ -7,7 +7,6 @@ namespace App\Modules\Admin\Support\Mail;
 use App\Modules\Shared\Support\Cast;
 use Override;
 use Symfony\Component\Mailer\Exception\TransportException;
-use Symfony\Component\Mailer\Transport\Smtp\Stream\SocketStream;
 
 /**
  * SMTP to the server a website typed in: the connection goes only to the address MailHostGuard
@@ -23,7 +22,7 @@ final class SiteSmtpTransport extends TimedSmtpTransport
         parent::__construct($server, $port, $tls);
 
         $stream = $this->getStream();
-        if ($address !== '' && $stream instanceof SocketStream) {
+        if ($address !== '' && $stream instanceof TimedSocketStream) {
             $stream->setHost(str_contains($address, ':') ? '['.$address.']' : $address);
             $stream->setStreamOptions(['ssl' => ['peer_name' => rtrim(trim(trim($server), '[]'), '.')]]);
         }
