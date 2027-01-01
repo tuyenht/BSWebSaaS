@@ -95,7 +95,9 @@ it('says which language leads to its home page instead of this page', function (
     $html = rowPartial('languages', ['languages' => $languages, 'rwSpot' => $spot, 'rwLook' => $look]);
 
     expect(substr_count($html, '(trang chủ)'))->toBe(1)
-        ->and(preg_match('~hreflang="en"(?:(?!</a>).)*\(trang chủ\)~s', $html))->toBe(1);
+        ->and(preg_match('~hreflang="en"(?:(?!</a>).)*\(trang chủ\)~s', $html))->toBe(1)
+        // beside a code or a flag there is no room for the words: they are read out only
+        ->and(str_contains($html, '<small lang="vi" class="sr-only">(trang chủ)'))->toBe(in_array($look, ['code', 'flag'], true));
 })->with(['codes' => ['header', 'code'], 'names' => ['wide', 'auto'], 'flags' => ['header', 'flag'], 'a list' => ['header', 'list']]);
 
 it('leaves nothing behind for what a website does not have', function (string $partial, array $data): void {
@@ -136,7 +138,15 @@ it('shows languages as codes, names, flags or a list, each in its own language',
         ->and(rowPartial('languages', ['languages' => $three, 'rwLook' => 'flag']))->toContain('src="/images/admin/flags/en.svg" alt="English"')
         ->and(rowPartial('languages', ['languages' => rowLanguages('vi', 'en', 'ko'), 'rwLook' => 'flag']))->toContain('sf-rw__langs--code')->not->toContain('<img')
         ->and(rowPartial('languages', ['languages' => rowLanguages('vi', 'en', 'ja', 'zh')]))->toContain('<details')->toContain('<span lang="vi">Tiếng Việt</span>')
-        ->and(rowPartial('languages', ['languages' => $three, 'rwSpot' => 'phone']))->toContain('<span class="sr-only" lang="vi">Tiếng Việt</span></summary>');
+        ->and(rowPartial('languages', ['languages' => $three, 'rwSpot' => 'phone']))->toContain('<summary class="sf-rw__phone sf-rw__icon">')->toContain('<span class="sr-only" lang="vi">Tiếng Việt</span></summary>');
+});
+
+it('draws the focus ring of a thing with its own fill in the ink of the row behind it', function (): void {
+    $css = (string) file_get_contents(resource_path('css/sf-rows.css'));
+
+    foreach (['.sf-rw .sf-rw__page:focus-visible', '.sf-rw__phones--btn .sf-rw__phone:focus-visible'] as $rule) {
+        expect($css)->toContain($rule." {\n    outline-color: var(--rw-ink, currentColor);\n}");
+    }
 });
 
 it('has a picture on disk for every flag it names', function (): void {
