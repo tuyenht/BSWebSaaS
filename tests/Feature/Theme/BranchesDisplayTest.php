@@ -78,7 +78,7 @@ it('draws the chooser, the first branch\'s card, four buttons and the approximat
 
     expect($html)->toContain('<section class="lead-form lead-form--map" id="lf-contact">')
         ->and($html)->toContain('<section class="sf-bmap" id="lf-contact-map" data-sf-bmap')
-        ->and($html)->toContain('data-sf-bmap-tabs data-label="Chọn nhà máy" hidden>')
+        ->and($html)->toContain('data-sf-bmap-tabs data-label="Chọn một nơi" hidden>')
         // two branches can be mapped; the third has no place to show
         ->and(substr_count($html, '<button type="button" class="sf-bmap__tab"'))->toBe(2)
         ->and($html)->toContain('<span class="sf-bmap__tab-name">Nhà máy 1</span>')
