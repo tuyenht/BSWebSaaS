@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Platform\Staff;
 
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
+use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Support\Staff\PlatformStaffWords;
 use App\Modules\Identity\Models\User;
@@ -37,6 +38,7 @@ use Livewire\Component;
 final class Accept extends Component
 {
     use ConsoleOnly;
+    use FocusesAuthField;
     use SwitchesLocale;
 
     #[Locked]
@@ -79,7 +81,7 @@ final class Accept extends Component
 
     public function createAccount(): mixed
     {
-        $this->validate([
+        $this->validateOrFocus([
             'name' => ['required', 'string', 'max:120'],
             'password' => ['required', 'confirmed', PasswordRule::defaults()],
         ]);

@@ -8,11 +8,11 @@ const blade = readFileSync(new URL('../../app/Modules/Admin/resources/views/live
 const script = /x-data="(\{[\s\S]*?\})"\s+x-effect=/.exec(blade)?.[1];
 
 // the dialog's data with a server that answers only when the test says so
-function dialog(window = {}) {
+function dialog(window = {}, getElementById = () => null) {
     const calls = [];
     const call = (name) => (...args) => new Promise((resolve, reject) => calls.push({ name, args, answer: resolve, fail: reject }));
     const $wire = { pvOpen: true, pvKeys: [], addKey: call('addKey'), saveProvider: call('saveProvider'), testDraft: call('testDraft') };
-    const data = new Function('$wire', 'document', 'window', `return (${script});`)($wire, { getElementById: () => null }, window);
+    const data = new Function('$wire', 'document', 'window', `return (${script});`)($wire, { getElementById }, window);
     data.$nextTick = (then) => then();
 
     return { data, calls, $wire, sent: () => calls.map(({ name, args }) => [name, ...args]) };
@@ -33,6 +33,20 @@ test('a save sends the key still in the field first, and sends it once', async (
     calls[1].answer();
     await saved;
     assert.equal(data.busy, false);
+});
+
+test('a refused save puts the focus in the first field to correct, and a saved one leaves it', async () => {
+    const wrong = new Set(['ai-p-name', 'ai-p-cap']);
+    const focused = [];
+    const { data, calls } = dialog({}, (id) => ({ matches: (selector) => selector === '[aria-invalid=true]' && wrong.has(id), focus: () => focused.push(id) }));
+    for (const right of ['ai-p-name', 'ai-p-cap', null]) {
+        const saved = data.withKey('saveProvider');
+        await settle();
+        calls.at(-1).answer();
+        await saved;
+        wrong.delete(right);
+    }
+    assert.deepEqual(focused, ['ai-p-name', 'ai-p-cap']);
 });
 
 test('a save waits for the key on its way, and does not go on when that key is refused', async () => {

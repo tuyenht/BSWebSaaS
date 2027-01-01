@@ -62,6 +62,10 @@ Schedule::command('forms:sweep-files')->hourly()->withoutOverlapping(55);
 // (ReconcileLeadFiles). Daily, off the hour so it never runs beside the hourly sweeper.
 Schedule::command('forms:reconcile-files')->dailyAt('03:30')->withoutOverlapping(720);
 
+// Delete the files of website exports 24 hours after they were made, and mark failed an export no job
+// ends any more (SweepSiteExports).
+Schedule::command('exports:sweep')->hourlyAt(25)->withoutOverlapping(30);
+
 // Empty each site's role trash of custom roles removed more than 30 days ago (Role::TRASH_DAYS).
 // --days=0 empties it now (before rolling back the migration that added the trash).
 Artisan::command('roles:purge-trash {--days='.Role::TRASH_DAYS.' : how many days a role stays in the trash}', function (PurgeTrashedRoles $purge): int {

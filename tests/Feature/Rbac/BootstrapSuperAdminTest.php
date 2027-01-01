@@ -13,7 +13,10 @@ use Illuminate\Support\Facades\Event;
  * via a console command, with the password typed at a secret prompt (never an arg).
  */
 
-beforeEach(fn () => truncateRbac());
+beforeEach(function (): void {
+    truncateRbac();
+    fakePwnedVerifier();
+});
 
 /**
  * What the log keeps of a role given to $user from the server: its website, its actor, its details.
@@ -54,6 +57,20 @@ it('rejects a password mismatch', function (): void {
 
     expect(User::query()->where('email', 'ops2@bsweb.vn')->exists())->toBeFalse();
 });
+
+it('refuses a password the forms would refuse, and says why', function (string $password, bool $leaked, string $why): void {
+    fakePwnedVerifier($leaked);
+    $this->artisan('rbac:bootstrap-super-admin', ['--email' => 'ops3@bsweb.vn', '--name' => 'Ops'])
+        ->expectsQuestion('Password', $password)
+        ->expectsQuestion('Confirm password', $password)
+        ->expectsOutputToContain(__($why, ['attribute' => 'password', 'min' => 10]))
+        ->assertFailed();
+
+    expect(User::query()->where('email', 'ops3@bsweb.vn')->exists())->toBeFalse();
+})->with([
+    'too short' => ['ngan-qua9', false, 'validation.min.string'],
+    'leaked elsewhere' => ['mat-khau-da-lo-ra', true, 'validation.password.uncompromised'],
+]);
 
 it('refuses an account of a website or of a customer', function (string $kind): void {
     seedTenancy();
