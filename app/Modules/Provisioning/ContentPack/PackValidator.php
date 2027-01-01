@@ -410,6 +410,10 @@ final readonly class PackValidator
      */
     private function footer(string $at, array $value, Pack $pack, array &$errors): void
     {
+        if (array_key_exists(StorefrontChrome::PLACES_ONLY, $value)) {
+            $errors[] = "{$at}: '".StorefrontChrome::PLACES_ONLY."' is the website's own mark, not a value of a pack.";
+            unset($value[StorefrontChrome::PLACES_ONLY]); // with it the footer reads as none, and nothing below is checked
+        }
         $mapHosts = Cast::strings(config('cms.map_hosts'));
         $factories = Cast::arr($value['factories'] ?? null);
         $this->branches($at, $value['factories'] ?? null, $errors);
