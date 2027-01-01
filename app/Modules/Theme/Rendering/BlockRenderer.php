@@ -190,14 +190,14 @@ final readonly class BlockRenderer
      * the page's own body: its first block may lead the page and its blocks get no slot data
      * ($ownBody false: every list is a slot's, for a page that has no body of its own). $context is
      * the page's data a slot block draws (SlotContext), handed to the views of the slots' blocks as
-     * `$sfSlot`; the result lists one `{html, bgVideo}` per body, in order. With $leadAnyBlock (a page
+     * `$sfSlot`; the result lists one `{html, bgVideo, lead}` per body (`lead`: where the first block ends), in order. With $leadAnyBlock (a page
      * whose layout draws no photo of its own above the body), blocks that draw no image at all (text,
      * numbers, a call to action, an empty list) leave the page's one high-priority image to the next
      * block; otherwise only the first block may take it.
      *
      * @param  list<array<string, mixed>>  $bodies
      * @param  array<array-key, mixed>  $context
-     * @return list<array{html: string, bgVideo: bool}>
+     * @return list<array{html: string, bgVideo: bool, lead: int}>
      */
     public function renderBodies(array $bodies, array $context = [], bool $ownBody = true, bool $leadAnyBlock = false): array
     {
@@ -258,6 +258,7 @@ final readonly class BlockRenderer
             // The page's one high-priority image is still unclaimed (only the page's own body may hold it).
             $high = $isOwn;
             $bgVideo = false;
+            $lead = null;
             foreach (is_array($body['blocks'] ?? null) ? $body['blocks'] : [] as $block) {
                 if (! is_array($block)) {
                     continue;
@@ -324,8 +325,9 @@ final readonly class BlockRenderer
                 // on a page whose layout has no photo of its own above the body.
                 $high = $high && $leadAnyBlock && ! ($wrapperPhoto && $drawn !== $section) && ! str_contains($section, '<img');
                 $first = false;
+                $lead ??= strlen($html);
             }
-            $out[] = ['html' => $html, 'bgVideo' => $bgVideo];
+            $out[] = ['html' => $html, 'bgVideo' => $bgVideo, 'lead' => $lead ?? 0];
         }
 
         return $out;

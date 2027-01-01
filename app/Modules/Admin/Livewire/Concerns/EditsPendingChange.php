@@ -189,7 +189,7 @@ trait EditsPendingChange
                 $this->loadJobCard($shared['meta']);
             }
         }
-        // a page's kind is read by Editor::mount from the change (loadPageKind)
+        // a page's kind and frame are read by Editor::mount from the change (loadPageKind, loadPageFrame)
         if ($this->type === 'post' && array_key_exists('template_override', $shared)) {
             $this->templateKey = TemplateCatalog::variant(is_string($shared['template_override']) ? $shared['template_override'] : null) ?? '';
         }
@@ -287,6 +287,8 @@ trait EditsPendingChange
         if ($this->type === 'page' && ! $this->sharedLocked() && $this->kindChanged()) {
             $shared['page_kind'] = $this->kindPicked()?->value;
         }
+        // «Khung trang» too, over the meta the change holds
+        $meta = $this->frameInto($meta);
         // «Thông tin tuyển dụng» goes into the change too (this language's words, every language's boxes),
         // judged as written onto the card the change holds now (a refusal takes the transaction back)
         /** @var array<string, mixed> $meta */
@@ -346,6 +348,7 @@ trait EditsPendingChange
         return self::keysSorted(BlockIds::strip($before)) === self::keysSorted(BlockIds::strip($text['body']))
             && EntryCover::same($entry->cover_media_id, $entry->meta, $coverId, $meta)
             && ! ($this->type === 'page' && ! $this->sharedLocked() && $this->kindChanged())
+            && ! $this->frameChanged()
             && ($this->type !== 'post' || ! $this->postPropsRead || (DisplayDate::of($entry->meta) === DisplayDate::of($meta) && $entry->template_override === $this->formTemplate($entry->template_override)))
             && ($this->type !== 'post' || $primary === ($this->storedCategories($entry)[0] ?? null))
             && ($this->type !== 'post' || [$entry->meta['facts'] ?? null, $entry->meta['badge'] ?? null] === [$meta['facts'] ?? null, $meta['badge'] ?? null]);

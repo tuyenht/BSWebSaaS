@@ -101,6 +101,13 @@ final readonly class PageRenderer
         unset($extra['slotBlocks'], $extra['slotContext']);
         // The menu items that link to a level above the page (its breadcrumb) are marked too.
         $extra = StorefrontChrome::withTrail($extra);
+        // «Khung trang» (PageFrame): the bar of links to the page's sections and the side column belong to the
+        // plain page layout; the one with a table of contents has both already.
+        $frame = PageFrame::read($type === 'page' ? ($extra['frame'] ?? null) : null);
+        $framed = $layout === 'theme::layouts.page';
+        $contents = $framed && $frame['toc'] ? PageContents::of($body) : ['body' => $body, 'items' => []];
+        $body = $contents['body'];
+        $extra += $contents['items'] !== [] ? ['tocScript' => true] : [];
         $scripts = $slots['blocks'] === [] ? $body : ['blocks' => [...array_values(is_array($body['blocks'] ?? null) ? $body['blocks'] : []), ...self::slotBlockList($slots['blocks'])]];
         $extra += in_array('hero_slider', $this->blocks->types($scripts), true) ? self::sliderHints($scripts, $leadBlock, $this->media) : [];
         // The slider script also drives the list rows (a list block that carries the display group).
@@ -136,7 +143,7 @@ final readonly class PageRenderer
         // draws no photo above the body (a post, project or product has its cover), so on a page the first
         // block that draws an image takes the high priority, even after a block of text.
         $drawn = $this->blocks->renderBodies([self::withPageTitle($body, $title, $leadBlock, $crumbs, $dates), ...self::slotBodies($slots['blocks'])], $slots['context'], true, $type === 'page');
-        ['html' => $sections, 'bgVideo' => $bgVideo] = $drawn[0];
+        ['html' => $sections, 'bgVideo' => $bgVideo, 'lead' => $leadEnd] = $drawn[0];
         $slotHtml = self::slotHtml($slots['blocks'], array_slice($drawn, 1));
         $extra['slotHtml'] = $slotHtml;
         $bgVideo = $bgVideo || array_filter(array_slice($drawn, 1), fn (array $one): bool => $one['bgVideo']) !== [];
@@ -170,6 +177,13 @@ final readonly class PageRenderer
             // width above the text and its side column, not inside the text column.
             [$band, $sections] = self::splitBand($sections);
         }
+        // A side column stands beside the page's text; the photo or title band that opens the page stays full width.
+        $side = $framed && $frame['side'] !== 'none' ? trim($slotHtml[PageFrame::SIDE_SLOT] ?? '') : '';
+        $group = $framed && $frame['side'] !== 'none' && is_array($extra['sideGroup'] ?? null) ? $extra['sideGroup'] : [];
+        unset($extra['sideGroup']);
+        if (($side !== '' || $group !== []) && in_array($leadBlock, PageFrame::OPENINGS, true)) {
+            [$band, $sections] = [substr($sections, 0, $leadEnd), substr($sections, $leadEnd)];
+        }
 
         // Whether a section already printed a high-priority image (a hero, about, slider or a
         // first block's background, wherever it sits): a post's cover then stays at 'eager', so
@@ -197,6 +211,11 @@ final readonly class PageRenderer
             'toc' => $toc['items'],
             // The author numbered the headings: the contents list then adds no numbers of its own.
             'tocOwn' => $tocOwn,
+            // What stands around a page's content: its header and footer, the contents bar, the side column.
+            'frame' => $frame,
+            'pageContents' => $contents['items'],
+            'pageSide' => $side,
+            'sideGroup' => $group,
             // A post's own look over its category's layout («Mẫu hiển thị»): hero, wide, or null.
             'layoutVariant' => $type === 'post' ? TemplateCatalog::variant($templateOverride) : null,
         ] + $extra)->render());
