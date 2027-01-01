@@ -177,6 +177,7 @@ function provisionStaff(string $email): User
 }
 
 it('leaves an owner nobody chose a password for without one, and keeps the password that was chosen', function (): void {
+    fakePwnedVerifier();
     $this->artisan('site:provision', ['--name' => 'An Vinh', '--host' => 'anvinh.platform.test', '--new-tenant' => 'An Vinh', '--owner-email' => 'owner@anvinh.test'])
         ->expectsQuestion('Owner password (leave blank: the owner sets one with the forgot-password link)', '')
         ->assertSuccessful();
@@ -191,6 +192,15 @@ it('leaves an owner nobody chose a password for without one, and keeps the passw
         ->assertSuccessful();
     expect(Hash::check('mat-khau-da-chon-2026', User::query()->firstWhere('email', 'chu@saomai.test')->getAuthPassword()))->toBeTrue();
 });
+
+it('makes nothing when the owner\'s password is one the forms would refuse', function (string $password, bool $leaked): void {
+    fakePwnedVerifier($leaked);
+    $this->artisan('site:provision', ['--name' => 'An Vinh', '--host' => 'anvinh.platform.test', '--new-tenant' => 'An Vinh', '--owner-email' => 'owner@anvinh.test'])
+        ->expectsQuestion('Owner password (leave blank: the owner sets one with the forgot-password link)', $password)
+        ->assertFailed();
+
+    expect([Site::query()->count(), Tenant::query()->count(), User::query()->where('email', 'owner@anvinh.test')->count()])->toBe([0, 0, 0]);
+})->with(['too short' => ['ngan-qua9', false], 'leaked elsewhere' => ['mat-khau-da-lo-ra', true]]);
 
 it('makes nothing for an owner who is on the platform\'s staff', function (): void {
     $staff = provisionStaff('nhan-vien@example.test');
