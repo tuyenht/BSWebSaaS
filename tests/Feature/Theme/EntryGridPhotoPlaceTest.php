@@ -53,7 +53,7 @@ it('gives a picture value no browser may load the empty tile', function (): void
         StorefrontCards::post($category, 'Đường dẫn cụt', 'duong-dan-cut', meta: ['image_url' => 'uploads/a.jpg']);
     }, ['type' => 'entry_grid', 'props' => ['heading' => 'Bài', 'taxonomy_slug' => 'muc']]);
 
-    expect(preg_match('~<div class="entry-grid__photo sf-nopic">\s*</div>~', $html))->toBe(1)
+    expect(substr_count($html, '<div class="entry-grid__photo sf-nopic"></div>'))->toBe(1)
         ->and(substr_count($html, 'class="entry-grid__photo'))->toBe(2);
 });
 
@@ -61,6 +61,7 @@ it('keeps a list of posts where nobody has a photo as plain text', function (): 
     $html = photoPlacePage(function ($category): void {
         StorefrontCards::post($category, 'Một', 'mot');
         StorefrontCards::post($category, 'Hai', 'hai', meta: ['image_url' => 'shield']);
+        StorefrontCards::post($category, 'Ba', 'ba', meta: ['image_url' => 'uploads/a.jpg']);
     }, ['type' => 'entry_grid', 'props' => ['heading' => 'Bài', 'taxonomy_slug' => 'muc']]);
 
     expect($html)->toContain('entry-grid__card')->not->toContain('entry-grid__photo');

@@ -261,7 +261,9 @@
     // A card without a photo keeps the photo's place in a product grid, and in any list where another card has a
     // photo; a list where nobody has one stays plain text. An image value without "/", "." or ":" is an icon key.
     $sfIsIcon = static fn (array $card): bool => ! empty($card['image']) && ! \Illuminate\Support\Str::contains((string) $card['image'], ['/', '.', ':']);
-    $sfTiles = ($productList ?? false) || collect($items)->contains(fn (array $card): bool => ! $sfIsIcon($card) && \App\Modules\Shared\Support\SafeLink::href($card['image'] ?? null) !== null);
+    // A value no browser may load counts as no photo.
+    $sfHasPhoto = static fn (array $card): bool => ! $sfIsIcon($card) && \App\Modules\Shared\Support\SafeLink::href($card['image'] ?? null) !== null;
+    $sfTiles = ($productList ?? false) || collect($items)->contains($sfHasPhoto);
 @endphp
     @if (count($items) > 0)
 @if ($sfDisplay !== null)
@@ -270,12 +272,12 @@
         <ul class="{{ $sfDisplay['class'] ?? 'entry-grid__list' }}"@if ($sfDisplay['scrolls'] ?? false) tabindex="0"@endif>
             @foreach ($items as $card)
                 <li class="entry-grid__card">
-                    @if (! empty($card['image']) && ($sfParts['show_image'] ?? true))
+                    @if (($sfIsIcon($card) || $sfHasPhoto($card)) && ($sfParts['show_image'] ?? true))
                         {{-- Featured image is smart: a path/URL value renders as <img> (CLS-safe via
                              width/height; lazy), otherwise it is a curated glyph key (e.g. a service
                              icon). Same image_url concept across post-type content. --}}
                         @if (! $sfIsIcon($card))
-                            <div class="entry-grid__photo{{ \App\Modules\Shared\Support\SafeLink::href($card['image']) === null ? ' sf-nopic' : '' }}">
+                            <div class="entry-grid__photo">
                             @include('theme::partials.sf-img', ['src' => $card['image'], 'srcset' => $card['srcset'] ?? null, 'sizes' => '(min-width:1024px) 22rem, (min-width:640px) 45vw, calc(100vw - 2rem)', 'alt' => $card['title'] ?? '', 'w' => 480, 'h' => 320, 'priority' => $sfHighLeft ? 'high' : 'lazy', 'class' => 'entry-grid__image'])
                             </div>
                             @php $sfHighLeft = false; @endphp

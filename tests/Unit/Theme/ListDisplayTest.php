@@ -128,7 +128,7 @@ it('sets partner logos side by side by how many there are, and leaves a row that
         expect(str_contains(ListDisplay::plan('partners', ['layout' => 'grid'], $count, 50)['class'], 'sf-rail__list--t4'))->toBe($four);
     }
     expect(ListDisplay::plan('news', ['layout' => 'grid'], 4, 50)['class'])->not->toContain('--t4')
-        // a number chosen below four: a tablet does not show more than a computer
+        // three chosen for a computer: a tablet does not show four
         ->and(ListDisplay::plan('partners', ['layout' => 'grid', 'columns' => '3'], 8, 50)['class'])->not->toContain('--t4')
         ->and(ListDisplay::plan('partners', ['layout' => 'grid', 'columns' => '4'], 8, 50)['class'])->toContain('--t4');
 });

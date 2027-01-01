@@ -134,6 +134,19 @@ test('the row of logos is narrowed as a whole, so a row holds the columns the bl
     assert.doesNotMatch(rail, /\.partners [^{]*> li \{[^}]*max-width/);
 });
 
+test('a frame keeps its own place, and nothing over it or on it takes the glyph under 3:1', () => {
+    const of = (file) => readFileSync(new URL(`../../resources/css/${file}.css`, import.meta.url), 'utf8');
+    const rule = (sheet, selector) => sheet.split(`\n${selector} {`)[1]?.split('}')[0] ?? '';
+    const cards = of('sf-cards');
+    // a position with any weight would beat the frame that stays in view beside the text
+    assert.doesNotMatch(rule(css, '.sf-nopic.sf-nopic'), /position/);
+    assert.match(rule(css, ':where(.sf-nopic)'), /position: relative/);
+    // three classes: the frame's own ground stands later in the same file with two
+    assert.match(rule(cards, '.sf-card--product-overlay .sf-card__frame.sf-nopic'), /--nopic-bg: #5b6b85;[^}]*background: var\(--nopic-bg\)/);
+    assert.match(rule(cards, '.sf-card--project .sf-nopic .sf-card__shade'), /display: none/);
+    assert.match(rule(of('sf-product'), '.product__thumb.sf-nopic'), /opacity: 1;/);
+});
+
 test('every picture frame of the blocks and layouts is marked', () => {
     const frames = ['sf-card__frame', 'sf-gallery__zoom', 'about__media', 'sf-zigzag__media', 'sf-cols__picture', 'sf-ha__item', 'entry-grid__photo',
         'sf-hc__pic', 'sf-branch__photo', 'sf-cap__photo', 'product__main', 'product__thumb', 'post-cover__frame', 'post-band__media'];
