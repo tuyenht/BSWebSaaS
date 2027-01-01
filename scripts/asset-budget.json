@@ -74,7 +74,7 @@
     },
     "resources/css/sf-post.css": {
       "js": 0,
-      "css": 3291
+      "css": 3401
     },
     "resources/css/sf-product.css": {
       "js": 0,
@@ -245,7 +245,7 @@
       "css": 0
     },
     "resources/js/storefront.js": {
-      "js": 4081,
+      "js": 4381,
       "css": 0
     }
   },
