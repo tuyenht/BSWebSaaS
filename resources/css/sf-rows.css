@@ -323,13 +323,10 @@
         max-width: 100%;
     }
 
-    .sf-rw__pop--end > summary {
-        width: fit-content;
+    /* The icon at the right end of the phone row stays there, its list under it. */
+    .sf-rw__pop--end > .sf-rw__icon,
+    .sf-rw__pop--end > .sf-rw__icon + .sf-rw__panel {
         margin-inline-start: auto;
-    }
-
-    .sf-rw__pop--end > .sf-rw__icon {
-        width: 2.75rem;
     }
 
     .sf-rw__pop .sf-rw__panel {

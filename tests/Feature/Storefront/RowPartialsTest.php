@@ -141,6 +141,15 @@ it('shows languages as codes, names, flags or a list, each in its own language',
         ->and(rowPartial('languages', ['languages' => $three, 'rwSpot' => 'phone']))->toContain('<summary class="sf-rw__phone sf-rw__icon">')->toContain('<span class="sr-only" lang="vi">Tiếng Việt</span></summary>');
 });
 
+it('keeps an icon at the right end in its place when its list opens, and a button with words at its own side', function (): void {
+    $css = (string) file_get_contents(resource_path('css/sf-rows.css'));
+
+    expect($css)->toMatch('~\.sf-rw__icon \{[^}]*\n    width: 2\.75rem;~')
+        ->toMatch('~\.sf-rw__pop--end > \.sf-rw__icon,\s+\.sf-rw__pop--end > \.sf-rw__icon \+ \.sf-rw__panel \{\s+margin-inline-start: auto;~')
+        ->not->toContain('.sf-rw__pop--end > summary')
+        ->toMatch('~\.sf-rw__langs--full \.sf-rw__lang \{\s+gap: 0 0\.375rem;~');
+});
+
 it('draws the focus ring of a thing with its own fill in the ink of the row behind it', function (): void {
     $css = (string) file_get_contents(resource_path('css/sf-rows.css'));
 
