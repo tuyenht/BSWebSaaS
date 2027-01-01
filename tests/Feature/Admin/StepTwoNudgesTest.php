@@ -133,6 +133,44 @@ it('reminds a member who came in by the emailed code to turn on the authenticato
         ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
 });
 
+it('stops saying how to pass the step once the step is passed', function (string $by): void {
+    [$user, $secret] = $by === 'app' ? ndAppMember(1) : [ndSiteMember(User::factory()->create()), ''];
+    ndStage($user);
+    // while the code is asked for, the line under the heading says which one
+    Livewire::test($by === 'app' ? TwoFactorChallenge::class : EmailOtpChallenge::class)
+        ->assertSet('phase', 'code')
+        ->assertSeeHtml('class="auth-step-sub"');
+
+    // passed: the reminder, then «opening the admin», both without a line that still asks for a code
+    ($by === 'app' ? ndPassApp($user, $secret) : ndPassEmail($user))
+        ->assertSet('phase', 'offer')
+        ->assertSeeHtml('class="auth-step-ok auth-step-ok--tight" role="status"')
+        ->assertSee(__('auth.step2_done'))
+        ->assertDontSeeHtml('class="auth-step-sub"')
+        ->call('offerLater')
+        ->assertSet('phase', 'done')
+        // the answer that leaves the page draws nothing: ask for the drawing itself
+        ->call('$refresh')
+        ->assertSee(__('auth.step2_opening'))
+        ->assertDontSeeHtml('class="auth-step-sub"');
+})->with(['app', 'email']);
+
+it('goes back to the sign-in page when the emailed step is drawn after its first step ran out', function (): void {
+    $user = ndSiteMember(User::factory()->create());
+    ndStage($user);
+    app(Tenancy::class)->enter(1, function (): void {
+        $page = Livewire::test(EmailOtpChallenge::class)->assertSet('phase', 'code')->assertNoRedirect();
+        $page->dispatch('auth-locale', code: 'vi')->assertNoRedirect();
+
+        $this->travel(16)->minutes();
+
+        // switching the language only draws the page again: there is no member left to name on it
+        $page->dispatch('auth-locale', code: 'en')->assertRedirect(route('admin.login'))
+            ->assertDontSeeHtml('class="auth-step-sub"');
+        expect(session('locale'))->toBe('en');
+    });
+});
+
 it('hands the reminder that stays on screen the form token of the new session', function (string $by): void {
     session()->regenerateToken();
     $before = session()->token();

@@ -243,14 +243,15 @@ it('signs in with a passkey on the host it began on', function (): void {
         ->and(session('signed_in_host'))->toBe('a.test');
 });
 
-it('says so on the sign-in page, also when the step ended on a request that stayed on the screen', function (): void {
+it('leaves the emailed step at the first request after it ended, and says so on the sign-in page', function (): void {
     [$user] = pfMember(false);
     pfPassPassword($user);
     $page = Livewire::test(EmailOtpChallenge::class);
     $this->travel(15)->minutes();
 
-    $page->set('code', '12345')->call('verify')->assertNoRedirect();
-    $page->set('code', '123456')->call('verify')->assertRedirectContains('/admin/login');
+    // not even a code that is checked no further (too short) keeps the member on a page that can pass nothing
+    $page->set('code', '12345')->assertRedirectContains('/admin/login');
+    $page->call('verify')->assertRedirectContains('/admin/login');
 
     Livewire::test(Login::class)->assertSet('status', __('auth.step2_ended'));
 });
