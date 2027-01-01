@@ -34,43 +34,8 @@
         @enderror
 
         <form wire:submit="resetPassword" class="auth-form" novalidate>
-            <div class="auth-input-group" x-data="{ show: false }">
-                <label class="auth-label" for="password">{{ __('auth.new_password') }}</label>
-                <div class="auth-input-wrap rp-pw">
-                    <span class="auth-input-icon" aria-hidden="true"><x-bs-admin::icon name="ri-lock" /></span>
-                    <input id="password" class="auth-input" :type="show ? 'text' : 'password'" type="password"
-                           wire:model="password" autocomplete="new-password" autofocus aria-describedby="password-hint">
-                    <div class="auth-input-action">
-                        <button type="button" class="auth-eye-btn" @click="show = !show" aria-controls="password" aria-pressed="false" :aria-pressed="show ? 'true' : 'false'"
-                                aria-label="{{ __('admin.account.pw_show') }}" :aria-label="show ? @js(__('admin.account.pw_hide')) : @js(__('admin.account.pw_show'))"
-                                title="{{ __('admin.account.pw_show') }}" :title="show ? @js(__('admin.account.pw_hide')) : @js(__('admin.account.pw_show'))">
-                            <span x-show="!show" class="auth-eye-ico"><x-bs-admin::icon name="ri-eye" /></span>
-                            <span x-show="show" x-cloak class="auth-eye-ico"><x-bs-admin::icon name="ri-eye-off" /></span>
-                        </button>
-                    </div>
-                </div>
-                <p class="rp-hint" id="password-hint">{{ __($minLength > 20 ? 'signup.page.field.password_hint' : 'auth.reset_password_hint', ['min' => $minLength]) }}</p>
-                @error('password')
-                    <p style="margin-top:6px;color:#ef4444;font-size:12px">{{ $message }}</p>
-                @enderror
-            </div>
-
-            <div class="auth-input-group" x-data="{ show: false }">
-                <label class="auth-label" for="password_confirmation">{{ __('auth.reset_confirm_label') }}</label>
-                <div class="auth-input-wrap rp-pw">
-                    <span class="auth-input-icon" aria-hidden="true"><x-bs-admin::icon name="ri-lock" /></span>
-                    <input id="password_confirmation" class="auth-input" :type="show ? 'text' : 'password'" type="password"
-                           wire:model="password_confirmation" autocomplete="new-password">
-                    <div class="auth-input-action">
-                        <button type="button" class="auth-eye-btn" @click="show = !show" aria-controls="password_confirmation" aria-pressed="false" :aria-pressed="show ? 'true' : 'false'"
-                                aria-label="{{ __('admin.account.pw_show') }}" :aria-label="show ? @js(__('admin.account.pw_hide')) : @js(__('admin.account.pw_show'))"
-                                title="{{ __('admin.account.pw_show') }}" :title="show ? @js(__('admin.account.pw_hide')) : @js(__('admin.account.pw_show'))">
-                            <span x-show="!show" class="auth-eye-ico"><x-bs-admin::icon name="ri-eye" /></span>
-                            <span x-show="show" x-cloak class="auth-eye-ico"><x-bs-admin::icon name="ri-eye-off" /></span>
-                        </button>
-                    </div>
-                </div>
-            </div>
+            <x-bs-admin::new-password-field id="password" :label="__('auth.new_password')" first focus />
+            <x-bs-admin::new-password-field id="password_confirmation" :label="__('auth.reset_confirm_label')" />
 
             <button type="submit" class="auth-submit rp-save" aria-busy="false" wire:loading.attr="aria-busy" wire:target="resetPassword">
                 <span wire:loading.remove wire:target="resetPassword">{{ __('auth.reset_submit') }}</span>

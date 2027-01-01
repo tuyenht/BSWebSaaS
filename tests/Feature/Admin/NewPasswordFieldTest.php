@@ -1,0 +1,121 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Admin\Livewire\AcceptInvitation;
+use App\Modules\Admin\Livewire\Platform\Staff\Accept;
+use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Actions\InviteMember;
+use App\Modules\Rbac\Actions\InvitePlatformStaff;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Role;
+use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
+use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Password;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+
+/*
+ * The field for a new password on the pages outside the sign-in (board c-dat-lai-mat-khau): the reset
+ * page and both invitation pages say the length in force under it, and what is wrong right after.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    enableMembers();
+    Cache::flush();
+    DB::connection('pgsql_admin')->statement('truncate platform_invitations, invitations, invitation_roles, audit_logs, users, site_settings, platform_settings restart identity cascade');
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    fakePwnedVerifier();
+    app()->setLocale('vi');
+});
+
+// later files of the lane must not find the platform's settings changed
+afterEach(function (): void {
+    DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
+    Cache::forget('security:password-min');
+});
+
+/** The page with its form open, on website 1 (the console's own page needs none), handed to $use. */
+function npfOn(string $page, Closure $use): void
+{
+    if ($page === 'staff') {
+        $admin = User::factory()->create();
+        app(PlatformStaffRoster::class)->setRole($admin, 'super_admin');
+        $token = app(InvitePlatformStaff::class)->handle($admin, 'nhung@example.test', 'support', 'Võ Nhung')->token;
+        $use(Livewire::test(Accept::class, ['token' => $token]), 'createAccount');
+
+        return;
+    }
+    app(Tenancy::class)->enter(1, function () use ($page, $use): void {
+        $person = User::factory()->create();
+        if ($page === 'reset') {
+            grantRole($person, 'editor', []);
+            app(TeamContext::class)->forget();
+            $use(Livewire::withQueryParams(['token' => Password::createToken($person), 'email' => $person->email])->test(ResetPassword::class), 'resetPassword');
+
+            return;
+        }
+        foreach (['owner', 'viewer'] as $name) {
+            $tpl = PermissionRegistry::tenantRoleTemplates('corporate')[$name];
+            $role = Role::findOrCreate($name, PermissionRegistry::GUARD);
+            $role->forceFill(['level' => $tpl['level'], 'is_system' => true])->save();
+            $role->syncPermissions($tpl['permissions'] === '*' ? PermissionRegistry::TENANT_PERMISSIONS : $tpl['permissions']);
+        }
+        $person->assignRole('owner');
+        $token = app(InviteMember::class)->handle($person->fresh(), 'moi@example.test', [Role::findByName('viewer', PermissionRegistry::GUARD)])->token;
+        $use(Livewire::test(AcceptInvitation::class, ['token' => $token])->set('name', 'Nguyễn Văn An'), 'createAccount');
+    });
+}
+
+/** The start tag of the input $id. */
+function npfInput(string $html, string $id): string
+{
+    preg_match('/<input\b[^>]*\bid="'.$id.'"[^>]*>/s', $html, $m);
+
+    return $m[0] ?? '';
+}
+
+it('says the length in force under the first field, and nothing is wrong yet', function (string $page, ?int $stored, string $hint): void {
+    if ($stored !== null) {
+        app(PlatformSettings::class)->put('security', 'sign_in_rules', ['password_min' => $stored]);
+    }
+    npfOn($page, function (Testable $form) use ($hint): void {
+        $html = $form->html();
+        expect($html)->toContain('<p class="rp-hint" id="password-hint">'.$hint.'</p>')->not->toContain('id="password-error"')
+            ->and(npfInput($html, 'password'))->toContain('aria-describedby="password-hint"')->toContain('aria-invalid="false"')
+            ->and(npfInput($html, 'password_confirmation'))->not->toBe('')->not->toContain('aria-describedby')
+            ->and(substr_count($html, 'class="rp-hint" id="password'))->toBe(1);
+    });
+})->with(['reset', 'member', 'staff'])->with([
+    'as shipped' => [null, 'Ít nhất 10 ký tự. Dễ nhớ mà khó đoán: ghép 3–4 từ.'],
+    'fourteen' => [14, 'Ít nhất 14 ký tự. Dễ nhớ mà khó đoán: ghép 3–4 từ.'],
+    'longer than four words' => [21, 'Ít nhất 21 ký tự. Có thể dùng một câu dễ nhớ.'],
+]);
+
+it('says what is wrong right under the length, which stays, and puts the cursor there', function (string $page): void {
+    npfOn($page, function (Testable $form, string $send): void {
+        $form->set('password', 'ngan')->set('password_confirmation', 'ngan')->call($send)
+            ->assertHasErrors('password')->assertDispatched('auth-focus', field: 'password');
+        $html = $form->html();
+        expect($html)->toMatch('#id="password-hint">Ít nhất 10 ký tự\.[^<]*</p>(?:\s|<!--.*?-->)*<p class="rp-ferr" role="alert" id="password-error">.*?<span>Mật khẩu cần tối thiểu 10 ký tự\.</span></p>#su')
+            ->and(npfInput($html, 'password'))->toContain('aria-describedby="password-hint password-error"')->toContain('aria-invalid="true"')
+            ->and($html)->not->toContain('#ef4444');
+    });
+})->with(['reset', 'member', 'staff']);
+
+it('names a missing name under its own field on both invitation pages, the cursor there first', function (string $page): void {
+    npfOn($page, function (Testable $form, string $send): void {
+        $form->set('name', '')->set('password', 'ngan')->set('password_confirmation', 'ngan')->call($send)
+            ->assertHasErrors(['name', 'password'])->assertDispatched('auth-focus', field: 'name');
+        expect($form->html())->toContain('id="name-error"')
+            ->and(npfInput($form->html(), 'name'))->toContain('aria-describedby="name-error"')->toContain('aria-invalid="true"');
+    });
+})->with(['member', 'staff']);
