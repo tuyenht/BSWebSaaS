@@ -26,7 +26,6 @@
 #   work side by side: a worker keeps the classes it has used, reads the other classes from the new files, and draws the
 #   screens already compiled. On such a worker these can answer with an error, and nothing is stored then:
 #   - saving, publishing, approving, moving or restoring a post, and renaming, moving, merging or deleting a category (#2686, #2707);
-#   - every page of a website's admin, on a worker that had served none since it started: its menu names the new screen (#2687);
 #   - «Bảo mật đăng nhập» (#2685) and «Điều phối AI» (#2689) on the console;
 #   - rarely, a page of the website for a signed-in member, on a worker that had served no page of a website (#2685). Visitors who are not
 #     signed in never meet it.
@@ -54,7 +53,7 @@
 #     session from before it counts from its first request after the reload;
 #   - «Mất kết nối» in the admin shows only when the server gives no answer, twice in a row, and goes by itself (#2699);
 #   - while a category moves, is renamed, merged or deleted, whoever publishes or approves a post in it waits a moment or is asked to try
-#     again, and the post then has the right address (#2686, #2707). The list of posts, the editor, the inbox and the import say «thử lại» in more places
+#     again, and the post then has the right address (#2686, #2707). A post or product due to come down at that moment does so a minute later. The list of posts, the editor, the inbox and the import say «thử lại» in more places
 #     where two people work at once (#2700). Posts and categories already there do not change;
 #   - both pages of an invitation (a website's, and the platform's staff) say first whether the link still holds, and take ten sends a minute
 #     from one address (#2694). Open invitations stay good.
@@ -84,9 +83,13 @@
 # Rollback to d3d69941 (code), possible at any time while ordering is off; the migration stays, and the rollback itself removes nothing:
 #   - the older code does not know the table; a website or an account can be deleted as before, since the foreign keys do their part;
 #   - «Dữ liệu & Phục hồi» and its download are gone. AN EXPORT MADE BEFORE STAYS IN THE PRIVATE STORE, past its 24 hours too: nobody can take it
-#     out, and nothing deletes it until this release is back, whose hourly command then does. The rollback prints how many there are. An
+#     out, and nothing deletes it until this release is back, whose hourly command then does. The rollback prints how many there are. One that
+#     was cut off while it was packed can leave its texts in /tmp/site-exports of the Horizon container, until this release is back or the
+#     container is made anew: the rollback says whether that folder is there. An
 #     export or its mail that still waits in the queue ends among the failed jobs; once this release is back the export is marked failed;
-#   - the minutes without use are kept and count for nothing: a session lasts as long as the server keeps it. Nobody is signed out;
+#   - the minutes without use are kept and count for nothing: a session lasts as long as the server keeps it. Nobody is signed out by the way
+#     back. GOING UP AGAIN later than those minutes does sign out whoever had used this release before the rollback, at the first request: tell
+#     people to save first;
 #   - a cost price added meanwhile stays and is used: the older code reads the same table. Only the way to add one is gone;
 #   - the addresses posts got stay, redirects included; a category and a post published in it at the same moment can miss each other again;
 #   - a password set meanwhile works; on the server and at the sign-up the list of leaked ones is not asked;
@@ -193,7 +196,16 @@ rel_is() { # rel_is <label> <sql> <wanted>
     expect "$1" "$got" "$3"
 }
 rel_head() { # rel_head <url>: the status of the question a page asks by itself (HEAD), at the public address
-    curl -s -m 15 -I -o /dev/null -w '%{http_code}' "$1" || true
+    local code='' try
+    for try in 1 2 3; do   # the network may fail once; a file that is not there answers the same each time
+        [ "$try" = 1 ] || sleep 2
+        code=$(curl -s -m 15 -I -o /dev/null -w '%{http_code}' "$1") || true
+        [ "$code" != 200 ] || break
+    done
+    echo "$code"
+}
+rel_leftover() { # whether an export cut off while it was packed left its texts in the Horizon container: "1" or "0"
+    docker exec "${PREFIX}horizon" php -r 'echo (int) (is_dir("/tmp/site-exports") && count((array) scandir("/tmp/site-exports")) > 2), "\n";'
 }
 rel_room() { # where an export is packed, inside the Horizon container: "<writable> <can pack> <free GB>"
     docker exec "${PREFIX}horizon" php -r '$d = sys_get_temp_dir(); echo (int) is_writable($d), " ", (int) method_exists("ZipArchive", "registerCancelCallback"), " ", (int) floor((float) @disk_free_space($d) / 1073741824), "\n";'
@@ -405,12 +417,14 @@ release_smoke() { # after the engine asked every address of PAGES again
         expect "https://$u dùng mã JS của bản build đang có trên máy chủ ($js)" "$([ "$(grep -cF -- "/build/$js" <<<"$s" || true)" -ge 1 ] && echo 1 || echo 0)" "1"
     done
     # each of the two scripts asks for its own file (HEAD) to learn whether the server is there
+    RESUME=''   # a file is served without a worker: step 7 cures nothing here
     for u in "$HOST" "$REL_CONSOLE"; do
         for s in "$js" "$form"; do
             n=$(rel_head "https://$u/build/$s")
             expect "https://$u/build/$s trả lời câu hỏi «còn kết nối không» (HEAD)" "$n" "200"
         done
     done
+    RESUME=7
     # a guest is led to the sign-in page. A 200 or an error here is a fault
     for u in /admin/websites/mine /admin/account /admin/settings/backup /admin/settings/backup/download/00000000000000000000000000; do
         s=$(rel_leads "$HOST" "$u") || die "không gọi được $u trong máy chủ"
@@ -523,7 +537,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "     !! Ai đang mở sẵn trang quản trị từ trước lúc nạp lại thì tải lại trang đó (lưu trước nếu đang viết dở)."
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
     echo "       1. trong cửa sổ ẩn danh, đăng nhập bằng email và mật khẩu đúng ở trang quản trị của website, qua cả bước mã xác nhận nếu có: vào được như mọi khi. Mở một bài nháp, sửa một chữ, lưu, tải lại trang: chữ mới còn đó"
-    echo "       2. bằng tài khoản Chủ website: Cài đặt › «Dữ liệu & Phục hồi» › «Tạo bản xuất». Chờ tới khi nút đổi thành «Tải về» (thường vài phút) và có email báo; bấm «Tải về», mở tệp: có các bảng mở được bằng Excel. Việc này không đổi gì trên website, chỉ dùng lượt xuất của ngày hôm đó; tệp tự xóa sau 24 giờ (mới ở bản này)"
+    echo "       2. bằng tài khoản Chủ website: Cài đặt › mở nhóm «Nâng cao» › «Dữ liệu & Phục hồi» › «Tạo bản xuất». Chờ tới khi nút đổi thành «Tải về» (thường vài phút) và có email báo; bấm «Tải về», mở tệp: có các bảng mở được bằng Excel. Việc này không đổi gì trên website, chỉ dùng lượt xuất của ngày hôm đó; tệp tự xóa sau 24 giờ (mới ở bản này)"
     echo "       3. cũng ở trang quản trị: tắt Wi-Fi khoảng 10 giây rồi bật lại. Dải «Mất kết nối» hiện ra, rồi tự mất trong khoảng nửa phút sau khi có mạng lại (sửa ở bản này)"
     echo "       4. ở https://$REL_CONSOLE, bằng tài khoản quản trị nền tảng cao nhất, chỉ xem, không bấm lưu: màn «Bảo mật đăng nhập» có «Tự đăng xuất khi không dùng» là 120 phút; màn «Điều phối AI», thẻ «Model», bấm «Giá» ở một model thì hiện lịch sử giá, rồi đóng lại (mới ở bản này)"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới; riêng dòng «$REL_DNS_MSG» thường do máy chủ tên miền không trả lời, không phải do bản này; dòng «$REL_READS_MSG» chỉ là thiếu một số đếm, trang vẫn tới người đọc; dòng «$REL_PRICE_MSG» và «$REL_NO_PRICE_MSG» chỉ nói về số chi phí ghi lại, AI vẫn chạy; dòng «$REL_LOCK_MSG» là một lần khóa màn hình chưa được nhận, trang tự gửi lại; dòng «$REL_LEGAL_MSG» và «$REL_LIBRARY_MSG» là một mục chưa mở được, đêm sau thử lại; dòng «$REL_LOADING_MSG» là máy chủ đệm khởi động lại lâu hơn mức chờ; dòng «$REL_CEILING_MSG» là một thư báo về trần chi AI chưa gửi được, trần vẫn có tác dụng; dòng «$REL_SWEEP_MSG» là tệp xuất quá hạn của một website chưa xóa được, giờ sau thử lại; dòng «$REL_STORE_MSG» là một tệp xuất chưa cất được vào kho, người bấm đã được báo):"
@@ -541,8 +555,10 @@ release_rollback() { # after the engine has put d3d69941 back
     note "Bảng mới ở lại trong cơ sở dữ liệu; mã cũ không dùng tới nó."
     n=$(q "$REL_EXPORTS_KEPT_SQL") || n='không đọc được'
     note "!! Màn «Dữ liệu & Phục hồi» không còn. Số tệp xuất còn trong kho riêng: $n. Không ai tải được các tệp đó, và chúng KHÔNG tự xóa sau 24 giờ cho tới khi lên lại bản này. Khác 0 mà chưa định lên lại thì nhắn AI."
+    n=$(rel_leftover) || n='không đọc được'
+    [ "$n" = 0 ] || note "!! Một bản xuất bị ngắt giữa chừng có thể còn để nội dung ở thư mục tạm của máy Horizon (kết quả: $n): nhắn AI."
     note "Bản xuất hay email báo còn đang chờ thì không chạy nữa, có thể nằm trong danh sách việc nền bị lỗi."
-    note "Số phút tự đăng xuất đã chọn không còn tác dụng, vẫn được giữ cho lần lên lại; không ai bị đăng xuất vì lùi."
+    note "Số phút tự đăng xuất đã chọn không còn tác dụng, vẫn được giữ cho lần lên lại; không ai bị đăng xuất vì lùi. Nhưng lên lại sau hơn số phút đó thì ai đã dùng bản này trước khi lùi phải đăng nhập lại: nhắc mọi người lưu trước."
     note "Giá vốn AI đã thêm vẫn còn và vẫn được dùng để tính chi phí; chỉ không thêm được giá mới trên màn hình."
     note "Từ lúc tệp đổi về tới lúc nạp lại vừa rồi, trang quản trị mở mới và việc lưu bài hay chuyên mục có thể đã báo lỗi: mở lại là được."
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
