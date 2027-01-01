@@ -133,8 +133,8 @@ it('changes the footer, the contact page’s map and the structured data with on
     }
     $move = fn (string $street, ?int $id = null) => app(Tenancy::class)->enter($id ?? $siteId, function () use ($street): void {
         $profile = SiteProfile::query()->firstOrFail();
-        $profile->update(['name' => 'Xưởng Mẫu', 'address_line' => $street, 'ward' => null, 'province' => 'Tỉnh Mẫu']);
-        SiteProfileTranslation::query()->where('site_profile_id', $profile->id)->update(['address_line' => null]);
+        $profile->update(['address_line' => $street, 'ward' => null, 'province' => 'Tỉnh Mẫu']);
+        SiteProfileTranslation::query()->updateOrCreate(['site_profile_id' => $profile->id, 'locale' => 'vi'], ['brand_name' => 'Xưởng Mẫu', 'address_line' => null]);
     });
     // the home page carries the business in its structured data
     $page = fn (string $host = 'mau', string $path = '/lien-he-moi'): string => $this->get("http://{$host}.platform.test{$path}")->assertOk()->getContent();
