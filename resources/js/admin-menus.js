@@ -1458,19 +1458,29 @@ if (typeof window !== 'undefined' && window.Alpine) {
                     }
                 });
             },
-            delMenu(m) {
+            // `post`: the server found it in a post, which the list does not know of, and asks before deleting.
+            delMenu(m, post = false) {
                 if (this.locked() || this.d.menus.length < 2) {
                     return;
                 }
-                const used = m.use.length > 0;
+                const used = post || m.use.length > 0;
                 this.ask = {
                     title: fill(t.delTitle, { name: m.name }),
-                    body: used ? fill(t.delBodyUsed, { where: m.use.join(' · ') }) : t.delBody,
+                    body: post ? t.delBodyPost : (used ? fill(t.delBodyUsed, { where: m.use.join(' · ') }) : t.delBody),
                     ok: t.delOk,
                     danger: true,
                     run: async () => {
-                        const res = await this.server(() => this.$wire.deleteMenu(m.key, used));
+                        let asks = false;
+                        const res = await this.server(async () => {
+                            const got = await this.$wire.deleteMenu(m.key, used);
+                            asks = !got.ok && got.reason === 'menu_in_post';
+                            return asks ? { ok: true } : got;
+                        });
                         if (!res) {
+                            return;
+                        }
+                        if (asks) {
+                            this.delMenu(m, true);
                             return;
                         }
                         if (this.menu?.key === m.key) {

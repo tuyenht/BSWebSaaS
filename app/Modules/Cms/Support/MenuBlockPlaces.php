@@ -16,8 +16,8 @@ use Illuminate\Support\Facades\DB;
  * the pages and of the shared blocks, and the blocks put around lists, posts and products. A block hidden from
  * visitors does not count; a page in the Trash does not either, a draft page does.
  *
- * Posts are left out of all() (a website may hold very many, and the screen asks at each opening); shown(),
- * asked once before a menu is deleted, reads them too.
+ * Posts are left out of all(): a website may hold very many, and the menus screen asks at each opening.
+ * inPost() looks through them for one menu, and is asked only when that menu is about to be deleted.
  */
 final readonly class MenuBlockPlaces
 {
@@ -44,26 +44,12 @@ final readonly class MenuBlockPlaces
      */
     public function all(): array
     {
-        return $this->read(false);
-    }
-
-    /** Whether a block anywhere on the website shows this menu. */
-    public function shown(string $ulid): bool
-    {
-        return isset($this->read(true)[strtoupper($ulid)]);
-    }
-
-    /**
-     * @return array<string, list<array{kind: string, name: string}>>
-     */
-    private function read(bool $posts): array
-    {
         $site = $this->site->id();
         $rows = DB::select(
             'select distinct kind, place, name, locale, menu #>> \'{}\' as menu from (
                  select \'page\' as kind, e.id as place, t.title::text as name, t.locale::text as locale, jsonb_path_query(t.body, ?::jsonpath) as menu
                    from entries e join entry_translations t on t.entry_id = e.id and t.site_id = e.site_id
-                  where e.site_id = ? and e.deleted_at is null'.($posts ? '' : ' and e.type = \'page\'').'
+                  where e.site_id = ? and e.deleted_at is null and e.type = \'page\'
                  union all
                  select \'shared\', b.id, b.name::text, \'\', jsonb_path_query(t.body, ?::jsonpath)
                    from content_blocks b join content_block_translations t on t.content_block_id = b.id and t.site_id = b.site_id
@@ -91,5 +77,20 @@ final readonly class MenuBlockPlaces
         }
 
         return array_map(array_values(...), $places);
+    }
+
+    /** Whether a post shows this menu: it stops at the first one found. */
+    public function inPost(string $ulid): bool
+    {
+        if (preg_match('/^[0-9A-Za-z]{26}$/D', $ulid) !== 1) {
+            return false;
+        }
+
+        return DB::selectOne(
+            'select 1 as found from entries e join entry_translations t on t.entry_id = e.id and t.site_id = e.site_id
+              where e.site_id = ? and e.deleted_at is null and e.type = \'post\'
+                and jsonb_path_exists(t.body, ?::jsonpath) limit 1',
+            [$this->site->id(), self::IN_BODY.' ? (@ like_regex "^'.$ulid.'$" flag "i")'],
+        ) !== null;
     }
 }

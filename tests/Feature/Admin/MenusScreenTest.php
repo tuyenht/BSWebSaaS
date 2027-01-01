@@ -236,6 +236,22 @@ it('says a menu beside a home slider is in use there, and never that visitors do
         ->and(msCall($this->editor, 'deleteMenu', $menu->ulid))->toMatchArray(['ok' => false, 'reason' => 'menu_in_use']);
 });
 
+it('asks before a menu only a post shows is deleted, with words the screen has for it', function (): void {
+    [$menu] = msIn(1, function (): array {
+        Menu::query()->create(['handle' => 'menu-chinh', 'name' => 'Menu chính', 'locales' => null]); // the last menu is never deleted
+        $menu = Menu::query()->create(['handle' => 'trong-bai', 'name' => 'Trong bài', 'locales' => null]);
+        $post = msPage('Bài viết');
+        $post->update(['type' => 'post']);
+        $post->translations()->where('locale', 'vi')->firstOrFail()->update(['body' => ['blocks' => [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Một']], 'cat_from' => 'menu', 'cat_menu' => $menu->ulid]]]]]);
+
+        return [$menu];
+    });
+
+    $refused = msCall($this->editor, 'deleteMenu', $menu->ulid);
+    expect($refused)->toMatchArray(['ok' => false, 'reason' => 'menu_in_post', 'message' => __('menus.reason_menu_in_post')])
+        ->and(msCall($this->editor, 'deleteMenu', $menu->ulid, true))->toMatchArray(['ok' => true]);
+});
+
 it('says «Chưa đăng» of a live page none of whose versions visitors can open, in the menu, its self-check and the add panel', function (): void {
     [$menu, $shut, $closed] = msIn(1, function (): array {
         SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => false]);

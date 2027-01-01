@@ -3,20 +3,24 @@
 // wide enough for panels (the first tap opens the row, its name in the panel is the way in), Esc, the rest of a
 // long menu, and telling a screen reader whether a row's panel is open.
 const wide = window.matchMedia('(min-width: 768px)');
+const hover = window.matchMedia('(hover: hover)'); // a tap also enters a row, but opens nothing by itself
+const seen = (el) => window.getComputedStyle(el).display !== 'none';
 let panels = 0;
 
 for (const list of document.querySelectorAll('[data-sf-side]')) {
     const rows = [...list.querySelectorAll('[data-sf-side-row]')];
     let over = null;
     let mouse = false; // in the list: then the row under it shows its panel, not the one with the focus
+    // a level whose rows are all for the other kind of screen is no level on this one
+    const has = (row) => [...row.querySelectorAll('.sf-hc__sub li')].some(seen);
     const tell = () => rows.forEach((row) => {
         const link = row.querySelector('.sf-hc__link');
-        if (!wide.matches && link.tagName !== 'BUTTON') {
+        if (!has(row) || (!wide.matches && link.tagName !== 'BUTTON')) {
             link.removeAttribute('aria-expanded'); // a phone always lists the level under a link
             return;
         }
         link.setAttribute('aria-expanded', String(wide.matches
-            ? row.classList.contains('is-open') || (!row.classList.contains('is-shut') && (row === over || (!mouse && row.contains(document.activeElement))))
+            ? row.classList.contains('is-open') || (!row.classList.contains('is-shut') && ((hover.matches && row === over) || (!mouse && row.contains(document.activeElement))))
             : !row.classList.contains('is-folded')));
     });
     const open = (row) => {
@@ -32,14 +36,20 @@ for (const list of document.querySelectorAll('[data-sf-side]')) {
         toggle.setAttribute('aria-expanded', toggle.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
     });
     list.querySelector('[data-sf-side-all]')?.addEventListener('click', (event) => {
-        const next = [...list.querySelectorAll('.sf-hc__row--more .sf-hc__link')][0];
         list.classList.add('is-all');
+        const next = [...list.querySelectorAll('.sf-hc__row--more')].find(seen)?.querySelector('.sf-hc__link');
         event.currentTarget.closest('li').remove();
         next?.focus();
     });
 
     list.addEventListener('mouseenter', () => { mouse = true; tell(); });
     list.addEventListener('mouseleave', () => { mouse = false; tell(); });
+    // an open panel lies over the slider's own buttons: it goes when the focus moves on to them
+    list.addEventListener('focusout', (event) => {
+        if (event.relatedTarget && !list.contains(event.relatedTarget)) {
+            open(null);
+        }
+    });
     let touch = false;
     list.addEventListener('pointerdown', (event) => { touch = event.pointerType !== 'mouse'; }, true);
     list.addEventListener('keydown', () => { touch = false; }, true);
@@ -64,7 +74,7 @@ for (const list of document.querySelectorAll('[data-sf-side]')) {
                 }
                 return;
             }
-            if (!touch && !button) {
+            if ((!touch && !button) || !has(row)) {
                 return;
             }
             if (!row.classList.contains('is-open')) {

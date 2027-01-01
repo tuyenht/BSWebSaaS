@@ -125,7 +125,7 @@ final readonly class MenuSelfCheck
             ];
         }
 
-        if (MenuLimits::areasShowing($menu->id, $assignments) === [] && ! $this->blockPlaces->shown($menu->ulid)) {
+        if (MenuLimits::areasShowing($menu->id, $assignments) === [] && ! isset($this->blockPlaces->all()[strtoupper($menu->ulid)])) {
             $issues[] = [
                 'code' => 'menu_unplaced',
                 'level' => 'problem',

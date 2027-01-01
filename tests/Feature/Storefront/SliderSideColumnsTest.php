@@ -207,6 +207,51 @@ it('draws a menu in the page\'s own language, with the rows that call or write a
         ->and($en)->toContain('About us')->toContain('Call us')->toContain('href="tel:0915668383"')->not->toContain('Gọi ngay');
 });
 
+it('counts the rows of a long menu as each kind of screen shows them', function (array $devices, int $extra, ?string $button): void {
+    $menu = '';
+    $siteId = sideSite([]);
+    app(Tenancy::class)->enter($siteId, function () use ($devices, &$menu): void {
+        $row = Menu::query()->create(['name' => 'Bên cạnh', 'handle' => 'ben-canh']);
+        foreach ($devices as $at => $device) {
+            MenuItem::query()->create(['menu_id' => $row->id, 'position' => $at, 'link_type' => 'url', 'url' => "/muc-{$at}"] + ($device === 'all' ? [] : ['meta' => ['device' => $device]]))
+                ->translations()->create(['locale' => 'vi', 'label' => "Mục {$at}"]);
+        }
+        EntryTranslation::query()->where('slug', 'khoi')->firstOrFail()
+            ->update(['body' => ['blocks' => [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Một']], 'cat_from' => 'menu', 'cat_menu' => $row->ulid, 'cat_max' => '3']]]]]);
+    });
+    $list = sideList(sidePage());
+
+    expect(substr_count($list, 'sf-hc__row--more'))->toBe($extra);
+    $button === null
+        ? expect($list)->not->toContain('data-sf-side-all')
+        : expect(preg_replace('~\s+~', ' ', $list))->toContain($button);
+})->with([
+    'three on each screen' => [['all', 'all', 'desktop', 'phone'], 0, null],
+    'one more on a phone only' => [['all', 'all', 'all', 'phone'], 1, '<li class="sf-hc__row sf-hc__row--all sf-only-mob"> <button type="button" class="sf-hc__link" data-sf-side-all><span class="sf-hc__words">Xem tất cả</span>'],
+    'the same number on both' => [['all', 'all', 'all', 'phone', 'desktop'], 2, '<li class="sf-hc__row sf-hc__row--all"> <button type="button" class="sf-hc__link" data-sf-side-all><span class="sf-hc__words">Xem tất cả 4 mục</span>'],
+]);
+
+it('shows a heading, and the arrow and panel of a row, only on the screens that have a row under it', function (): void {
+    $siteId = sideSite([]);
+    app(Tenancy::class)->enter($siteId, function (): void {
+        $menu = Menu::query()->create(['name' => 'Bên cạnh', 'handle' => 'ben-canh']);
+        foreach (['/co-trang', null] as $at => $url) {
+            $parent = MenuItem::query()->create(['menu_id' => $menu->id, 'position' => $at, 'link_type' => 'url', 'url' => $url ?? '#']);
+            $parent->translations()->create(['locale' => 'vi', 'label' => $url === null ? 'Nhóm' : 'Có trang']);
+            MenuItem::query()->create(['menu_id' => $menu->id, 'parent_id' => $parent->id, 'position' => 0, 'link_type' => 'url', 'url' => "/con-{$at}", 'meta' => ['device' => 'phone']])
+                ->translations()->create(['locale' => 'vi', 'label' => "Con {$at}"]);
+        }
+        EntryTranslation::query()->where('slug', 'khoi')->firstOrFail()
+            ->update(['body' => ['blocks' => [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Một']], 'cat_from' => 'menu', 'cat_menu' => $menu->ulid]]]]]);
+    });
+    $list = sideList(sidePage());
+
+    expect($list)->toMatch('~<li class="sf-hc__row" data-sf-side-row\s*>\s*<a class="sf-hc__link" href="/co-trang"~')
+        ->toMatch('~<li class="sf-hc__row sf-only-mob" data-sf-side-row\s*>\s*<button class="sf-hc__link" type="button"~')
+        ->and(substr_count($list, '<div class="sf-hc__sub sf-only-mob">'))->toBe(2)
+        ->and(substr_count($list, 'sf-hc__arrow sf-only-mob'))->toBe(2);
+});
+
 it('names a linked advertising photo by its own words, else the library\'s, else its number', function (): void {
     $siteId = sideSite([]);
     app(Tenancy::class)->enter($siteId, function (): void {

@@ -56,7 +56,12 @@ final readonly class SliderSideLists implements SideLists
                 }
             }
             if (self::leads($node) || $children !== []) {
-                $rows[] = self::link($node) + ['cover' => is_int($node['cover'] ?? null) ? $node['cover'] : null, 'children' => $children];
+                $row = self::link($node);
+                $kinds = array_values(array_unique(array_column($children, 'device')));
+                if (! self::leads($node) && count($kinds) === 1 && $row['device'] === 'all') {
+                    $row['device'] = $kinds[0]; // a heading over nothing is no row: it shows where its links do
+                }
+                $rows[] = $row + ['cover' => is_int($node['cover'] ?? null) ? $node['cover'] : null, 'children' => $children];
             }
         }
 
