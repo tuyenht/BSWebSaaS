@@ -125,9 +125,11 @@
     list-style: none;
 }
 
+.sf-rail__list--c1 { --sf-c: 1; }
 .sf-rail__list--c2 { --sf-c: 2; }
 .sf-rail__list--c3 { --sf-c: 3; }
 .sf-rail__list--c4 { --sf-c: 4; }
+.sf-rail__list--c5 { --sf-c: 5; }
 .sf-rail__list--c6 { --sf-c: 6; }
 
 .sf-rail__list > li {
@@ -184,6 +186,7 @@
 @media (min-width: 640px) and (max-width: 1023px) {
     .sf-rail__list { --sf-c: 2; }
     .partners .sf-rail__list { --sf-c: 3; }
+    .partners .sf-rail__list--t4 { --sf-c: 4; }
 }
 
 @media (max-width: 639px) {
@@ -412,6 +415,11 @@
 .partners .sf-rail__list > li {
     align-items: center;
     justify-content: center;
+}
+
+/* a few logos stay beside one another in the middle rather than spread over the whole row */
+.partners .sf-rail__list--grid > li {
+    max-width: 13rem;
 }
 
 .partners .sf-rail__list > li > * {

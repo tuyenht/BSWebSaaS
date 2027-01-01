@@ -490,7 +490,7 @@ final class LookRows
         array_splice($rows, $at, 0, [self::line('state', 'entries.disp_state_'.($state === 'grid_swipe' ? 'grid' : $state), Cast::string(__('entries.disp_state_'.$state.'_note', [
             'count' => $found,
             // the most items `auto` keeps as a grid
-            'fit' => ListDisplay::AUTO[$kind]['fit'] ?? 2 * $plan['columns'],
+            'fit' => ListDisplay::fit($kind, $props),
         ])))]);
 
         return $rows;
@@ -520,7 +520,9 @@ final class LookRows
         };
 
         return self::line('logo_size', 'entries.disp_logo_size', rtrim(Cast::string(__('entries.disp_logo_size_note', [
-            'tablet' => Cast::string(__('entries.disp_logo_tablet.'.($plan['layout'] === 'grid' ? 'row' : 'slide'))),
+            // what «Tự động» gives these logos on a computer
+            'auto' => ListDisplay::plan('partners', ['columns' => 'auto'] + $props, $count, $count)['columns'] ?? $plan['columns'],
+            'tablet' => Cast::string(__('entries.disp_logo_tablet.'.($plan['layout'] === 'grid' ? 'row' : 'slide'), ['count' => ListDisplay::tabletLogos($count)])),
             'phone' => Cast::string(__('entries.disp_logo_phone.'.$phone)),
             // a slider has no last row
             'last' => $slides ? '' : Cast::string(__('entries.disp_logo_last')),

@@ -1,6 +1,7 @@
 /*
  * Storefront header behaviour, no framework: submenus as disclosures (button + panel, no
- * role=menu), the mobile menu panel, the text-size button; and the fade-in of lazy photos.
+ * role=menu), the mobile menu panel, the text-size button; the place of a picture that cannot be loaded; and the
+ * fade-in of lazy photos.
  * Everything here is an addition — without it the submenus still open on hover and keyboard focus
  * (CSS), the menu panel is shown open (noscript style) and photos show as they arrive.
  */
@@ -331,6 +332,13 @@ if (sizeButtons.length > 0 || sizeRadios.length > 0) {
         }
     }));
 }
+
+// A picture that cannot be loaded leaves its frame in the brand tint with a picture glyph (CSS `sf-nopic`), not as an
+// empty hole or a browser's broken-picture mark; its alternative text stays. One that failed before this script ran
+// is found by having no size (an SVG may have none and be fine).
+const noPicture = (img) => img.parentElement?.closest('.sf-card__frame, .sf-gallery__zoom, .about__media, .sf-zigzag__media, .sf-cols__picture')?.classList.add('sf-nopic');
+addEventListener('error', ({ target }) => target.tagName === 'IMG' && noPicture(target), true);
+document.querySelectorAll('img').forEach((img) => img.complete && !img.naturalWidth && !/\.svg\b/.test(img.currentSrc) && noPicture(img));
 
 // A lazy photo out of view (below the first screen, or further along a rail) that is not loaded yet
 // waits transparent over its frame's tint and fades in once decoded (CSS `sf-img--wait` /

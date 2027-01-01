@@ -4102,6 +4102,55 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     animation-name: sf-in-rise;
 }
 
+/* The place of a picture that is not there: the brand colour as a pale tint with hills along its foot and a picture
+   glyph that reads at least 3:1 on it whatever the brand colour is (each takes the brand's hue at a lightness
+   of its own). A card without a photo is printed so (sf-cards.css); a picture that could not be
+   loaded turns its frame into this (storefront.js). A browser that cannot take a colour apart mixes the tint. */
+:root {
+    --nopic-bg: color-mix(in srgb, var(--color-primary) 16%, #fff);
+    --nopic-hill: color-mix(in srgb, var(--color-primary) 26%, #fff);
+    --nopic-ink: #475569;
+}
+
+@supports (color: oklch(from #fff l c h)) {
+    :root {
+        --nopic-bg: oklch(from var(--color-primary) 0.87 min(c, 0.055) h);
+        --nopic-hill: oklch(from var(--color-primary) 0.8 min(c, 0.07) h);
+        --nopic-ink: oklch(from var(--color-primary) 0.52 min(c, 0.1) h);
+    }
+}
+
+/* twice the class: a frame's own background is in a stylesheet that comes later */
+.sf-nopic.sf-nopic {
+    position: relative;
+    overflow: hidden;
+    background: var(--nopic-bg);
+}
+
+.sf-nopic img {
+    opacity: 0;
+}
+
+.sf-nopic::before,
+.sf-nopic::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+}
+
+.sf-nopic::before {
+    inset: auto 0 0;
+    height: 38%;
+    background: var(--nopic-hill);
+    clip-path: polygon(0 100%, 37% 0, 53% 44%, 67% 9%, 100% 100%);
+}
+
+.sf-nopic::after {
+    inset: 0;
+    background: var(--nopic-ink);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 21q-.8 0-1.4-.6T3 19V5q0-.8.6-1.4T5 3h14q.8 0 1.4.6T21 5v14q0 .8-.6 1.4T19 21zm1-4h12l-3.75-5-3 4L9 13z'/%3E%3C/svg%3E") center / 2rem no-repeat;
+}
+
 /* A lazy photo below the first screen waits transparent over its frame's tint (storefront.js) until
    it is decoded, then fades in; its width and height already hold its space. */
 .sf-img--wait {
