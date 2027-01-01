@@ -429,12 +429,12 @@ final class Places extends Component
             }
             $loaded = $this->loaded;
             $this->places[$id] = $row;
-            $loaded['places'] = [$id => $row] + Cast::arr($loaded['places'] ?? null);
+            $loaded['places'] = [$id => $row] + Cast::arr($loaded['places']);
             $picture = $this->byKey()[$this->origin[$id] ?? '']['image_media_id'] ?? null;
             $media = is_int($picture) ? Media::withTrashed()->whereKey($picture)->pictures()->first(['id', 'storage_key']) : null;
             if ($media !== null) {
                 $this->images[$id] = $media->storage_key;
-                $loaded['images'] = [$id => $media->storage_key] + Cast::arr($loaded['images'] ?? null);
+                $loaded['images'] = [$id => $media->storage_key] + Cast::arr($loaded['images']);
             }
             $this->loaded = $loaded;
         }
