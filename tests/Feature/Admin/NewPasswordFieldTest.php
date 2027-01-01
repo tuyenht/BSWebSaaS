@@ -14,9 +14,11 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Password;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -75,6 +77,30 @@ function npfOn(string $page, Closure $use): void
     });
 }
 
+/**
+ * Counts how often a password is looked up among the leaked ones from here on.
+ *
+ * @return UncompromisedVerifier&object{count: int}
+ */
+function npfCountLookups(): UncompromisedVerifier
+{
+    $counter = new class implements UncompromisedVerifier
+    {
+        public int $count = 0;
+
+        /** @param  array<string, mixed>  $data */
+        public function verify($data): bool
+        {
+            $this->count++;
+
+            return true;
+        }
+    };
+    app()->instance(UncompromisedVerifier::class, $counter);
+
+    return $counter;
+}
+
 /** The start tag of the input $id. */
 function npfInput(string $html, string $id): string
 {
@@ -118,4 +144,57 @@ it('names a missing name under its own field on both invitation pages, the curso
         expect($form->html())->toContain('id="name-error"')
             ->and(npfInput($form->html(), 'name'))->toContain('aria-describedby="name-error"')->toContain('aria-invalid="true"');
     });
+})->with(['member', 'staff']);
+
+it('refuses two different passwords and a leaked one on both invitation pages, and never writes a typed one into the page', function (string $page): void {
+    npfOn($page, function (Testable $form, string $send): void {
+        $form->set('name', 'Võ Nhung')->set('password', 'mot-cau-rat-dai-1')->set('password_confirmation', 'mot-cau-rat-dai-2')->call($send)
+            ->assertHasErrors(['password' => 'confirmed']);
+        expect($form->html())->not->toContain('mot-cau-rat-dai');
+
+        fakePwnedVerifier(compromised: true);
+        $form->set('password_confirmation', 'mot-cau-rat-dai-1')->call($send)->assertHasErrors('password')->assertNoRedirect();
+        expect($form->html())->not->toContain('mot-cau-rat-dai')
+            ->and(User::query()->whereIn('email', ['moi@example.test', 'nhung@example.test'])->exists())->toBeFalse();
+    });
+})->with(['member', 'staff']);
+
+it('takes ten sends a minute from one place, then says only how long to wait and looks at no password', function (string $page, string $field): void {
+    npfOn($page, function (Testable $form, string $send) use ($page, $field): void {
+        if ($page !== 'reset') {
+            $form->set('name', 'Võ Nhung');
+        }
+        $form->set('password', 'ngan')->set('password_confirmation', 'ngan');
+        for ($i = 0; $i < 10; $i++) {
+            $form->call($send)->assertHasErrors('password');
+        }
+        $asked = npfCountLookups();
+        $form->set('password', 'mot-cau-rat-dai-1')->set('password_confirmation', 'mot-cau-rat-dai-1')->call($send)
+            ->assertHasErrors($field)->assertHasNoErrors('password')->assertNoRedirect();
+        expect($form->html())->toMatch('/Quá nhiều lần thử[^<]*\d+ giây/u')->and($asked->count)->toBe(0);
+
+        $this->travel(61)->seconds();
+        $form->call($send)->assertHasNoErrors();
+        expect($asked->count)->toBe(1);
+    });
+})->with([['reset', 'email'], ['member', 'invitation'], ['staff', 'invitation']]);
+
+it('says a link that no longer holds before it looks at a password, on both invitation pages', function (string $page, string $table): void {
+    npfOn($page, function (Testable $form, string $send) use ($table): void {
+        // on the page's own connection: the website's invitation is not committed yet
+        expect(DB::table($table)->update(['expires_at' => now()->subMinute()]))->toBe(1);
+        $asked = npfCountLookups();
+        $form->set('name', 'Võ Nhung')->set('password', 'mot-cau-rat-dai-1')->set('password_confirmation', 'mot-cau-rat-dai-1')->call($send)
+            ->assertHasErrors('invitation')->assertHasNoErrors('password')->assertSet('password', '');
+        expect($asked->count)->toBe(0);
+    });
+})->with([['member', 'invitations'], ['staff', 'platform_invitations']]);
+
+it('names the invited address to a password manager, out of sight', function (string $page, string $email): void {
+    npfOn($page, fn (Testable $form) => expect($form->html())
+        ->toContain('<input type="email" name="username" autocomplete="username" value="'.$email.'" readonly hidden>'));
+})->with([['member', 'moi@example.test'], ['staff', 'nhung@example.test']]);
+
+it('keeps the invitation in the address out of the browser\'s hands on both pages', function (string $page): void {
+    npfOn($page, fn (Testable $form) => expect(fn () => $form->set('token', 'x'))->toThrow(CannotUpdateLockedPropertyException::class));
 })->with(['member', 'staff']);

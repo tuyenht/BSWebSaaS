@@ -35,7 +35,7 @@
         @else
             <p style="text-align:center;font-size:13px;margin-bottom:14px">{{ __('rbac.invitation.create_hint', ['email' => $invitation->email]) }}</p>
 
-            @include('admin::partials.invitation-account-form')
+            @include('admin::partials.invitation-account-form', ['email' => $invitation->email])
         @endif
     @endif
 

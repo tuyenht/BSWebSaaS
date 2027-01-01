@@ -17,6 +17,7 @@ use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password as PasswordRule;
 use Illuminate\View\View;
@@ -84,13 +85,22 @@ final class AcceptInvitation extends Component
 
     public function createAccount(): mixed
     {
-        $this->validateOrFocus([
-            'name' => ['required', 'string', 'max:120'],
-            'password' => ['required', 'confirmed', PasswordRule::defaults()],
-        ]);
+        // First, before the checks: the new password's breach check calls out and holds a worker.
+        if (ForgotPassword::tooFast('admin-invite-ip-minute:')) {
+            $this->resetErrorBag();   // what the last send said of the password may not hold for this one
+            $this->addError('invitation', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(ForgotPassword::fastKey('admin-invite-ip-minute:'))]));
 
+            return null;
+        }
+
+        $accept = app(AcceptInvitationAction::class);
         try {
-            app(AcceptInvitationAction::class)->withNewAccount($this->token, $this->name, $this->password);
+            $accept->find($this->token);   // a link that no longer holds is said before a password is looked at
+            $this->validateOrFocus([
+                'name' => ['required', 'string', 'max:120'],
+                'password' => ['required', 'confirmed', PasswordRule::defaults()],
+            ]);
+            $accept->withNewAccount($this->token, $this->name, $this->password);
         } catch (InvitationRejectedException $e) {
             $this->reset('password', 'password_confirmation');
             $this->addError('invitation', __('rbac.invitation.error_'.$e->reason));
