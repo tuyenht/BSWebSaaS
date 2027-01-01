@@ -666,7 +666,9 @@ final class RowsFromToday
         $letters = ltrim($word, ' ');
         // Only these scripts leave words unspaced: a word of any other is one word, whatever ICU would allow in it.
         $unspaced = '[\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}]';
-        if (preg_match('/'.$unspaced.'/u', $letters) !== 1) {
+        // A Korean word may carry Chinese characters or marks. Korean is spaced, so it stays whole.
+        // (`sc=`: the letters of the script only, not the punctuation it shares with Chinese and Japanese.)
+        if (preg_match('/'.$unspaced.'/u', $letters) !== 1 || preg_match('/\p{sc=Hangul}/u', $letters) === 1) {
             return [$word];
         }
         $words = IntlBreakIterator::createWordInstance('en');

@@ -480,6 +480,8 @@ it('ends a text only at a space in a script that spaces its words', function (st
     'Korean after a number' => ['부품 10,000개 생산', 30],
     'Korean after a bracket' => ['(주)대한정밀', 40],
     'Hebrew with a hyphen' => ['בית-מלאכה', 40],
+    'Korean with Chinese characters' => ['韓國의', 100],
+    'Korean with corner brackets and a comma' => ['대한「정밀」、대한', 40],
     'a degree sign' => ['20ºC/30ºC', 40],
 ]);
 
