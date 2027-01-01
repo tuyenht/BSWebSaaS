@@ -9,7 +9,6 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Models\Tenant;
 use Database\Factories\UserFactory;
 use Illuminate\Auth\MustVerifyEmail as MustVerifyEmailTrait;
-use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Translation\HasLocalePreference;
@@ -99,13 +98,6 @@ class User extends Authenticatable implements HasLocalePreference, MustVerifyEma
         $default = app(SiteLocale::class)->default();
 
         return $written($default) ? $default : null;
-    }
-
-    /** The verification link, in the language of the screen that asked for it. */
-    #[\Override]
-    public function sendEmailVerificationNotification(): void
-    {
-        $this->notify((new VerifyEmail)->locale(app()->getLocale()));
     }
 
     /**

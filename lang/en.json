@@ -3047,6 +3047,7 @@
     "admin.audit.act.identity.email.change_locked": "Locked an email change code after too many wrong tries",
     "admin.audit.act.identity.email.code_throttled": "Paused email change codes after too many requests",
     "admin.audit.act.identity.email.code_send_failed": "Could not send an email change code",
+    "admin.audit.act.identity.email.verify_send_failed": "Could not send the email verification link",
     "admin.audit.act.identity.email.notice_failed": "Could not send the email change notice to the old address",
     "admin.audit.act.identity.email.reversed": "Blocked an email change and took the account back from the notice to the old address",
     "admin.audit.act.identity.email.given_back": "Support gave an account a sign-in email again",
