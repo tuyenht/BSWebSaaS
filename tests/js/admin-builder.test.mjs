@@ -4972,3 +4972,9 @@ test('draws a picture from the kinds of a block, for a whole page or the first t
     }
     assert.match(thumbStyle([['cta']], 90, {}), /^background:#fff url\("data:image\/svg\+xml,[^'"]+"\)/);
 });
+
+test('keeps the sentence about the page frame in the question, only when the editor sent one', () => {
+    const say = { ask_title: 'a', ask_text: 'b', ask_text_some: 'c', ask_replace: 'd' };
+    assert.equal(askFor('k', { n: 1, m: 2, frame: 'Khung đổi' }, say).frame, 'Khung đổi');
+    assert.ok(!('frame' in askFor('k', { n: 1, m: 2 }, say)));
+});

@@ -10,7 +10,7 @@ const LINE = '#ccd4e1';
 const PAGE_HEIGHT = 110;
 
 // The colours drawn when the website's own could not be read.
-const DEFAULTS = { brand: '#2050a0', image: '#a9bce0', soft: '#eef2fa', hill: '#7f97c9', dark: '#0f172a', accent: '#2050a0', button: '#2050a0', play: '#ffffff' };
+const DEFAULTS = { brand: '#475569', image: '#b6c0d0', soft: '#f1f4f8', hill: '#8e9ab0', dark: '#0f172a', accent: '#475569', button: '#475569', play: '#ffffff' };
 
 /**
  * The SVG of an outline: `blocks` are [kind, settings?] pairs, `height` the height in a 160 wide box.

@@ -116,6 +116,9 @@ it('keeps the Home page\'s footer under a template that has none', function (): 
             ->call('applyPageTemplate', 'template:links')->assertHasNoErrors();
 
         expect(tplFrOwn($form))->toBe(['head' => 'none']);
+
+        // it has that frame now: nothing is said to change
+        $form->call('applyPageTemplate', 'template:links')->assertReturned(fn (mixed $r): bool => isset($r['ask']) && ! isset($r['ask']['frame']));
     });
 });
 
@@ -165,6 +168,7 @@ it('draws both dialogs with their chips, the frame a template brings, and only t
             ->assertSee(__('entries.tpl.chip_hot'))->assertSee(__('entries.tpl.quick'))->assertSee(__('entries.ins.chip_blank'))
             ->assertSee(__('entries.tpl.frame_badge', ['name' => __('entries.fr.p_ads')]))
             ->assertSeeHtml('data-ready-open')
+            ->assertSeeHtml('data-tpl-ask-frame')
             ->html();
 
         // no picture is drawn on the server: the browser draws them when a dialog opens

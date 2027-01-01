@@ -178,7 +178,8 @@ trait EditsPageFrame
             $next = PageFrame::read(['toc' => $now['toc'], 'side' => $now['side']] + $next);
         }
         if ($this->kindHome) {
-            $next = PageFrame::forHome($next);
+            // read again: forHome puts the footer first, and the order of the parts is part of the comparison
+            $next = PageFrame::read(PageFrame::forHome($next));
         }
 
         return $next === $now ? null : $next;

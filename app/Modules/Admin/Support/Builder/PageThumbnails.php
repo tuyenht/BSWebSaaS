@@ -16,7 +16,7 @@ use App\Modules\Theme\Theming\ThemeResolver;
 final class PageThumbnails
 {
     /** The brand drawn when the website's colour is not a hex one. */
-    private const string FALLBACK = '#2050a0';
+    private const string FALLBACK = '#475569';
 
     public function __construct(private readonly ThemeResolver $theme) {}
 
@@ -56,7 +56,7 @@ final class PageThumbnails
         $lch = ReadableColor::oklch($brand);
         if ($lch === null) {
             $brand = self::FALLBACK;
-            $lch = ReadableColor::oklch($brand) ?? [0.45, 0.13, 260.0];
+            $lch = ReadableColor::oklch($brand) ?? [0.45, 0.04, 257.0];
         }
         $tone = static fn (float $lightness, float $most): string => ReadableColor::fromOklch($lightness, min($lch[1], $most), $lch[2]);
         $dark = $variables['sch-dark-bg'] ?? '';

@@ -3215,6 +3215,7 @@ export function askFor(key, ask, say) {
         v: Number.isInteger(ask.v) ? ask.v : null,
         n: ask.n,
         ...(why ? { why, both: ask.both === true } : {}),
+        ...(ask.frame ? { frame: ask.frame } : {}),
         title: fill(say.ask_title, vars),
         text: fill(text, vars),
         ok: fill(say.ask_replace, vars),

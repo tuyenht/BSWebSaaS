@@ -102,6 +102,12 @@
     <div data-tpl-ask>
         <x-bs-admin::confirm-dialog state="ask" cancel="cancelAsk()" confirm="choose('replace')" busy="busy !== null" off="!! ask && !! ask.why" off-why="tpl-ask-why" icon="ri-layout-grid" wide>
             <p class="m-0 [overflow-wrap:anywhere]" x-text="ask ? ask.text : ''"></p>
+            <template x-if="ask && ask.frame">
+                <p class="m-0 mt-2 flex items-start gap-1.5 [overflow-wrap:anywhere]" data-tpl-ask-frame>
+                    <x-bs-admin::icon name="ri-layout-masonry" class="mt-0.5 size-ic shrink-0" />
+                    <span x-text="ask ? ask.frame : ''"></span>
+                </p>
+            </template>
             {{-- a page «Hoàn tác» could not bring back is not replaced: said here, «Thay toàn bộ» off (and
                  «Thêm vào cuối trang» when the page cannot hold the template either) --}}
             <template x-if="ask && ask.why">
