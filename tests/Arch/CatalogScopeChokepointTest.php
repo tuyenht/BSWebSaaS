@@ -72,6 +72,7 @@ it('touches products in the admin only in the known places', function (): void {
         'app/Modules/Admin/Support/Menus/MenuSources.php',         // reads menu targets only
         'app/Modules/Admin/Support/Redirects/RedirectDirectory.php', // reads names only: what a redirect leads to
         'app/Modules/Admin/Support/Search/ProductSource.php',       // the top-bar search: reads names, narrowed by the member's categories, writes nothing
+        'app/Modules/Admin/Support/SiteExport/SiteExportContent.php', // the website's own file: reads every product, only for a member limited to no category (SiteExportAccess), writes nothing
     ]);
 });
 

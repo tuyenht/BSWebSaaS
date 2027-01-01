@@ -60,6 +60,8 @@ final class EdgeCachePurges
         'ai_post_drafts',
         // texts AI edited or judged, before a person puts anything of them in a form
         'ai_text_runs',
+        // the files a website takes its own content out with: asked for and downloaded in the admin
+        'site_exports',
         // which pages show which form: written with the page that shows it, read by the admin
         'form_placements',
         // unpublished drafts and past versions: publishing one writes entries / entry_translations
