@@ -7,6 +7,7 @@ namespace App\Modules\Cms\Actions;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Identity\Models\User;
@@ -40,6 +41,10 @@ final readonly class DiscardEntryDraft
         DB::transaction(function () use ($entry, $actor, $seenVersion): void {
             Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
             $entry->refresh();
+            app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
+            if (! Gate::forUser($actor)->allows('update', $entry)) {
+                throw new AuthorizationException(__('entries.err_update_forbidden'));
+            }
 
             $change = EntryDraft::query()->where('entry_id', $entry->id)->first();
             if ($change === null || ! hash_equals($change->version(), $seenVersion)) {

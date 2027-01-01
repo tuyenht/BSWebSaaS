@@ -17,6 +17,7 @@ use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryContentWriter;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Cms\Support\PageCap;
@@ -108,6 +109,10 @@ final readonly class RestoreEntryRevision
                 $locked = Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
                 if ($locked->trashed()) {
                     throw new RevisionRestoreRejectedException('entry_trashed');
+                }
+                app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
+                if (! Gate::forUser($actor)->allows('update', $locked)) {
+                    throw new AuthorizationException(__('entries.err_update_forbidden'));
                 }
                 // scheduled: it goes live as it was approved, or as those who may publish it left it, so this
                 // member writes nothing until «Hủy hẹn giờ»

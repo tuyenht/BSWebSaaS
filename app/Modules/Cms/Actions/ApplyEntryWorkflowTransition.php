@@ -12,6 +12,7 @@ use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryPublicCounts;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\DefaultLanguageText;
 use App\Modules\Cms\Support\EntryDraftFolder;
 use App\Modules\Cms\Support\EntryNotifier;
@@ -66,7 +67,7 @@ final readonly class ApplyEntryWorkflowTransition
      *
      * @throws EntryNotGovernedException no workflow governs this entry (the caller should use tier-1)
      * @throws InvalidTransitionException not a move of this flow from where the entry stands, a missing required note, or its section changed meanwhile
-     * @throws SectionChangedMeanwhileException the same change of section, met by the sweep: it tries again on its next run
+     * @throws SectionChangedMeanwhileException its category went to another place in its section meanwhile, where its address holds that place: nothing was written, try again; or the sweep met a change of section, and tries again on its next run
      * @throws AuthorizationException the actor lacks the move's permission, or sends an entry they may not edit
      * @throws SectionReadOnlyException a move a section outside the website's plan does not take (SectionWrites::allowsMove())
      * @throws IncompleteLegalDocumentException a move that publishes an official document lacking something it needs on the website
@@ -99,6 +100,7 @@ final readonly class ApplyEntryWorkflowTransition
             // caller see the first one's result and be refused, which is the point.
             Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
             $entry->refresh();
+            app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
             $wasLive = $entry->status === 'published';
             $onTime = $entry->status === 'scheduled' && $entry->scheduled_by === $actor->id
                 && $entry->published_at instanceof DateTimeInterface && $entry->published_at <= now();
@@ -135,8 +137,9 @@ final readonly class ApplyEntryWorkflowTransition
                         $this->documents->guard($entry, $language);   // nor an official document before its facts are complete
                     }
                 } catch (SectionChangedMeanwhileException $changed) {
-                    // the flow that let this move through is not its section's any more; the sweep tries again by itself
-                    throw $onTime ? $changed : InvalidTransitionException::wrongOrigin($transitionKey, $fromState);
+                    // in another section, the flow that let this move through is not its section's any more (the sweep
+                    // tries again by itself); in another place of the same one it is, so the person tries again too
+                    throw $onTime || $changed->placeOnly ? $changed : InvalidTransitionException::wrongOrigin($transitionKey, $fromState);
                 }
             }
             // live, or sent for review from the start: never with a template's sample text, a placeholder

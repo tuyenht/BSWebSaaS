@@ -66,3 +66,33 @@ it('leaves every other failure to the best-effort code', function (Throwable $e)
 it('recognises the refusal of a transaction that went with its connection', function (): void {
     expect(ConcurrencyError::is(new LostConnectionException('The database connection was lost inside this transaction.')))->toBeTrue();
 });
+
+/** A statement given up after the caller's lock_timeout, the way pdo_pgsql raises one. */
+function lockNotFreeError(string $sqlstate = '55P03'): QueryException
+{
+    $driver = pdoErrorWithState($sqlstate, 'ERROR: canceling statement due to lock timeout');
+    $driver->errorInfo = [$sqlstate, 7, 'ERROR: canceling statement due to lock timeout'];
+
+    return new QueryException('pgsql', 'select pg_advisory_xact_lock(1)', [], $driver);
+}
+
+it('recognises a lock that was not free in time, also inside another exception', function (Throwable $e): void {
+    expect(ConcurrencyError::lockNotFree($e))->toBeTrue();
+})->with([
+    'the refused query' => fn (): Throwable => lockNotFreeError(),
+    'the driver error alone' => fn (): Throwable => lockNotFreeError()->getPrevious(),
+    'wrapped once' => fn (): Throwable => new RuntimeException('publishing failed', 0, lockNotFreeError()),
+    'wrapped twice' => fn (): Throwable => new LogicException('the run stopped', 0, new RuntimeException('publishing failed', 0, lockNotFreeError())),
+]);
+
+it('takes no other failure for a lock that was not free', function (Throwable $e): void {
+    expect(ConcurrencyError::lockNotFree($e))->toBeFalse();
+})->with([
+    'a deadlock' => fn (): Throwable => lockNotFreeError('40P01'),
+    'a unique violation, wrapped' => fn (): Throwable => new RuntimeException('saving failed', 0, lockNotFreeError('23505')),
+    'not a database error' => fn (): Throwable => new RuntimeException('canceling statement due to lock timeout'),
+]);
+
+it('keeps a lock that was not free apart from a conflict: only who set the limit knows what giving up means', function (): void {
+    expect(ConcurrencyError::is(lockNotFreeError()))->toBeFalse();
+});

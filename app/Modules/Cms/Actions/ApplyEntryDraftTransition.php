@@ -12,6 +12,8 @@ use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
+use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryDraftApplier;
 use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryNotifier;
@@ -49,6 +51,7 @@ final readonly class ApplyEntryDraftTransition
         private EntryDraftApplier $applier,
         private RecordEntryRevision $revisions,
         private EntryNotifier $notifier,
+        private SectionResolver $sections,
     ) {}
 
     /**
@@ -78,6 +81,10 @@ final readonly class ApplyEntryDraftTransition
                 // change queue here, and the second one reads the first one's result.
                 Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
                 $entry->refresh();
+                // The screen asked for the post's section before this waited, and its category may have moved since,
+                // to another section or out of the actor's limits.
+                $this->sections->flush();
+                app(CategoryScopes::class)->forgetReach();
 
                 // Read under the lock, like the change: the workflow is the one governing now.
                 $workflow = $this->workflows->forEntry($entry)

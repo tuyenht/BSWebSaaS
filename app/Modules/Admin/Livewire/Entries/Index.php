@@ -1078,6 +1078,10 @@ final class Index extends Component
             return;
         }
         $entry->setRawAttributes($locked->getAttributes(), true);
+        app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the first question read them
+        if (! $this->allowed('update', $entry, 'edit')) {
+            return;
+        }
         $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->actingUser());
         if ($lock !== null) {
             $this->refuse(Cast::string(__('entries.err_'.$lock)));
@@ -1149,6 +1153,10 @@ final class Index extends Component
             return;
         }
         $entry->setRawAttributes($locked->getAttributes(), true);
+        app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the first question read them
+        if (! $this->allowed('update', $entry, 'edit')) {
+            return;
+        }
         $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->actingUser());
         if ($lock !== null) {
             $this->refuse(Cast::string(__('entries.err_'.$lock)));
@@ -1338,6 +1346,17 @@ final class Index extends Component
                 // rows locked in id order, as every bulk path locks them: written in tree order, a sub-page with a lower
                 // id than its parent would wait on a bulk publish that holds it while that one waits on the parent
                 $locked = Entry::query()->whereKey(array_map(static fn (Entry $row): int => $row->id, $rows))->orderBy('id')->lockForUpdate()->get(ScheduledSubPages::COLUMNS);
+                // what went into the Trash meanwhile keeps the day it went; what was deleted for good is not said to be there,
+                // and neither has a category left to ask the member's limits about
+                $there = $locked->getDictionary();
+                $rows = array_values(array_filter($rows, static fn (Entry $row): bool => isset($there[$row->id])));
+                if (($rows[0]->id ?? null) !== $live->id) {
+                    return ['gone'];
+                }
+                app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the first question read them
+                if (! $user->can('delete', $live)) {
+                    return ['refused'];
+                }
                 $held = app(ScheduledSubPages::class)->heldOutOfTrash($locked, $user);
                 if ($held !== []) {
                     return ['held', array_values($held)];
@@ -1360,6 +1379,7 @@ final class Index extends Component
             'too_many' => $this->refuse(Cast::string(__('entries.trash_kids_too_many', ['max' => $this->subPageCap(), 'depth' => PageRules::WALK_DEPTH]))),
             'home' => $this->refuse(Cast::string(__('entries.home_trash_why'))),
             'ask' => $this->askTrash($entry, count($rows)),
+            'refused' => $this->refuse($this->refusalFor($entry, 'delete')),
             'kids_refused' => $this->refuse(Cast::string(__('entries.trash_kids_refused'))),
             'held' => $this->refuse(app(ScheduledSubPages::class)->whyOutOfTrash($rows[0])),
             'kid_held' => $this->refuse(Cast::string(__('entries.trash_kid_held', ['title' => $this->titleOf($rows[0]), 'why' => $outcome[2] ?? '']))),
@@ -1963,13 +1983,30 @@ final class Index extends Component
 
                 return;
             }
-            if ($outcome === 'gone') {
-                $this->toastStaleRow();
-
-                return;
-            }
         } else {
-            $entry->forceDelete(); // EntryObserver clears the block-image usage index
+            $outcome = DB::transaction(function () use ($entry): string {
+                $trashed = Entry::onlyTrashed()->whereKey($entry->id)->lockForUpdate()->first();
+                if ($trashed === null) {
+                    return 'gone';
+                }
+                app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the first question read them
+                if (! $this->actingUser()->can('forceDelete', $trashed)) {
+                    return 'refused';
+                }
+                $trashed->forceDelete(); // EntryObserver clears the block-image usage index
+
+                return 'done';
+            });
+        }
+        if ($outcome === 'gone') {
+            $this->toastStaleRow();
+
+            return;
+        }
+        if ($outcome === 'refused') {
+            $this->refuse($this->refusalFor($entry, 'delete'));
+
+            return;
         }
 
         $this->toast(__('entries.destroyed'));
@@ -2589,6 +2626,7 @@ final class Index extends Component
                     }
                 };
                 foreach ($this->selectedChunks($ulids) as $chunk) {
+                    app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now that these rows are held
                     if ($skipHeld) {
                         $open += $this->holds(array_values(array_map(static fn (Entry $entry): int => $entry->id, $chunk->all())));
                     }

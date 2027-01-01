@@ -226,8 +226,8 @@ it('holds the documents staff published, then their files, before it locks a cat
 
     [$exit, $output] = ContentPacks::load();
     $first = static fn (Closure $is): ?int => array_key_first(array_filter($log, static fn (array $query): bool => $is($query[0])));
-    $posts = $first(static fn (string $sql): bool => str_contains($sql, 'from "entries"') && str_contains($sql, '"mediables"') && str_ends_with($sql, 'for update'));
-    $files = $first(static fn (string $sql): bool => str_contains($sql, 'from "media"') && str_contains($sql, '"mediables"') && str_ends_with($sql, 'for key share'));
+    $posts = $first(static fn (string $sql): bool => str_contains($sql, 'from "entries"') && str_contains($sql, '"status" = ?') && str_ends_with($sql, 'order by "id" asc for update'));
+    $files = $first(static fn (string $sql): bool => str_contains($sql, 'from "media"') && str_contains($sql, '"id" in (') && str_ends_with($sql, 'order by "id" asc for key share'));
     $categories = $first(static fn (string $sql): bool => str_contains($sql, 'from "taxonomies"') && str_ends_with($sql, 'for no key update'));
     $write = $first(static fn (string $sql): bool => preg_match('/^(insert into|update) "?(content_sections|taxonomies)/', $sql) === 1);
 
@@ -279,7 +279,7 @@ it('holds the file of a document whose publishing was under way when the load be
         if ($query->connectionName === 'pgsql_admin') {
             return;
         }
-        if (str_contains($sql, 'from "entries"') && str_contains($sql, '"mediables"') && str_ends_with($sql, 'for update')) {
+        if (str_contains($sql, 'from "entries"') && str_contains($sql, '"status" = ?') && str_ends_with($sql, 'order by "id" asc for update')) {
             $admin->table('entries')->where('id', $post)->where('status', 'draft')->update(['status' => 'published', 'published_at' => now()]);
         }
         if (preg_match('/^insert into "?content_sections/', $sql) === 1) {
@@ -343,7 +343,7 @@ it('holds no document for a load on a website without the library, when the pack
     pldAttach($this->siteId, pldStaffPost($this->siteId, 'thong-bao'));
     $held = [];
     DB::listen(static function (QueryExecuted $query) use (&$held): void {
-        if (str_contains($query->sql, 'from "entries"') && str_contains($query->sql, '"mediables"') && str_ends_with($query->sql, 'for update')) {
+        if (str_contains($query->sql, 'from "entries"') && str_contains($query->sql, '"status" = ?') && str_ends_with($query->sql, 'order by "id" asc for update')) {
             $held[] = $query->sql;
         }
     });

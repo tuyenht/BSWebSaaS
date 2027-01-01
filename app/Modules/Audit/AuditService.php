@@ -18,7 +18,7 @@ use Throwable;
 /**
  * Audit trail (design.md §29). Best-effort: records every sensitive action
  * (role/permission/entitlement/domain/billing) and does not let its own failure break the
- * business flow, but for the two cases below. Actor + site + request-id are resolved from context, and during a
+ * business flow, but for the three cases below. Actor + site + request-id are resolved from context, and during a
  * support session the staff member behind the member's account (impersonator_*) and the
  * session's code (support_session_ulid).
  *
@@ -26,10 +26,11 @@ use Throwable;
  * and a failed statement aborts it — swallowing the error alone would leave the caller's next
  * query failing, or its COMMIT silently rolling back everything the request wrote.
  *
- * Two failures it does not swallow inside a transaction. One is a lost connection, which takes the
- * transaction with it (OpenTransaction). The other is a concurrency error (deadlock,
- * serialization failure, a transaction already aborted — Shared\Support\ConcurrencyError). A lock
- * conflict on the insert is rolled back to the savepoint, so the caller's transaction could go on,
+ * Three failures it does not swallow inside a transaction. One is a lost connection, which takes the
+ * transaction with it (OpenTransaction). Another is a concurrency error (deadlock,
+ * serialization failure, a transaction already aborted — Shared\Support\ConcurrencyError). The third is a
+ * lock that was not free within the lock_timeout the caller had set (ConcurrencyError::lockNotFree). A lock
+ * conflict on the insert, or such a wait given up, is rolled back to the savepoint, so the caller's transaction could go on,
  * but swallowing it would keep the change with no row. Rethrown, neither stays: a scheduled sweep takes
  * the unit up again on its next run, and in a web request the person sees a fault and tries again. An aborted
  * transaction was aborted before the insert, and hiding that would let the caller report success

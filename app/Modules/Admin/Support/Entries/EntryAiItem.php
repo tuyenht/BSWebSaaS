@@ -18,8 +18,10 @@ use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
@@ -124,9 +126,15 @@ final readonly class EntryAiItem implements AiTranslatable
         return $this->layout->written($segment['type'], $answer) !== null;
     }
 
+    /**
+     * The section and the member's limits were read before the AI was asked, and the post's category may have moved
+     * while it worked: the refusals and the write after this read them anew.
+     */
     public function lock(): void
     {
         Entry::query()->whereKey($this->entry->id)->lockForUpdate()->value('id');
+        app(SectionResolver::class)->flush();
+        app(CategoryScopes::class)->forgetReach();
     }
 
     public function writeRefusal(array $codes): ?string
@@ -186,6 +194,12 @@ final readonly class EntryAiItem implements AiTranslatable
         $closed = app(SectionWrites::class)->refusal($this->entry);
         if ($closed !== null) {
             throw new AiWriteRefused($closed);
+        }
+        // and the post may have left the categories this member is limited to while the AI worked (lock())
+        $scopes = app(CategoryScopes::class);
+        if ($this->actor !== null && $scopes->isLimited($this->actor)
+            && ! $scopes->coversEntry($this->actor, $now = Entry::withTrashed()->findOrFail($this->entry->id))) {
+            throw new AiWriteRefused(EntryRefusal::scopeWhy($now->type, $scopes->refusal($this->actor)));
         }
         $built = $this->layout->applyTranslations($saved['body'], $byId, $from, $to);
         $blocks = $built['body']['blocks'];
