@@ -1528,3 +1528,48 @@ it('does not offer text kept on the device back in a form that is only read', fu
     config(['tenancy.writes_by_plan' => true]);
     pscIn(fn () => $open->call('takeNewer')->assertDispatched('bs-toast', text: pscWords()));
 });
+
+it('says a post is gone, and writes nothing, when a colleague took it away as a step the read-only form still takes was made', function (string $act, string $how): void {
+    if (in_array($act, ['step', 'change'], true)) {
+        pscIn(fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true));
+    }
+    $post = match ($act) {
+        'step' => pscPost($this->news, 'pending', ['workflow_state' => 'pending']),
+        'change' => pscHeld($this->news, $this->member),
+        default => pscPost($this->news, 'published'),
+    };
+    pscIn(function () use ($post, $act, $how): void {
+        $form = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid]);
+        match ($act) {
+            'end time' => $form->set('expiresAt', now()->addMonth()->format('Y-m-d\TH:i')),
+            'step' => $form->set('transitionNote', 'Thiếu ảnh'),
+            'change' => $form->set('changeNote', 'Thiếu ảnh'),
+            default => null,
+        };
+        $records = DB::table('audit_logs')->count();
+        $met = false;
+        // every read of the form has found the post; the step asks for its row now, for the first time
+        DB::connection()->beforeExecuting(function (string $sql) use ($post, $how, &$met): void {
+            if (! $met && preg_match('/\bfrom "?entries"?\s.*\bfor update\b/is', $sql) === 1) {
+                $met = true;
+                DB::connection('pgsql_admin')->transaction(function () use ($post, $how): void {
+                    DB::connection('pgsql_admin')->statement("SET LOCAL lock_timeout = '3s'");   // fails instead of hanging should the step hold the row already
+                    $row = DB::connection('pgsql_admin')->table('entries')->where('id', $post->id);
+                    $how === 'trashed' ? $row->update(['deleted_at' => now()]) : $row->delete();
+                });
+            }
+        });
+        match ($act) {
+            'status' => $form->call('takeOffline'),
+            'end time' => $form->call('save'),
+            'step' => $form->call('applyTransition', 'reject'),
+            'change' => $form->call('returnChange'),
+        };
+
+        expect($met)->toBeTrue();
+        $form->assertOk()->assertHasNoErrors()->assertDispatched('bs-toast', fn (string $name, array $params): bool => $params['text'] === __('admin.editor.gone'));
+        expect(Entry::withTrashed()->whereKey($post->id)->value('status'))->toBe($how === 'trashed' ? 'published' : null)
+            ->and(Entry::withTrashed()->whereKey($post->id)->whereNotNull('expires_at')->exists())->toBeFalse()
+            ->and(DB::table('audit_logs')->count())->toBe($records);
+    });
+})->with([['status', 'trashed'], ['status', 'deleted'], ['end time', 'trashed'], ['end time', 'deleted'], ['step', 'deleted'], ['change', 'deleted']]);

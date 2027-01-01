@@ -141,6 +141,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -1061,6 +1062,10 @@ final class Editor extends Component
             $this->addError('catNew', Cast::string(__('categories.reason_'.$e->reason, ['depth' => TaxonomyRules::MAX_DEPTH])));
 
             return false;
+        } catch (Throwable $e) {
+            $this->addError('catNew', $this->conflict($e));
+
+            return false;
         }
         $ids = $this->categoryIds;
         $ids = $ids !== [] && $choices->isSectionRoot($ids[0]) ? [$made->id, ...array_slice($ids, 1)] : [...$ids, $made->id];
@@ -1691,6 +1696,10 @@ final class Editor extends Component
             $moved = app(TransitionEntryStatus::class)->unschedule($entry, $this->user());
         } catch (AuthorizationException) {
             $this->dispatch('bs-toast', text: EntryRefusal::for($this->user(), $entry, 'status'), stay: true, close: Cast::string(__('admin.close')));
+
+            return;
+        } catch (ModelNotFoundException) {
+            $this->staleRow();
 
             return;
         } catch (Throwable $e) {
@@ -2948,6 +2957,10 @@ final class Editor extends Component
             // NOT a broad RuntimeException: QueryException is one too, and reporting a deadlock
             // as "no workflow here any more" would push the editor toward publishing directly.
             $this->addError('workflow', __('admin.wfb.err_not_governed'));
+
+            return;
+        } catch (ModelNotFoundException) {
+            $this->staleRow();
 
             return;
         } catch (Throwable $e) {
@@ -4699,6 +4712,10 @@ final class Editor extends Component
             }));
         } catch (HomePageLockedException) {
             $outcome = 'home';
+        } catch (Throwable $e) {
+            $this->refuseTrash($this->conflict($e));
+
+            return;
         }
 
         if ($outcome !== 'done') {
@@ -5866,6 +5883,7 @@ final class Editor extends Component
      * written, the question opens, and its «Giữ bản của tôi» runs that same action again. Returns
      * null then. A save refused by any of its parts stores nothing (savedWhole), and so does one that met another
      * write on the way (a lock conflict): the person is told to try again, a save by itself just runs again later.
+     * An entry that went to the Trash or was deleted meanwhile is said to be gone; what is typed stays in the form.
      *
      * @throws ValidationException
      */
@@ -5873,6 +5891,11 @@ final class Editor extends Component
     {
         try {
             return $this->savingLegal(fn (): ?Entry => $this->savedWhole(fn (): ?Entry => $this->persistForm($action, $transition)), $action === 'autosave');
+        } catch (ModelNotFoundException) {
+            $this->saveFailed = true;
+            $this->staleRow();
+
+            return null;
         } catch (Throwable $e) {
             throw ValidationException::withMessages(['workflow' => $this->conflict($e)]);
         }
@@ -6777,6 +6800,10 @@ final class Editor extends Component
             $why = $refused->userMessage();   // a schedule while a pending change is open
         } catch (AuthorizationException $refused) {
             $why = SectionReadOnlyException::said($refused) ?? EntryRefusal::for($this->user(), $entry, 'status');
+        } catch (ModelNotFoundException) {
+            $this->staleRow();
+
+            return false;
         } catch (Throwable $e) {
             $why = $this->conflict($e);
         }
@@ -7180,6 +7207,15 @@ final class Editor extends Component
             return false;
         } catch (AuthorizationException) {
             $this->addError('expiresAt', EntryRefusal::for($this->user(), $entry, 'status'));
+
+            return false;
+        } catch (ModelNotFoundException) {
+            $this->staleRow();
+
+            return false;
+        } catch (Throwable $e) {
+            $this->addError('expiresAt', $this->conflict($e));
+            $entry->refresh();   // the end time was not stored: the caller reads the entry as it is
 
             return false;
         }

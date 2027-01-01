@@ -13,6 +13,7 @@ use App\Modules\Admin\Support\Entries\EntryRefusal;
 use App\Modules\Admin\Support\Entries\PostCategoryChoices;
 use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\AddEntryLanguageDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
@@ -82,10 +83,10 @@ use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\WorkflowState;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
@@ -1049,12 +1050,13 @@ it('puts a website off when a long change holds its sections, and publishes thos
     try {
         $admin->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['document_sections:1']); // as a content pack being loaded holds it
         $this->artisan('entries:publish-due')
+            ->expectsOutputToContain('Website 1 is left for the next run after a lock conflict.')
             ->expectsOutputToContain('Published 1 scheduled entr(y/ies), skipped 0 governed by an approval workflow, 0 failed, 1 site(s) left for the next run after a lock conflict.')
             ->assertSuccessful();
     } finally {
         $admin->rollBack();
     }
-    Exceptions::assertReportedCount(1);
+    Exceptions::assertNothingReported();   // ordinary work on the categories is no fault
     expect($status(1, $here))->toBe('scheduled')
         ->and($status(2, $there))->toBe('published');
 
@@ -2851,49 +2853,97 @@ it('puts a website off when a post of its run is held by another write, and publ
     $admin = DB::connection('pgsql_admin');
 
     Exceptions::fake();
+    Log::spy();
+    $heldAt = null;
+    DB::connection('pgsql')->beforeExecuting(static function (string $sql) use (&$heldAt): void {
+        if (str_contains($sql, 'for update')) {
+            $heldAt ??= $sql;
+        }
+    });
     $admin->beginTransaction();
     try {
         $admin->table('entries')->where('id', $here[1])->lockForUpdate()->first(['id']);   // as an editor saving it holds it
         $this->artisan('entries:publish-due')
+            ->expectsOutputToContain('Website 1 is left for the next run after a lock conflict.')
             ->expectsOutputToContain('Published 1 scheduled entr(y/ies), skipped 0 governed by an approval workflow, 0 failed, 1 site(s) left for the next run after a lock conflict.')
             ->assertSuccessful();
     } finally {
         $admin->rollBack();
     }
-    // stopped where the run locks all its posts, before the first of them
-    Exceptions::assertReported(static fn (QueryException $e): bool => str_contains($e->getMessage(), 'lock timeout') && str_contains($e->getSql(), 'order by "id" asc for update'));
-    Exceptions::assertReportedCount(1);
-    expect($statuses(1, $here))->toBe(['scheduled', 'scheduled'])
+    Exceptions::assertNothingReported();   // a colleague's ordinary work, not a fault
+    Log::shouldHaveReceived('info')->withArgs(static fn (string $line, array $about = []): bool => str_starts_with($line, 'entries:publish-due left a website') && $about === ['site_id' => 1])->once();
+    expect($heldAt)->toContain('order by "id" asc for update')   // where the run locks all its posts, before the first of them
+        ->and($statuses(1, $here))->toBe(['scheduled', 'scheduled'])
         ->and($statuses(2, [$there]))->toBe(['published']);
 
     $this->artisan('entries:publish-due')->assertSuccessful();
     expect($statuses(1, $here))->toBe(['published', 'published']);
 });
 
-it('tells the person to try again when a category is still being moved after three seconds, and waits no longer', function (): void {
+it('puts a website off when content past its end time is held by another write, and takes it down at the next run', function (string $command, string $table): void {
+    $past = ['status' => 'published', 'published_at' => now()->subDays(2), 'expires_at' => now()->subMinute()];
+    $make = static function () use ($table, $past): int {
+        $row = $table === 'products' ? Product::query()->create($past) : Entry::query()->create(['type' => 'page', ...$past]);
+        $row->translations()->create(['locale' => 'vi', 'slug' => 'het-han-'.$row->id, ...($table === 'products' ? ['name' => 'Hết hạn'] : ['title' => 'Hết hạn', 'status' => 'published', 'body' => ['blocks' => []]])]);
+
+        return $row->id;
+    };
+    $here = app(Tenancy::class)->enter(1, static fn (): array => [$make(), $make()]);
+    $there = app(Tenancy::class)->enter(2, $make);
+    $admin = DB::connection('pgsql_admin');
+    $statuses = static fn (int ...$ids): array => $admin->table($table)->whereIn('id', $ids)->orderBy('id')->pluck('status')->all();
+
+    Exceptions::fake();
+    Log::spy();
+    $admin->beginTransaction();
+    try {
+        $admin->statement("set local idle_in_transaction_session_timeout = '20s'");   // a run that waits for ever fails here, it does not hang
+        $admin->table($table)->where('id', $here[1])->lockForUpdate()->first(['id']);   // as an editor saving it holds it
+        $this->artisan($command)
+            ->expectsOutputToContain('Website 1 is left for the next run after a lock conflict.')
+            ->expectsOutputToContain('0 failed, 1 site(s) left for the next run after a lock conflict.')
+            ->assertSuccessful();
+    } finally {
+        $admin->rollBack();
+    }
+    Exceptions::assertNothingReported();   // a colleague's ordinary work, not a fault
+    Log::shouldHaveReceived('info')->withArgs(static fn (string $line, array $about = []): bool => str_starts_with($line, $command.' left a website') && $about === ['site_id' => 1])->once();
+    expect($statuses(...$here))->toBe(['published', 'published'])   // its whole batch waits
+        ->and($statuses($there))->toBe(['archived']);
+
+    $this->artisan($command)->assertSuccessful();
+    expect($statuses(...$here))->toBe(['archived', 'archived']);
+})->with(['posts and pages' => ['entries:unpublish-due', 'entries'], 'products' => ['products:unpublish-due', 'products']]);
+
+it('tells the person to try again when a category is still being moved after three seconds, waits no longer, and logs no fault', function (string $road): void {
     $made = app(Tenancy::class)->enter(1, static fn (): array => ['user' => dlbUser(), 'post' => dlbPost(dlbGroup('posts'))]);
     $this->actingAs($made['user']);
     $admin = DB::connection('pgsql_admin');
-    app(Tenancy::class)->enter(1, function () use ($made, $admin): void {
+    app(Tenancy::class)->enter(1, function () use ($made, $admin, $road): void {
         $limit = static fn (): mixed => DB::scalar("select current_setting('lock_timeout')");
         $page = Livewire::actingAs($made['user'])->test(Index::class, ['section' => 'posts']);
         $before = $limit();
+        $publish = static fn () => $road === 'one'
+            ? $page->call('changeStatus', $made['post']->ulid, 'published')
+            : $page->set('selected', [$made['post']->ulid])->call('bulkPublish');
+        Exceptions::fake();
         DB::statement("set local statement_timeout = '15s'");   // a wait without a limit fails here instead of holding the run
         $admin->beginTransaction();
         try {
             $admin->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['document_sections:1']);   // as the move holds it
             $since = hrtime(true);
-            $page->call('changeStatus', $made['post']->ulid, 'published')->assertOk()->assertDispatched('bs-toast', text: __('entries.conflict_again'));
+            $publish()->assertOk()->assertDispatched('bs-toast', text: __($road === 'one' ? 'entries.conflict_again' : 'entries.bulk_conflict'));
             expect((hrtime(true) - $since) / 1e9)->toBeGreaterThan(2.5)->toBeLessThan(10.0);
         } finally {
             $admin->rollBack();
         }
         expect($made['post']->fresh()->status)->toBe('draft')->and($limit())->toBe($before);
 
-        $page->call('changeStatus', $made['post']->ulid, 'published')->assertOk();
+        $publish()->assertOk();
         expect($made['post']->fresh()->status)->toBe('published')->and($limit())->toBe($before);
+        Exceptions::assertNothingReported();
     });
-});
+})->with(['one', 'bulk']);
 
 it('tells the person to try again when their change met another one, and the page goes on', function (string $screen): void {
     app(Tenancy::class)->enter(1, function () use ($screen): void {
@@ -3109,6 +3159,328 @@ it('keeps the reason of a return, and the post at its stage, when the return met
     });
 });
 
+/** From now on the first statement like $like meets another write; it has run by then, so what it wrote must be taken back. */
+function dlbClash(string $like, ?string $bound = null): void
+{
+    dlbOnce($like, static fn () => DB::statement("do $$ begin raise exception 'met another change' using errcode = '40P01'; end $$"), $bound);
+}
+
+/** @return array<string, mixed> all that a step on posts may write, as stored now */
+function dlbWritten(): array
+{
+    $rows = static fn (string $table, string $order = 'id'): array => DB::table($table)->orderBy($order)->get()->map(static fn (object $row): array => (array) $row)->all();
+
+    return [
+        'entries' => $rows('entries'), 'texts' => $rows('entry_translations'), 'changes' => $rows('entry_drafts'), 'versions' => $rows('entry_revisions'),
+        'addresses' => $rows('routes'), 'redirects' => $rows('redirects'), 'categories' => $rows('taxonomies'),
+        'records' => DB::table('audit_logs')->count(), 'notices' => DB::table('site_notifications')->count(),
+    ];
+}
+
+/** @return list<string> the messages the last request sent to the browser */
+function dlbToasts(mixed $page): array
+{
+    return array_values(array_filter(array_map(static fn (array $sent): ?string => $sent['params']['text'] ?? null, $page->effects['dispatches'] ?? [])));
+}
+
+/** A page of the website, a page above it when $under is given. */
+function dlbPage(string $title, ?Entry $under = null, int $position = 0): Entry
+{
+    $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'parent_id' => $under?->id, 'position' => $position, 'meta' => []]);
+    $page->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'trang-'.$page->id, 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+    return $page->fresh();
+}
+
+it('takes a step of the list back whole when it met another write, says «try again», and makes it at the next try', function (string $act, string $at, ?string $bound = null): void {
+    app(Tenancy::class)->enter(1, function () use ($act, $at, $bound): void {
+        $user = dlbUser();
+        $post = dlbPost(dlbGroup('posts'));
+        app(PublishEntry::class)->handle($post, 'vi', $user);
+        [$above, $page] = [dlbPage('Trang trên'), dlbPage('Trang dưới', position: 1)];
+        $child = dlbPage('Trang con', $page);
+        $act === 'delete a post for good' && $post->delete();
+        $act === 'delete a page for good' && $child->delete();
+        $list = match ($act) {
+            'delete a post for good' => dlbTrash($user, 'posts'),
+            'delete a page for good' => Livewire::actingAs($user)->withQueryParams(['tab' => 'trash'])->test(Index::class),
+            'title', 'link', 'copy', 'trash' => Livewire::actingAs($user)->test(Index::class, ['section' => 'posts'])->set('selected', [$post->ulid]),
+            default => Livewire::actingAs($user)->test(Index::class)->set('selected', [$above->ulid]),
+        };
+        $run = static fn () => match ($act) {
+            'title' => $list->call('saveTitle', $post->ulid, 'Tên mới'),
+            'link' => $list->call('saveSlug', $post->ulid, 'duong-dan-moi'),
+            'copy' => $list->call('duplicate', $post->ulid),
+            'trash' => $list->call('trash', $post->ulid),
+            'trash a page and those under it' => $list->call('trash', $page->ulid, true),
+            'delete a post for good' => $list->call('forceDelete', $post->ulid),
+            'delete a page for good' => $list->call('forceDelete', $child->ulid),
+            'move a page' => $list->call('movePageTo', $page->ulid, $above->ulid),
+            'move a page one place' => $list->call('movePageStep', $page->ulid, 'up'),
+        };
+        [$before, $selected] = [dlbWritten(), $list->get('selected')];
+
+        Exceptions::fake();
+        dlbClash($at, $bound);
+        $run();
+
+        expect(dlbToasts($list))->toBe([__('entries.conflict_again')])
+            ->and(dlbWritten())->toBe($before)
+            ->and($list->get('selected'))->toBe($selected);
+        Exceptions::assertReportedCount(1);
+        if ($act === 'title' || $act === 'link') {
+            // the field is still open, with what was typed in it
+            $list->assertSet('typedUlid', $post->ulid)->assertSet('typedIn', $act === 'title' ? 'title' : 'slug')->assertSeeHtml('wire:key="typed-'.$post->ulid.'-1"');
+        }
+
+        $run();
+        expect(dlbWritten())->not->toBe($before)->and(dlbToasts($list))->not->toContain(__('entries.conflict_again'));
+        if ($act === 'title' || $act === 'link') {
+            $list->assertSet('typedUlid', '')->assertDontSeeHtml('wire:key="typed-');
+            expect($post->fresh()->translationFor('vi')?->only(['title', 'slug']))->toBe($act === 'title' ? ['title' => 'Tên mới', 'slug' => 'tl-'.$post->id] : ['title' => 'Catalogue', 'slug' => 'duong-dan-moi']);
+        }
+        Exceptions::assertReportedCount(1);
+    });
+})->with([
+    'title' => ['title', 'insert into "entry_revisions"'],
+    'link' => ['link', 'insert into "entry_revisions"'],
+    'copy' => ['copy', 'block_usages'],
+    'trash' => ['trash', 'update "entries"'],
+    'trash a page and those under it' => ['trash a page and those under it', 'update "entries"'],
+    'delete a post for good' => ['delete a post for good', 'delete from "entries"'],
+    'delete a page for good' => ['delete a page for good', 'delete from "entries"'],
+    'move a page' => ['move a page', 'insert into "audit_logs"', 'cms.page.moved'],
+    'move a page one place' => ['move a page one place', 'insert into "audit_logs"', 'cms.page.moved'],
+]);
+
+it('offers «Hoàn tác» again when it met another write, and takes the step back at the next try', function (string $act): void {
+    app(Tenancy::class)->enter(1, function () use ($act): void {
+        [$above, $page] = [dlbPage('Trang trên'), dlbPage('Trang dưới', position: 1)];
+        $list = Livewire::actingAs(dlbUser())->test(Index::class);
+        $act === 'trash' ? $list->call('trash', $page->ulid) : $list->call('movePageTo', $page->ulid, $above->ulid);
+        $offer = $act === 'trash' ? 'trashUndo' : 'moveUndo';
+        [$before, $offered] = [dlbWritten(), $list->get($offer)];
+        expect($offered)->not->toBeNull();
+
+        $act === 'trash' ? dlbClash('update "entries"') : dlbClash('insert into "audit_logs"', 'cms.page.moved');
+        $list->call($act === 'trash' ? 'undoTrash' : 'undoMovePage');
+        $list->assertSet('toastMsg', __($act === 'trash' ? 'entries.bulk_conflict' : 'entries.conflict_again'))->assertSet('toastTone', 'warn')->assertSet($offer, $offered);
+        expect(dlbToasts($list))->toBe([])->and(dlbWritten())->toBe($before);
+
+        $list->call($act === 'trash' ? 'undoTrash' : 'undoMovePage')->assertSet('toastTone', 'success')->assertSet('trashUndo', null)->assertSet('moveUndo', null);
+        expect(Entry::query()->whereKey($page->id)->whereNull('parent_id')->exists())->toBeTrue();
+    });
+})->with(['trash', 'move']);
+
+it('takes a step of the editor back whole when it met another write, keeps what is typed, and makes it at the next try', function (string $act): void {
+    app(Tenancy::class)->enter(1, function () use ($act): void {
+        $user = dlbUser();
+        $post = dlbPost(dlbGroup('posts'));
+        app(PublishEntry::class)->handle($post, 'vi', $user);
+        if ($act === 'restore') {
+            $post->translationFor('vi')?->update(['title' => 'Tên sau']);
+        }
+        if ($act === 'throw the change away') {
+            app(SaveEntryDraft::class)->handle($post->fresh(), dlbUser('entries.view', 'entries.create', 'entries.edit.any', 'entries.submit'), 'vi', ['title' => 'Tên trong thay đổi']);
+        }
+        $page = Livewire::actingAs($user)->test(EntryEditor::class, ['ulid' => $post->ulid]);
+        $act === 'restore' && $page->call('askRestore', EntryRevision::query()->where('entry_id', $post->id)->orderBy('id')->firstOrFail()->ulid)->assertSet('revAskOpen', true);
+        $page->set('excerpt', 'Đang gõ');
+        $run = static fn () => match ($act) {
+            'trash' => $page->call('trash'),
+            'restore' => $page->call('restoreRevision'),
+            'throw the change away' => $page->call('discardChange'),
+            'new category' => $page->call('addCategory', 'Chuyên mục mới'),
+        };
+        $before = dlbWritten();
+
+        Exceptions::fake();
+        match ($act) {
+            'trash' => dlbClash('update "entries"'),
+            'restore' => dlbClash('insert into "audit_logs"', RestoreEntryRevision::AUDIT_ACTION),
+            'throw the change away' => dlbClash('insert into "audit_logs"', EntryDraftAudit::DISCARDED),
+            'new category' => dlbClash('insert into "audit_logs"', 'cms.taxonomy.created'),
+        };
+        $run();
+
+        match ($act) {
+            'throw the change away' => $page->assertHasErrors('workflow')->assertSee(__('entries.conflict_again')),
+            'new category' => $page->assertHasErrors('catNew')->assertSee(__('entries.conflict_again')),
+            default => expect(dlbToasts($page))->toBe([__('entries.conflict_again')]),
+        };
+        $page->assertSet('excerpt', 'Đang gõ');
+        // the question about the version stays open with its button
+        $act === 'restore' && $page->assertSet('revAskOpen', true)->assertSet('revRefusal', null)->assertSeeHtml('data-rev-do');
+        expect(dlbWritten())->toBe($before);
+        Exceptions::assertReportedCount(1);
+
+        $run();
+        expect(match ($act) {
+            'trash' => Entry::onlyTrashed()->whereKey($post->id)->exists(),
+            'restore' => $post->fresh()->translationFor('vi')?->title === 'Catalogue',
+            'throw the change away' => EntryDraft::query()->where('entry_id', $post->id)->doesntExist(),
+            'new category' => DB::table('taxonomy_translations')->where('name', 'Chuyên mục mới')->exists(),
+        })->toBeTrue();
+        // a move to the Trash leaves no line in the log
+        expect(DB::table('audit_logs')->count() > $before['records'])->toBe($act !== 'trash');
+        Exceptions::assertReportedCount(1);
+    });
+})->with(['trash', 'restore', 'throw the change away', 'new category']);
+
+it('keeps the saved text and the typed end time when only the end time met another write', function (string $button): void {
+    app(Tenancy::class)->enter(1, function () use ($button): void {
+        $user = dlbUser();
+        $post = dlbPost(dlbGroup('posts'));
+        $button === 'publish' && app(PublishEntry::class)->handle($post, 'vi', $user);
+        $at = (string) app(SiteTime::class)->forDisplay(now()->addDays(9))?->format('Y-m-d\TH:i');
+        $page = Livewire::actingAs($user)->test(EntryEditor::class, ['ulid' => $post->ulid])->set('title', 'Tên mới')->set('expiresAt', $at);
+
+        dlbClash('"expires_at" = ?');
+        $page->call($button)->assertHasErrors('expiresAt')->assertSet('expiresAt', $at)->assertSee(__('entries.conflict_again'));
+        expect($post->fresh()->expires_at)->toBeNull()->and($post->fresh()->translationFor('vi')?->title)->toBe('Tên mới');
+
+        $page->call($button)->assertHasNoErrors();
+        expect(app(SiteTime::class)->forDisplay($post->fresh()->expires_at)?->format('Y-m-d\TH:i'))->toBe($at);
+    });
+})->with(['save', 'publish']);
+
+it('writes the end time at the next try when it met another write after the post went up before its schedule', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $post = dlbPost(dlbGroup('posts'), ['status' => 'scheduled', 'published_at' => now()->addDays(5)]);
+        $at = (string) app(SiteTime::class)->forDisplay(now()->addDays(2))?->format('Y-m-d\TH:i');   // before the schedule: it waits for the post to go up
+        $page = Livewire::actingAs(dlbUser())->test(EntryEditor::class, ['ulid' => $post->ulid])->set('expiresAt', $at);
+
+        dlbClash('"expires_at" = ?');
+        $page->call('publish')->assertHasErrors('expiresAt')->assertSet('expiresAt', $at)->assertSee(__('entries.conflict_again'));
+        expect($post->fresh()->only(['status', 'expires_at']))->toBe(['status' => 'published', 'expires_at' => null]);
+
+        $page->call('publish')->assertHasNoErrors();
+        expect(app(SiteTime::class)->forDisplay($post->fresh()->expires_at)?->format('Y-m-d\TH:i'))->toBe($at);
+    });
+});
+
+it('keeps the Google texts typed in the inbox, and the ticks of a bulk approval, when they met another write', function (string $act): void {
+    app(Tenancy::class)->enter(1, function () use ($act): void {
+        $home = dlbGroup('posts');
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        $posts = array_map(static fn (): Entry => dlbPost($home, ['status' => 'pending', 'workflow_state' => 'pending', 'author_id' => User::factory()->create()->id]), [1, 2]);
+        $ticked = [$posts[0]->ulid, $posts[1]->ulid];
+        $page = Livewire::actingAs(dlbUser())->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $posts[0]->ulid);
+        $act === 'approve' ? $page->call('togglePick', $ticked[0])->call('togglePick', $ticked[1]) : $page->set('seoTitle', 'Tên trên Google')->set('seoDescription', 'Mô tả trên Google');
+        $before = dlbWritten();
+
+        Exceptions::fake();
+        dlbClash($act === 'approve' ? 'order by "id" asc for update' : 'update "entry_translations"');
+        $page->call($act === 'approve' ? 'approvePicked' : 'saveSeo');
+        $act === 'approve'
+            ? $page->assertHasErrors('inbox')->assertSet('picked', $ticked)->assertSet('bulkFailed', [])
+            : $page->assertHasErrors('seo')->assertSet('seoTitle', 'Tên trên Google')->assertSet('seoDescription', 'Mô tả trên Google')->assertSet('current', $posts[0]->ulid);
+        $page->assertSee(__('entries.conflict_again'));
+        expect(dlbWritten())->toBe($before);
+        Exceptions::assertReportedCount(1);
+
+        $page->call($act === 'approve' ? 'approvePicked' : 'saveSeo')->assertHasNoErrors();
+        $act === 'approve'
+            ? expect(Entry::query()->whereIn('ulid', $ticked)->pluck('status')->all())->toBe(['published', 'published'])
+            : expect($posts[0]->fresh()->translationFor('vi')?->only(['seo_title', 'seo_description']))->toBe(['seo_title' => 'Tên trên Google', 'seo_description' => 'Mô tả trên Google']);
+    });
+})->with(['approve', 'google texts']);
+
+it('sends a fault that is no other write to the error page, with nothing stored', function (string $act): void {
+    app(Tenancy::class)->enter(1, function () use ($act): void {
+        $user = dlbUser();
+        $post = dlbPost(dlbGroup('posts'));
+        $page = $act === 'trash in the editor'
+            ? Livewire::actingAs($user)->test(EntryEditor::class, ['ulid' => $post->ulid])
+            : Livewire::actingAs($user)->test(Index::class, ['section' => 'posts']);
+        $before = dlbWritten();
+        dlbOnce($act === 'title' ? 'update "entry_translations"' : 'update "entries"', static fn () => throw new LogicException('a fault of ours'));
+
+        expect(static fn () => match ($act) {
+            'title' => $page->call('saveTitle', $post->ulid, 'Tên mới'),
+            'trash' => $page->call('trash', $post->ulid),
+            'trash in the editor' => $page->call('trash'),
+        })->toThrow(LogicException::class, 'a fault of ours')
+            ->and(dlbWritten())->toBe($before);
+    });
+})->with(['title', 'trash', 'trash in the editor']);
+
+it('says a post is gone, and writes nothing, when a colleague took it away at the moment of the step', function (string $act, string $how): void {
+    $made = app(Tenancy::class)->enter(1, static function () use ($act): array {
+        $user = dlbUser();
+        $home = dlbGroup('posts');
+        $waits = in_array($act, ['google texts', 'approve', 'approve for later'], true);
+        $waits && app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        $post = dlbPost($home, match (true) {
+            $waits => ['status' => 'pending', 'workflow_state' => 'pending', 'author_id' => User::factory()->create()->id],
+            $act === 'unschedule' => ['status' => 'scheduled', 'published_at' => now()->addDays(2)],
+            default => [],
+        });
+        if (in_array($act, ['apply the change', 'throw the change away', 'restore'], true)) {
+            app(PublishEntry::class)->handle($post, 'vi', $user);
+            $act !== 'restore' && app(SaveEntryDraft::class)->handle($post->fresh(), dlbUser('entries.view', 'entries.create', 'entries.edit.any', 'entries.submit'), 'vi', ['title' => 'Tên mới']);
+        }
+
+        return ['user' => $user, 'post' => $post->fresh()];
+    });
+    $this->actingAs($made['user']);
+    app(Tenancy::class)->enter(1, function () use ($made, $act, $how): void {
+        ['user' => $user, 'post' => $post] = $made;
+        $page = match ($act) {
+            'title', 'link' => Livewire::actingAs($user)->test(Index::class, ['section' => 'posts']),
+            'google texts', 'approve', 'approve for later' => Livewire::actingAs($user)->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $post->ulid),
+            default => Livewire::actingAs($user)->test(EntryEditor::class, ['ulid' => $post->ulid]),
+        };
+        $act === 'restore' && $page->call('askRestore', EntryRevision::query()->where('entry_id', $post->id)->firstOrFail()->ulid);
+        $act === 'google texts' ? $page->set('seoTitle', 'Tên trên Google') : null;
+        in_array($act, ['title', 'link', 'google texts', 'approve', 'approve for later'], true) || $page->set('title', 'Tên đang gõ');
+        $texts = static fn (): array => DB::table('entry_translations')->where('entry_id', $post->id)->get(['title', 'slug', 'seo_title'])->all();
+        [$before, $records] = [$texts(), DB::table('audit_logs')->count()];
+
+        $met = false;
+        $goes = static function () use ($post, $how, &$met): void {
+            $met = true;
+            dlbBeside(static fn () => $how === 'trashed'
+                ? DB::table('entries')->where('id', $post->id)->update(['deleted_at' => now()])
+                : DB::table('entries')->where('id', $post->id)->delete());
+        };
+        // after the screen's own read of the post, before the step asks for its row
+        match ($act) {
+            'title', 'link', 'save', 'throw the change away' => dlbOnce('"ulid" = ?', $goes, $post->ulid),
+            'unschedule' => dlbOnce('"ulid" = ?', static fn () => dlbOnce('"ulid" = ?', $goes, $post->ulid), $post->ulid),
+            'apply the change' => dlbOnce('from "entry_drafts"', $goes),
+            'restore' => dlbOnce('from "entry_revisions"', $goes),
+            default => dlbOnce('from "taxonomy_translations"', $goes),
+        };
+        $time = app(SiteTime::class)->forDisplay(now()->addDays(2))?->format('Y-m-d\TH:i') ?? '';
+        match ($act) {
+            'title' => $page->call('saveTitle', $post->ulid, 'Tên mới'),
+            'link' => $page->call('saveSlug', $post->ulid, 'duong-dan-moi'),
+            'google texts' => $page->call('saveSeo'),
+            'approve' => $page->call('apply', 'approve'),
+            'approve for later' => $page->call('approveLater', 'approve', $time),
+            'save' => $page->call('save'),
+            'unschedule' => $page->call('unschedule'),
+            'apply the change' => $page->call('applyChange'),
+            'throw the change away' => $page->call('discardChange'),
+            'restore' => $page->call('restoreRevision'),
+        };
+
+        expect($met)->toBeTrue();
+        match ($act) {
+            'title', 'link' => expect(dlbToasts($page))->toBe([__('entries.row_stale')]),
+            'google texts', 'approve', 'approve for later' => expect($page->errors()->first('inbox'))->toBe(__('admin.inbox.err_gone')),
+            default => expect(dlbToasts($page->assertSet('title', 'Tên đang gõ')))->toBe([__('admin.editor.gone')]),
+        };
+        expect($texts())->toEqual($how === 'trashed' ? $before : [])
+            ->and(DB::table('audit_logs')->count())->toBe($records);
+    });
+})->with([
+    ['title', 'trashed'], ['title', 'deleted'], ['link', 'trashed'], ['link', 'deleted'], ['google texts', 'trashed'], ['google texts', 'deleted'],
+    ['approve', 'deleted'], ['approve for later', 'deleted'], ['save', 'trashed'], ['save', 'deleted'], ['unschedule', 'trashed'], ['unschedule', 'deleted'],
+    ['apply the change', 'deleted'], ['throw the change away', 'deleted'], ['restore', 'deleted'],
+]);
+
 it('logs no fault when a person or a bulk run is asked to try again because a category changed section', function (string $road): void {
     $made = app(Tenancy::class)->enter(1, static function (): array {
         $made = dlbBare();
@@ -3134,3 +3506,23 @@ it('logs no fault when a person or a bulk run is asked to try again because a ca
         Exceptions::assertNothingReported();
     });
 })->with(['one', 'bulk']);
+
+it('asks for the member\'s categories again once a bulk run holds the posts, and leaves out one that has left them', function (): void {
+    $made = app(Tenancy::class)->enter(1, static function (): array {
+        $made = dlbInLimits(false);
+
+        return [...$made, 'stays' => dlbPost($made['category'])];
+    });
+    $this->actingAs($made['limited']);
+    app(Tenancy::class)->enter(1, function () use ($made): void {
+        $list = Livewire::actingAs($made['limited'])->test(Index::class, ['section' => 'posts'])->set('selected', [$made['post']->ulid, $made['stays']->ulid]);
+        app(CategoryScopes::class)->forget();   // the click is a request of its own
+        expect(app(CategoryScopes::class)->coversEntry($made['limited'], $made['post']->fresh()))->toBeTrue();   // what it asked before it held the posts
+        dlbOutOfLimits($made);
+
+        $list->call('bulkTrash')->assertOk();
+        expect($made['sub']->fresh()->parent_id)->toBe($made['beside']->id)
+            ->and(Entry::withTrashed()->findOrFail($made['post']->id)->trashed())->toBeFalse()
+            ->and(Entry::withTrashed()->findOrFail($made['stays']->id)->trashed())->toBeTrue();
+    });
+});
