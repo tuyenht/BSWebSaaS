@@ -320,6 +320,10 @@ it('writes the name of the head office as plain text, on its own website and in 
         ->not->toContain('<b>"Mẫu"')->not->toContain('Trụ sở chính')
         ->and(rfFooter($site['host'], '/en/contact-sample'))->toContain('<p class="sf-rw__place-name">Sample &amp; Co</p>')->not->toContain('Cửa hàng')
         ->and(rfFooter($other['host']))->toContain('<p class="sf-rw__place-name">Trụ sở chính</p>')->not->toContain('Mẫu&quot;');
+
+    // an English name of spaces alone is none: the name in the website's own language stands in
+    app(Tenancy::class)->enter($site['id'], fn () => SiteProfileTranslation::query()->where('locale', 'en')->update(['address_label' => '  ']));
+    expect(rfFooter($site['host'], '/en/contact-sample'))->toContain('<p class="sf-rw__place-name">Cửa hàng &lt;b&gt;')->not->toContain('Sample &amp; Co');
 });
 
 it('prints the last line alone for a footer saved with no rows', function (): void {
