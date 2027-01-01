@@ -52,7 +52,7 @@ final readonly class PublishScheduledEntry
      * @throws WorkflowGovernedException an active workflow governs this entry — only a transition may publish it
      * @throws SectionReadOnlyException the plan no longer gives the post's section (nothing was written)
      * @throws IncompleteLegalDocumentException an official document that lacks something it needs on the website (nothing was written)
-     * @throws SectionChangedMeanwhileException its section changed while this waited: nothing was written, try again
+     * @throws SectionChangedMeanwhileException its section, or the place of its category that its address holds, changed while this waited: nothing was written, try again
      * @throws PublishBlockedException content that still holds an error of «Kiểm tra trước khi đăng» (nothing was written)
      */
     public function handle(Entry $entry): bool

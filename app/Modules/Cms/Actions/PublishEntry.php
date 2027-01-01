@@ -11,6 +11,7 @@ use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryPublicCounts;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\DefaultLanguageText;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
@@ -64,7 +65,7 @@ final readonly class PublishEntry
      * @throws AuthorizationException the actor may neither publish nor send this entry
      * @throws WorkflowGovernedException a workflow governs this entry — move it via a transition
      * @throws IncompleteLegalDocumentException an official document that lacks something it needs on the website
-     * @throws SectionChangedMeanwhileException its section changed while this waited: nothing was written, try again
+     * @throws SectionChangedMeanwhileException its section, or the place of its category that its address holds, changed while this waited: nothing was written, try again
      */
     public function handle(Entry $entry, string $locale, User $actor): string
     {
@@ -84,7 +85,7 @@ final readonly class PublishEntry
      * @throws AuthorizationException the actor may neither publish nor send this entry
      * @throws WorkflowGovernedException a workflow governs this entry — move it via a transition
      * @throws IncompleteLegalDocumentException an official document that lacks something it needs on the website
-     * @throws SectionChangedMeanwhileException its section changed while this waited: nothing was written, try again
+     * @throws SectionChangedMeanwhileException its section, or the place of its category that its address holds, changed while this waited: nothing was written, try again
      */
     public function attempt(Entry $entry, string $locale, User $actor): array
     {
@@ -100,6 +101,7 @@ final readonly class PublishEntry
         // racing a delete could put a trashed entry on the website.
         Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
         $entry->refresh();
+        app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
 
         $translation = $entry->translationFor($locale)
             ?? throw new RuntimeException("Entry {$entry->id} has no '{$locale}' translation to publish.");

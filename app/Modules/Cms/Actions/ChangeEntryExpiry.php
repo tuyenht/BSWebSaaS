@@ -6,6 +6,7 @@ namespace App\Modules\Cms\Actions;
 
 use App\Modules\Cms\Exceptions\HomePageLockedException;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Validation\ExpiryTime;
 use App\Modules\Identity\Models\User;
@@ -50,6 +51,7 @@ final readonly class ChangeEntryExpiry
             $locked = Entry::query()->whereKey($entry->id)->lockForUpdate()->first()
                 ?? throw (new ModelNotFoundException)->setModel(Entry::class, [$entry->id]);
             $entry->setRawAttributes($locked->getAttributes(), true);
+            app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
 
             if (! Gate::forUser($actor)->allows('publish', $entry)) {
                 throw new AuthorizationException(__('entries.err_status_forbidden'));

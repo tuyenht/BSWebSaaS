@@ -11,10 +11,13 @@ use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\PermalinkConfig;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Database\Query\JoinClause;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -47,18 +50,25 @@ use Illuminate\Support\Facades\DB;
  *
  * The section of a post must stay what the rule read until the write is done: a category that comes into a section
  * meanwhile would bring the post along unasked. So the rule is asked under a lock of the website's sections shared
- * by all who ask it (holdSections()), and a change that brings categories into one takes the same lock alone
- * (changeSections()): it waits for the writes under way and then counts what they left, and a write that comes
- * later waits for the change. The order of the locks: the posts, their files, this lock, the files again (those of
- * a post that went live while the change waited), the rows of the categories. A load of a content pack then still
- * locks the posts it writes itself: someone publishing one of those at that very moment may meet it, and one of
- * the two is taken back whole and tried again.
- * A category deleted takes no such lock: the posts it moves are locked one by one.
+ * by all who ask it (holdSections()), and two changes take the same lock alone (changeSections()): a category that
+ * moves to another section, or whose move has addresses written again (MoveTaxonomy says when), and the load of a
+ * content pack on a website that has the document library or the official documents, or gets one of them. Such a
+ * change waits for the writes under way and then reads what they left, and a write that comes later waits for the
+ * change. The order of the locks: the posts, their files, this lock, the files again (those of a post that went live
+ * while the change waited), the rows of the categories. A load of a content pack then still locks the posts it writes
+ * itself: someone publishing one of those at that very moment may meet it, and one of the two is taken back whole
+ * and tried again.
+ * No other change takes the lock alone: not a category renamed, though its posts may get other addresses, not one
+ * deleted or merged (the posts it moves are locked one by one; the categories that move up in its place bring theirs
+ * along without the lock), not a load on a website with neither of the two sections.
  *
  * The section is read once the lock is held, from the database: what the request remembers may be older. When it
  * is, the request forgets it, and a post about to go live, to get a time to go live or to be re-filed while live is
  * refused (SectionChangedMeanwhileException): its address and its approval flow were taken from the section it is
- * no longer in. The next try judges the new one.
+ * no longer in. The next try judges the new one. A post about to go live is refused in the same way when its category
+ * is in the same section still, but directly under another category than the one the request read, where the address
+ * holds all of them (guardPlace()). When it was a category higher up that moved, nothing is refused: those above the
+ * post's own are read when the address is written.
  *
  * A post belongs to the section through its main category (SectionResolver). One with no main category
  * is a document when it carries a document's facts: its type is what is missing. So a document re-filed
@@ -79,23 +89,43 @@ final readonly class LegalDocumentPublication
     /** What a post of the document library must have. */
     public const string FILE = 'file';
 
-    public function __construct(private SectionResolver $sections, private ContentSections $own, private CurrentSite $site) {}
+    /** How long a post's write waits for a change of the categories (holdSections()). */
+    private const string SECTIONS_WAIT = '3s';
+
+    public function __construct(private SectionResolver $sections, private ContentSections $own, private CurrentSite $site, private PermalinkConfig $permalinks) {}
 
     /**
-     * Until the transaction ends, no category comes into a section by a change that takes changeSections(). Taken
+     * Until the transaction ends, no category changes section or place by a change that takes changeSections(). Taken
      * after the post's row, and before the first write to a category: a change holds the lock while it waits for
-     * those. Many hold it together, so posts never wait for each other here.
+     * those. Many hold it together, so posts never wait for each other here. A move of a category with thousands of
+     * posts can hold it for long: who waits SECTIONS_WAIT for it is told to try again, instead of keeping a web
+     * worker. A limit the transaction has already is kept, and the setting is as before afterwards.
+     *
+     * @throws DeadlockException it was not free in time: nothing is wrong with the post, try again
      */
     public static function holdSections(): void
     {
-        DB::select('select pg_advisory_xact_lock_shared(hashtextextended(?, 0))', [self::sectionsLock()]);
+        try {
+            // one statement, its parts done from left to right; the limit goes with the statement when it fails
+            DB::select(
+                "select set_config('lock_timeout', case was.v when '0' then ? else was.v end, true),
+                pg_advisory_xact_lock_shared(hashtextextended(?, 0)),
+                set_config('lock_timeout', was.v, true)
+                from (select current_setting('lock_timeout') as v offset 0) as was",
+                [self::SECTIONS_WAIT, self::sectionsLock()],
+            );
+        } catch (QueryException $e) {
+            throw ConcurrencyError::lockNotFree($e)
+                ? new DeadlockException('A change of the categories was still under way: try again.', previous: $e)
+                : $e;
+        }
     }
 
     /**
-     * For a change that brings categories into one of the two sections: wait for every write that holds
-     * holdSections(), and keep the next ones waiting until the transaction ends. Taken after the posts and files
-     * the change locks, and before it writes a category. From then on it locks no post of its own accord: a post's
-     * write holds its row while it waits here. The files of the posts are held once more
+     * For the two changes the class comment names: wait for every write that holds holdSections(), and keep the next
+     * ones waiting until the transaction ends. Taken after the posts and files the change locks, and before it writes
+     * a category. From then on it locks no post of its own accord: a post's write holds its row while it waits here.
+     * A change into the document library holds the files of the posts once more
      * (LegalDocumentFiles::holdPublishedFiles()).
      */
     public static function changeSections(): void
@@ -114,11 +144,32 @@ final readonly class LegalDocumentPublication
      * the post.
      *
      * @throws IncompleteLegalDocumentException
-     * @throws SectionChangedMeanwhileException its category came into another section while this waited: nothing is missing, try again
+     * @throws SectionChangedMeanwhileException its category went to another section, or to another place in its own one where the address holds that place, while this waited: nothing is missing, try again
      */
     public function guard(Entry $entry, ?string $locale = null): void
     {
         $this->accept($this->judge($entry, $locale));
+        $this->guardPlace($entry);
+    }
+
+    /**
+     * After judge(), under its lock: refuse a post whose main category was read before the wait and stands under
+     * another one now, where the address holds every category above the post. One more read there, none elsewhere; a
+     * category not loaded yet is read when the address is written, and those above it always are.
+     *
+     * @throws SectionChangedMeanwhileException for the place alone: the section is the one judged
+     */
+    private function guardPlace(Entry $entry): void
+    {
+        $type = $entry->type === 'post' && $entry->relationLoaded('taxonomies') ? $entry->primaryCategory() : null;
+        $section = $type === null ? null : $this->sections->forCategory($type);
+        if ($type === null || $section === null || $this->permalinks->pattern($section['key'], $section['type']) !== 'category_path') {
+            return;
+        }
+        $parent = DB::table('taxonomies')->where('site_id', $this->site->id())->where('id', $type->id)->value('parent_id');
+        if (($parent === null ? null : Cast::int($parent)) !== $type->parent_id) {
+            throw new SectionChangedMeanwhileException(placeOnly: true);
+        }
     }
 
     /**
@@ -302,25 +353,15 @@ final readonly class LegalDocumentPublication
         $site = $this->site->id();
         $own = $this->own->taxonomyIdOf(LegalDocumentSection::KEY);
 
-        $filed = DB::table('entry_taxonomies as et')
-            ->join('entries as e', static fn (JoinClause $join) => $join->on('e.id', '=', 'et.entry_id')->on('e.site_id', '=', 'et.site_id'))
-            ->leftJoin('legal_document_details as d', static fn (JoinClause $join) => $join->on('d.entry_id', '=', 'e.id')->on('d.site_id', '=', 'e.site_id'))
-            ->where('et.site_id', $site)
-            ->whereIntegerInRaw('et.taxonomy_id', $categories)
-            ->where('et.position', 0)
-            ->where('e.type', 'post')
-            ->where('e.status', 'published')
+        $filed = $this->liveUnder($categories)
             ->where(static fn (Builder $lacking) => $lacking->where('et.taxonomy_id', $own)
-                ->orWhereNull('d.doc_number')->orWhereNull('d.issued_on')->orWhereNull('d.issuer'))
-            ->selectRaw('e.id, false as lacks_file');
+                ->orWhereRaw('(select d.entry_id from legal_document_details as d where d.site_id = et.site_id and d.entry_id = et.entry_id and d.doc_number is not null and d.issued_on is not null and d.issuer is not null) is null'))
+            ->selectRaw('et.entry_id as id, false as lacks_file');
         $untyped = DB::table('legal_document_details as d')
-            ->join('entries as e', static fn (JoinClause $join) => $join->on('e.id', '=', 'd.entry_id')->on('e.site_id', '=', 'd.site_id'))
             ->where('d.site_id', $site)
-            ->where('e.type', 'post')
-            ->where('e.status', 'published')
-            // a scalar look-up, not NOT EXISTS: that becomes an anti join the planner may run over every post
-            ->whereRaw('(select et.id from entry_taxonomies as et where et.site_id = ? and et.entry_id = d.entry_id and et.position = 0 limit 1) is null', [$site])
-            ->selectRaw('e.id, false as lacks_file');
+            ->whereRaw("(select e.id from entries as e where e.site_id = d.site_id and e.id = d.entry_id and e.type = 'post' and e.status = 'published') is not null")
+            ->whereRaw('(select et.id from entry_taxonomies as et where et.site_id = d.site_id and et.entry_id = d.entry_id and et.position = 0 limit 1) is null')
+            ->selectRaw('d.entry_id as id, false as lacks_file');
         $all = $filed->unionAll($untyped);
         if ($groups !== []) {
             $all->unionAll($this->withoutFile($groups));
@@ -337,21 +378,33 @@ final readonly class LegalDocumentPublication
      */
     private function withoutFile(array $groups): Builder
     {
+        return $this->liveUnder($groups)
+            ->whereRaw(<<<'SQL'
+                (select mb.id from mediables as mb
+                    where mb.site_id = et.site_id and mb.mediable_type = 'entry' and mb.mediable_id = et.entry_id and mb.collection = ?
+                        and (select m.id from media as m where m.site_id = mb.site_id and m.id = mb.media_id and m.deleted_at is null) is not null
+                    limit 1) is null
+                SQL, [LegalDocumentFiles::COLLECTION])
+            ->selectRaw('et.entry_id as id, true as lacks_file');
+    }
+
+    /**
+     * The published posts (in the Trash too) filed first under one of these categories, as rows of `et`.
+     *
+     * unfinished() looks up all else about each of them by its id, in a query of its own inside the row, never as a
+     * join or NOT EXISTS: a database that does not know yet how many posts a website has (one just filled) takes a
+     * join to be one row on each side and goes through all of the second side for every row of the first, while nobody
+     * can publish (LegalDocumentPublication::changeSections()).
+     *
+     * @param  non-empty-list<int>  $categories
+     */
+    private function liveUnder(array $categories): Builder
+    {
         return DB::table('entry_taxonomies as et')
-            ->join('entries as e', static fn (JoinClause $join) => $join->on('e.id', '=', 'et.entry_id')->on('e.site_id', '=', 'et.site_id'))
             ->where('et.site_id', $this->site->id())
-            ->whereIntegerInRaw('et.taxonomy_id', $groups)
+            ->whereIntegerInRaw('et.taxonomy_id', $categories)
             ->where('et.position', 0)
-            ->where('e.type', 'post')
-            ->where('e.status', 'published')
-            ->whereNotExists(static fn (Builder $file) => $file->selectRaw('1')->from('mediables as mb')
-                ->join('media as m', static fn (JoinClause $join) => $join->on('m.id', '=', 'mb.media_id')->on('m.site_id', '=', 'mb.site_id'))
-                ->whereColumn('mb.site_id', 'e.site_id')
-                ->where('mb.mediable_type', 'entry')
-                ->whereColumn('mb.mediable_id', 'e.id')
-                ->where('mb.collection', LegalDocumentFiles::COLLECTION)
-                ->whereNull('m.deleted_at'))
-            ->selectRaw('e.id, true as lacks_file');
+            ->whereRaw("(select e.id from entries as e where e.site_id = et.site_id and e.id = et.entry_id and e.type = 'post' and e.status = 'published') is not null");
     }
 
     /** Whether each language that is, or goes, live with the post has a title. */

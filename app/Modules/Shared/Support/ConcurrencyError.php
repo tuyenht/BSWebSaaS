@@ -9,7 +9,6 @@ use Illuminate\Contracts\Database\ConcurrencyErrorDetector as ConcurrencyErrorDe
 use Illuminate\Database\ConcurrencyErrorDetector;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Database\LostConnectionException;
-use Illuminate\Database\QueryException;
 use PDOException;
 use Throwable;
 
@@ -56,12 +55,19 @@ final class ConcurrencyError
     }
 
     /**
-     * A lock was not free within the lock_timeout the caller had set (55P03 lock_not_available). Not part of is():
-     * only who set the limit knows what giving up means there. The transaction, or its savepoint, is rolled back.
+     * A lock was not free within the lock_timeout the caller had set (55P03 lock_not_available), also when another
+     * exception wraps the refused statement. Not part of is(): only who set the limit knows what giving up means there. The transaction, or its savepoint, is rolled back.
      */
     public static function lockNotFree(Throwable $e): bool
     {
-        return $e instanceof QueryException && ($e->errorInfo[0] ?? null) === '55P03';
+        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
+            // QueryException is a PDOException and carries its errorInfo.
+            if ($current instanceof PDOException && ($current->errorInfo[0] ?? null) === '55P03') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** The detector Laravel's own retry logic uses (DetectsConcurrencyErrors), so messages match too. */

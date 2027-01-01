@@ -12,6 +12,7 @@ use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryDraftFolder;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
@@ -181,6 +182,7 @@ final readonly class TransitionEntryStatus
             $locked = Entry::onlyTrashed()->whereKey($entry->id)->lockForUpdate()->first()
                 ?? throw (new ModelNotFoundException)->setModel(Entry::class, [$entry->id]);
             $entry->setRawAttributes($locked->getAttributes(), true);
+            app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
             Gate::forUser($actor)->authorize('restore', $entry);
 
             if (! $this->documents->lacksFileOnline($entry)) {
@@ -203,6 +205,7 @@ final readonly class TransitionEntryStatus
         $locked = Entry::query()->whereKey($entry->id)->lockForUpdate()->first()
             ?? throw (new ModelNotFoundException)->setModel(Entry::class, [$entry->id]);
         $entry->setRawAttributes($locked->getAttributes(), true);
+        app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
 
         if (! Gate::forUser($actor)->allows('publish', $entry)) {
             throw new AuthorizationException(__('entries.err_status_forbidden'));
