@@ -65,7 +65,9 @@ final readonly class ConsentNoticeAiRun
             'failed' => self::failed(),
             'short' => self::refuse(self::outMessage(), $result['state']['left'] ?? null),
             'expiring' => self::refuse(__(AiWordsShort::expiringKey())),
-            'paused', 'busy', 'held' => self::refuse(__('admin.int.cn.ai_paused')),
+            'held' => self::refuse(__('entries.ai.err_held')),
+            'busy' => self::refuse(__('entries.ai.err_busy')),
+            'paused' => self::refuse(__('admin.int.cn.ai_paused')),
         };
     }
 
