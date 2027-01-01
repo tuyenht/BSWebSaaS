@@ -38,6 +38,9 @@ final readonly class SlotContext
     /** The slots of a product page: before and after its order buttons, its shared parts, the band below it. */
     public const array PRODUCT_SLOTS = ['product_before_action', 'product_after_action', 'product_tabs', 'after_product'];
 
+    /** The blocks that draw from the post or category around them: beside a page they have nothing to show. */
+    public const array POST_ONLY = ['recent_posts', 'category_list'];
+
     /** The most categories the category list shows (a branch is a handful; the cap bounds a bad tree). */
     public const int CATEGORY_CAP = 50;
 
@@ -64,6 +67,17 @@ final readonly class SlotContext
         }
 
         return $found;
+    }
+
+    /**
+     * The blocks of the website's own side column that show something beside a page.
+     *
+     * @param  array<array-key, mixed>  $blocks
+     * @return list<array<array-key, mixed>>
+     */
+    public static function besideAPage(array $blocks): array
+    {
+        return array_values(array_filter($blocks, static fn (mixed $block): bool => is_array($block) && ! in_array($block['type'] ?? null, self::POST_ONLY, true)));
     }
 
     /**

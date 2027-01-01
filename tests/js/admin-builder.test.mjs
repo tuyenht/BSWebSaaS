@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, focusShown, fold, followSort, formsKeeper, freshFrame, history, idsOf, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, SETTLE, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, focusShown, fold, followSort, formsKeeper, freshFrame, frameOf, history, idsOf, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, SETTLE, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 
 const ORIGIN = 'https://admin.example.test';
@@ -2055,9 +2055,10 @@ function undoRig(t) {
     const land = (change) => {
         const cb = {};
         b.committing({ component: { id: 'ed' }, succeed: (f) => (cb.s = f), respond: (f) => (cb.r = f) });
-        const before = JSON.stringify(b.$wire.blocks);
+        const held = () => JSON.stringify([b.$wire.blocks, b.$wire.pageFrame]);
+        const before = held();
         const out = change();
-        if (JSON.stringify(b.$wire.blocks) !== before) {
+        if (held() !== before) {
             b.$wire.layoutVersion++;
         }
         cb.s?.();
@@ -2094,6 +2095,48 @@ function undoRig(t) {
 
     return { b, calls, land };
 }
+
+test('a page\'s «Khung trang» is part of each step: changed alone it is one, and it goes back with the layout', async (t) => {
+    const { b, land } = undoRig(t);
+    const site = { head: 'site', foot: 'site', toc: false, side: 'none', side_from: 'group' };
+    const ads = { ...site, head: 'mini', foot: 'mini' };
+    const sent = [];
+    b.$wire.pageFrame = { ...site };
+    b.$wire.restoreLayout = async (json, base, frame) => land(() => {
+        sent.push(frame);
+        b.$wire.blocks = JSON.parse(json);
+        b.$wire.pageFrame = frame === null ? b.$wire.pageFrame : JSON.parse(frame);
+
+        return b.$wire.layoutVersion + 1;
+    });
+    b.hist = null;
+    b.track();
+    const print = b.printNow();
+
+    land(() => {
+        b.$wire.pageFrame = { ...ads };
+    });
+    assert.equal(b.hist.past.length, 1, 'the frame alone is a step');
+    assert.notEqual(b.printNow(), print, 'and the page is drawn again');
+
+    assert.equal(await b.step(-1), true);
+    assert.deepEqual(b.$wire.pageFrame, site);
+    assert.equal(b.printNow(), print);
+    assert.equal(await b.step(1), true);
+    assert.deepEqual(b.$wire.pageFrame, ads);
+    assert.deepEqual(sent, [JSON.stringify(site), JSON.stringify(ads)]);
+
+    // a step kept without a frame names none: the editor leaves the one it has
+    b.hist.past = [{ json: '[]', v: 1, sel: null }];
+    assert.equal(await b.step(-1), true);
+    assert.equal(sent.at(-1), null);
+});
+
+test('only a page has a frame to send: the empty list of a post is none', () => {
+    assert.equal(frameOf([]), null);
+    assert.equal(frameOf(undefined), null);
+    assert.equal(frameOf({ head: 'mini' }), '{"head":"mini"}');
+});
 
 test('a template added at the end leaves no block chosen, and «Hoàn tác» brings back the choice', async (t) => {
     const { b, land } = undoRig(t);

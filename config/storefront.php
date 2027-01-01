@@ -65,4 +65,12 @@ return [
         'enforce_exact' => (bool) env('STOREFRONT_TRACKING_CSP_ENFORCE_EXACT', false),
     ],
 
+    // The headers and footers of «Khung trang» (Theme\Rendering\PageFrame) the website's pages are really drawn
+    // with. The editor offers these alone, so nobody picks one that changes nothing for a visitor: a header or
+    // footer that learns to draw another of PageFrame::HEADS / FOOTS adds its name here in the same change.
+    'page_frame' => [
+        'head' => ['site', 'none'],
+        'foot' => ['site', 'none'],
+    ],
+
 ];

@@ -119,13 +119,16 @@ trait EditsBlockList
         }
     }
 
-    /** The blocks, and a written body where the screen has one: what one step of the history holds. */
+    /** The blocks, a written body and a page's frame where the screen has one: what one step of the history holds. */
     private function layoutPrint(): string
     {
         $prose = property_exists($this, 'prose') && $this->{'prose'} === true;
         $html = $prose && property_exists($this, 'bodyHtml') ? $this->{'bodyHtml'} : '';
 
-        return hash('xxh128', serialize([$this->blocks, $prose, $html]));
+        // a page's «Khung trang» is part of the step: a change of it alone is a new version
+        $frame = property_exists($this, 'pageFrame') ? $this->{'pageFrame'} : [];
+
+        return hash('xxh128', serialize([$this->blocks, $prose, $html, $frame]));
     }
 
     /**

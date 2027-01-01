@@ -91,6 +91,10 @@ export function valuesOf(w) {
     if (Array.isArray(w.jobFacts)) {
         Object.assign(values, { jobFacts: JSON.parse(JSON.stringify(w.jobFacts)), jobDeadline: w.jobDeadline, jobDeadlineAccent: w.jobDeadlineAccent, jobBadge: w.jobBadge });
     }
+    // a page's «Khung trang», only when this form changed it: never put back over one stored by then
+    if (w.pageFrame && !Array.isArray(w.pageFrame) && JSON.stringify(w.pageFrame) !== saved.pageFrame) {
+        values.pageFrame = { ...w.pageFrame };
+    }
     // a document's facts have no overwrite question of their own on the way back: only a box this form changed
     // is kept, so one it left alone is never put back over what is stored by then
     LEGAL.filter((box) => typeof w[box] === 'string' && w[box] !== (saved[box] ?? '')).forEach((box) => {
