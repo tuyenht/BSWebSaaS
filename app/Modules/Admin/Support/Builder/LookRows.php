@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Builder;
 use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Theme\Components\HeroSliderComponent;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Components\StyleProps;
@@ -39,6 +40,7 @@ final class LookRows
         'video' => ['player_width'],
         'page_header' => ['overlay', 'pattern', 'mark'],
         'columns' => ['ratio'],
+        'hero_slider' => ['cat_side', 'cat_icon'],
     ];
 
     /** How dark the layer over a page title band's photo can be made, in percent (board 27). */
@@ -67,6 +69,7 @@ final class LookRows
     {
         return match ($type) {
             'video', 'faq' => ! self::ownColumn($type, $props),
+            'hero_slider' => HeroSliderComponent::hasColumns($props),
             default => ! in_array($type, self::OWN_WIDTH, true),
         };
     }
@@ -94,7 +97,7 @@ final class LookRows
     /**
      * Whether a choice of the look every block shares does nothing on this block, so the panel does not offer
      * it: the boxes of a side column fill their column and paint a ground of their own, the plain call to
-     * action has no column to widen, the image slider is edge to edge, a player and questions may keep a column
+     * action has no column to widen, the image slider is edge to edge unless something stands beside it, a player and questions may keep a column
      * of their own (ownColumn), and some kinds and layouts align all of their words themselves. One the block
      * already holds stays offered beside the default, so it can be taken back. $value '' asks about the whole
      * row.
@@ -110,7 +113,7 @@ final class LookRows
                 'cta' => SectionProps::choice($props, 'variant', SectionProps::CTA_VARIANTS) !== 'default'
                     || (SectionProps::choice($props, 'side', SectionProps::CTA_SIDES) === 'stats'
                         && SectionProps::statEntries($props, 'side_items', SectionProps::CTA_SIDE_MAX_ITEMS) !== []),
-                'hero_slider' => $value !== 'full',
+                'hero_slider' => $value !== 'full' || HeroSliderComponent::hasColumns($props),
                 'faq', 'video' => $value !== 'full' || ! self::ownColumn($type, $props),
                 default => true,
             },
@@ -343,6 +346,8 @@ final class LookRows
                 && (($props['variant'] ?? null) !== 'card' || trim(Cast::string($props['button2_label'] ?? '')) === '');
             // the thin lines are drawn on a plain band, never over a photo; once on, they can be turned off
             $idle = $idle || ($prop === 'pattern' && ($props['pattern'] ?? null) !== 'on' && self::photoBehind($type, $props));
+            // the home slider's choices about its list, only while it has one that uses them
+            $idle = $idle || SliderListPicker::idle($type, $prop, $props);
             if (is_array($spec) && (! $idle || self::unlisted($prop, $spec, $props))) {
                 $rows[] = self::row($prop, $spec, $props);
             }

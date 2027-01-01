@@ -1,0 +1,1 @@
+<a class="sf-rw__seal" href="{{ $rwSeal }}" rel="noopener">@include('theme::partials.sf-icon', ['name' => 'verified', 'size' => 20])<span>{{ __('storefront.moit') }}<span class="sr-only"> {{ __('storefront.external') }}</span></span></a>

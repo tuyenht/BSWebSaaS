@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Providers;
 
 use App\Modules\Shared\Contracts\EdgeCache;
+use App\Modules\Shared\Contracts\SideLists;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Storefront\Console\AiToolReadsReport;
@@ -30,6 +31,7 @@ use App\Modules\Storefront\Support\CategoryContent;
 use App\Modules\Storefront\Support\DrawerProducts;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\SiteEmbedCode;
+use App\Modules\Storefront\Support\SliderSideLists;
 use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\ChatWidget;
 use App\Modules\Storefront\Tracking\Consent\ConsentBanner;
@@ -71,6 +73,8 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(EdgeCachePause::class);
         // Holds the scoped product-list lookup, so it lives per request too.
         $this->app->scoped(DrawerProducts::class);
+        // What the Theme draws beside the home slider. Not a singleton: it holds the scoped lookup above.
+        $this->app->bind(SideLists::class, SliderSideLists::class);
         // The document sections' categories, read once per request.
         $this->app->scoped(CategoryContent::class);
         // Per request: whether this response printed the site's embed code (its CSP follows it).

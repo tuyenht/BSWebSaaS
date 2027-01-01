@@ -11,9 +11,11 @@ use App\Modules\Cms\Routing\FormPagePaths;
 use App\Modules\Cms\Support\EntryFormPlacements;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormPlacement;
+use App\Modules\Forms\Models\FormSettingPlacement;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Support\SiteTurns;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Migrations\Migration;
@@ -156,6 +158,27 @@ it('names a page only a visitor can open, and never another site\'s', function (
 
     $inB = app(Tenancy::class)->enter(2, fn (): array => app(FormPagePaths::class)->of([$contact->id, $contactB->id], 'vi'));
     expect($inB)->toBe([$contactB->id => '/lien-he-b']);
+});
+
+it('names the page that shows a form before the home page that stands for the footer, all in one statement', function (): void {
+    $contact = placedForm(1, Form::SYSTEM_KEY, 'Liên hệ');
+    $quote = placedForm(1, 'bao-gia', 'Yêu cầu báo giá');
+    $nowhere = placedForm(1, 'tu-van', 'Đăng ký tư vấn');
+    pageWithForms(1, 'lien-he', [null]);
+
+    app(Tenancy::class)->enter(1, function () use ($contact, $quote, $nowhere): void {
+        foreach (['header' => [$quote], 'footer' => [$contact, $quote]] as $key => $forms) {
+            $setting = SiteSetting::query()->create(['group_name' => 'storefront', 'key' => $key, 'value' => []]);
+            foreach ($forms as $form) {
+                FormSettingPlacement::query()->create(['form_id' => $form->id, 'site_setting_id' => $setting->id]);
+            }
+        }
+        $ids = [$contact->id, $quote->id, $nowhere->id];
+        $paths = app(FormPagePaths::class);
+        expect($paths->of($ids, 'vi'))->toBe([$contact->id => '/lien-he', $quote->id => '/'])
+            // the website's languages are known by now
+            ->and(countQueries(fn () => $paths->of($ids, 'vi')))->toBe(1);
+    });
 });
 
 it('names no page for a switched-off form, nor a page whose language is still a draft', function (): void {
@@ -446,6 +469,8 @@ it('drops the table and the forms key it aims at on the way down, safely twice, 
     $migration = require database_path('migrations/2082_01_01_000000_create_form_placements_table.php');
     /** @var Migration $formsKey */
     $formsKey = require database_path('migrations/2081_01_01_000200_add_site_id_id_unique_to_forms.php');
+    /** @var Migration $settingPlacements the newer table that aims at the same key */
+    $settingPlacements = require database_path('migrations/2207_01_01_000000_create_form_setting_placements_table.php');
     $admin = DB::connection('pgsql_admin');
     $exists = fn (): bool => $admin->selectOne("select to_regclass('public.form_placements') is not null as e")->e;
     $keyed = fn (): bool => $admin->selectOne("select count(*) = 1 as k from pg_constraint where conrelid = 'forms'::regclass and conname = 'forms_site_id_id_unique' and contype = 'u'")->k
@@ -457,6 +482,7 @@ it('drops the table and the forms key it aims at on the way down, safely twice, 
         $migration->down();
         $migration->down();
         $dropped = ! $exists();
+        $settingPlacements->down();
         $formsKey->down();
         $formsKey->down();
         $unkeyed = ! $keyed() && $admin->selectOne("select to_regclass('public.forms_site_id_id_unique') is null as n")->n;
@@ -472,6 +498,8 @@ it('drops the table and the forms key it aims at on the way down, safely twice, 
         if (! $exists()) {
             DB::transaction(fn () => $migration->up());
         }
+        $settingPlacements->down();
+        DB::transaction(fn () => $settingPlacements->up());
         DB::setDefaultConnection($original);
     }
 

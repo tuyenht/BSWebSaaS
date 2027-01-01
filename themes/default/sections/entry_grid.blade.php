@@ -24,6 +24,8 @@
     // The row's anchor is the entry's slug (the last segment of its public path), made unique on the page.
     $sfZId = preg_replace('/[^\p{L}\p{N}_-]/u', '', basename((string) parse_url((string) ($card['url'] ?? ''), PHP_URL_PATH)));
     if ($sfZId !== '' && $sfZId !== null) {
+        // a list of the footer is drawn before the page's own, whose rows keep their plain anchors
+        $sfZId = (is_string($sfSlot['place'] ?? null) ? $sfSlot['place'].'_' : '').$sfZId;
         $sfZBase = $sfZId;
         for ($sfZN = 2; isset($sfZSeen[$sfZId]); $sfZN++) {
             $sfZId = $sfZBase.'-'.$sfZN;

@@ -3,6 +3,7 @@
 namespace App\Modules\Cms\Navigation;
 
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\MenuItemTranslation;
@@ -59,7 +60,7 @@ final readonly class MenuResolver
 
     /**
      * @param  array<string, mixed>  $contact  the site's details in the page's language (SiteIdentity::for), for the special links
-     * @return list<array<string, mixed>> nodes: {label, url, active, attrs, icon, auto_icon, description, cta, mega, panel, badge, device, children}
+     * @return list<array<string, mixed>> nodes: {label, url, active, attrs, icon, auto_icon, description, cta, mega, panel, badge, device, children}, a top-level one also `code` (MenuGroupCodes)
      */
     public function resolve(string $region, string $locale, string $defaultLocale, string $currentPath = '/', array $contact = []): array
     {
@@ -114,6 +115,36 @@ final readonly class MenuResolver
         }
 
         return $this->withPanels($trees, $locale);
+    }
+
+    /**
+     * One menu by its ulid, whatever region it is assigned to (or none): in the page's language, else in the
+     * default one when nothing in it has a label and an address in the page's language. No large panels: the
+     * nodes come without `panel`. An unknown, malformed or foreign ulid gives an empty list (RLS and the
+     * site scope).
+     *
+     * @param  array<string, mixed>  $contact  the site's details in the page's language, for the special links
+     * @return list<array<string, mixed>>
+     */
+    public function one(string $ulid, string $locale, string $defaultLocale, array $contact = []): array
+    {
+        $menu = Menu::query()->where('ulid', strtoupper($ulid))->value('id');
+        if (! is_numeric($menu)) {
+            return [];
+        }
+        $items = MenuItem::query()->where('menu_id', (int) $menu)->with('translations')->orderBy('position')->orderBy('id')->get();
+        if ($items->isEmpty()) {
+            return [];
+        }
+        $now = CarbonImmutable::now();
+        foreach (array_unique([$locale, $defaultLocale]) as $effective) {
+            $tree = $this->buildTree($items, null, $effective, null, request()->getHost(), $this->resolveUrls($items, $effective, $contact), $this->resolveFallbackTitles($items, $effective), 0, $now);
+            if ($tree !== []) {
+                return $tree;
+            }
+        }
+
+        return [];
     }
 
     /**
@@ -433,6 +464,7 @@ final readonly class MenuResolver
             return [];
         }
 
+        $codes = $depth === 0 ? MenuGroupCodes::of($items->whereNull('parent_id')->mapWithKeys(static fn (MenuItem $item): array => [$item->id => $item->meta])->all()) : [];
         $nodes = [];
         foreach ($items as $item) {
             if ($item->parent_id !== $parentId || ($item->meta['hidden'] ?? false) === true) {
@@ -466,6 +498,10 @@ final readonly class MenuResolver
                     : null,
                 'children' => $this->buildTree($items, $item->id, $locale, $here, $host, $urls, $titles, $depth + 1, $now),
             ];
+            // what a footer's group of links is pointed at by
+            if (isset($codes[$item->id])) {
+                $node['code'] = $codes[$item->id];
+            }
             // a large panel opens from the top level only (withPanels() draws it)
             if ($depth === 0 && $panelBlock !== null) {
                 $node['mega_block'] = $panelBlock;
