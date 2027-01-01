@@ -270,8 +270,9 @@ final class RowsParser
             $item['pick'] = $this->pick($raw['pick'] ?? null, $type, $path);
         }
         if ($type === ItemType::Image) {
-            $item['pics'] = $this->pictures($raw['pics'] ?? null, $path);
-            if (count($item['pics']) === 1 && ($item['text'] ?? null) === null) {
+            $pics = $this->pictures($raw['pics'] ?? null, $path);
+            $item['pics'] = $pics === [] ? null : $pics;
+            if (count($pics) === 1 && ($item['text'] ?? null) === null) {
                 $this->problem(RowsFault::NoWords, "{$path}.text.{$this->default}");
             }
         }

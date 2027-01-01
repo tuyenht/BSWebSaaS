@@ -258,7 +258,9 @@ it('needs an id of its own on every row and item', function () {
 
 it('stores no default, and saving what was saved changes nothing', function () {
     $saved = RowsCheck::header(headerWith(RowPlace::Header, [[...rowItem(ItemType::Nav), 'dev' => 'all', 'sty' => 'plain', 'home' => false]], ['h' => 'm', 'dev' => 'phone', 'sticky' => false]), 'vi');
-    expect($saved['rows'][0])->toBe(['id' => 'row1', 'bg' => 'light', 'cells' => [[['id' => 'nav1', 't' => 'nav']], [], []]])
+    expect(RowsCheck::footer(footerWith([['id' => 'i', 't' => 'img', 'pics' => []], ['id' => 'b', 't' => 'branch', 'pick' => 'all']]), 'vi')['rows'][0]['cells'][0])
+        ->toBe([['id' => 'i', 't' => 'img'], ['id' => 'b', 't' => 'branch']])
+        ->and($saved['rows'][0])->toBe(['id' => 'row1', 'bg' => 'light', 'cells' => [[['id' => 'nav1', 't' => 'nav']], [], []]])
         ->and(RowsCheck::header($saved, 'vi'))->toBe($saved);
 });
 

@@ -106,7 +106,10 @@
                             "id": "f12",
                             "t": "img",
                             "sz": "s",
-                            "pics": [],
+                            "pics": [
+                                "01JGZZZZZZZZZZZZZZZZZZZZZA",
+                                "01JGZZZZZZZZZZZZZZZZZZZZZB"
+                            ],
                             "tpl": true
                         }
                     ],
@@ -115,7 +118,6 @@
                             "id": "f13",
                             "t": "img",
                             "sz": "s",
-                            "pics": [],
                             "tpl": true
                         }
                     ]
@@ -369,7 +371,26 @@
                 "columns": "eq",
                 "titles": "plain",
                 "cells": [
-                    [],
+                    [
+                        {
+                            "id": "f12",
+                            "type": "img",
+                            "dev": "all",
+                            "style": null,
+                            "size": "s",
+                            "text": null,
+                            "do": null,
+                            "icon": null,
+                            "pick": "",
+                            "pics": [
+                                "01JGZZZZZZZZZZZZZZZZZZZZZA",
+                                "01JGZZZZZZZZZZZZZZZZZZZZZB"
+                            ],
+                            "lines": [],
+                            "home": false,
+                            "byCategory": false
+                        }
+                    ],
                     []
                 ]
             },

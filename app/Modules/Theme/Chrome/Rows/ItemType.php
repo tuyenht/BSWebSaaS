@@ -160,7 +160,7 @@ enum ItemType: string
     {
         return match ($this) {
             self::Phone => 'main',
-            self::Map => 'all',
+            self::Branch, self::Map => 'all',
             default => '',
         };
     }

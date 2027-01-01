@@ -96,7 +96,10 @@ it('leaves out what a website does not have', function () {
 
 it('gives two websites two different footers from one template', function () {
     ['full' => $full, 'small' => $small] = rowWebsites();
-    $picks = static fn (array $value, string $kind): array => array_column(array_filter(rowItems($value), static fn (array $i): bool => $i['t'] === $kind), 'pick');
+    $picks = static fn (array $value, string $kind): array => array_values(array_map(
+        static fn (array $i): string => $i['pick'] ?? ItemType::from($kind)->pickDefault(),
+        array_filter(rowItems($value), static fn (array $i): bool => $i['t'] === $kind),
+    ));
 
     $one = TemplateFitter::footer('branches_first', $full);
     $two = TemplateFitter::footer('branches_first', $small);

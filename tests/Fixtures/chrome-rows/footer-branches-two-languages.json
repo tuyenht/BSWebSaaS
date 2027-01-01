@@ -18,7 +18,6 @@
                         {
                             "id": "f1",
                             "t": "branch",
-                            "pick": "all",
                             "tpl": true
                         }
                     ]

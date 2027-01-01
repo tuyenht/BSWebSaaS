@@ -81,3 +81,36 @@ it('gives a phone its menu button and logo when the phone row is damaged', funct
     expect(array_map(static fn (array $cell): array => array_map(static fn ($item): string => $item->type->value, $cell), $header->phoneRow->cells))->toBe([['burger'], ['logo'], []])
         ->and($header->drawer)->toBe([]);
 });
+
+it('shares the words and the target of an item, never its look', function () {
+    $header = ChromeRows::header([
+        'rows_version' => 1,
+        'rows' => [['id' => 'r', 'bg' => 'second', 'cells' => [[
+            ['id' => 'a', 't' => 'btn', 'sty' => 'pill', 'ico' => 'phone', 'text' => ['vi' => 'Gọi ngay'], 'do' => ['k' => 'tel']],
+        ], [], [['id' => 'n', 't' => 'nav']]]], ['id' => 's', 'dev' => 'phone', 'cells' => [[], [], []]]],
+        'phone_row' => ['id' => 'p', 'cells' => [[], [], [['id' => 'b', 't' => 'btn', 'ref' => 'a', 'sty' => 'line']]]],
+        'drawer' => ['items' => []],
+    ], 'vi', 'vi');
+    $twin = $header->phoneRow->cells[2][0];
+
+    expect([$twin->text, $twin->do, $twin->icon, $twin->style])->toBe(['Gọi ngay', ['k' => 'tel'], 'phone', 'line'])
+        // the second colour is drawn as the brand one; the phone row stands in for a row with the menu
+        ->and([$header->rows[0]->bg, $header->rows[0]->dev, $header->rows[1]->dev, $header->phoneRow->dev])->toBe(['brand', 'desk', 'phone', 'phone'])
+        ->and([$header->rows[0]->isEmpty(), $header->rows[1]->isEmpty()])->toBe([false, true]);
+});
+
+it('draws pictures as a strip, one alone with its link, and leaves out what is not chosen yet', function () {
+    $ulid = '01JGZZZZZZZZZZZZZZZZZZZZZA';
+    $picture = ['t' => 'img', 'text' => ['vi' => 'Chứng nhận'], 'do' => ['k' => 'mail']];
+    $cells = ChromeRows::footer(['rows_version' => 1, 'rows' => [['id' => 'r', 'cells' => [
+        [['id' => 'one', 'pics' => [$ulid], ...$picture], ['id' => 'two', 'pics' => [$ulid, '01JGZZZZZZZZZZZZZZZZZZZZZB'], ...$picture]],
+        [['id' => 'a', 't' => 'menu'], ['id' => 'b', 't' => 'block'], ['id' => 'c', 't' => 'form'], ['id' => 'd', 't' => 'img'], ['id' => 'e', 't' => 'contact', 'show' => []]],
+        [['id' => 'f', 't' => 'branch'], ['id' => 'g', 't' => 'map'], ['id' => 'h', 't' => 'phone'], ['id' => 'i', 't' => 'contact']],
+    ]]]], 'vi', 'vi')->rows[0]->cells;
+
+    expect([$cells[0][0]->do, count($cells[0][0]->pics)])->toBe([['k' => 'mail'], 1])
+        ->and([$cells[0][1]->do, count($cells[0][1]->pics)])->toBe([null, 2])
+        ->and($cells[1])->toBe([])
+        ->and([$cells[2][0]->pick, $cells[2][1]->pick, $cells[2][2]->pick])->toBe(['all', 'all', 'main'])
+        ->and($cells[2][3]->lines)->toBe(['address', 'phone', 'more', 'email']);
+});
