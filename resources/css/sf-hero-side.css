@@ -72,6 +72,7 @@
 .sf-hc__words {
     flex: 1;
     min-width: 0;
+    text-wrap: balance;
     overflow-wrap: anywhere;
 }
 
@@ -137,14 +138,18 @@
     font-weight: 600;
 }
 
-/* A row whose category has no picture keeps its words in line with the others: a square in the brand's tint. */
+/* A row whose category has no picture keeps its words in line with the others: a sign on a square in the brand's
+   tint. The sign is the brand's colour mixed into the text's, so a light brand colour still shows (3:1). */
 .sf-hc__pic {
+    display: grid;
     flex: none;
+    place-items: center;
     width: 1.875rem;
     height: 1.875rem;
     overflow: hidden;
     border-radius: min(var(--rb, 0.375rem), 0.5rem);
     background: color-mix(in srgb, var(--color-primary) 14%, var(--color-surface));
+    color: color-mix(in srgb, var(--color-primary) 50%, var(--color-text-strong));
 }
 
 .sf-hc__img {

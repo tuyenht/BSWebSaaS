@@ -26,7 +26,7 @@
         <li class="sf-hc__row{{ $sfMore && $loop->index >= $side['max'] ? ' sf-hc__row--more' : '' }}"@if ($sfRow['children'] !== []) data-sf-side-row @endif>
             <{{ $sfRowTag }} class="sf-hc__link"@if ($sfRowHref === null) type="button"@elseif ($sfRow['blank']) href="{{ $sfRowHref }}" target="_blank" rel="noopener"@else href="{{ $sfRowHref }}"@endif>
 @if ($side['pictures'])
-                <span class="sf-hc__pic">@if ($sfRow['image'] !== null)@include('theme::partials.sf-img', ['src' => $sfRow['image'], 'w' => 60, 'h' => 60, 'class' => 'sf-hc__img'])@endif</span>
+                <span class="sf-hc__pic">@if ($sfRow['image'] !== null)@include('theme::partials.sf-img', ['src' => $sfRow['image'], 'w' => 60, 'h' => 60, 'class' => 'sf-hc__img'])@else @include('theme::partials.sf-icon', ['name' => 'box', 'size' => 18]) @endif</span>
 @endif
                 <span class="sf-hc__words">{{ $sfRow['label'] }}</span>@if ($sfRowHref !== null && $sfRow['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif
 @if ($sfRow['children'] !== [])
