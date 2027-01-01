@@ -67,7 +67,7 @@ final readonly class PageChrome
         $footerRaw = $this->settings->get('storefront', 'footer');
         $footer = StorefrontChrome::footer($footerRaw, $locale, $default, $mapHosts);
         // A footer saved as rows (null = not, and the footer is the one above): what its items point at is looked up once.
-        $footerRows = ChromeRows::footer($footerRaw, $locale, $default);
+        $footerRows = $footer === null ? null : ChromeRows::footer($footerRaw, $locale, $default);
         $rowsNeeds = RowsNeeds::of($footerRows);
         // The floating contact buttons / phone bottom bar; the product list is looked up only when
         // the bar's "Mua hàng" button is switched on (it is shown only when the site has one).
