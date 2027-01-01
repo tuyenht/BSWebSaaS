@@ -179,6 +179,48 @@ test('the clipboard’s text is read outside the page, and nothing in it runs', 
     assert.equal(pastedText('1 < 2 & 3', doc), '1 < 2 & 3');
 });
 
+const ACTING = 'x-data="{}" x-init="a()" x-on:click="a()" @click="a()" :class="b" wire:init="a" wire:click="a" onclick="a()"';
+
+test('of a pasted tag only its address comes in, and what the next steps read', () => {
+    const plain = (html) => pastedText(html, doc);
+    assert.equal(plain(`<p ${ACTING} class="d" id="e" style="position:fixed;color:red" tabindex="0" contenteditable="false" data-rte-cmd="undo">Một</p>`), '<p>Một</p>');
+    assert.equal(plain(`<a href="https://c.test/" target="_top" ping="https://b.test/" ${ACTING}>Hai</a><img src="a.png" srcset="b.png 2x" usemap="#m">`), '<a href="https://c.test/">Hai</a><img src="a.png">');
+    assert.equal(plain('<a href=" java\tscript:a()">Ba</a><a href="vbscript:a">Bốn</a><iframe src="data:text/html,a"></iframe>'), '<a>Ba</a><a>Bốn</a><iframe></iframe>');
+    assert.equal(plain('<a href="mailto:a@b.test">Năm</a><img src="data:image/png;base64,AA==">'), '<a href="mailto:a@b.test">Năm</a><img src="data:image/png;base64,AA==">');
+    // Word's lists, the wrapper of Google Docs, and a video
+    assert.equal(plain('<p style="color:red;mso-list:l0 level1 lfo1;position:fixed">A</p>'), '<p style="mso-list:l0 level1 lfo1">A</p>');
+    assert.equal(plain('<b style="font-weight:normal" id="docs-internal-guid-1">A</b>'), '<b id="docs-internal-guid-1">A</b>');
+    const video = `<div class="video-embed video-embed--16x9"><iframe src="${YT}" allowfullscreen="" loading="lazy"></iframe></div>`;
+    assert.equal(plain(video.replace('video-embed ', 'fixed video-embed ').replace('<iframe', `<iframe name="n" ${ACTING}`)), video);
+});
+
+test('of the clipboard’s remarks only the two that bound the copied part come in', () => {
+    assert.equal(pastedText('<!--a--><!--StartFragment--><p>Một<!--b--></p><!--EndFragment--><!--c-->', doc), '<!--StartFragment--><p>Một</p><!--EndFragment-->');
+});
+
+test('a changed source leaves no attribute that acts', async () => {
+    assert.equal(kept(`<p ${ACTING} style="color:red">Một</p><section ${ACTING}>Hai</section><iframe srcdoc="a"></iframe>`), '<p style="color:red">Một</p><p>Hai</p><iframe></iframe>');
+    const area = mount('<p>Chữ</p>');
+    (await engine()).value = `<p ${ACTING} style="color:red">Một</p>`;
+    await wait();
+    assert.equal(area.body.innerHTML, '<p style="color:red">Một</p>');
+});
+
+test('when none of the copied tags can stay, its words come in', async () => {
+    for (const [html, plain, want] of [
+        ['<math><mi>x</mi></math>', 'x < 1 & y', 'x &lt; 1 &amp; y'],
+        ['<svg><text>A</text></svg>', 'Một\r\nHai', 'Một<br>Hai'],
+        ['<textarea>A</textarea>', '  ', ''],
+        ['<svg></svg><p>Ba</p>', 'Khác', '<p>Ba</p>'],
+        ['<svg></svg><img src="a.png">', 'Khác', '<img src="a.png">'],
+    ]) {
+        assert.equal(tagEvents().processPaste({ clipboardData: { getData: () => plain } }, html), want);
+    }
+    const area = mount('<p>Chữ</p>');
+    await paste(area, '<svg><text>A</text></svg>');
+    assert.equal(area.body.textContent.replace(/\uFEFF/g, ''), 'Chữchữ');
+});
+
 for (const [name, type] of [['a paste', 'paste'], ['a drop from another page', 'drop']]) {
     test(`${name} brings in only a post’s tags, with its headings, lists, tables and links`, async () => {
         const area = mount('<p>Chữ</p>');

@@ -27,6 +27,13 @@ const KEPT = new Set(POST_TAGS);
 // What the engine puts round a picture or a video while it works, and the two parts of a video's card (admin-rich-editor-video.js).
 const OURS = 'jodit[data-jodit-temp],[data-bs-card]>jodit-media,[data-bs-card]>input[data-bs-card-del]';
 
+// The names of attributes that no text has a use for: handlers, and what the page's own scripts read on its elements.
+const ACTS = /^(?:on|x-)|^srcdoc$|[^\w-]/;
+// What a frame and the card of a video keep when they are pasted (admin-rich-editor-video.js reads them next).
+const ON_FRAME = /^(?:loading|allow|allowfullscreen|title)$/;
+const ON_CARD = /^(?:data-bs-(?:card|line|mixed|card-del)|contenteditable|tabindex|role|aria-label|aria-hidden|type|value|title)$/;
+const CARD = `[data-bs-card],[data-bs-mixed],${OURS}`;
+
 // A text may hold more parts than one call takes as its arguments, so they are moved one by one.
 function fill(to, from) {
     while (from.firstChild) {
@@ -124,8 +131,9 @@ function bareLines(el) {
 }
 
 /**
- * Leaves in `root` only the tags a post can have: what belongs to a page's head, a form or a drawing goes, a large
- * heading becomes the post's largest, and of any other tag its words stay, on lines of their own where it had them.
+ * Leaves in `root` only the tags a post can have, and no attribute that acts: what belongs to a page's head, a form or
+ * a drawing goes, a large heading becomes the post's largest, and of any other tag its words stay, on lines of their
+ * own where it had them.
  */
 export function keepPostTags(root) {
     if (!root?.querySelectorAll) {
@@ -177,9 +185,34 @@ export function keepPostTags(root) {
         }
         unwrap(el);
     }
+    for (const el of root.querySelectorAll('*')) {
+        for (const { name } of [...el.attributes]) {
+            if (ACTS.test(name)) {
+                el.removeAttribute(name);
+            }
+        }
+    }
 }
 
-/** Text from the clipboard as it may go to the engine: a post's tags, and nothing that runs. */
+// What a pasted element keeps of one of its attributes, null for nothing: its address, and what the steps after this
+// one read. The engine takes the rest off ordinary text anyway; what comes in does not hang on that.
+function pastedValue(el, name, value) {
+    switch (name) {
+        case 'href':
+        case 'src':
+            return /^(?:javascript|vbscript|data(?!:image\/))/i.test(value.replace(/[\0- ]+/g, '')) ? null : value;
+        case 'style': // where Word says that a paragraph is a list's
+            return value.match(/mso-list:[^;]*/gi)?.join(';') ?? null;
+        case 'id': // the wrapper Google Docs puts round a text
+            return value.startsWith('docs-internal-guid-') ? value : null;
+        case 'class': // the box of a video
+            return el.localName === 'div' && value.match(/(?<!\S)video-embed(?:--\d+x\d+)?(?!\S)/gi)?.join(' ') || null;
+        default:
+            return el.localName === 'iframe' && ON_FRAME.test(name) || ON_CARD.test(name) && el.matches(CARD) ? value : null;
+    }
+}
+
+/** Text from the clipboard as it may go to the engine: a post's tags with their addresses, and nothing that runs. */
 export function pastedText(text, doc = globalThis.document) {
     if (typeof text !== 'string' || !/<[a-z!]/i.test(text)) {
         return text;
@@ -187,15 +220,36 @@ export function pastedText(text, doc = globalThis.document) {
     const box = doc.implementation.createHTMLDocument('').body;
     box.innerHTML = text;
     keepPostTags(box);
-    for (const el of box.querySelectorAll('*')) {
-        for (const { name } of [...el.attributes]) {
-            if (name.startsWith('on') || name === 'srcdoc') {
+    // a card is known by its attributes, so all are judged before any goes
+    const judged = [...box.querySelectorAll('*')].map((el) => [el, [...el.attributes].map(({ name, value }) => [name, value, pastedValue(el, name, value)])]);
+    for (const [el, attrs] of judged) {
+        for (const [name, value, keep] of attrs) {
+            if (keep === null) {
                 el.removeAttribute(name);
+            } else if (keep !== value) {
+                el.setAttribute(name, keep);
             }
         }
     }
+    const walker = box.ownerDocument.createTreeWalker(box, 128); // comments
+    const notes = [];
+    while (walker.nextNode()) {
+        notes.push(walker.currentNode);
+    }
+    // all but the two that say where the copied part begins and ends
+    notes.forEach((note) => /^(?:Start|End)Fragment$/i.test(note.data) || note.remove());
 
     return box.innerHTML;
+}
+
+// What was copied as words too is pasted as those when none of its tags could stay.
+function orWords(clean, event) {
+    if (/<(?:img|iframe|hr|table)\b/i.test(clean) || /[^\s\u200B]/.test(clean.replace(/<[^>]*>|&nbsp;/g, ''))) {
+        return clean;
+    }
+    const plain = (event?.clipboardData ?? event?.dataTransfer)?.getData('text/plain') ?? '';
+
+    return /\S/.test(plain) ? plain.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r\n|[\r\n]/g, '<br>') : clean;
 }
 
 /** The engine's hooks of a writing area, given with its options so they are in place before it takes its first text. */
@@ -207,6 +261,7 @@ export function tagEvents(more = {}) {
             let clean;
             try {
                 clean = pastedText(text);
+                clean = clean === text ? text : orWords(clean, event);
             } catch (e) {
                 event.preventDefault(); // else the browser puts the text in as it came
                 throw e;
