@@ -150,9 +150,9 @@ export function keepPostTags(root) {
         }
     }
     for (const el of root.querySelectorAll('iframe[src]')) {
-        // as a browser reads it: no line breaks or blanks round it, and capitals count only after the host
-        const address = el.getAttribute('src').replace(/[\t\n\r]+/g, '').trim();
-        if (!PLAYER.test(address.replace(/^(?:https?:)?\/\/[^/]*/i, (host) => host.toLowerCase()))) {
+        // without what a browser leaves out of an address, and its scheme in small letters, as the server writes it
+        const address = el.getAttribute('src').replace(/[\t\n\r]+/g, '').replace(/^[\0- ]+/, '');
+        if (!PLAYER.test(address.replace(/^https?:/i, (scheme) => scheme.toLowerCase()))) {
             el.remove();
         }
     }

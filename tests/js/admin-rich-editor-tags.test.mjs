@@ -226,11 +226,11 @@ test('the address of a video pasted alone becomes its frame, and only a plain on
 });
 
 test('a frame that is no player of YouTube or Vimeo is left out, whatever way it comes in', () => {
-    for (const address of ['https://a.test/x', '//a.test/www.youtube.com/embed/a', 'https://www.youtube.com.a.test/embed/a', 'http://a.test/?//player.vimeo.com/video/1', '/a']) {
+    for (const address of ['https://a.test/x', '//a.test/www.youtube.com/embed/a', 'https://www.youtube.com.a.test/embed/a', 'http://a.test/?//player.vimeo.com/video/1', '/a', '\u00A0//player.vimeo.com/video/123456789', 'https://Player.Vimeo.com/video/123456789']) {
         assert.equal(kept(`<p>A</p><iframe src="${address}"></iframe>`), '<p>A</p>');
         assert.equal(pastedText(`<p>A</p><iframe src="${address}"></iframe>`, doc), '<p>A</p>');
     }
-    for (const address of [YT, 'https://www.youtube-nocookie.com/embed/videoseries?list=PLa', '//player.vimeo.com/video/123456789', ' HTTPS://Player.Vimeo.com/video/123456789 ']) {
+    for (const address of [YT, 'https://www.youtube-nocookie.com/embed/videoseries?list=PLa', '//player.vimeo.com/video/123456789', ' HTTPS://player.vimeo.com/video/123456789 ']) {
         assert.equal(pastedText(`<iframe src="${address}"></iframe>`, doc), `<iframe src="${address}"></iframe>`);
     }
     assert.equal(pastedText(`<iframe src="\n${YT}"></iframe>`, doc), `<iframe src="${YT}"></iframe>`);
