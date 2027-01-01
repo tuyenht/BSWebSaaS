@@ -165,7 +165,8 @@ it('goes back to the sign-in page when the emailed step is drawn after its first
         $this->travel(16)->minutes();
 
         // switching the language only draws the page again: there is no member left to name on it
-        $page->dispatch('auth-locale', code: 'en')->assertRedirect(route('admin.login'));
+        $page->dispatch('auth-locale', code: 'en')->assertRedirect(route('admin.login'))
+            ->assertDontSeeHtml('class="auth-step-sub"');
         expect(session('locale'))->toBe('en');
     });
 });

@@ -49,8 +49,9 @@
         </div>
         <div>
             <h1 class="auth-title auth-step-title">{{ __('auth.step2_title') }}</h1>
-            {{-- the line says how to pass the step: once it is passed there is no code left to ask for --}}
-            @if (! in_array($phase, ['offer', 'done'], true))
+            {{-- the line says how to pass the step: once it is passed there is no code left to ask for, and with
+                 no member left the emailed step is on its way to the sign-in page, with no address to name --}}
+            @if (! in_array($phase, ['offer', 'done'], true) && (! $email || $maskedEmail !== ''))
                 <p class="auth-step-sub">{{ $sub }}</p>
             @endif
         </div>
