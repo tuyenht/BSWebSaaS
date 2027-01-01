@@ -100,7 +100,8 @@ final readonly class MediaRefsBackfill
      * The places only counted: no reader resolves a file address from them (products.meta holds
      * notes of its own, the pictures are product_images rows; a menu's and a menu item's meta hold
      * flags, a glyph name and a block ulid; a content section's and a profile's meta are read by no
-     * page; a form's settings hold flags and an entry ulid). Report name => [table, jsonb column].
+     * page; a form's settings hold flags and an entry ulid; an earlier version of the header and footer is
+     * read as the settings they were, which are only counted too). Report name => [table, jsonb column].
      */
     public const array COUNTED = [
         'products' => ['products', 'meta'],
@@ -109,6 +110,8 @@ final readonly class MediaRefsBackfill
         'content_sections' => ['content_sections', 'meta'],
         'site_profiles' => ['site_profiles', 'meta'],
         'forms' => ['forms', 'settings'],
+        'site_chrome_versions.header' => ['site_chrome_versions', 'header'],
+        'site_chrome_versions.footer' => ['site_chrome_versions', 'footer'],
     ];
 
     /**
@@ -160,6 +163,8 @@ final readonly class MediaRefsBackfill
         'content_sections' => [['', [['id', 'id']]]],
         'forms' => [['', [['id', 'id']]]],
         'site_profiles' => [['', [['id', 'id']]]],
+        // site_chrome_versions_site_idx (site_id, id)
+        'site_chrome_versions' => [['', [['id', 'id']]]],
     ];
 
     /** The places a visitor sees: a picture of these in the Trash stops showing once converted. */
@@ -365,7 +370,7 @@ final readonly class MediaRefsBackfill
         $filter = match ($table) {
             'taxonomies' => "meta->'".LayoutSlots::META_KEY."' IS NOT NULL",
             // a file address has a slash: a document without one names none
-            'products', 'menus', 'menu_items', 'content_sections', 'site_profiles', 'forms' => "{$column}::text LIKE '%/%'",
+            'products', 'menus', 'menu_items', 'content_sections', 'site_profiles', 'forms', 'site_chrome_versions' => "{$column}::text LIKE '%/%'",
             default => '',
         };
         $counted = isset(self::COUNTED[$place]);

@@ -403,7 +403,7 @@ it('searches every column that can hold a file’s address, or says why not', fu
         'site_notifications' => $sent, 'invitations' => $sent, 'mail_logs' => $sent, 'ai_usage_events' => $sent,
         'entry_search_words' => $derived, 'product_search_words' => $derived, 'product_site_words' => $derived, 'taxonomy_search_words' => $derived,
         'lead_search_terms' => $derived, 'contact_click_daily' => $derived, 'page_view_daily' => $derived, 'mail_daily' => $derived, 'ai_usage_holds' => $derived, 'site_counters' => $derived, 'site_near_limits' => $derived, 'routes' => $derived,
-        'block_usages' => $words, 'content_blocks' => $words, 'form_placements' => $words, 'menu_assignments' => $words, 'menu_item_translations' => $words,
+        'block_usages' => $words, 'content_blocks' => $words, 'form_placements' => $words, 'form_setting_placements' => $words, 'menu_assignments' => $words, 'menu_item_translations' => $words,
         'mediables' => $words, 'media_folders' => $words, 'model_has_permissions' => $words, 'model_has_roles' => $words, 'roles' => $words,
         'site_locales' => $words, 'workflow_states' => $words, 'workflow_transitions' => $words, 'workflows' => $words, 'tenant_probes' => $words,
         'domains' => 'host names', 'reserved_site_codes' => 'website codes', 'site_features' => 'limits and switches the platform sets',
@@ -424,7 +424,7 @@ it('searches every column that can hold a file’s address, or says why not', fu
         'content_sections.*' => $words, 'entries.*' => $words, 'entry_drafts.*' => $words, 'entry_revisions.*' => $words, 'entry_translations.*' => $words,
         'content_block_translations.*' => $words, 'forms.*' => $words, 'form_fields.*' => $words, 'mail_templates.*' => $words, 'menu_items.*' => $words,
         'menus.*' => $words, 'product_translations.*' => $words, 'product_translation_drafts.*' => $words, 'products.*' => $words, 'redirects.*' => $words, 'site_modules.*' => $words,
-        'site_profiles.*' => $words, 'site_profile_translations.*' => $words, 'site_settings.*' => $words, 'taxonomies.*' => $words, 'taxonomy_translations.*' => $words,
+        'site_profiles.*' => $words, 'site_profile_translations.*' => $words, 'site_settings.*' => $words, 'site_chrome_versions.*' => $words, 'taxonomies.*' => $words, 'taxonomy_translations.*' => $words,
     ];
     $searched = RawAddresses::PLACES + RawAddresses::HISTORY;
     // of a searched table, the columns that can hold more than short plain words, or an address, are all searched
