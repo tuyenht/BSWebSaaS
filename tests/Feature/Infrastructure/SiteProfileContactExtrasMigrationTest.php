@@ -67,8 +67,17 @@ it('adds columns the app may write, empty on a website that has said nothing, an
         SiteProfile::query()->updateOrCreate([], ['phone' => '0901 234 567']);
         expect(SiteProfile::query()->firstOrFail()->getRawOriginal('more_phones'))->toBe('[]');
     });
+    $admin = DB::connection('pgsql_admin');
+    $admin->flushQueryLog();
+    $admin->enableQueryLog();
     contactExtraMigrate('up');
+    $ran = array_column($admin->getQueryLog(), 'query');
+    $admin->disableQueryLog();
     expect(contactExtraColumns())->toBe($columns);
+
+    // both tables are held before the first change, in the order the pages read them
+    $at = static fn (string $start): int|false => array_find_key($ran, static fn (string $sql): bool => str_starts_with($sql, $start)) ?? false;
+    expect($at('LOCK TABLE public.site_profiles, public.site_profile_translations IN ACCESS EXCLUSIVE MODE'))->toBeInt()->toBeLessThan($at('ALTER TABLE'));
 });
 
 it('takes only a list as the other numbers', function (): void {

@@ -534,7 +534,7 @@ it('says in another language that an empty name shows the main one, and counts i
         $of = static fn (int $total): string => "/{$total} trường";
         $fields = count(GeneralSettingsStore::LOCALIZED);
         gsValid(Livewire::actingAs($admin)->test(GeneralSettings::class))
-            ->call('setLang', 'en')->assertSee($hint)->assertDontSee($note)->assertSee($of($fields - 1))->assertDontSee($of($fields))
+            ->call('setLang', 'en')->assertSee('Để trống thì ghi «Head office».')->assertDontSee($hint)->assertDontSee($note)->assertSee($of($fields - 1))->assertDontSee($of($fields))
             ->call('setLang', 'vi')->set('i18n.vi.address_label', 'Cửa hàng Hà Nội')->assertSee($hint)
             ->call('setLang', 'en')->assertDontSee($hint)->assertSee($note)->assertSee($of($fields));
     });

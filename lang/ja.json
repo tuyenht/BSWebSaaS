@@ -7702,7 +7702,7 @@
     "admin.gs.hint.wardId": ":province の坊・社のみ表示します。",
     "admin.gs.hint.wardFirst": "先に省・市を選んでください — その後に坊・社の一覧が表示されます。",
     "admin.gs.hint.address_line": "番地、通り名または地区のみ記入します。坊・社と省・市は上の 2 つの欄で選びます。",
-    "admin.gs.hint.address_label": "フッターの住所に表示されます。空欄の場合は「本社」と表示されます。",
+    "admin.gs.hint.address_label": "フッターの住所に表示されます。空欄の場合は「:name」と表示されます。",
     "admin.gs.hint.hours_note": "営業時間と一緒に表示される一文です — 言語ごとに 1 つ。",
     "admin.gs.hint.timezone": "予約投稿、通知、ログの時刻はこのタイムゾーンで計算されます。既定はベトナム時間です。",
     "admin.gs.hint.dateFormat": "多言語サイトは「自動」がおすすめです。ベトナム語版は 31/12/2026、英語版は Dec 31, 2026、日本語版は 2026年12月31日 と表示されます。",
