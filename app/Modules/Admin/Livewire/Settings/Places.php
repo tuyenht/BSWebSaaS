@@ -216,7 +216,8 @@ final class Places extends Component
         $ids = $this->order;
         array_splice($ids, max(0, Cast::int($undo['at'] ?? null)), 0, [$id]);
         $this->order = $ids;
-        $this->dispatch('places-focus', ids: ["pl-{$id}-edit"]);
+        // like an added one: its row is a new one on the page, and its name may no longer be what was searched
+        $this->dispatch('places-added', ids: ["pl-{$id}-edit"]);
     }
 
     /** «Nhập toạ độ bằng tay»: latitude and longitude of the open row. */

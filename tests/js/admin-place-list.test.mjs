@@ -78,6 +78,29 @@ test('a place found stays while it is renamed, and its new name is found next', 
     assert.deepEqual([rows.map((el) => it.hit(el)), it.none], [[false, false], true]);
 });
 
+for (const between of ['', 'kho']) {
+    test(`a renamed place is not found by its old name once «${between}» was searched`, () => {
+        const { it, rows } = list(ROWS);
+        const found = (q) => {
+            it.q = q;
+
+            return rows.map((el) => it.hit(el));
+        };
+        found('da nang');
+        rows[1].dataset.find = 'Văn phòng Huế';
+        assert.deepEqual(found('da nang'), [false, true]);
+        found(between);
+        assert.deepEqual(found('da nang'), [false, false]);
+    });
+}
+
+test('a row is looked at again after a redraw', () => {
+    const { it, rows } = list(ROWS);
+    const reads = [];
+    new Proxy(it, { get: (on, name, self) => (reads.push(name), Reflect.get(on, name, self)) }).hit(rows[0]);
+    assert.ok(reads.includes('turn'), 'Alpine redraws only what was read');
+});
+
 test('the first named control that can be used takes the focus', async () => {
     const { it } = list('<button id="up" disabled>a</button><button id="down">b</button>');
     it.focusOn(['gone', 'up', 'down']);

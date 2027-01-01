@@ -203,6 +203,7 @@ it('offers a removed place back where it was, with what was typed in it', functi
             ->call('remove', $b)->assertSet('order', [$a, $c])->assertSet('open', '')->assertSee('Đã xoá «Nơi 2»')
             ->assertDispatched('places-focus', ids: ["pl-{$c}-edit", 'pl-add'])
             ->call('undoRemove')->assertSet('order', [$a, $b, $c])->assertSet("places.{$b}.phone", '0912 345 678')
+            ->assertDispatched('places-added', ids: ["pl-{$b}-edit"])
             ->call('remove', $b)->call('move', $c, -1)->call('undoRemove')->assertSet('order', [$c, $a]);   // the list has changed since
     });
 });
@@ -217,6 +218,8 @@ it('draws the fields of the open place alone, and the search words of every one 
     placesScreenOn(function (Testable $lw): void {
         [$a, $b] = $lw->instance()->order;
         $lw->assertDontSeeHtml("id=\"pl-{$a}-title\"")->assertSeeHtml('data-find="Kho Hải Phòng Hai Phong warehouse Số 5 Lê Lợi Ngô Quyền"')->assertSee('2 nơi')
+            // on the element x-show is on, a redraw would leave the old words
+            ->assertDontSeeHtml("wire:key=\"pl-{$a}\" data-find")->assertSeeHtml("wire:key=\"pl-{$a}\" x-show=\"hit(\$el.firstElementChild)\">")
             ->call('toggle', $a)->assertSeeHtml("id=\"pl-{$a}-title\"")->assertDontSeeHtml("id=\"pl-{$b}-title\"")
             ->call('toggle', $b)->assertDontSeeHtml("id=\"pl-{$a}-title\"")->assertSeeHtml("id=\"pl-{$b}-title\"")
             ->call('toggle', $b)->assertSet('open', '')

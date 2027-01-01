@@ -153,12 +153,11 @@ function bsPlaceList() {
 
         // A row found stays for as long as the search is the same, also while its own words are being changed.
         hit(el) {
-            const q = fold(this.q);
-            if (q === '') {
-                return true;
-            }
+            const q = this.turn >= 0 ? fold(this.q) : ''; // worked out again after a redraw too
             if (fold(el.dataset.find).includes(q)) {
                 this.kept.set(el, q);
+            } else if (this.kept.get(el) !== q) {
+                this.kept.delete(el);
             }
 
             return this.kept.get(el) === q;
