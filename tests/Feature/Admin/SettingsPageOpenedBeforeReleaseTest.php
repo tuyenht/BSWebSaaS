@@ -266,18 +266,18 @@ it('leaves the website’s counter code as it is stored, then saves a change mad
 it('leaves the sign-in numbers as they are stored, then saves a change made to them', function (): void {
     $operator = sorOperator();
     $tab = Livewire::actingAs($operator)->test(LoginSecuritySettings::class);
-    sorAge($tab, ['passwordMin', 'tries'], ['passwordMin', 'tries']);
-    app(SignInRules::class)->change($operator, [SignInRules::PASSWORD_MIN => 14, SignInRules::TRIES => 7]);
+    sorAge($tab, ['passwordMin', 'tries', 'idleMinutes'], ['passwordMin', 'tries', 'idleMinutes']);
+    app(SignInRules::class)->change($operator, [SignInRules::PASSWORD_MIN => 14, SignInRules::TRIES => 7, SignInRules::IDLE_MINUTES => 45]);
     $before = count(sorAudits());
 
     $on = LoginTurnstile::enabled();
     $tab->set('turnstileLogin', ! $on)->call('save')->assertReturned(true)->assertHasNoErrors();
     expect(LoginTurnstile::enabled())->toBe(! $on)
-        ->and(app(SignInRules::class)->both())->toBe(['password_min' => 14, 'tries' => 7])
+        ->and(app(SignInRules::class)->all())->toBe(['password_min' => 14, 'tries' => 7, 'idle_minutes' => 45])
         ->and(array_slice(sorAudits(), $before))->toBe(['platform.security.turnstile_login']);
 
     $tab->set('passwordMin', '16')->call('save')->assertReturned(true)->assertHasNoErrors();
-    expect(app(SignInRules::class)->both())->toBe(['password_min' => 16, 'tries' => 7]);
+    expect(app(SignInRules::class)->all())->toBe(['password_min' => 16, 'tries' => 7, 'idle_minutes' => 45]);
 });
 
 dataset('pages with a save bar', [

@@ -25,8 +25,9 @@ use Livewire\Component;
  * enforced on the login form (every tenant admin + the platform console). Platform-only, super_admin
  * surface ("the highest admin"); the toggle lets an operator turn an already-configured challenge
  * off/on without a redeploy (e.g. if a Cloudflare hostname mis-config is locking people out). The CF
- * keys still gate rendering — this only flips the enforce switch. And two numbers (SignInRules): how long
- * a new password is at least, and how many wrong tries are allowed before the next one waits. Guarded
+ * keys still gate rendering — this only flips the enforce switch. And three numbers (SignInRules): how long
+ * a new password is at least, how many wrong tries are allowed before the next one waits, and after how
+ * many minutes without use a signed-in session ends. Guarded
  * server-side in boot() AND save() (the livewire/update endpoint bypasses route middleware; never trust the
  * client-hydrated prop).
  */
@@ -37,7 +38,7 @@ final class LoginSecuritySettings extends Component
     use TracksSavedState;
 
     /** @var array<string, string> field => the number of SignInRules it holds */
-    private const array NUMBERS = ['passwordMin' => SignInRules::PASSWORD_MIN, 'tries' => SignInRules::TRIES];
+    private const array NUMBERS = ['passwordMin' => SignInRules::PASSWORD_MIN, 'tries' => SignInRules::TRIES, 'idleMinutes' => SignInRules::IDLE_MINUTES];
 
     public bool $turnstileLogin = true;
 
@@ -52,10 +53,12 @@ final class LoginSecuritySettings extends Component
     /** The question before the passkey switch goes on is open (entangled: closing it sets it back). */
     public bool $askPasskey = false;
 
-    /** The two numbers as typed: anything the browser sends, checked on save. */
+    /** The three numbers as typed: anything the browser sends, checked on save. */
     public mixed $passwordMin = null;
 
     public mixed $tries = null;
+
+    public mixed $idleMinutes = null;
 
     public function boot(): void
     {
@@ -86,7 +89,7 @@ final class LoginSecuritySettings extends Component
     /** A number is checked as its field is left, so its error goes once it is right. */
     public function updated(string $property): void
     {
-        if ($property === 'passwordMin' || $property === 'tries') {
+        if (isset(self::NUMBERS[$property])) {
             $this->validateOnly($property, $this->numberRules(), $this->numberMessages());
         }
     }
@@ -108,13 +111,16 @@ final class LoginSecuritySettings extends Component
         if (in_array('turnstileLogin', $changed, true)) {
             $this->saveTurnstile();
         }
-        // only the numbers changed here: the other one may have been changed in another tab meanwhile
+        // only the numbers changed here: the others may have been changed in another tab meanwhile
         $numbers = [];
         if (in_array('passwordMin', $changed, true)) {
             $numbers[SignInRules::PASSWORD_MIN] = Cast::int(self::number($this->passwordMin));
         }
         if (in_array('tries', $changed, true)) {
             $numbers[SignInRules::TRIES] = Cast::int(self::number($this->tries));
+        }
+        if (in_array('idleMinutes', $changed, true)) {
+            $numbers[SignInRules::IDLE_MINUTES] = Cast::int(self::number($this->idleMinutes));
         }
         if ($numbers !== []) {
             app(SignInRules::class)->change($user, $numbers);
@@ -185,12 +191,13 @@ final class LoginSecuritySettings extends Component
 
     public function render(): View
     {
-        ['password_min' => $length, 'tries' => $tries] = SignInRules::RANGES;
+        ['password_min' => $length, 'tries' => $tries, 'idle_minutes' => $idle] = SignInRules::RANGES;
         $view = view('admin::livewire.login-security-settings', [
             'changes' => $this->unsavedCount(),
             'numbers' => [
                 ['passwordMin', 'ls-pw-min', __('admin.sign_in_rules.password_min'), __('admin.sign_in_rules.password_unit'), __('admin.sign_in_rules.password_hint', ['min' => $length['min'], 'max' => $length['max']]), $length],
                 ['tries', 'ls-tries', __('admin.sign_in_rules.tries'), __('admin.sign_in_rules.tries_unit'), __('admin.sign_in_rules.tries_hint', ['min' => $tries['min'], 'max' => $tries['max']]), $tries],
+                ['idleMinutes', 'ls-idle', __('admin.sign_in_rules.idle'), __('admin.sign_in_rules.idle_unit'), __('admin.sign_in_rules.idle_hint', ['min' => $idle['min'], 'max' => $idle['max']]), $idle],
             ],
         ]);
         $view->title(__('admin.settings_login_security'));
@@ -207,6 +214,7 @@ final class LoginSecuritySettings extends Component
             // "12" typed equals the 12 saved; what is no whole number is always one change
             'passwordMin' => self::number($this->passwordMin) ?? 'none',
             'tries' => self::number($this->tries) ?? 'none',
+            'idleMinutes' => self::number($this->idleMinutes) ?? 'none',
         ];
     }
 
@@ -218,6 +226,7 @@ final class LoginSecuritySettings extends Component
             'passkeyOn' => ['passkeyOn', 'passkeySavedOn'],
             'passwordMin' => ['passwordMin'],
             'tries' => ['tries'],
+            'idleMinutes' => ['idleMinutes'],
         ];
     }
 
@@ -231,7 +240,7 @@ final class LoginSecuritySettings extends Component
     {
         $this->turnstileLogin = LoginTurnstile::enabled();
         $this->passkeyOn = $this->passkeySavedOn = app(PasskeyFirstSwitch::class)->onConsole();
-        ['password_min' => $this->passwordMin, 'tries' => $this->tries] = app(SignInRules::class)->both();
+        ['password_min' => $this->passwordMin, 'tries' => $this->tries, 'idle_minutes' => $this->idleMinutes] = app(SignInRules::class)->all();
         $this->askPasskey = false;
         $this->rememberSaved();
     }
