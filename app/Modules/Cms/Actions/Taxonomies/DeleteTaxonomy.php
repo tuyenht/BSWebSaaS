@@ -57,6 +57,14 @@ use Illuminate\Support\Facades\DB;
  * document, a draft or one in the Trash too, that would be left without a type (document_kind_required,
  * LegalDocumentKinds).
  *
+ * Lifted sub-categories take their posts along, and a post being published or re-filed there at that moment is in no list
+ * this could read: its address may hold the category that goes. So where a post category's sub-categories are lifted and
+ * addresses are written again (what relink() is asked), the delete waits for these posts and keeps the next ones waiting
+ * until its transaction ends, as a move does (LegalDocumentPublication::changeSections, MoveTaxonomy). What the wait may
+ * have changed is asked again after it: the posts filed under the category that goes. A delete that lifts nothing, or
+ * where the addresses are plain, and one of a product category never wait there: the posts under a category that goes
+ * are locked one by one (CategoryRelinker::refile()).
+ *
  * Members limited to a deleted category (member_category_scopes) never end up limited to nothing —
  * which reads as "every category": with a target their limit moves onto it, without one (items
  * detached, or a whole branch deleted with nothing to move onto) the delete is refused
@@ -147,16 +155,28 @@ final readonly class DeleteTaxonomy
             // Every deleted category shares one section (a nested section root is refused above as
             // section_bound), so the first one answers for all: one workflow lookup, not one per row.
             $governed = $leaving !== [] && $this->workflows->forCategory($leaving[0]) !== null;
-            if ($governed && $this->relinker->hasPrimaryPosts($this->ids($leaving))) {
-                throw new TaxonomyChangeRejectedException('workflow_governed');
-            }
-            if (! $evenIfSectionChanges && $this->relinker->hasPrimaryPosts($this->ids($leaving))) {
-                throw new TaxonomyChangeRejectedException('section_changed');
-            }
+            $this->assertMayLeave($leaving, $governed, $evenIfSectionChanges);
 
-            if ($this->mayEnterLibrary($deleted, $targetId)) {
-                // the posts refile() locks, in its order, then their files: before lift() writes a category row
-                LegalDocumentFiles::holdFiled($deleted);
+            $lifted = $children === CategoryChildrenOnDelete::Lift ? $childIds : [];
+            $liftedBranches = $lifted === [] ? [] : array_values(array_diff(array_keys($branch), $deleted));
+            $readdressed = $lifted !== [] && $taxonomy->vocabulary === CategoryScopes::POSTS
+                && $this->relinker->resyncs('entry_taxonomies', CategoryChange::Moved);
+            $entersLibrary = $this->mayEnterLibrary($deleted, $targetId);
+            if ($readdressed || $entersLibrary) {
+                // the posts refile() locks, in its order, together with the live ones that are lifted, then their files:
+                // before lift() writes a category row
+                LegalDocumentFiles::holdFiled($deleted, $readdressed ? $liftedBranches : []);
+            }
+            if ($readdressed) {
+                LegalDocumentPublication::changeSections();
+                if ($entersLibrary) {
+                    LegalDocumentFiles::holdPublishedFiles($deleted);   // of a live post filed here meanwhile
+                }
+                // one may have been filed here meanwhile
+                if ($items === null && $this->relinker->hasItems($deleted)) {
+                    throw new TaxonomyChangeRejectedException('has_items');
+                }
+                $this->assertMayLeave($leaving, $governed, $evenIfSectionChanges);
             }
             $unfinished = $this->documents->unfinishedOnline();
             // asked once, while the section of a category is still remembered: lifting forgets it
@@ -168,7 +188,6 @@ final readonly class DeleteTaxonomy
             // Where visitors of a deleted category page land: the target, else the nearest remaining category above.
             $landings = [...($targetId === null ? [] : [$targetId]), ...array_reverse(TaxonomyTree::ancestorsOf($taxonomy->id))];
 
-            $lifted = $children === CategoryChildrenOnDelete::Lift ? $childIds : [];
             if ($lifted !== []) {
                 $this->lift($taxonomy, $lifted);
                 // Which section a post belongs to follows its category's ancestors: forget the old answer.
@@ -177,7 +196,6 @@ final readonly class DeleteTaxonomy
 
             try {
                 $refiled = $this->relinker->refile($deleted, $targetId);
-                $liftedBranches = array_merge([], ...array_map(static fn (int $child): array => array_keys(TaxonomyTree::branchOf($child)), $lifted));
                 $routesMoved = $refiled['routes'] + $this->relinker->relink($liftedBranches, CategoryChange::Moved);
             } catch (RouteConflictException) {
                 $this->sections->flush();   // what it remembers now is the tree that rolls back
@@ -223,9 +241,15 @@ final readonly class DeleteTaxonomy
 
             // A draft filed under a document type since its posts were re-filed would lose its type to the
             // cascade, unseen: hold the rows the delete takes, and ask what is filed there now. Locks, in
-            // order: the tree (lockTree), the posts refile() moves, by id, their files when they may come into
-            // the document library, the invitations and members above, and the category rows last, by id: the lock the DELETE below takes anyway, so it adds
-            // no wait of its own. A save goes the same way: its post's row, then its category's FOR KEY
+            // order: the tree (lockTree), the posts refile() moves, by id (the live ones that are lifted among them),
+            // their files when they may come into the document library or a lift writes addresses again, the sections
+            // for such a lift, then the files again when its posts come into the library, the invitations and members above, and the category rows last, by id: the lock the
+            // DELETE below takes anyway, so it adds no wait of its own. Two writes of a post can still meet a lift that
+            // holds the sections: one of a post filed here after the posts were locked, which refile() locks then, and
+            // one that files a live post here, which holds this category's row. Both wait for the sections meanwhile.
+            // The post's write gives up after its few seconds, or Postgres ends one of the two before that as a
+            // deadlock, this delete or the post's write: that one is taken back whole and told to try again.
+            // A save goes the same way: its post's row, then its category's FOR KEY
             // SHARE (the pivot row's foreign key), so it commits first and is seen here, or waits and finds
             // the category gone. (Its totals, should refile() have written the same category's, are the
             // meeting CategoryRelinker::refile() describes: one side is rolled back.) Taken before
@@ -499,6 +523,20 @@ final readonly class DeleteTaxonomy
         $library = $this->sections->categoriesOf(DocumentLibrary::KEY);
 
         return $library !== [] && ! in_array($deleted[0], $library, true) && ($targetId === null || in_array($targetId, $library, true));
+    }
+
+    /**
+     * Refuse to take posts out of their section: always where it has an approval workflow, else unless it was confirmed.
+     *
+     * @param  list<Taxonomy>  $leaving  what leavingSection() said
+     *
+     * @throws TaxonomyChangeRejectedException
+     */
+    private function assertMayLeave(array $leaving, bool $governed, bool $confirmed): void
+    {
+        if (($governed || ! $confirmed) && $this->relinker->hasPrimaryPosts($this->ids($leaving))) {
+            throw new TaxonomyChangeRejectedException($governed ? 'workflow_governed' : 'section_changed');
+        }
     }
 
     /**

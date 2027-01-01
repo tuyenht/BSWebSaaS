@@ -149,7 +149,7 @@ final readonly class ImportEntryDrafts
                     $results[$index] = $once();
                 }
             } catch (CategoryMoveUnderWayException) {
-                $again = new DraftRefusal(ImportProblem::Fault, (string) __('entries.conflict_again'));
+                $again = new DraftRefusal(ImportProblem::Fault, (string) __($run === null ? 'import.trial_conflict' : 'entries.conflict_again'));   // a trial keeps nothing
                 [$results[$index], $stopped] = $this->afterFault($siteId, $position, $item, $actor, $run, $again);
                 $stopped ??= ImportProblem::Fault;   // not NotReached, which says that the time was up
             } catch (Throwable $e) {
