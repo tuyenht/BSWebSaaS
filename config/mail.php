@@ -51,7 +51,10 @@ return [
             'port' => env('MAIL_PORT', 2525),
             'username' => env('MAIL_USERNAME'),
             'password' => env('MAIL_PASSWORD'),
-            'timeout' => null,
+            // Seconds for one answer of the server and for a whole mail (TimedSmtpTransport), for a mail no sender
+            // was set up for; a mail that has one is held to MailLimits (TenantMailer).
+            'timeout' => 10,
+            'whole' => 25,
             'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
         ],
 

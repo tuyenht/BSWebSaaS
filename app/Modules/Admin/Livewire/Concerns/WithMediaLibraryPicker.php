@@ -21,6 +21,7 @@ use App\Modules\Media\Support\SvgIconCheck;
 use App\Modules\Shared\Contracts\PublishedFiles;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VideoEmbed;
+use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Tenancy\Context\BrandMediaIds;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -594,10 +595,15 @@ trait WithMediaLibraryPicker
     /** Server fetches are gated to media.upload and capped per user — see previewPickerUrl. */
     private const int URL_PREVIEW_MAX_PER_MINUTE = 20;
 
+    /** How long such a fetch keeps its place at most: past the longest a request may run (octane.max_execution_time). */
+    private const int URL_PREVIEW_PLACE_SECONDS = 60;
+
     /**
      * "Xem trước": the SERVER fetches the URL (SSRF-guarded) and stages it. Gated to media.upload,
      * not just view — a fetch spends network egress + a real R2 write and is the SSRF surface, so
      * a view-only actor must not drive it — and rate-limited so it can't be a scanner / egress DoS.
+     * The page waits for the other server, so the fetch takes one of the places long waits share
+     * (WaitingPlaces); with none free nothing is fetched or counted, and an earlier preview stays.
      */
     public function previewPickerUrl(): void
     {
@@ -619,12 +625,17 @@ trait WithMediaLibraryPicker
 
             return;
         }
-        RateLimiter::hit($rlKey, 60);
-
-        // Replacing a previous preview? Its staged bytes are abandoned — clean them eagerly.
-        $this->discardStagedUrlPreview();
-
+        $place = null;
         try {
+            $place = WaitingPlaces::take(app(CurrentSite::class)->id(), self::URL_PREVIEW_PLACE_SECONDS);
+            if ($place === null) {
+                $this->addError('pickerUrlInput', __('media.picker_url_busy'));
+
+                return;
+            }
+            RateLimiter::hit($rlKey, 60);
+            // Replacing a previous preview? Its staged bytes are abandoned — clean them eagerly.
+            $this->discardStagedUrlPreview();
             $this->pickerUrlPreview = app(ExternalImageFetcher::class)
                 ->handle($url, (string) Site::query()->find(app(CurrentSite::class)->id())?->name);
             // The URL source lives on the upload tab — land there so the preview screen shows.
@@ -638,6 +649,8 @@ trait WithMediaLibraryPicker
             report($e);
             $this->pickerUrlPreview = null;
             $this->addError('pickerUrlInput', __('media.err_unexpected'));
+        } finally {
+            WaitingPlaces::giveBack($place ?? []);
         }
     }
 

@@ -1,5 +1,21 @@
 <?php
 
+// The time limits of every call to the R2 disks below. None holds the whole call: a large file on a slow line
+// takes as long as it needs while it moves.
+//  - connect_timeout: seconds to reach the storage, its name lookup included;
+//  - LOW_SPEED: a call over which nothing moved, either way, for $still seconds is given up, the wait for an
+//    answer included. cURL takes its speed over the last few seconds, so a call that had moved something first
+//    (an upload) is given up some 6 seconds later than that.
+// A call given up is tried once more (the SDK's own number is three times). Pages use the media and the lead
+// files: 8 seconds are far more than the storage needs to take or copy one of them, and a call that stands still
+// twice still ends after 2 × 14 seconds, within what a page may take (octane.max_execution_time). Only jobs and
+// commands call the disk of the exports: its files are large, and putting their parts together may take longer.
+$storageHttp = static fn (int $still): array => [
+    'connect_timeout' => 3,
+    'curl' => [CURLOPT_LOW_SPEED_LIMIT => 1, CURLOPT_LOW_SPEED_TIME => $still],
+];
+$storageRetries = 1;
+
 return [
 
     /*
@@ -86,6 +102,8 @@ return [
             // is still authenticated by the presigned signature); also covers server-side puts.
             'request_checksum_calculation' => 'when_required',
             'response_checksum_validation' => 'when_required',
+            'http' => $storageHttp(8),
+            'retries' => $storageRetries,
             'throw' => false,
             'report' => false,
         ],
@@ -109,6 +127,8 @@ return [
             'use_path_style_endpoint' => true,
             'request_checksum_calculation' => 'when_required',
             'response_checksum_validation' => 'when_required',
+            'http' => $storageHttp(8),
+            'retries' => $storageRetries,
             'throw' => false,
             'report' => false,
         ],
@@ -127,6 +147,8 @@ return [
             'use_path_style_endpoint' => true,
             'request_checksum_calculation' => 'when_required',
             'response_checksum_validation' => 'when_required',
+            'http' => $storageHttp(30),
+            'retries' => $storageRetries,
             'throw' => false,
             'report' => false,
         ],

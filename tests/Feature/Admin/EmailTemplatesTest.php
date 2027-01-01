@@ -15,6 +15,7 @@ use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Theme\Theming\ReadableColor;
 use Illuminate\Auth\Notifications\VerifyEmail;
@@ -781,3 +782,21 @@ it('keeps the platform\'s own mail to its staff off every website', function ():
         expect(MailTemplate::query()->count())->toBe(0);
     });
 });
+
+it('tries no test mail of a template and counts none while no place for a long wait is free', function (string $taken): void {
+    Mail::fake();
+    $admin = mailTplAdmin();
+    $held = leaveNoWaitingPlace(1, $taken);
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $key = 'mail-test-send:1:'.$admin->id;
+        RateLimiter::clear($key);
+        Livewire::actingAs($admin)->test(EmailTemplates::class)
+            ->call('open', 'welcome')
+            ->call('sendTest', 'Đặt lại', MAIL_TPL_RESET_BODY)
+            ->assertSet('toast', __('admin.int.test_wh.busy'))->assertSet('toastTone', 'error');
+        expect(RateLimiter::attempts($key))->toBe(0);
+    });
+    Mail::assertNothingOutgoing();
+    array_walk($held, WaitingPlaces::giveBack(...));
+})->with(['all', 'own']);

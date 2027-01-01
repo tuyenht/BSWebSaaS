@@ -9,6 +9,7 @@ use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Models\MailDaily;
 use App\Modules\Admin\Support\Mail\MailDnsCheck;
 use App\Modules\Admin\Support\Mail\MailDnsProviders;
+use App\Modules\Admin\Support\Mail\MailLimits;
 use App\Modules\Admin\Support\Mail\MailQuotaGate;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\MailBrand;
@@ -27,6 +28,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\TurnstileHosts;
+use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteResolver;
@@ -233,7 +235,7 @@ final class EmailSettings extends Component
      * What this request's save found out about the server's name, for the test send of the same press.
      * Private: it never travels to the browser, nor lives longer than the request.
      *
-     * @var array{host: string, refusal: string|null, address: string|null}|null
+     * @var array{host: string, refusal: string|null, address: string|null, seconds: float}|null
      */
     private ?array $hostChecked = null;
 
@@ -952,7 +954,9 @@ final class EmailSettings extends Component
      * Sends the test mail to $to through the outbox the website picked (never another one), with the
      * checks of that outbox; a refusal is shown under $field. Not a notification, so like before it is
      * neither logged in «Thư gần đây» nor counted on the shared outbox's day (RecordTenantMail).
-     * True when one of those checks refused it (nothing was tried).
+     * The page waits for the mail server, so the send takes one of the places long waits share
+     * (WaitingPlaces); with none free nothing is tried and nothing counted.
+     * True when one of those checks refused it, or no place was free (nothing was tried).
      */
     private function deliverTest(string $to, string $field): bool
     {
@@ -962,6 +966,26 @@ final class EmailSettings extends Component
         if ($to === '' || $this->testSendThrottled()) {
             return true;
         }
+        $place = WaitingPlaces::take($this->scope === 'site' ? app(CurrentSite::class)->id() : 0, MailLimits::PLACE_SECONDS);
+        if ($place === null) {
+            $busy = Cast::string(__('admin.int.test_wh.busy'));
+            $this->addError($field, $busy);
+            if ($field === 'relay' || $this->scope === 'platform') {
+                $this->notify($busy, 'error');
+            }
+
+            return true;
+        }
+        try {
+            return $this->sendThroughOutbox($to, $field);
+        } finally {
+            WaitingPlaces::giveBack($place);
+        }
+    }
+
+    /** The send of deliverTest(), once it has its place; true when a check of the outbox refused it. */
+    private function sendThroughOutbox(string $to, string $field): bool
+    {
         // each test opens a connection to a server the member typed in or picked: a few a minute at most
         RateLimiter::hit($this->testLimitKey(), 60);
 
@@ -1504,7 +1528,9 @@ final class EmailSettings extends Component
     /** Why the server is refused (null = it may be used); the answer is kept for the test send of the same press. */
     private function hostRefusal(string $host): ?string
     {
-        $this->hostChecked = ['host' => $host, ...app(MailHostGuard::class)->check($host)];
+        $began = hrtime(true);
+        $answer = app(MailHostGuard::class)->check($host);
+        $this->hostChecked = ['host' => $host, ...$answer, 'seconds' => (hrtime(true) - $began) / 1e9];
 
         return $this->hostChecked['refusal'];
     }

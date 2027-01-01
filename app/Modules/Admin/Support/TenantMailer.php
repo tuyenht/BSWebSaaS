@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Admin\Support\Mail\MailLimits;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
@@ -35,6 +36,8 @@ use Throwable;
  *                           is a warmed singleton shared across requests.
  * Cached mailer transports ('smtp', 'admin_xoauth2') are purged on every call so a
  * warmed Octane worker cannot reuse a previous request/tenant's live transport object.
+ *
+ * Every mail set up here has a time limit (MailLimits), and the time apply() itself took counts in it.
  */
 final readonly class TenantMailer implements TenantMailConfigurator
 {
@@ -97,9 +100,10 @@ final readonly class TenantMailer implements TenantMailConfigurator
      *
      * $checked is what MailHostGuard just answered for a server name in this same request (a save
      * followed by its test send): that server is not looked up a second time, and the connection goes
-     * to the address checked then. For any other server name it is ignored.
+     * to the address checked then. For any other server name it is ignored. `seconds` is how long that
+     * check took: it counts in the time the mail may take.
      *
-     * @param  array{host: string, refusal: string|null, address: string|null}|null  $checked
+     * @param  array{host: string, refusal: string|null, address: string|null, seconds?: float}|null  $checked
      */
     public function apply(bool $fallback = true, ?array $checked = null): bool
     {
@@ -124,9 +128,11 @@ final readonly class TenantMailer implements TenantMailConfigurator
         return $this->configure(false, platformOnly: true);
     }
 
-    /** @param  array{host: string, refusal: string|null, address: string|null}|null  $checked  see apply() */
+    /** @param  array{host: string, refusal: string|null, address: string|null, seconds?: float}|null  $checked  see apply() */
     private function configure(bool $fallback, bool $platformOnly, ?array $checked = null): bool
     {
+        $began = hrtime(true);
+
         // Purge cached transports FIRST so a warmed Octane worker cannot reuse the previous
         // request/tenant's live transport object regardless of what we configure below.
         Mail::purge('smtp');
@@ -171,7 +177,14 @@ final readonly class TenantMailer implements TenantMailConfigurator
         }
 
         $this->applyTenantIdentity();
-        $context->applied($via, Cast::string(config('mail.default')));
+        $mailer = Cast::string(config('mail.default'));
+        $limits = MailLimits::here();
+        config([
+            "mail.mailers.$mailer.timeout" => $limits->answer,
+            "mail.mailers.$mailer.whole" => $limits->whole,
+            "mail.mailers.$mailer.spent" => (hrtime(true) - $began) / 1e9 + ($checked['seconds'] ?? 0.0),
+        ]);
+        $context->applied($via, $mailer);
 
         return true;
     }
@@ -190,7 +203,7 @@ final readonly class TenantMailer implements TenantMailConfigurator
 
     /**
      * @param  array<string, mixed>  $cfg
-     * @param  array{host: string, refusal: string|null, address: string|null}|null  $checked  see apply()
+     * @param  array{host: string, refusal: string|null, address: string|null, seconds?: float}|null  $checked  see apply()
      */
     private function applyConfig(array $cfg, bool $siteOwn, ?array $checked = null): bool
     {
@@ -288,7 +301,7 @@ final readonly class TenantMailer implements TenantMailConfigurator
 
     /**
      * @param  array<string, mixed>  $cfg
-     * @param  array{host: string, refusal: string|null, address: string|null}|null  $checked  see apply()
+     * @param  array{host: string, refusal: string|null, address: string|null, seconds?: float}|null  $checked  see apply()
      */
     private function applySmtpPassword(array $cfg, bool $siteOwn, ?array $checked): bool
     {

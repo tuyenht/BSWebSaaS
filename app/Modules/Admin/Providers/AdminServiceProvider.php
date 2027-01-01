@@ -137,6 +137,7 @@ use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\Mail\SiteSmtpTransport;
+use App\Modules\Admin\Support\Mail\TimedSmtpTransport;
 use App\Modules\Admin\Support\Mail\UnsentTransport;
 use App\Modules\Admin\Support\MemberAuthenticatorSwitch;
 use App\Modules\Admin\Support\NoticeWords;
@@ -489,7 +490,7 @@ final class AdminServiceProvider extends ServiceProvider
         // stashes host/port/username + a freshly-minted access token into this mailer's
         // config at apply time; under XOAUTH2 the access token IS the SMTP password.
         Mail::extend('admin_xoauth2', function (array $config): EsmtpTransport {
-            $transport = new EsmtpTransport(
+            $transport = new TimedSmtpTransport(
                 Cast::string($config['host'] ?? null),
                 Cast::int($config['port'] ?? null, 587),
                 ($config['encryption'] ?? null) === 'ssl',
@@ -498,8 +499,11 @@ final class AdminServiceProvider extends ServiceProvider
             $transport->setUsername(Cast::string($config['username'] ?? null));
             $transport->setPassword(Cast::string($config['access_token'] ?? null));
 
-            return $transport;
+            return $transport->limitedBy($config);
         });
+
+        // Any other server (the platform's own, the operator notices'), held to the limits of its mailer's config.
+        Mail::extend('smtp', fn (array $config): TimedSmtpTransport => TimedSmtpTransport::fromMailer($config));
 
         // The server a website typed in, reached only at the address TenantMailer checked.
         Mail::extend('site_smtp', fn (array $config): SiteSmtpTransport => SiteSmtpTransport::fromConfig($config));
