@@ -43,6 +43,9 @@ final class StorefrontChrome
     /** A branch's key: a short slug, unique in the list. */
     public const string BRANCH_KEY_PATTERN = '/\A[a-z0-9][a-z0-9-]{0,39}\z/';
 
+    /** What a footer item says to show every place, the head office alone or both: never the key of one place. */
+    public const array RESERVED_PLACE_KEYS = ['all', 'hq', 'allhq'];
+
     public const int MAX_FOOTER_TEXT = 300;
 
     /** In `storefront.footer`: the row only holds the website's places, its footer was never saved (hasFooter). */
@@ -396,7 +399,7 @@ final class StorefrontChrome
                 continue;
             }
             $key = $item['key'] ?? null;
-            if (is_string($key) && preg_match(self::BRANCH_KEY_PATTERN, $key) === 1 && ! isset($taken[$key])) {
+            if (self::isPlaceKey($key) && ! isset($taken[$key])) {
                 $taken[$key] = true;
             } else {
                 $without[] = $i;
@@ -414,6 +417,12 @@ final class StorefrontChrome
         return $items;
     }
 
+    /** @phpstan-assert-if-true string $key */
+    public static function isPlaceKey(mixed $key): bool
+    {
+        return is_string($key) && preg_match(self::BRANCH_KEY_PATTERN, $key) === 1 && ! in_array($key, self::RESERVED_PLACE_KEYS, true);
+    }
+
     /**
      * A key for a place: its name as a slug, made unique among $taken.
      *
@@ -424,7 +433,7 @@ final class StorefrontChrome
         $base = Slugger::make($name, max: 36);
         $base = preg_match(self::BRANCH_KEY_PATTERN, $base) === 1 ? $base : 'chi-nhanh';
         $key = $base;
-        for ($n = 2; in_array($key, $taken, true); $n++) {
+        for ($n = 2; in_array($key, $taken, true) || ! self::isPlaceKey($key); $n++) {
             $key = $base.'-'.$n;
         }
 

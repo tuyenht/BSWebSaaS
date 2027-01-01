@@ -98,7 +98,7 @@ final class BranchList
 
             $key = $item['key'] ?? null;
             if ($key !== null) {
-                if (! is_string($key) || preg_match(StorefrontChrome::BRANCH_KEY_PATTERN, $key) !== 1) {
+                if (! StorefrontChrome::isPlaceKey($key)) {
                     throw new SettingsChangeRejected('key_invalid', "{$at}.key");
                 }
                 if (isset($keys[$key])) {

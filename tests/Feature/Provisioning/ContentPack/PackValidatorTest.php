@@ -414,8 +414,8 @@ function cpFooter(string $folder, array $factories): void
     ContentPacks::edit($folder, 'settings.json', fn (array $data): array => ['items' => [...$data['items'], ['key' => 'setting:storefront.footer', 'value' => ['factories' => $factories]]]]);
 }
 
-it('accepts up to twelve branches with their map and picture, the footer showing the first six', function (): void {
-    $factories = array_map(fn (int $n): array => ['key' => "nha-may-{$n}", 'title' => ['vi' => "Nhà máy {$n}"], 'lat' => 21.0655337, 'lng' => 105.556209, 'approximate' => true], range(1, 12));
+it('accepts two hundred branches with their map and picture, the footer showing the first six', function (): void {
+    $factories = array_map(fn (int $n): array => ['key' => "nha-may-{$n}", 'title' => ['vi' => "Nhà máy {$n}"], 'lat' => 21.0655337, 'lng' => 105.556209, 'approximate' => true], range(1, 200));
     $factories[1] += ['image_media_id' => ['media' => 'about'], 'map_query' => 'Xưởng mẫu, Hà Nội', 'map_url' => 'https://maps.google.com/?q=2'];
     $factories[8] += ['map_url' => 'https://maps.google.com/?q=9'];
     cpFooter($this->folder, $factories);
@@ -450,8 +450,8 @@ it('reports a bad picture and a bad branch list in the same run', function (): v
         ->and($problems)->toContain("'factories.1.key' is not accepted (key_duplicate)");
 });
 
-it('refuses a thirteenth branch', function (): void {
-    cpFooter($this->folder, array_map(fn (int $n): array => ['key' => "nha-may-{$n}", 'title' => "Nhà máy {$n}"], range(1, 13)));
+it('refuses a branch more than two hundred', function (): void {
+    cpFooter($this->folder, array_map(fn (int $n): array => ['key' => "nha-may-{$n}", 'title' => "Nhà máy {$n}"], range(1, 201)));
 
     expect(implode("\n", cpProblems()))->toContain("'factories' is not accepted (branches_too_many)");
 });
