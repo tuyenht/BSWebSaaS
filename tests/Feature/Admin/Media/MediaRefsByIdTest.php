@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Console\RekeySiteMedia;
+use App\Modules\Admin\Models\SiteChromeVersion;
 use App\Modules\Admin\Support\MediaBackfill\MediaRefsBackfill;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
 use App\Modules\Catalog\Models\Product;
@@ -361,6 +362,24 @@ it('counts the file addresses of the places it only reads, and writes nothing th
     expect($exit)->toBe(0, $output)
         ->and($report['totals']['found'])->toBe(3)
         ->and($hash())->toBe($before);
+});
+
+it('counts the file addresses an earlier version of the header and footer names, and leaves the version as it is', function (): void {
+    $logo = backfillMedia(1, 'logo-2b3c.png', 'image/png');
+    $header = ['logo' => $logo->storage_key];
+    $footer = ['factories' => [['image' => 'https://files.test/media/'.$logo->storage_key], ['image' => siteCode(1).'/khong-co-9z9z.jpg']]];
+    app(Tenancy::class)->enter(1, fn () => SiteChromeVersion::query()->create(['header' => $header, 'footer' => $footer]));
+
+    foreach ([false, true] as $apply) {
+        [$exit, $output, $report] = backfillRun(apply: $apply);
+        $lines = $report['sites'][1]['lines'];
+        expect($exit)->toBe(0, $output)
+            ->and($lines['site_chrome_versions.header address'])->toMatchArray(['found' => 1, 'unmatched' => 0])
+            ->and($lines['site_chrome_versions.footer address'])->toMatchArray(['found' => 1, 'unmatched' => 1])
+            ->and($report['totals'])->toMatchArray(['converted' => 0]);
+    }
+
+    app(Tenancy::class)->enter(1, fn () => expect(SiteChromeVersion::query()->sole())->header->toEqual($header)->footer->toEqual($footer));
 });
 
 it('counts an old key kept beside the new shape and a block of an unknown type, and converts a mask whose ulid the page ignores', function (): void {

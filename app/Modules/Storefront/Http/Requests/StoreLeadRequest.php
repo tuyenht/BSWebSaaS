@@ -2,6 +2,7 @@
 
 namespace App\Modules\Storefront\Http\Requests;
 
+use App\Modules\Forms\Components\FormComponent;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormField;
 use App\Modules\Forms\Support\FormDraft;
@@ -89,7 +90,7 @@ final class StoreLeadRequest extends FormRequest
         }
         $form = $this->leadForm();
         request()->query->replace();
-        request()->replace(['lead_form' => $form === null ? '' : $form->key, ...($this->mayKeep() ? $this->keptInput() : [])]);
+        request()->replace(['lead_form' => $form === null ? '' : $this->sentName($form), ...($this->mayKeep() ? $this->keptInput() : [])]);
 
         $limit = self::postLimit();
         if ($limit > 0 && Cast::int($this->server('CONTENT_LENGTH')) > $limit) {
@@ -281,6 +282,12 @@ final class StoreLeadRequest extends FormRequest
         }
 
         return $messages;
+    }
+
+    /** What the sent form is called in the session: its key, and its place when that is the footer. */
+    public function sentName(Form $form): string
+    {
+        return FormComponent::sentName($form->key, $this->query(FormComponent::FROM));
     }
 
     /**

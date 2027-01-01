@@ -12,16 +12,21 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\Markdown\PageFormat;
+use App\Modules\Storefront\Support\Rows\RowsData;
+use App\Modules\Storefront\Support\Rows\RowsNeeds;
+use App\Modules\Storefront\Support\Rows\RowsView;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Chrome\FloatingContact;
+use App\Modules\Theme\Chrome\Rows\ChromeRows;
 use App\Modules\Theme\Chrome\SiteVerification;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Chrome\TrialNotices;
 use App\Modules\Theme\Chrome\WebAnalytics;
 use App\Modules\Theme\Theming\StorefrontSettings;
+use App\Modules\Theme\Theming\ThemeResolver;
 use Carbon\CarbonImmutable;
 
 /**
@@ -61,6 +66,9 @@ final readonly class PageChrome
         $header = StorefrontChrome::header($headerRaw, $locale, $default);
         $footerRaw = $this->settings->get('storefront', 'footer');
         $footer = StorefrontChrome::footer($footerRaw, $locale, $default, $mapHosts);
+        // A footer saved as rows (null = not, and the footer is the one above): what its items point at is looked up once.
+        $footerRows = $footer === null ? null : ChromeRows::footer($footerRaw, $locale, $default);
+        $rowsNeeds = RowsNeeds::of($footerRows);
         // The floating contact buttons / phone bottom bar; the product list is looked up only when
         // the bar's "Mua hàng" button is switched on (it is shown only when the site has one).
         $floating = $this->settings->get('storefront', 'floating_contact');
@@ -82,7 +90,7 @@ final readonly class PageChrome
         // footer, its link columns — all regions resolved together. The phone panel shows its own
         // menu, else the main one (whether it follows the main menu or was never set up).
         $menus = $this->nav->resolveMany(
-            $footer === null ? ['primary', 'handheld'] : ['primary', 'handheld', $footer['region']],
+            $footer === null || ($footerRows !== null && $rowsNeeds->menus === []) ? ['primary', 'handheld'] : ['primary', 'handheld', $footer['region']],
             $locale, $default, $requestPath, $brand ?? [],
         );
 
@@ -106,6 +114,14 @@ final readonly class PageChrome
             $footerMenu = StorefrontChrome::footerColumns($footerMenu, $menus['primary'] ?? [], Cast::string(__('storefront.nav_footer', [], $locale)));
         }
 
+        // Every public language, links from PathBuilder (the page's own translation, else that language's home page).
+        $languages = StorefrontChrome::languages($hreflang, $locale, $this->siteLocale->public(), fn (string $to): string => $this->paths->publicUrl('/', $to));
+        // The footer's rows ready to print; null = this website's footer is not made of rows.
+        $printedRows = $footerRows === null ? null : (new RowsView(
+            RowsData::load($rowsNeeds, $locale), $brand ?? [], app(ThemeResolver::class)->cssVariables(), $locale,
+            StorefrontChrome::branches($footerRaw, $locale, $default, $mapHosts), $footerMenu, $languages, $footer['about'] ?? null, $footer['license_issuer'] ?? null,
+        ))->footer($footerRows);
+
         return [
             'trial' => $trial,
             'menu' => $menus['primary'] ?? [],
@@ -124,14 +140,14 @@ final readonly class PageChrome
                 ? (string) app(ProductDetail::class)->quoteLink($locale, ContactPageSetting::ulid($this->settings->get(ContactPageSetting::GROUP, ContactPageSetting::KEY)))
                 : null,
             'footer' => $footer,
+            'footerRows' => $printedRows,
             // null = off or no channel to show.
             // A channel's own icon picture costs one media query for the page (none when no channel has one).
             'floatingContact' => FloatingContact::widget($floating, $locale, $shopHref, images: is_array($floating) && ($floating['enabled'] ?? false) === true ? $this->contactIcons->for($floating) : []),
             'lang' => $locale,
             'hreflang' => $hreflang,
             'dir' => StorefrontChrome::dir($locale),
-            // Every public language, links from PathBuilder (the page's own translation, else that language's home page).
-            'languages' => StorefrontChrome::languages($hreflang, $locale, $this->siteLocale->public(), fn (string $to): string => $this->paths->publicUrl('/', $to)),
+            'languages' => $languages,
             'brand' => $brand,
             // The first branches with an address or a position, for the business's structured data (every page carries it; no query: the footer setting is already read).
             'branchPlaces' => self::branchPlaces(StorefrontChrome::branches(StorefrontChrome::located($footerRaw, $locale, $default), $locale, $default, $mapHosts, StorefrontChrome::MAX_LINKED_PLACES)),
@@ -154,8 +170,8 @@ final readonly class PageChrome
             'searchSuggest' => StorefrontChrome::searchOn($headerRaw) ? $this->paths->suggestUrl($locale) : null,
             // The scripts the main menu's large panels need (a shared block with a slider, a video…), as the
             // flags the head reads; every page path passes the chrome on, and a page adds its own to them.
-            // Only the header bar draws large panels (the plain header lists the menu as links).
-        ] + ($header !== null ? StorefrontChrome::panelScripts($menus['primary'] ?? []) : []);
+            // Only the header bar draws large panels (the plain header lists the menu as links). The footer's blocks and map add theirs.
+        ] + ($header !== null ? StorefrontChrome::panelScripts($menus['primary'] ?? []) : []) + ($printedRows['scripts'] ?? []);
     }
 
     /**

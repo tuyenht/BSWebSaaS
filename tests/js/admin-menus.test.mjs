@@ -328,3 +328,28 @@ test('the add panel is called empty only after its list has answered, and a list
     screen.setTab('special');
     assert.equal(screen.listed, true);
 });
+
+test('a menu only a post shows is asked about once more, and deleted only on that answer', async () => {
+    const parts = {};
+    globalThis.window = { Alpine: { data: (name, make) => { parts[name] = make; } }, matchMedia: () => ({ matches: false, addEventListener() {} }) };
+    globalThis.document = { addEventListener() {} };
+    await import('../../resources/js/admin-menus.js?del');
+    const texts = new Proxy({}, { get: (_, key) => String(key) });
+    const c = parts.bsMenus({ texts, main: 'vi' });
+    const sent = [];
+    const told = [];
+    c.$wire = { deleteMenu: async (key, sure) => { sent.push(sure); return sure ? { ok: true } : { ok: false, reason: 'menu_in_post', message: 'x' }; } };
+    c.locked = () => false;
+    c.dirty = () => ({ n: 0 });
+    c.reload = async () => {};
+    c.notify = (text) => told.push(text);
+    c.fail = (text) => told.push('fail: ' + text);
+    c.d = { menus: [{ key: 'A' }, { key: 'B' }], areas: [] };
+    c.delMenu({ key: 'A', name: 'A', use: [] });
+    assert.equal(c.ask.body, 'delBody');
+    await c.ask.run();
+    assert.equal(c.ask.body, 'delBodyPost');
+    assert.deepEqual([sent, told], [[false], []]);
+    await c.ask.run();
+    assert.deepEqual([sent, told], [[false, true], ['menuDeleted']]);
+});

@@ -59,6 +59,8 @@ final class RekeySiteMedia extends Command
         ['entry_translations', 'body'],
         ['entry_drafts', 'content'],
         ['entry_revisions', 'snapshot'],
+        ['site_chrome_versions', 'header'],
+        ['site_chrome_versions', 'footer'],
         ['content_block_translations', 'body'],
         ['site_settings', 'value'],
         ['taxonomies', 'meta'],
@@ -73,6 +75,8 @@ final class RekeySiteMedia extends Command
     /** @var list<array{0: string, 1: string}> places of PLACES that keep history: never a reason to adopt a seed file */
     public const array HISTORY = [
         ['entry_revisions', 'snapshot'],
+        ['site_chrome_versions', 'header'],
+        ['site_chrome_versions', 'footer'],
     ];
 
     #[\Override]
