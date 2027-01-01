@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\BlockMediaUsage;
+use App\Modules\Cms\Support\ChromeRowUsage;
 use App\Modules\Cms\Support\ContentBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCoverUsage;
@@ -17,13 +18,14 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\Rows\RowSources;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use Illuminate\Console\Command;
 
 /**
  * Rebuilds the block image usage index (mediables collection='content') per site, for every owner
  * of blocks: each entry, the site's block slots setting and each category with blocks of its own
- * for those slots, and each shared block (its body in every language); and the site's branch and
+ * for those slots, the rows of the site's header and footer, and each shared block (its body in every language); and the site's branch and
  * factory pictures (collection 'branch', owner the `storefront.footer` setting row, BranchList) and the floating contact's own icon pictures
  * (collection 'contact_icon', owner the `storefront.floating_contact` row) and the heading mask
  * picture (collection 'heading_mask', owner the `theme.heading_decor` row), and each entry's
@@ -45,6 +47,11 @@ class ReconcileContentUsage extends Command
 
     #[\Override]
     protected $description = 'Rebuild image usage (mediables) for every entry (blocks and featured picture), block slots setting, category and shared block, per site';
+
+    public function __construct(private readonly ChromeRowUsage $chromeRows)
+    {
+        parent::__construct();
+    }
 
     public function handle(Tenancy $tenancy, EntryBlockMediaReconciler $reconciler, BlockMediaUsage $usage, ContentBlockMediaReconciler $blocks): int
     {
@@ -98,9 +105,17 @@ class ReconcileContentUsage extends Command
         $setting = SiteSetting::query()
             ->where('group_name', LayoutSlots::SETTING_GROUP)->where('key', LayoutSlots::SETTING_KEY)
             ->first(['id', 'value']);
+        // the header and the footer keep the pictures and files their rows show under the same collection
+        $chrome = SiteSetting::query()->where('group_name', 'storefront')->whereIn('key', RowSources::SETTINGS)
+            ->get(['id', 'site_id', 'group_name', 'key', 'value']);
         Mediable::query()->where('mediable_type', 'site_setting')->where('collection', BlockMediaUsage::COLLECTION)
             ->when($setting !== null, fn ($query) => $query->where('mediable_id', '!=', $setting?->getKey()))
+            ->whereNotIn('mediable_id', $chrome->modelKeys())
             ->delete();
+        foreach ($chrome as $part) {
+            $this->chromeRows->syncFiles($part);
+            $count++;
+        }
         if ($setting !== null) {
             $usage->sync('site_setting', Cast::int($setting->getKey()), LayoutSlots::blockLists($setting->value));
             $count++;

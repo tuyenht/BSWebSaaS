@@ -60,7 +60,7 @@ final readonly class MenuResolver
 
     /**
      * @param  array<string, mixed>  $contact  the site's details in the page's language (SiteIdentity::for), for the special links
-     * @return list<array<string, mixed>> nodes: {label, url, active, attrs, icon, auto_icon, description, cta, mega, panel, badge, device, children}
+     * @return list<array<string, mixed>> nodes: {label, url, active, attrs, icon, auto_icon, description, cta, mega, panel, badge, device, children}, a top-level one also `code` (MenuGroupCodes)
      */
     public function resolve(string $region, string $locale, string $defaultLocale, string $currentPath = '/', array $contact = []): array
     {
@@ -179,7 +179,7 @@ final readonly class MenuResolver
                 if ($one !== '') {
                     $html[$ulid] = new HtmlString($one);
                     // The scripts the panel's blocks need load on every page that shows the panel (PageChrome).
-                    $scripts[$ulid] = app(PageRenderer::class)->scriptFlags(['blocks' => $blocks[$ulid]]) + (($drawn[$i]['bgVideo'] ?? false) ? ['bgVideoScript' => true] : []);
+                    $scripts[$ulid] = app(PageRenderer::class)->scriptFlags(['blocks' => $blocks[$ulid]], $one) + (($drawn[$i]['bgVideo'] ?? false) ? ['bgVideoScript' => true] : []);
                 }
             }
         }
@@ -464,6 +464,7 @@ final readonly class MenuResolver
             return [];
         }
 
+        $codes = $depth === 0 ? MenuGroupCodes::of($items->whereNull('parent_id')->mapWithKeys(static fn (MenuItem $item): array => [$item->id => $item->meta])->all()) : [];
         $nodes = [];
         foreach ($items as $item) {
             if ($item->parent_id !== $parentId || ($item->meta['hidden'] ?? false) === true) {
@@ -497,6 +498,10 @@ final readonly class MenuResolver
                     : null,
                 'children' => $this->buildTree($items, $item->id, $locale, $here, $host, $urls, $titles, $depth + 1, $now),
             ];
+            // what a footer's group of links is pointed at by
+            if (isset($codes[$item->id])) {
+                $node['code'] = $codes[$item->id];
+            }
             // a large panel opens from the top level only (withPanels() draws it)
             if ($depth === 0 && $panelBlock !== null) {
                 $node['mega_block'] = $panelBlock;

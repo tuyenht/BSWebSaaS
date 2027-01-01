@@ -54,6 +54,7 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\ContentSectionCategory;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use App\Modules\Theme\Theming\StorefrontSettings;
@@ -370,12 +371,20 @@ final class Applier
             $value = HeadingDecorInput::fields($value); // keys the item does not own are carried from the live value
         }
 
+        if ($planned->item->key === Planner::FOOTER_ITEM) {
+            // A pack that sets the footer itself shows it from now on; one that sets places alone leaves the look as it is.
+            unset($value[StorefrontChrome::PLACES_ONLY]);
+            if (array_diff(array_keys($planned->desired), ['factories']) === [] && ! StorefrontChrome::hasFooter($row?->value)) {
+                $value[StorefrontChrome::PLACES_ONLY] = true;
+            }
+        }
+
         $saved = SiteSetting::query()->updateOrCreate(['group_name' => $group, 'key' => $name], ['value' => $value]);
         if ($planned->item->key === 'setting:storefront.layout_blocks') {
             $this->blockUsage->sync('site_setting', Cast::int($saved->getKey()), LayoutSlots::blockLists($saved->value));
             $this->blockPlaces->syncSiteSetting($saved, $saved->value);
         }
-        if ($planned->item->key === 'setting:storefront.footer') {
+        if ($planned->item->key === Planner::FOOTER_ITEM) {
             BranchList::syncUsage(Cast::int($saved->getKey()), Cast::arr($saved->value)['factories'] ?? null);
         }
         if ($planned->item->key === 'setting:storefront.floating_contact') {

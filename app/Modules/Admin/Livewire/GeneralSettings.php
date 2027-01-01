@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
 use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
 use App\Modules\Admin\Support\GeneralSettingsStore;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
+use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -207,6 +208,8 @@ final class GeneralSettings extends Component
             $groupErrors[$group] = ($groupErrors[$group] ?? 0) + 1;
         }
 
+        $footer = app(SettingsRepository::class)->get('storefront', 'footer');
+
         $view = view('admin::livewire.general-settings', [
             'groupErrors' => $groupErrors,
             'form' => $form,
@@ -219,6 +222,8 @@ final class GeneralSettings extends Component
             'wards' => $wards,
             'zones' => $zones,
             'stamp' => $this->stampText(),
+            'places' => count(Cast::arr($footer['factories'] ?? null)),
+            'placesInFooter' => StorefrontChrome::hasFooter($footer),
         ]);
         $view->title(__('admin.gs.title'));
 

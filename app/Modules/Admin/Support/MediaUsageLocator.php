@@ -35,7 +35,7 @@ use Illuminate\Support\Collection;
  * (taxonomies.cover_media_id) and the site's four brand images (site_profiles: logo, logo on a dark
  * background, favicon, share image; role `brand`, kind `site`) and the site's branch and factory
  * pictures (mediables collection `branch`, written with the branch list; role `content`, kind
- * `site`, labelled "Chi nhánh / Nhà máy") and a floating-contact channel's own icon picture
+ * `site`, labelled "Địa điểm & chi nhánh") and a floating-contact channel's own icon picture
  * (mediables collection `contact_icon`, written on that screen's save; role `content`, kind `site`,
  * labelled with the screen's title "Nút liên hệ nổi") and the picture drawn under section headings
  * (mediables collection `heading_mask`, written with that setting; role `content`, kind `site`,

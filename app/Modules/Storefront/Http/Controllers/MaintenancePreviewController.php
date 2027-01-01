@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Http\Controllers;
 
+use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\Support\SiteMaintenance;
 use App\Modules\Storefront\Support\SiteStatePage;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -33,6 +34,8 @@ final readonly class MaintenancePreviewController
         $locale = $request->query('locale', $this->locale->default());
         abort_unless(is_string($locale) && $this->locale->isEnabled($locale), 404);
 
+        // the form a footer may hold is drawn switched off: nothing sent from here is a visitor's
+        PreviewMode::enable($request);
         $response = $this->page->maintenance($request, $this->maintenance->saved(), $this->maintenance->zone(), $locale, preview: true);
         $response->headers->add([
             'X-Robots-Tag' => 'noindex, nofollow',

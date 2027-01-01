@@ -63,6 +63,10 @@ export function jump() {
         return;
     }
     window.history.replaceState({ ...window.history.state, [JUMPED]: here() }, '');
+    go(place);
+}
+
+function go(place) {
     let pressed = false;
     let waited = 0;
     seek(document.body, () => {
@@ -99,6 +103,33 @@ export function jump() {
     });
 }
 
+// A screen opened from a place of another one names it: `data-jump-back="/admin/…#place"`. Who then goes to
+// that address by any way, the browser's Back included, returns to the place; any other screen forgets it.
+const BACK = 'bsJumpBack';
+
+function comeBack() {
+    const from = document.querySelector('[data-jump-back]')?.dataset.jumpBack ?? '';
+    let left = '';
+    try {
+        left = window.sessionStorage.getItem(BACK) ?? '';
+        if (from === '') {
+            window.sessionStorage.removeItem(BACK);
+        } else {
+            window.sessionStorage.setItem(BACK, from);
+        }
+    } catch {
+        return false; // no storage: the page opens as it always does
+    }
+    const [path, place] = left.split('#');
+    // a link that names a place of its own goes there; the address of a Back may still carry the one it came by
+    if (from !== '' || !place || path !== window.location.pathname || (window.location.hash !== '' && !returning)) {
+        return false;
+    }
+    go(name(place));
+
+    return true;
+}
+
 // Set while the browser is moving through history: the person returns to what they left, so nothing jumps.
 let returning = false;
 let firstLoad = true;
@@ -113,7 +144,7 @@ document.addEventListener('livewire:navigated', () => {
     // A visit by a link is a new arrival, also one to the address already open, where the entry and its state stay.
     const again = firstLoad && jumped();
     firstLoad = false;
-    if (!returning && !again) {
+    if (!comeBack() && !returning && !again) {
         jump();
     }
     // after the `hashchange` the same traversal may still fire

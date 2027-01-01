@@ -122,6 +122,8 @@ const ADMIN_HAND_BUILT_PARTS = [
     // coloured edge (why a block is missing, or what holds for this website), which the shared alert does not draw
     'settings/plan-usage.blade.php' => [0, 1, 0],
     'settings/partials/plan-usage-notice.blade.php' => [0, 1, 0],
+    // «Không có nơi nào khớp» under the search of the places, plain small text read out as the list empties
+    'settings/places.blade.php' => [0, 1, 0],
     // the line saying which role the clean-up list is kept to, with «Xem tất cả» in it that wraps under the
     // words on a phone (its board's .tv-clfl: plain text on a pale band, which the shared alert does not draw)
     'users/clean-up.blade.php' => [0, 1, 0],

@@ -127,6 +127,71 @@ function bsSetNav() {
     };
 }
 
+// The list of «Địa điểm & chi nhánh» (livewire/settings/places.blade.php): the box above a long list keeps the
+// rows whose words hold what is typed, and the server names what takes the focus after an action.
+// Alpine shows an element in the frame after the change that reveals it, and a hidden one takes no focus.
+const onceShown = (then) => (document.visibilityState === 'visible' ? window.requestAnimationFrame(then) : setTimeout(then));
+
+function bsPlaceList() {
+    return {
+        q: '',
+        turn: 0, // counts the server's redraws, so `none` is worked out again when rows came or went
+        unhook: null,
+        kept: new WeakMap(), // row → the search that last found it
+
+        init() {
+            this.unhook = window.Livewire?.hook('morphed', ({ el }) => {
+                if (el.contains(this.$root)) {
+                    this.turn++;
+                }
+            });
+        },
+
+        destroy() {
+            this.unhook?.();
+        },
+
+        // A row found stays for as long as the search is the same, also while its own words are being changed.
+        hit(el) {
+            const q = this.turn >= 0 ? fold(this.q) : ''; // worked out again after a redraw too
+            if (fold(el.dataset.find).includes(q)) {
+                this.kept.set(el, q);
+            } else if (this.kept.get(el) !== q) {
+                this.kept.delete(el);
+            }
+
+            return this.kept.get(el) === q;
+        },
+
+        get none() {
+            return this.turn >= 0 && fold(this.q) !== '' && ![...this.$root.querySelectorAll('[data-find]')].some((el) => this.hit(el));
+        },
+
+        // The first of the named controls that is shown and can be used (a row the search leaves out is hidden).
+        focusOn(ids) {
+            this.$nextTick(() => onceShown(() => {
+                const el = ids.map((id) => document.getElementById(id)).find((one) => one && !one.disabled && one.offsetParent !== null);
+                el?.focus();
+                el?.scrollIntoView({ block: 'nearest' });
+            }));
+        },
+
+        // The first field in error; the server opens its row when none is on the page.
+        firstError(asked) {
+            this.q = '';
+            this.$nextTick(() => onceShown(() => {
+                const el = this.$root.querySelector('[aria-invalid=true]');
+                if (el) {
+                    el.focus();
+                    el.scrollIntoView({ block: 'center' });
+                } else if (!asked) {
+                    this.$wire.showError();
+                }
+            }));
+        },
+    };
+}
+
 const syncList = () => {
     const on = window.location.hash === LIST_HASH && document.querySelector('[data-set-shell]') !== null;
     document.documentElement.toggleAttribute('data-set-list', on);
@@ -144,4 +209,5 @@ syncList();
 
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('bsSetNav', bsSetNav);
+    window.Alpine.data('bsPlaceList', bsPlaceList);
 });

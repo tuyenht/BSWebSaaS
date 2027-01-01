@@ -201,7 +201,7 @@ final readonly class FormSubmissionController
         }
 
         $confirmation = $form->successMessageFor(app()->getLocale()) ?? (string) __('forms.submit_success');
-        $back = back()->with('form_success', $confirmation)->with('form_success_key', $form->key);
+        $back = back()->with('form_success', $confirmation)->with('form_success_key', $request->sentName($form));
 
         // The files that did not come through (refused, over the count, not written, or past the
         // website's ceiling): the thank-you card says how many. A spam lead keeps none and is told nothing more.

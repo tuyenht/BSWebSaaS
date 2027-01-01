@@ -14,6 +14,7 @@ use App\Modules\Cms\Navigation\MenuLimits;
 use App\Modules\Cms\Support\BlockUsageIndex;
 use App\Modules\Cms\Support\MenuBlockPlaces;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Theming\MenuAreas;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -233,7 +234,7 @@ final readonly class MenuSelfCheck
     {
         $footer = $this->settings->get('storefront', 'footer');
 
-        return $footer === null || ($footer['columns_fallback'] ?? null) === 'primary';
+        return ! StorefrontChrome::hasFooter($footer) || ($footer['columns_fallback'] ?? null) === 'primary';
     }
 
     /**

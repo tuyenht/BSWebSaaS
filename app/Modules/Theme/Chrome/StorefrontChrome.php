@@ -41,6 +41,9 @@ final class StorefrontChrome
 
     public const int MAX_FOOTER_TEXT = 300;
 
+    /** In `storefront.footer`: the row only holds the website's places, its footer was never saved (hasFooter). */
+    public const string PLACES_ONLY = 'places_only';
+
     /** Breakpoints an item may appear from (xs = always). */
     private const array BREAKPOINTS = ['xs', 'sm', 'md', 'lg'];
 
@@ -267,13 +270,22 @@ final class StorefrontChrome
     }
 
     /**
+     * Whether the website has a footer of its own, so the rich one shows; with none, the classic one does.
+     * A row that only holds the website's places is none.
+     */
+    public static function hasFooter(mixed $raw): bool
+    {
+        return is_array($raw) && ($raw[self::PLACES_ONLY] ?? null) !== true;
+    }
+
+    /**
      * @param  mixed  $raw  the stored `storefront.footer` value (an array when set)
      * @param  list<string>  $mapHosts  hosts a map link may point at (empty = any web host)
      * @return array{about: string|null, region: string, columns_fallback: 'primary'|null, license_issuer: string|null, show_contact: bool, factories: list<array{title: string, area: int|null, name: string|null, address: string|null, map_url: string|null, directions_url: string|null}>, start_year: int|null, holder: string|null, credit: array{label: string, url: string|null}|null}|null
      */
     public static function footer(mixed $raw, string $locale, string $default, array $mapHosts = []): ?array
     {
-        if (! is_array($raw)) {
+        if (! is_array($raw) || ! self::hasFooter($raw)) {
             return null;
         }
 

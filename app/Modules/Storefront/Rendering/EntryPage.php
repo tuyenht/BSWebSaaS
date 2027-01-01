@@ -29,6 +29,7 @@ use App\Modules\Storefront\Support\SlotContext;
 use App\Modules\Storefront\Support\ThankYouPages;
 use App\Modules\Storefront\Support\TitleDisambiguator;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Rendering\PageFrame;
 use App\Modules\Theme\Rendering\PageRenderer;
 use App\Modules\Theme\Rendering\TemplateCatalog;
@@ -200,6 +201,10 @@ final readonly class EntryPage
                 $frame = PageFrame::withoutBeside($frame);
             }
             $extra['frame'] = $frame;
+            if ($frame['foot'] === 'none' && is_array($rowScripts = data_get($chrome, 'footerRows.scripts'))) {
+                // No footer, so none of the scripts its rows ask for, but those a large panel of the menu shares; what the page itself needs is added by PageRenderer.
+                $extra = array_diff_key($extra, array_diff_key($rowScripts, StorefrontChrome::panelScripts($chrome['menu'] ?? [])));
+            }
             $side = $frame['side'] !== 'none' && $frame['side_from'] === 'shared' ? $this->slots->blocks(['post_aside'], $locale, null) : [];
             ['body' => $body, 'slots' => $sideBlocks] = $expander->expand($body, $side, $locale);
             if ($frame['side'] !== 'none') {

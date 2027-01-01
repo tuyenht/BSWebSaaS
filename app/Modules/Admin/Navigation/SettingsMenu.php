@@ -28,6 +28,8 @@ use Illuminate\Support\Facades\Route;
  * (folded until opened), each item with its icon and its one-line description (the menu's search
  * also matches it). The member's own account («Tài khoản của tôi», with its «Bảo mật») is not
  * listed here: as on the board, the way in is the user-name menu in the top bar.
+ * A screen of its own under a section (`sub`: that section's key) has no line in the column: a search there
+ * shows it, also by the `words` people look for it with, and its section is marked while it is open.
  * The settings frame draws this list; the main menu's «Cài đặt» opens it through entryUrl().
  * Hiding an item is navigation only: every route carries its own `can:` check.
  */
@@ -41,7 +43,7 @@ final class SettingsMenu
      * the menu would leave it out, decided from the page and not from the request's route, which on
      * a Livewire round trip is the update endpoint.
      *
-     * @return list<array{key: string, label: string, fold: bool, items: list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool}>}>
+     * @return list<array{key: string, label: string, fold: bool, items: list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool, sub: string, words: string}>}>
      */
     public static function groups(string $active = ''): array
     {
@@ -54,7 +56,7 @@ final class SettingsMenu
      * Every section the member may open, in menu order, without the «Chưa cấu hình» dots (nothing read
      * past the rights): what the admin search matches its words against.
      *
-     * @return list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool}>
+     * @return list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool, sub: string, words: string}>
      */
     public static function sections(): array
     {
@@ -69,8 +71,8 @@ final class SettingsMenu
      * while the platform has no sender, Tích hợp & Theo dõi while no service is on with a valid code.
      * Each is read only when its item is in the menu.
      *
-     * @param  list<array{key: string, label: string, fold: bool, items: list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool}>}>  $groups
-     * @return list<array{key: string, label: string, fold: bool, items: list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool}>}>
+     * @param  list<array{key: string, label: string, fold: bool, items: list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool, sub: string, words: string}>}>  $groups
+     * @return list<array{key: string, label: string, fold: bool, items: list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool, sub: string, words: string}>}>
      */
     private static function markUnconfigured(array $groups): array
     {
@@ -144,7 +146,7 @@ final class SettingsMenu
     }
 
     /**
-     * @return list<array{key: string, label: string, fold: bool, items: list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool}>}>
+     * @return list<array{key: string, label: string, fold: bool, items: list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool, sub: string, words: string}>}>
      */
     private static function platform(): array
     {
@@ -164,7 +166,7 @@ final class SettingsMenu
     }
 
     /**
-     * @return list<array{key: string, label: string, fold: bool, items: list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool}>}>
+     * @return list<array{key: string, label: string, fold: bool, items: list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool, sub: string, words: string}>}>
      */
     private static function site(string $active): array
     {
@@ -191,6 +193,7 @@ final class SettingsMenu
 
         $groups[] = self::group('general', $manage ? [
             self::item('general', 'admin.settings.general', 'admin.gs.title', 'ri-information-2'),
+            self::item('places', 'admin.settings.places', 'admin.places.title', 'ri-building-4', sub: 'general'),
             $chrome ? self::item('chrome', 'admin.settings.chrome', 'admin.chrome.title', 'ri-layout-top-2') : null,
             self::item('appearance', 'admin.settings.appearance', 'admin.website_look', 'ri-palette'),
             self::item('admin-ui', 'admin.settings.admin-ui', 'admin.admin_ui', 'ri-layout-4'),
@@ -242,8 +245,8 @@ final class SettingsMenu
     }
 
     /**
-     * @param  list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool}|null>  $items
-     * @return array{key: string, label: string, fold: bool, items: list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool}>}
+     * @param  list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool, sub: string, words: string}|null>  $items
+     * @return array{key: string, label: string, fold: bool, items: list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool, sub: string, words: string}>}
      */
     private static function group(string $key, array $items, bool $fold = false): array
     {
@@ -253,9 +256,9 @@ final class SettingsMenu
     /**
      * An item whose route exists (a section not built on this install is left out).
      *
-     * @return array{key: string, route: string, label: string, icon: string, desc: string, dot: bool}|null
+     * @return array{key: string, route: string, label: string, icon: string, desc: string, dot: bool, sub: string, words: string}|null
      */
-    private static function item(string $key, string $route, string $labelKey, string $icon): ?array
+    private static function item(string $key, string $route, string $labelKey, string $icon, string $sub = ''): ?array
     {
         if (! Route::has($route)) {
             return null;
@@ -268,6 +271,8 @@ final class SettingsMenu
             'icon' => $icon,
             'desc' => Lang::has('admin.set.sd.'.$key) ? __('admin.set.sd.'.$key) : '',
             'dot' => false,
+            'sub' => $sub,
+            'words' => Lang::has('admin.set.kw.'.$key) ? __('admin.set.kw.'.$key) : '',
         ];
     }
 }
