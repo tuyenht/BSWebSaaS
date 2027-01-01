@@ -58,6 +58,16 @@ enum AiTask: string
         };
     }
 
+    /**
+     * Whether a part of this job runs inside a web request, whose worker waits for it (AiGateway::acquire() then
+     * takes one of the WaitingPlaces): translations and the search title suggestion do; writing, editing and
+     * checking a text and learning a manner run on the queue. A job nothing runs yet counts as one that waits.
+     */
+    public function waitsInRequest(): bool
+    {
+        return ! in_array($this, [self::WritePost, self::Rewrite, self::Check, self::LearnVoice], true);
+    }
+
     /** Whether a part of this job may cost the customer nothing: a post's titles, the question of a check, a website's manner. */
     public function mayBeFree(): bool
     {
