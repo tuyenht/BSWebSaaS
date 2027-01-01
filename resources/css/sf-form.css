@@ -1020,8 +1020,16 @@
 .sf-bmap__tabs--many {
     grid-auto-flow: row;
     grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+    /* Every row as tall as its longest name: the capped height would otherwise press the rows into each other. */
+    grid-auto-rows: max-content;
     max-height: 14rem;
     overflow-y: auto;
+}
+
+@media (min-width: 640px) {
+    .sf-bmap__tabs--many {
+        grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+    }
 }
 
 /* The chooser, the card's address lines and the copy button are printed hidden: the display above must not win. */
