@@ -440,7 +440,9 @@ final readonly class DraftRound
             // measured with every row in it: the longest it can be
             'rows_cut' => array_column($rows, 'position'),
         ];
-        $ender = $ended === null ? null : array_search($ended->value, $codes, true);
+        // the items behind a lost connection carry its code too: the one that failed says more
+        $enders = $ended === null ? [] : array_keys($codes, $ended->value, true);
+        $ender = array_find($enders, static fn (int $place): bool => $rows[$place]['outcome'] === ImportOutcome::Failed->value) ?? $enders[0] ?? null;
         $ranks = [];
         foreach ($rows as $place => $row) {
             $ranks[] = [$row['outcome'] === ImportOutcome::Created->value ? 0 : ($place === $ender ? 1 : 2), $place];

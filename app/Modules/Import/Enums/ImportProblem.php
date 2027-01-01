@@ -83,9 +83,9 @@ enum ImportProblem: string
      */
     case NotReached = 'not_reached';
 
-    /** The database connection dropped while this item was written. */
+    /** The database connection dropped while this item, or one before it in the same call, was written. */
     case ConnectionLost = 'connection_lost';
 
-    /** A problem on our side, logged. */
+    /** A problem on our side, logged, or a category that was still being moved; the same call may work later. */
     case Fault = 'fault';
 }
