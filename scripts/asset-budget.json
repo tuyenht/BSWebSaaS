@@ -10,7 +10,7 @@
     },
     "resources/css/admin-builder.css": {
       "js": 0,
-      "css": 8378
+      "css": 8576
     },
     "resources/css/admin-website-look.css": {
       "js": 0,
@@ -125,7 +125,7 @@
       "css": 3325
     },
     "resources/js/app.js": {
-      "js": 45834,
+      "js": 45902,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -323,7 +323,7 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 27595,
+      "js": 28410,
       "css": 0
     },
     "resources/js/sf-builder-add.js": {

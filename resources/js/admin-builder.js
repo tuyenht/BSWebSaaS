@@ -452,12 +452,17 @@ function markWith(panel, i, pick, still) {
 // «Hoàn tác» / «Làm lại» (board 27 undo/redo, .slice(-50)): the layouts the person went through, in the
 // browser only. A step is { json, v, sel }: the layout as the editor holds it (JSON), the server's
 // version of it (layoutVersion, never compared as text: the server counts) and the block chosen with
-// it. `now` is the layout on screen; going back or forward puts `now` on the other side. At most 50
+// it; on a page also `frame`, its «Khung trang» (JSON, frameOf). A step without one leaves the frame alone. `now` is the layout on screen; going back or forward puts `now` on the other side. At most 50
 // steps back and 16 MB of layouts in all (the oldest go first); a new change drops the steps forward.
 export const STEPS = 50;
 export const BYTES = 16 * 1024 * 1024;
 
 const weight = (step) => step.json.length * 2;
+
+// the «Khung trang» the editor holds, as text; null where there is none (a post: the server's empty list)
+export function frameOf(frame) {
+    return frame && typeof frame === 'object' && !Array.isArray(frame) ? JSON.stringify(frame) : null;
+}
 
 export function history(now, epoch) {
     return { past: [], future: [], now, epoch };
@@ -1367,9 +1372,10 @@ export function builder(cfg) {
             }
         },
 
-        // what the frame is sent for the blocks as they are now (the language, the title, the blocks)
+        // what the frame is sent for the blocks as they are now (the language, the page's «Khung trang»,
+        // the title, the blocks: last, where drawnWith reads them back)
         printNow(blocks = this.blocksNow()) {
-            return `${this.$wire.locale}\n${this.$wire.title}\n${JSON.stringify(blocks)}`;
+            return `${this.$wire.locale}\n${frameOf(this.$wire.pageFrame) ?? ''}\n${this.$wire.title}\n${JSON.stringify(blocks)}`;
         },
 
         // an update that left the blocks as they were: the page on screen (or the one on its way) still
@@ -1545,6 +1551,7 @@ export function builder(cfg) {
             form.elements.locale.value = this.$wire.locale;
             form.elements.title.value = this.$wire.title;
             form.elements.blocks.value = JSON.stringify(blocks);
+            form.elements.frame.value = frameOf(this.$wire.pageFrame) ?? '';
             form.elements.nonce.value = nonce;
             form.target = 'pb-frame-' + slot;
             // where the page was: the frame's script scrolls back there before it says ready
@@ -2248,7 +2255,7 @@ export function builder(cfg) {
                 if (this.hist) {
                     this.itemReset(); // another layout altogether
                 }
-                this.hist = history({ json: this.snapNow(), v, sel: this.sel }, w.layoutEpoch);
+                this.hist = history({ json: this.snapNow(), frame: frameOf(w.pageFrame), v, sel: this.sel }, w.layoutEpoch);
 
                 return;
             }
@@ -2256,13 +2263,14 @@ export function builder(cfg) {
                 return;
             }
             const json = this.snapNow();
-            if (json === this.hist.now.json) {
+            const frame = frameOf(w.pageFrame);
+            if (json === this.hist.now.json && frame === (this.hist.now.frame ?? null)) {
                 // the same layout again (words typed, saved by itself meanwhile, then taken back): no step
                 this.hist.now = { ...this.hist.now, v };
 
                 return;
             }
-            record(this.hist, { json, v, sel: this.sel });
+            record(this.hist, { json, frame, v, sel: this.sel });
         },
 
         // every update of the editor on its way has landed (or failed)
@@ -2339,7 +2347,7 @@ export function builder(cfg) {
                 let failed = null;
                 this.restoring = true;
                 try {
-                    v = await this.$wire.restoreLayout(to.json, base);
+                    v = await this.$wire.restoreLayout(to.json, base, to.frame ?? null);
                 } catch (err) {
                     v = null;
                     failed = err ?? {};

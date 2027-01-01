@@ -1782,6 +1782,111 @@ body.sorting .pb-rows__end {
     color: var(--color-danger-text);
 }
 
+/* «Khung trang» of a page (builder/frame-card): the six picture choices, then each part on its own */
+.pb-fr__tag {
+    margin-inline-start: auto;
+    padding: 2px 8px;
+    border-radius: 1rem;
+    background: var(--color-surface-hover);
+    font-size: var(--text-caption);
+    font-weight: 600;
+    color: var(--color-text);
+}
+
+.pb-fr__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(6.5rem + var(--user-text-boost) * 6)), 1fr));
+    gap: 8px;
+}
+
+.pb-fr__c {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 8px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 8px;
+    background: var(--color-surface);
+    font-size: var(--text-caption);
+    line-height: 1.35;
+    text-align: start;
+    color: var(--color-text-muted);
+    overflow-wrap: anywhere;
+
+    & b {
+        font-size: var(--text-small);
+        color: var(--color-text-strong);
+    }
+
+    &:not(:disabled):hover {
+        background: var(--color-surface-hover);
+    }
+
+    &[aria-pressed='true'] {
+        border-color: var(--color-primary-text);
+        background: var(--color-primary-soft);
+        box-shadow: 0 0 0 1px var(--color-primary-text);
+    }
+
+    &:disabled {
+        background: var(--color-surface-hover);
+        cursor: not-allowed;
+    }
+}
+
+.pb-fr__pic {
+    display: block;
+    width: 100%;
+    max-height: 4.5rem;
+    aspect-ratio: 64 / 48;
+
+    & .pg {
+        fill: var(--color-surface);
+        stroke: var(--color-border-strong);
+    }
+
+    & .pg0 {
+        fill: var(--color-surface);
+    }
+
+    & .ac {
+        fill: var(--color-primary-text);
+    }
+
+    & .ln {
+        fill: var(--color-border-input);
+    }
+
+    & .ph {
+        fill: var(--color-track);
+    }
+}
+
+.pb-fr__more {
+    width: 100%;
+    justify-content: space-between;
+    margin-top: 10px;
+}
+
+.pb-fr__rows {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+.pb-fr__link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: var(--spacing-hit);
+    margin-top: 4px;
+    font-size: var(--text-small);
+    font-weight: 600;
+    color: var(--color-primary-text);
+}
+
 .pb-pick {
     display: flex;
     flex-direction: column;
