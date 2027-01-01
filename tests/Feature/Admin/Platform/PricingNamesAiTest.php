@@ -25,12 +25,14 @@ use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\AiUsageMeter;
 use App\Modules\Shared\Ai\TranslationContext;
 use App\Modules\Shared\Contracts\TextTranslator;
+use App\Modules\Shared\Events\AiDailyCeilingReached;
 use App\Modules\Tenancy\Actions\SavePlan;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Features\SupportTesting\Testable;
@@ -448,7 +450,11 @@ it('records the channel and the stored key of the call, at that channel\'s price
         expect(PlanTextsAiRun::available())->toBeTrue();
         DB::table('ai_provider_keys')->update(['status' => 'off']);
     }
+    // a ceiling this one call reaches: the operator hears of it, for every later call is refused
+    $provider->forceFill(['daily_budget_micro_usd' => 1_500])->save();
+    Event::fake([AiDailyCeilingReached::class]);
     $done = $run->run($staff, ['p' => ['name' => 'Cơ bản', 'fit' => '', 'benefits' => []]], 'en');
+    Event::assertDispatchedTimes(AiDailyCeilingReached::class, $case === 'answered' ? 1 : 0);
 
     $admin = DB::connection('pgsql_admin');
     expect($channel->id)->not->toBeIn([$provider->id, $key->id]);

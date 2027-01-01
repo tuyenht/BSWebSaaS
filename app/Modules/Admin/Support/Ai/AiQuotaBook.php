@@ -33,6 +33,8 @@ use Throwable;
  * can live for minutes, and an allowance raised meanwhile must pay the part before any credit lot does,
  * while a part started inside the allowance is charged in full even if the allowance dropped or the
  * website went to the trash meanwhile (as before credit lots).
+ * A cost of a provider with a daily ceiling may bring it near or to it: the operator is told
+ * (AiProviderSpend::recorded()) after the commit. While no ceiling is entered nothing is asked for it.
  * Holds no state.
  */
 final readonly class AiQuotaBook implements AiUsageBook
@@ -85,7 +87,7 @@ final readonly class AiQuotaBook implements AiUsageBook
     ): ?int {
         $user = $hold->userId ?? Auth::id();
         try {
-            return $this->ledger->settle(new AiAttempt(
+            $used = $this->ledger->settle(new AiAttempt(
                 ulid: Str::upper($attemptUlid),
                 requestUlid: Str::upper($hold->ulid),
                 attempt: 1,
@@ -107,6 +109,9 @@ final readonly class AiQuotaBook implements AiUsageBook
                 latencyMs: $latencyMs,
                 userId: is_int($user) ? $user : null,
             ))->used;
+            AiProviderSpend::recorded($channelId, $keyId, $costMicroUsd);
+
+            return $used;
         } catch (AiUsageRefused $e) {
             if ($e->reason === 'expired' || $e->reason === 'quota') {
                 return null;

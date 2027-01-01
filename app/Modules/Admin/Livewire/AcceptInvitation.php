@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
@@ -39,6 +40,7 @@ use Livewire\Component;
 #[Layout('admin::layouts.auth')]
 final class AcceptInvitation extends Component
 {
+    use FocusesAuthField;
     use SwitchesLocale;
 
     #[Locked]
@@ -82,7 +84,7 @@ final class AcceptInvitation extends Component
 
     public function createAccount(): mixed
     {
-        $this->validate([
+        $this->validateOrFocus([
             'name' => ['required', 'string', 'max:120'],
             'password' => ['required', 'confirmed', PasswordRule::defaults()],
         ]);
