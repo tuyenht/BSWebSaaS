@@ -75,7 +75,7 @@
                 };
                 $nudgePasskey = $offerKind === 'pk';
             @endphp
-            <div class="auth-step-ok auth-step-ok--tight">
+            <div class="auth-step-ok auth-step-ok--tight" role="status">
                 <x-bs-admin::icon name="ri-checkbox-circle-line" />
                 <strong>{{ __('auth.step2_done') }}</strong>
             </div>

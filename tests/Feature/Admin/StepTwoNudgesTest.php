@@ -144,6 +144,7 @@ it('stops saying how to pass the step once the step is passed', function (string
     // passed: the reminder, then «opening the admin», both without a line that still asks for a code
     ($by === 'app' ? ndPassApp($user, $secret) : ndPassEmail($user))
         ->assertSet('phase', 'offer')
+        ->assertSeeHtml('class="auth-step-ok auth-step-ok--tight" role="status"')
         ->assertSee(__('auth.step2_done'))
         ->assertDontSeeHtml('class="auth-step-sub"')
         ->call('offerLater')
@@ -153,6 +154,21 @@ it('stops saying how to pass the step once the step is passed', function (string
         ->assertSee(__('auth.step2_opening'))
         ->assertDontSeeHtml('class="auth-step-sub"');
 })->with(['app', 'email']);
+
+it('goes back to the sign-in page when the emailed step is drawn after its first step ran out', function (): void {
+    $user = ndSiteMember(User::factory()->create());
+    ndStage($user);
+    app(Tenancy::class)->enter(1, function (): void {
+        $page = Livewire::test(EmailOtpChallenge::class)->assertSet('phase', 'code')->assertNoRedirect();
+        $page->dispatch('auth-locale', code: 'vi')->assertNoRedirect();
+
+        $this->travel(16)->minutes();
+
+        // switching the language only draws the page again: there is no member left to name on it
+        $page->dispatch('auth-locale', code: 'en')->assertRedirect(route('admin.login'));
+        expect(session('locale'))->toBe('en');
+    });
+});
 
 it('hands the reminder that stays on screen the form token of the new session', function (string $by): void {
     session()->regenerateToken();
