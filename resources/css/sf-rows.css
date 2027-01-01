@@ -80,7 +80,6 @@
 }
 
 .sf-rw__name {
-    font-family: var(--font-heading, inherit);
     font-size: 1.25rem;
     font-weight: 700;
     line-height: 1.25;
@@ -447,7 +446,7 @@
     text-decoration: underline;
 }
 
-@media (pointer: coarse) {
+@media (any-pointer: coarse) {
     .sf-rw__link,
     .sf-rw__lang,
     .sf-rw__phone,
