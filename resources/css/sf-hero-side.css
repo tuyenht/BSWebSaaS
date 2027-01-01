@@ -100,6 +100,11 @@
     flex: 1 1 auto;
 }
 
+/* A short list stands at the top of its column: its rows share no height left over. */
+.sf-hc__list:not(:has(> :nth-child(6))) > .sf-hc__row {
+    flex: none;
+}
+
 .sf-hc__row + .sf-hc__row {
     border-top: 1px solid color-mix(in srgb, var(--color-text-strong) 7%, var(--color-surface));
 }

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Builder;
 
+use App\Modules\Admin\Support\LangBar;
 use App\Modules\Cms\Models\Menu;
+use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
@@ -15,7 +17,7 @@ use Illuminate\Support\Facades\Gate;
 /**
  * The list beside the home slider, as its form asks for it: which of the block's fields its source uses, the
  * website's menus to pick one from by name (saved as the menu's ulid), and the screen where the chosen list is
- * kept. Registered scoped (AdminServiceProvider): one query per request, and only for a list from a menu.
+ * kept. Registered scoped (AdminServiceProvider): two queries per request, and only for a list from a menu.
  */
 final class SliderListPicker
 {
@@ -24,7 +26,7 @@ final class SliderListPicker
     /** The read is bounded. */
     public const int LIMIT = 100;
 
-    /** @var array<string, list<array{key: string, name: string, items: int}>> */
+    /** @var array<int|string, list<array{key: string, name: string, items: int, langs: list<string>}>> */
     private array $memo = [];
 
     public function __construct(private readonly CurrentSite $current, private readonly Entitlement $entitlement) {}
@@ -52,10 +54,11 @@ final class SliderListPicker
 
     /**
      * The website's menus, up to LIMIT, plus those the sliders of $blocks show: a chosen menu is never missing
-     * for being past the limit. `items` counts the top level.
+     * for being past the limit. `items` counts the top level; `langs` names the languages a menu is shown in, only on
+     * a website whose menus serve more than one (each language has its own «Menu chính»).
      *
      * @param  array<array-key, mixed>  $blocks
-     * @return list<array{key: string, name: string, items: int}>
+     * @return list<array{key: string, name: string, items: int, langs: list<string>}>
      */
     public function menus(array $blocks = []): array
     {
@@ -67,28 +70,44 @@ final class SliderListPicker
                 $chosen[] = $key;
             }
         }
-        $chosen = array_values(array_unique($chosen));
-        sort($chosen);
-        $memo = $this->current->id().'|'.implode(',', $chosen);
-        if (isset($this->memo[$memo])) {
-            return $this->memo[$memo];
+        $site = $this->current->id();
+        $options = $this->memo[$site] ??= $this->read([]);
+        // one read for the request; another only for a chosen menu past the limit
+        $past = count($options) < self::LIMIT ? [] : array_values(array_diff(array_unique($chosen), array_column($options, 'key')));
+        if ($past !== []) {
+            $options = $this->memo[$site] = [...$options, ...$this->read($past)];
         }
 
+        return $this->several($options) ? $options : array_map(static fn (array $menu): array => [...$menu, 'langs' => []], $options);
+    }
+
+    /**
+     * The first LIMIT menus, or just those named, each with the languages it is assigned to.
+     *
+     * @param  list<string>  $ulids
+     * @return list<array{key: string, name: string, items: int, langs: list<string>}>
+     */
+    private function read(array $ulids): array
+    {
         $query = Menu::query()->select(['id', 'ulid', 'name', 'site_id'])
             ->withCount(['items' => static fn (Builder $items) => $items->whereNull('parent_id')])
             ->orderBy('id');
-        $menus = (clone $query)->limit(self::LIMIT)->get();
-        $past = array_values(array_diff($chosen, Cast::strings($menus->pluck('ulid')->all())));
-        if ($past !== [] && $menus->count() === self::LIMIT) {
-            $menus = $menus->concat($query->whereIn('ulid', $past)->get());
-        }
+        $menus = $ulids === [] ? $query->limit(self::LIMIT)->get() : $query->whereIn('ulid', $ulids)->get();
+        $shown = MenuAssignment::query()->whereIn('menu_id', $menus->pluck('id')->all())
+            ->select(['menu_id', 'locale'])->distinct()->orderBy('locale')->get()->groupBy('menu_id');
 
-        $options = [];
-        foreach ($menus as $menu) {
-            $options[] = ['key' => $menu->ulid, 'name' => $menu->name, 'items' => Cast::int($menu->getAttribute('items_count'))];
-        }
+        return array_values($menus->map(static fn (Menu $menu): array => [
+            'key' => $menu->ulid,
+            'name' => $menu->name,
+            'items' => Cast::int($menu->getAttribute('items_count')),
+            'langs' => array_map(LangBar::name(...), Cast::strings($shown->get($menu->id)?->pluck('locale')->all() ?? [])),
+        ])->all());
+    }
 
-        return $this->memo[$memo] = $options;
+    /** @param  list<array{key: string, name: string, items: int, langs: list<string>}>  $menus */
+    private function several(array $menus): bool
+    {
+        return count(array_unique(array_merge(...array_column($menus, 'langs')))) > 1;
     }
 
     /**

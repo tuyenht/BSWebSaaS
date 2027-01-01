@@ -92,7 +92,7 @@
        "slides": [
         {
          "image_url": {
-          "media": "sl-s1"
+          "media": "hero-1"
          },
          "heading": "GIẢI PHÁP TRỌN GÓI CHO DOANH NGHIỆP",
          "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng.",
@@ -103,7 +103,7 @@
         },
         {
          "image_url": {
-          "media": "sl-s2"
+          "media": "about-letter"
          },
          "heading": "SẢN PHẨM & DỊCH VỤ CHẤT LƯỢNG",
          "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng.",
@@ -114,7 +114,7 @@
         },
         {
          "image_url": {
-          "media": "sl-s3"
+          "media": "factory-2"
          },
          "heading": "CAM KẾT CHẤT LƯỢNG",
          "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi.",
@@ -148,7 +148,7 @@
        "slides": [
         {
          "image_url": {
-          "media": "sl-s1"
+          "media": "hero-1"
          },
          "heading": "GIẢI PHÁP TRỌN GÓI CHO DOANH NGHIỆP",
          "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng.",
@@ -159,7 +159,7 @@
         },
         {
          "image_url": {
-          "media": "sl-s2"
+          "media": "about-letter"
          },
          "heading": "SẢN PHẨM & DỊCH VỤ CHẤT LƯỢNG",
          "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng.",
@@ -170,7 +170,7 @@
         },
         {
          "image_url": {
-          "media": "sl-s3"
+          "media": "factory-2"
          },
          "heading": "CAM KẾT CHẤT LƯỢNG",
          "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi.",
@@ -188,13 +188,13 @@
        "ads": [
         {
          "image_url": {
-          "media": "sl-s2"
+          "media": "cad-1"
          },
          "url": "/san-pham"
         },
         {
          "image_url": {
-          "media": "sl-s3"
+          "media": "inspect-1"
          },
          "url": "/lien-he"
         }

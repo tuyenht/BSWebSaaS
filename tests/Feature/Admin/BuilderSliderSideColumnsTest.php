@@ -4,13 +4,18 @@ use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\FieldGroups;
 use App\Modules\Admin\Support\Builder\LookRows;
 use App\Modules\Admin\Support\Builder\PageTemplateLibrary;
+use App\Modules\Admin\Support\Builder\SliderListPicker;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Menu;
+use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -46,7 +51,7 @@ function sideBuilder(array $props, array $extra = []): Testable
 
 function sideMenu(string $name): Menu
 {
-    return Menu::query()->create(['handle' => 'm-'.md5($name), 'name' => $name, 'locales' => null]);
+    return Menu::query()->create(['handle' => 'm-'.Str::lower((string) Str::ulid()), 'name' => $name, 'locales' => null]);
 }
 
 /** @return array<string, array{label: string, summary: string, props: list<string>}> */
@@ -88,6 +93,19 @@ it('offers the side and the small pictures on «Trình bày» only with a list t
     'a menu' => [['cat_from' => 'menu'], ['cat_side']],
 ]);
 
+it('saves the side and the small pictures chosen on «Trình bày»', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        sideBuilder(['cat_from' => 'cats'])
+            ->call('setBlockChoice', 0, 'cat_side', 'right')
+            ->assertSet('blocks.0.props.cat_side', 'right')
+            ->call('setBlockChoice', 0, 'cat_icon', 'no')
+            ->assertSet('blocks.0.props.cat_icon', 'no')
+            ->call('setBlockChoice', 0, 'cat_side', 'middle')
+            ->assertSet('blocks.0.props.cat_side', 'right')
+            ->call('save')->assertHasNoErrors();
+    });
+});
+
 it('keeps an older slider as it was saved, and shows «Không hiện» as chosen', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $c = sideBuilder([]);
@@ -104,6 +122,22 @@ it('picks a menu of this website by name and saves its ulid', function (): void 
         $menu = sideMenu('Trình đơn chọn');
         $c = sideBuilder(['cat_from' => 'menu']);
         $c->assertSee('Trình đơn chọn')->set('blocks.0.props.cat_menu', $menu->ulid)->call('save')->assertHasNoErrors();
+    });
+});
+
+it('tells two menus of the same name apart by their language', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        MenuAssignment::query()->delete();
+        $vi = sideMenu('Menu chính');
+        $en = sideMenu('Menu chính');
+        $langs = static fn (): array => array_column((new SliderListPicker(app(CurrentSite::class), app(Entitlement::class)))->menus(), 'langs', 'key');
+
+        MenuAssignment::query()->create(['region_key' => 'primary', 'locale' => 'vi', 'menu_id' => $vi->id]);
+        expect($langs()[$vi->ulid])->toBe([]); // one language: nothing to tell apart
+
+        MenuAssignment::query()->create(['region_key' => 'primary', 'locale' => 'en', 'menu_id' => $en->id]);
+        MenuAssignment::query()->create(['region_key' => 'footer', 'locale' => 'en', 'menu_id' => $en->id]);
+        expect($langs()[$vi->ulid])->toBe(['Tiếng Việt'])->and($langs()[$en->ulid])->toBe(['Tiếng Anh']);
     });
 });
 

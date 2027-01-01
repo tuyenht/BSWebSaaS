@@ -1,4 +1,4 @@
-{{-- The menu listed beside the home slider (board 27): picked by name from the website's menus, saved as the menu's
+{{-- The menu listed beside the home slider (board 27): picked by name (and language, where the website has several) from the website's menus, saved as the menu's
      ulid. One that is gone says so, and its value stays until another is chosen. Takes $i, $block, $blocks and
      $idp from block-form. --}}
 @php
@@ -14,7 +14,7 @@
             <input type="radio" name="{{ $mpId }}-choice" value="{{ $mpMenu['key'] }}" wire:model.live="blocks.{{ $i }}.props.cat_menu" class="tick-box">
             <span class="flex min-w-0 flex-col [overflow-wrap:anywhere]">
                 <span class="text-body font-semibold text-text-strong">{{ $mpMenu['name'] }}</span>
-                <span class="text-caption text-text-muted">{{ __('entries.grp.n_items', ['n' => $mpMenu['items']]) }}</span>
+                <span class="text-caption text-text-muted">{{ implode(' · ', [__('entries.grp.n_items', ['n' => $mpMenu['items']]), ...$mpMenu['langs']]) }}</span>
             </span>
         </label>
     @endforeach
