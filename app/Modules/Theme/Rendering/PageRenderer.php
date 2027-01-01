@@ -42,17 +42,21 @@ final readonly class PageRenderer
     ) {}
 
     /**
-     * The page scripts a list of blocks drawn outside the page body needs (a menu's large panel): the
-     * same checks the body's own scripts go through, as the view flags the head reads. Blocks drawn
-     * there never move, so the scroll-in script is not one of them.
+     * The page scripts a list of blocks drawn outside the page body needs (a menu's large panel, a footer's
+     * row): the same checks the body's own scripts go through, as the view flags the head reads. Blocks
+     * drawn there never move, so the scroll-in script is not one of them. $html: what they drew, for the
+     * photo viewer.
      *
      * @param  array<string, mixed>  $body
      * @return array<string, true>
      */
-    public function scriptFlags(array $body): array
+    public function scriptFlags(array $body, string $html = ''): array
     {
         $body = HiddenBlocks::body($body);
         $flags = [];
+        if (self::zooms($html)) {
+            $flags['viewerScript'] = true;
+        }
         if ((self::sliderHints($body, null, $this->media)['sliderScript'] ?? false) || self::hasRails($body)) {
             $flags['sliderScript'] = true;
         }

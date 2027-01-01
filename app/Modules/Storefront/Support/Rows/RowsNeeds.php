@@ -20,15 +20,27 @@ final readonly class RowsNeeds
      * @param  list<string>  $pictures  media ulids, in upper case
      * @param  list<string>  $pages  the ulids of the pages opened by a button, a link or a picture
      * @param  list<string>  $files  the media ulids of the files they open, in upper case
+     * @param  array<string, string>  $blocks  item id → the ulid of the shared block it shows
+     * @param  array<string, string>  $forms  item id → the ulid of the form it shows
      */
-    private function __construct(public array $menus, public array $pictures, public array $pages, public array $files) {}
+    private function __construct(public array $menus, public array $pictures, public array $pages, public array $files, public array $blocks, public array $forms) {}
 
     public static function of(?ChromeRows ...$parts): self
     {
-        $menus = $pictures = $pages = $files = [];
+        $menus = $pictures = $pages = $files = $blocks = $forms = [];
+        foreach ($parts as $part) {
+            $policies = $part->copyright->links ?? '';
+            if ($policies !== '') {
+                $menus[] = $policies;
+            }
+        }
         foreach (self::items(...$parts) as $item) {
             if ($item->type === ItemType::Menu) {
                 $menus[] = $item->pick;
+            } elseif ($item->type === ItemType::Block) {
+                $blocks[$item->id] = $item->pick;
+            } elseif ($item->type === ItemType::Form) {
+                $forms[$item->id] = $item->pick;
             }
             foreach ($item->pics as $picture) {
                 $pictures[] = strtoupper($picture);
@@ -43,7 +55,9 @@ final readonly class RowsNeeds
             }
         }
 
-        return new self(...array_map(static fn (array $list): array => array_values(array_unique($list)), [$menus, $pictures, $pages, $files]));
+        [$menus, $pictures, $pages, $files] = array_map(static fn (array $list): array => array_values(array_unique($list)), [$menus, $pictures, $pages, $files]);
+
+        return new self($menus, $pictures, $pages, $files, $blocks, $forms);
     }
 
     /** @return list<ChromeItem> */

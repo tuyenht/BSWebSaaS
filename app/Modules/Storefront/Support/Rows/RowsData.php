@@ -27,7 +27,7 @@ final readonly class RowsData
      * @param  array<string, string>  $files  media ulid → the file's address
      * @param  array<string, array{src: string, srcset: string|null, width: int|null, height: int|null}>  $pictures  by media ulid, in upper case
      */
-    public function __construct(public array $pages = [], public array $files = [], public array $pictures = []) {}
+    public function __construct(public array $pages = [], public array $files = [], public array $pictures = [], public RowsBlocks $blocks = new RowsBlocks) {}
 
     public static function load(RowsNeeds $needs, string $locale): self
     {
@@ -35,6 +35,7 @@ final readonly class RowsData
             $needs->pages === [] ? [] : app(PageLinks::class)->paths($needs->pages, $locale),
             $needs->files === [] ? [] : app(MediaLibraryUrls::class)->fileRefUrls($needs->files, ButtonLink::DOCUMENT_MIMES),
             $needs->pictures === [] ? [] : self::pictures($needs->pictures),
+            RowsBlocks::draw($needs->blocks, $needs->forms, $locale),
         );
     }
 

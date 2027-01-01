@@ -258,6 +258,7 @@ it('has every storefront corner follow the choice, or says why it does not', fun
         'sf-product .product-toc__arrow' => $circle,
         'sf-rail .sf-rail__btn::before' => $circle,
         'sf-rail .sf-rail__dots > span' => 'a slider dot',
+        'sf-rows .sf-rw__btn--pill' => 'the round look the editor chose for this button',
         'sf-rows .sf-rw__lang img' => $mark,
         'sf-rows .sf-rw__phones--btn > li > .sf-rw__phone, .sf-rw__phones--btn summary.sf-rw__phone' => 'the "pill" look the editor chose for the phone numbers',
         'sf-search .sf-ssug__bar' => $mark,

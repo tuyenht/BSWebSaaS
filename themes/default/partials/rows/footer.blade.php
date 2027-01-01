@@ -5,7 +5,7 @@
     rows.items.<kind>; `dev` hides one (or a cell, or a row) from the other screens. $rwKind: the kind
     of page the footer closes, for footers that differ by page.
 --}}
-<footer class="sf-rw-foot" role="contentinfo">
+<footer class="sf-rw__foot" role="contentinfo">
 @foreach ($footerRows['rows'] as $rwRow)
 <div class="sf-rw sf-rw--{{ $rwRow['height'] }} sf-rw--titles-{{ $rwRow['titles'] }}{{ $rwRow['dev'] !== 'all' ? ' sf-rw__dev--'.$rwRow['dev'] : '' }}" style="{{ $rwRow['style'] }}">
     <div class="sf-container sf-rw__cols{{ $rwRow['bar'] ? ' sf-rw__cols--bar' : '' }}" style="{{ $rwRow['layout'] }}">

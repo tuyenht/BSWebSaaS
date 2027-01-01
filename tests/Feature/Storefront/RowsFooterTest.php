@@ -1,10 +1,16 @@
 <?php
 
+use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
+use App\Modules\Cms\Models\MenuItemTranslation;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Models\FormField;
 use App\Modules\Media\Models\Media;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
@@ -16,7 +22,10 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\Rows\RowTemplates;
 use App\Modules\Theme\Chrome\Rows\SiteFacts;
 use App\Modules\Theme\Chrome\Rows\TemplateFitter;
+use Illuminate\Foundation\Vite;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\HtmlString;
 use Tests\Fixtures\StorefrontCards;
 
 /*
@@ -140,7 +149,7 @@ it('prints every ready-made footer on a website that has much to show', function
     rfSave($site['id'], rfTemplate($key, $site, true));
     $html = rfFooter($site['host']);
 
-    expect($html)->toStartWith('<footer class="sf-rw-foot" role="contentinfo">')
+    expect($html)->toStartWith('<footer class="sf-rw__foot" role="contentinfo">')
         ->toContain('sf-rw__last')->toContain('Bản quyền © 2010 - '.now()->year.' thuộc về <strong>Xưởng Mẫu</strong>')
         ->toContain('0100000001')
         ->not->toMatch('~<div class="sf-rw__(cell|item)[^"]*"></div>~')
@@ -261,7 +270,7 @@ it('prints the last line alone for a footer saved with no rows', function (): vo
     $site = rfSite('khong-hang.platform.test');
     rfSave($site['id'], []);
 
-    expect(rfFooter($site['host']))->toStartWith('<footer class="sf-rw-foot" role="contentinfo"><div class="sf-rw sf-rw__last"');
+    expect(rfFooter($site['host']))->toStartWith('<footer class="sf-rw__foot" role="contentinfo"><div class="sf-rw sf-rw__last"');
 });
 
 it('speaks the page’s language, and each website its own', function (): void {
@@ -295,4 +304,314 @@ it('reads each kind of thing once, however many items point at it', function ():
     $plain = $count([rfRow([[$text]])]);
     expect($count([rfRow([[$page, $page, $picture(0), $picture(1)], [['t' => 'contact'], ['t' => 'social'], ['t' => 'branch'], ['t' => 'lang']]])]))->toBe($plain + 2);
     expect($count([rfRow([[$page, $picture(0)], [['t' => 'menu', 'pick' => 'g1']], [['t' => 'menu', 'pick' => 'g2']]])]))->toBe($plain + 2);
+});
+
+/** Changes the stored footer setting beside its rows (the last line, the places). */
+function rfSetting(int $siteId, array $values): void
+{
+    app(Tenancy::class)->enter($siteId, function () use ($values): void {
+        $setting = SiteSetting::query()->firstOrNew(['group_name' => 'storefront', 'key' => 'footer']);
+        $setting->fill(['value' => [...(is_array($setting->value) ? $setting->value : []), ...$values]])->save();
+    });
+}
+
+/** A shared block of a website holding these blocks; its ulid. */
+function rfBlock(int $siteId, string $key, array $blocks, string $status = 'published'): string
+{
+    return app(Tenancy::class)->enter($siteId, function () use ($key, $blocks, $status): string {
+        $block = ContentBlock::query()->create(['key' => $key, 'name' => 'Khối '.$key, 'region' => 'inline', 'status' => $status]);
+        ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => $blocks]]);
+
+        return $block->ulid;
+    });
+}
+
+/** A form of a website with a name, a phone number and the consent box; its ulid. */
+function rfForm(int $siteId, string $key = 'nhan-tin', string $status = 'active'): string
+{
+    return app(Tenancy::class)->enter($siteId, function () use ($key, $status): string {
+        $form = Form::query()->create(['key' => $key, 'name' => ['vi' => 'Nhận tin'], 'status' => $status]);
+        $form->fields()->createMany([
+            ['key' => 'name', 'label' => ['vi' => 'Họ tên'], 'type' => 'text', 'is_required' => true, 'sort_order' => 1],
+            ['key' => 'phone', 'label' => ['vi' => 'Điện thoại'], 'type' => 'tel', 'is_required' => true, 'sort_order' => 2],
+            ['key' => 'consent', 'label' => ['vi' => 'Đồng ý'], 'type' => 'checkbox', 'is_required' => true, 'sort_order' => 3],
+        ]);
+
+        return $form->ulid;
+    });
+}
+
+/** Gives the website's page these blocks. */
+function rfBody(int $siteId, array $blocks): void
+{
+    app(Tenancy::class)->enter($siteId, fn () => EntryTranslation::query()->where('slug', 'lien-he-mau')->firstOrFail()->update(['body' => ['blocks' => $blocks]]));
+}
+
+/** The next request starts with nothing left of the one before, as a worker's does. */
+function rfFresh(): void
+{
+    app()->forgetScopedInstances();
+    foreach (app('router')->getRoutes() as $route) {
+        $route->flushController();
+    }
+}
+
+/** @return list<string> the ids a page prints more than once */
+function rfTwice(string $html): array
+{
+    preg_match_all('~\sid="([^"]+)"~', $html, $found);
+
+    return array_keys(array_filter(array_count_values($found[1]), static fn (int $times): bool => $times > 1));
+}
+
+/** The page's styles and scripts as their source files, instead of the built ones. */
+function rfSources(): void
+{
+    test()->swap(Vite::class, new class extends Vite
+    {
+        public function __invoke($entrypoints, $buildDirectory = null): HtmlString
+        {
+            return new HtmlString(implode('', array_map(static fn (string $entry): string => '<link href="/'.$entry.'">', (array) $entrypoints)));
+        }
+    });
+}
+
+it('sets the last line as it was saved: whom it names, its colour and alignment, the policy links', function (): void {
+    $site = rfSite('dong-cuoi.platform.test');
+    rfSave($site['id'], [rfRow([[['t' => 'text', 'text' => ['vi' => 'Một dòng chữ']]]])]);
+    rfSetting($site['id'], ['copyright' => ['holder' => ['vi' => 'Công ty <Mẫu>'], 'start_year' => 2015, 'align' => 'c', 'bg' => 'light', 'links' => 'g2'], 'credit' => ['label' => 'Nhà Khác']]);
+
+    $last = substr($html = rfFooter($site['host']), (int) strpos($html, '<div class="sf-rw sf-rw__last'));
+    expect($last)->toStartWith('<div class="sf-rw sf-rw__last sf-rw__last--center" style="--rw-bg:#ffffff;')
+        ->toContain('2015 - '.now()->year.' thuộc về <strong>Công ty &lt;Mẫu&gt;</strong>')->toContain('<strong>Nhà Khác</strong>')->not->toContain('Nhà Thiết Kế')
+        ->toContain('<ul class="sf-rw__links sf-rw__links--row" role="list" aria-label="Hỗ trợ">')->not->toContain('<h2')
+        ->and(substr_count($last, 'class="sf-rw__to"'))->toBe(3);
+    // the company, then the links, then the sentence
+    expect(strpos($last, 'Mã số doanh nghiệp'))->toBeLessThan(strpos($last, 'sf-rw__links--row'))
+        ->and(strpos($last, 'sf-rw__links--row'))->toBeLessThan(strpos($last, 'thuộc về'));
+
+    rfSetting($site['id'], ['copyright' => ['links' => 'khong-con']]);
+    expect($html = rfFooter($site['host']))->not->toContain('sf-rw__links')->toContain('<strong>Xưởng Mẫu</strong>')->toContain('<div class="sf-rw sf-rw__last" style="--rw-bg:')
+        ->and($html)->toContain('© '.now()->year.' thuộc về');
+});
+
+it('puts on the map the places that can be found on one, and nothing without any', function (): void {
+    rfSources();
+    $site = rfSite('ban-do.platform.test');
+    $map = fn (string $pick, string $bg = 'dark') => rfSave($site['id'], [rfRow([[['t' => 'map', 'pick' => $pick]]], ['bg' => $bg])]);
+    rfSetting($site['id'], ['factories' => [
+        ['key' => 'noi-1', 'title' => 'Chi nhánh 1', 'address' => 'Lô 1', 'map_query' => 'Lô 1, KCN Thử'],
+        ['key' => 'noi-2', 'title' => 'Chi nhánh 2', 'address' => 'Lô 2'],
+    ]]);
+
+    $map('allhq');
+    $html = rfFooter($site['host']);
+    expect($html)->toContain('<div class="sf-rw__map sf-rw__ground">')->toContain('id="ft_map"')->toContain('loading="lazy"')
+        ->and(substr_count($html, 'class="sf-bmap__tab"'))->toBe(2)
+        ->and($html)->toContain('data-name="Trụ sở"')->toContain('data-name="Chi nhánh 1"')->not->toContain('Chi nhánh 2');
+    $this->get('http://'.$site['host'].'/lien-he-mau')->assertSee('resources/js/sf-branch-map.js', false)->assertSee('resources/css/sf-form.css', false);
+
+    $map('noi-1', 'light');
+    expect(rfFooter($site['host']))->toContain('<div class="sf-rw__map">')->not->toContain('data-sf-bmap-tabs')->not->toContain('Trụ sở');
+    $map('noi-2');
+    expect(rfFooter($site['host']))->not->toContain('sf-rw__map')->not->toContain('sf-rw__item');
+    $this->get('http://'.$site['host'].'/lien-he-mau')->assertDontSee('resources/js/sf-branch-map.js', false);
+});
+
+it('prints the published shared blocks of the website, in the colours of their row, with no second heading of the page', function (): void {
+    rfSources();
+    $site = rfSite('khoi.platform.test');
+    $other = rfSite('khoi-khac.platform.test', rich: false);
+    $text = static fn (string $words, array $look = []): array => ['type' => 'richtext', 'props' => ['heading' => $words, 'paragraphs' => ['Đoạn.'], ...$look]];
+    $good = rfBlock($site['id'], 'tot', [['type' => 'page_header', 'props' => ['title' => 'Dải tên', 'image_url' => $site['pictures'][0], '_lead' => true]], $text('Khối tốt')]);
+    $light = rfBlock($site['id'], 'sang', [$text('Khối sáng', ['bg' => 'scheme', 'scheme' => 'light'])]);
+    $film = rfBlock($site['id'], 'phim', [['type' => 'video', 'props' => ['heading' => 'Phim', 'url' => 'https://www.youtube.com/watch?v=aqz-KE-bpKQ']]]);
+    $gone = rfBlock($site['id'], 'xoa', [$text('Khối đã xoá')]);
+    app(Tenancy::class)->enter($site['id'], fn () => ContentBlock::query()->where('key', 'xoa')->firstOrFail()->delete());
+    $rows = static fn (string $bg, string ...$blocks): array => array_map(static fn (string $ulid): array => rfRow([[['t' => 'block', 'pick' => $ulid]]], ['bg' => $bg]), $blocks);
+
+    rfSave($site['id'], $rows('dark', $good, $light, $film));
+    $page = (string) $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk()->getContent();
+    $html = rfFooter($site['host']);
+    expect($html)->toContain('<div class="sf-rw__block sf-s sf-rw__set sf-s--sch-dark">')->toContain('Khối tốt')->toContain('Dải tên')->not->toContain('<h1')->not->toContain('fetchpriority="high"')
+        ->and(substr_count($html, '<div class="sf-rw__block sf-rw__ground">'))->toBe(2)
+        ->and(substr_count($html, '<img'))->toBe(substr_count($html, 'loading="lazy"'))
+        ->and(substr_count($page, '<h1'))->toBe(1)->and(substr_count($page, '<footer'))->toBe(1)
+        ->and($page)->toContain('resources/js/sf-video.js')->toContain('resources/css/sf-media.css')->toContain('resources/css/sf-prose.css');
+
+    rfSave($site['id'], $rows('brand', $good));
+    expect(rfFooter($site['host']))->toContain('sf-rw__set sf-s--sch-brand');
+    rfSave($site['id'], $rows('hot', $good));
+    expect(rfFooter($site['host']))->toContain('sf-rw__set sf-s--sch-soft');
+    rfSave($site['id'], $rows('light', $good));
+    expect(rfFooter($site['host']))->toContain('<div class="sf-rw__block">');
+
+    rfSave($site['id'], $rows('dark', $gone, rfBlock($site['id'], 'nhap', [$text('Khối nháp')], 'draft'), rfBlock($other['id'], 'la', [$text('Khối lạ')])));
+    expect(rfFooter($site['host']))->not->toContain('sf-rw__block')->not->toContain('sf-rw__item')->not->toContain('Khối');
+});
+
+it('tells a block of the footer from the same block in the page', function (): void {
+    $site = rfSite('hai-noi.platform.test');
+    app(Tenancy::class)->enter($site['id'], function (): void {
+        $category = StorefrontCards::category('Bản tin', 'ban-tin');
+        StorefrontCards::post($category, 'Bài một', 'bai-mot');
+        StorefrontCards::post($category, 'Bài hai', 'bai-hai');
+    });
+    $blocks = [
+        ['type' => 'entry_grid', 'props' => ['heading' => 'Xen kẽ', 'taxonomy_slug' => 'ban-tin', 'limit' => 4, 'variant' => 'zigzag']],
+        ['type' => 'faq', 'props' => ['heading' => 'Hỏi đáp', 'anchor_id' => 'hoi-dap', 'items' => [['q' => 'Hỏi?', 'a' => 'Đáp.']]]],
+        ['type' => 'form', 'props' => ['form_key' => 'nhan-tin', 'heading' => 'Gửi']],
+    ];
+    rfForm($site['id']);
+    $ulid = rfBlock($site['id'], 'chung', $blocks);
+    rfBody($site['id'], $blocks);
+    $before = (string) $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk()->getContent();
+    rfSave($site['id'], [rfRow([[['t' => 'block', 'pick' => $ulid]], [['t' => 'block', 'pick' => $ulid]]])]);
+    $after = (string) $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk()->getContent();
+
+    expect(substr_count(rfFooter($site['host']), 'Bài một'))->toBeGreaterThanOrEqual(2)->and(rfTwice($after))->toBe([])->and(substr_count($after, 'id="hoi-dap"'))->toBe(1);
+    // the page's own part is the one it printed without a footer of rows
+    $main = static fn (string $html): string => substr($html, $start = (int) strpos($html, '<main'), strpos($html, '</main>') - $start);
+    expect($main($after))->toBe($main($before));
+});
+
+it('draws the form of a row beside the same form of the page, and answers on the one that was used', function (): void {
+    Notification::fake();
+    $site = rfSite('bieu-mau.platform.test');
+    $form = rfForm($site['id']);
+    rfBody($site['id'], [['type' => 'form', 'props' => ['form_key' => 'nhan-tin', 'heading' => 'Gửi']]]);
+    rfSave($site['id'], [rfRow([[['t' => 'form', 'pick' => $form]]], ['bg' => 'brand'])]);
+    $page = 'http://'.$site['host'].'/lien-he-mau';
+    $read = function () use ($page): array {
+        rfFresh();
+        $html = (string) $this->withCookie((string) config('session.cookie'), 'visitor')->get($page)->assertOk()->getContent();
+        $start = (int) strpos($html, '<footer ');
+
+        return [$html, substr($html, 0, $start), substr($html, $start)];
+    };
+
+    [$html, $body, $footer] = $read();
+    expect(rfTwice($html))->toBe([])
+        ->and($body)->toContain('id="lf-nhan_tin"')->not->toContain('name="_from"')
+        ->and($footer)->toContain('<div class="sf-rw__form sf-s sf-rw__set sf-s--sch-brand">')->toContain('id="ft_lf-nhan_tin"')->toContain('for="ft_lf-nhan_tin__name"')->toContain('name="_from" value="ft"')->toContain('name="company_website"');
+
+    $good = ['name' => 'An', 'phone' => '0901234567', 'consent' => '1', 'locale' => 'vi', 'company_website' => ''];
+    $send = fn (array $with) => $this->withCookie((string) config('session.cookie'), 'visitor')->from($page)->post('http://'.$site['host'].'/forms/nhan-tin', [...$good, ...$with])->assertRedirect($page);
+
+    $send(['name' => '', 'phone' => '0907654321', '_from' => 'ft']);
+    [$html, $body, $footer] = $read();
+    expect($footer)->toContain('id="ft_lf-nhan_tin__name--error"')->toContain('value="0907654321"')->and($footer)->toMatch('~id="ft_lf-nhan_tin__name"[^>]*autofocus~')
+        ->and($body)->not->toContain('--error"')->not->toContain('0907654321')->and(rfTwice($html))->toBe([]);
+
+    $send(['_from' => 'ft']);
+    [, $body, $footer] = $read();
+    expect($footer)->toContain('class="lead-form__sent" role="status" tabindex="-1" autofocus')->and($body)->not->toContain('lead-form__sent')->toContain('name="phone"');
+
+    $send(['name' => '']);
+    [, $body, $footer] = $read();
+    expect($body)->toContain('id="lf-nhan_tin__name--error"')->and($footer)->not->toContain('--error"');
+
+    // a made-up place is the page's own form
+    $send(['_from' => '"><b>']);
+    [$html, $body] = $read();
+    expect($body)->toContain('lead-form__sent')->and($html)->not->toContain('"><b>');
+});
+
+it('leaves out a form that is switched off, deleted or of another website', function (): void {
+    $site = rfSite('tat-mau.platform.test');
+    $other = rfSite('mau-khac.platform.test', rich: false);
+    $gone = rfForm($site['id'], 'da-xoa');
+    app(Tenancy::class)->enter($site['id'], fn () => Form::query()->where('key', 'da-xoa')->firstOrFail()->delete());
+    foreach ([rfForm($site['id'], 'tat', 'disabled'), $gone, rfForm($other['id'])] as $form) {
+        rfSave($site['id'], [rfRow([[['t' => 'title', 'text' => ['vi' => 'Nhận tin mới']], ['t' => 'form', 'pick' => $form]]])]);
+        expect(rfFooter($site['host']))->not->toContain('sf-rw__form')->not->toContain('lead-form')->not->toContain('Nhận tin mới');
+    }
+});
+
+it('refreshes the pages when something a footer shows changes', function (Closure $change): void {
+    $site = rfSite('lam-moi.platform.test');
+    $block = rfBlock($site['id'], 'khoi', [['type' => 'richtext', 'props' => ['heading' => 'Lời cũ', 'paragraphs' => ['Đoạn.']]]]);
+    rfSave($site['id'], [rfRow([
+        [['t' => 'block', 'pick' => $block]], [['t' => 'form', 'pick' => rfForm($site['id'])]], [['t' => 'menu', 'pick' => 'g2']],
+        [['t' => 'branch'], ['t' => 'img', 'pics' => $site['pictures'], 'text' => ['vi' => 'Chứng nhận']]],
+    ])]);
+    $before = rfFooter($site['host']);
+    $edge = edgeCacheRecorder();
+    app(Tenancy::class)->enter($site['id'], function () use ($change, $edge): void {
+        $change();
+        expect($edge->calls)->toBe([]); // still inside the transaction
+    });
+
+    expect($edge->calls)->toBe([['hosts', [$site['host']]]]);
+    rfFresh();
+    expect(rfFooter($site['host']))->not->toBe($before);
+})->with([
+    'a block is rewritten' => [fn () => ContentBlockTranslation::query()->firstOrFail()->update(['body' => ['blocks' => [['type' => 'richtext', 'props' => ['heading' => 'Lời mới']]]]])],
+    'a block is taken back' => [fn () => ContentBlock::query()->firstOrFail()->update(['status' => 'draft'])],
+    'a field of the form' => [fn () => FormField::query()->where('key', 'name')->whereRelation('form', 'key', 'nhan-tin')->firstOrFail()->update(['label' => ['vi' => 'Tên của bạn']])],
+    'the form is switched off' => [fn () => Form::query()->where('key', 'nhan-tin')->firstOrFail()->update(['status' => 'disabled'])],
+    'a picture is deleted' => [fn () => Media::query()->where('ulid', strtoupper((string) Media::query()->latest('id')->value('ulid')))->firstOrFail()->delete()],
+    'a link of the group' => [fn () => MenuItemTranslation::query()->where('label', 'Hỗ trợ 1')->firstOrFail()->update(['label' => 'Chính sách mới'])],
+    'a branch' => [function (): void {
+        $setting = SiteSetting::query()->where('group_name', 'storefront')->where('key', 'footer')->firstOrFail();
+        $value = $setting->value;
+        $value['factories'][0]['title'] = 'Chi nhánh đổi tên';
+        $setting->update(['value' => $value]);
+    }],
+]);
+
+it('keeps a page no longer than the sale shown in a block of its footer', function (): void {
+    $site = rfSite('khuyen-mai.platform.test');
+    app(Tenancy::class)->enter($site['id'], function (): void {
+        $category = StorefrontCards::category('Sản phẩm', 'san-pham', null, 'grid-product');
+        StorefrontCards::catalog($category);
+        StorefrontCards::product('Khuôn mẫu', 'khuon-mau', $category)->update(['price' => 1250000, 'sku' => 'KH-001', 'sale_price' => 990000, 'sale_ends_at' => now()->addMinutes(2)]);
+        SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'mode'], ['value' => ['value' => 'commerce']]);
+    });
+    $kept = function () use ($site): int {
+        rfFresh();
+        $header = (string) $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk()->headers->get('Cache-Control');
+        preg_match('/s-maxage=(\d+)/', $header, $found);
+
+        return (int) ($found[1] ?? 0);
+    };
+    rfSave($site['id'], [rfRow([[['t' => 'text', 'text' => ['vi' => 'Chữ']]]])]);
+    expect($kept())->toBeGreaterThan(120);
+
+    rfSave($site['id'], [rfRow([[['t' => 'block', 'pick' => rfBlock($site['id'], 'hang', [['type' => 'product_grid', 'props' => ['heading' => 'Hàng', 'limit' => 6]]])]]])]);
+    expect(rfFooter($site['host']))->toContain("990.000\u{00A0}₫")->and($kept())->toBeGreaterThan(0)->toBeLessThanOrEqual(120);
+});
+
+it('draws the fullest footer within its number of queries, and no more for more of a kind', function (): void {
+    $site = rfSite('day-nhat.platform.test', branches: 3);
+    $form = rfForm($site['id']);
+    $blocks = array_map(static fn (int $n): string => rfBlock($site['id'], 'khoi-'.$n, [['type' => 'richtext', 'props' => ['heading' => 'Khối '.$n, 'paragraphs' => ['Đoạn.']]]]), range(1, 3));
+    $count = function (?array $rows) use ($site): int {
+        if ($rows !== null) {
+            rfSave($site['id'], $rows);
+        }
+        $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk();
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk();
+        $queries = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        return $queries;
+    };
+    $block = static fn (int $n): array => ['t' => 'block', 'pick' => $blocks[$n]];
+    $strip = ['t' => 'img', 'pics' => $site['pictures'], 'text' => ['vi' => 'Chứng nhận']];
+    $button = ['t' => 'btn', 'text' => ['vi' => 'Liên hệ'], 'do' => ['k' => 'page', 'page' => $site['page']]];
+    $row = static fn (array ...$blocks): array => [
+        rfRow([[['t' => 'logo'], ['t' => 'about'], ['t' => 'contact']], [['t' => 'menu', 'pick' => 'g1']], [['t' => 'menu', 'pick' => 'g2']], [$button, $button, ['t' => 'lang'], ['t' => 'social'], ['t' => 'bct']], [['t' => 'form', 'pick' => $form]]]),
+        rfRow([[['t' => 'branch']], [['t' => 'map', 'pick' => 'allhq']]], ['id' => 'r2']),
+        rfRow([[$strip], [$strip]], ['id' => 'r3']),
+        rfRow($blocks, ['id' => 'r4']),
+    ];
+
+    $without = $count(null);
+    $one = $count($row([$block(0)]));
+    $full = $count($row([$block(0)], [$block(1)], [$block(2)]));
+    expect(substr_count(rfFooter($site['host']), '<div class="sf-rw__block'))->toBe(3)
+        ->and(['without rows' => $without, 'one block' => $one, 'fullest' => $full])->toBe(['without rows' => 13, 'one block' => 17, 'fullest' => 17]);
 });

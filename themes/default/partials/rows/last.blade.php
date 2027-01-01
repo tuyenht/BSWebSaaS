@@ -1,23 +1,26 @@
 {{--
-    The last line of a footer made of rows ($footerRows['last']: what no item above already shows). The
-    copyright sentence and the credit are the footer setting's ($footer), the year the website's own.
+    The last line of a footer made of rows ($footerRows['last'], RowsView: what no item above already shows,
+    the policy links, whom the copyright sentence names and who made the website); the year is the website's own.
 --}}
 @php
     $rwMark = "\u{E000}";   // stands for a bold name inside a translated sentence
-    $rwHolder = $footer['holder'] ?? $brand['name'] ?? null;
-    $rwFrom = $footer['start_year'] ?? null;
+    $rwHolder = $footerRows['last']['holder'];
+    $rwFrom = $footerRows['last']['from'];
     $rwSentence = $rwFrom !== null && $rwFrom < $footerYear
         ? __('storefront.copyright_range', ['from' => $rwFrom, 'to' => $footerYear, 'name' => $rwMark])
         : __('storefront.copyright', ['year' => $footerYear, 'name' => $rwMark]);
     [$rwBefore, $rwAfter] = array_pad(explode($rwMark, $rwSentence, 2), 2, '');
-    $rwCredit = $footer['credit'] ?? null;
+    $rwCredit = $footerRows['last']['credit'];
     [$rwBy, $rwByEnd] = array_pad(explode($rwMark, __('storefront.credit', ['name' => $rwMark]), 2), 2, '');
 @endphp
-<div class="sf-rw sf-rw__last" style="{{ $footerRows['last']['style'] }}">
+<div class="sf-rw sf-rw__last{{ $footerRows['last']['align'] === 'c' ? ' sf-rw__last--center' : '' }}" style="{{ $footerRows['last']['style'] }}">
     <div class="sf-container">
         @if ($footerRows['last']['legal'] !== [])
         <p>{{ implode(' · ', $footerRows['last']['legal']) }}</p>
         @endif
+@if ($footerRows['last']['links'] !== null)
+@include('theme::partials.rows.items.menu', $footerRows['last']['links'])
+@endif
         <p>
             @if ($rwHolder !== null){{ $rwBefore }}<strong>{{ $rwHolder }}</strong>{{ $rwAfter }}@else{{ __('storefront.rights_unnamed', ['year' => $footerYear]) }}@endif
 

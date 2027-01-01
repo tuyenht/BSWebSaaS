@@ -117,6 +117,11 @@ final readonly class PageChrome
         // Every public language, links from PathBuilder (the page's own translation, else that language's home page).
         $languages = StorefrontChrome::languages($hreflang, $locale, $this->siteLocale->public(), fn (string $to): string => $this->paths->publicUrl('/', $to));
         $branches = StorefrontChrome::branches($footerRaw, $locale, $default, $mapHosts);
+        // The footer's rows ready to print; null = this website's footer is not made of rows.
+        $printedRows = $footerRows === null ? null : (new RowsView(
+            RowsData::load($rowsNeeds, $locale), $brand ?? [], app(ThemeResolver::class)->cssVariables(), $locale,
+            $branches, $footerMenu, $languages, $footer['about'] ?? null, $footer['license_issuer'] ?? null,
+        ))->footer($footerRows);
 
         return [
             'trial' => $trial,
@@ -136,11 +141,7 @@ final readonly class PageChrome
                 ? (string) app(ProductDetail::class)->quoteLink($locale, ContactPageSetting::ulid($this->settings->get(ContactPageSetting::GROUP, ContactPageSetting::KEY)))
                 : null,
             'footer' => $footer,
-            // The footer's rows ready to print; null = this website's footer is not made of rows.
-            'footerRows' => $footerRows === null ? null : (new RowsView(
-                RowsData::load($rowsNeeds, $locale), $brand ?? [], app(ThemeResolver::class)->cssVariables(), $locale,
-                $branches, $footerMenu, $languages, $footer['about'] ?? null, $footer['license_issuer'] ?? null,
-            ))->footer($footerRows),
+            'footerRows' => $printedRows,
             // null = off or no channel to show.
             // A channel's own icon picture costs one media query for the page (none when no channel has one).
             'floatingContact' => FloatingContact::widget($floating, $locale, $shopHref, images: is_array($floating) && ($floating['enabled'] ?? false) === true ? $this->contactIcons->for($floating) : []),
@@ -170,8 +171,8 @@ final readonly class PageChrome
             'searchSuggest' => StorefrontChrome::searchOn($headerRaw) ? $this->paths->suggestUrl($locale) : null,
             // The scripts the main menu's large panels need (a shared block with a slider, a video…), as the
             // flags the head reads; every page path passes the chrome on, and a page adds its own to them.
-            // Only the header bar draws large panels (the plain header lists the menu as links).
-        ] + ($header !== null ? StorefrontChrome::panelScripts($menus['primary'] ?? []) : []);
+            // Only the header bar draws large panels (the plain header lists the menu as links). The footer's blocks and map add theirs.
+        ] + ($header !== null ? StorefrontChrome::panelScripts($menus['primary'] ?? []) : []) + ($printedRows['scripts'] ?? []);
     }
 
     /**

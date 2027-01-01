@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Support\Rows;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Chrome\BranchMap;
 use App\Modules\Theme\Chrome\Printing\Arrangement;
 use App\Modules\Theme\Chrome\Printing\RowItems;
 use App\Modules\Theme\Chrome\Printing\RowTones;
@@ -26,6 +27,7 @@ use DateTimeImmutable;
  *
  * @phpstan-type PrintedItem array{view: string, dev: string, data: array<string, mixed>}
  * @phpstan-type PrintedCell array{dev: string, span: bool, strip: bool, items: list<PrintedItem>}
+ * @phpstan-type Place array{key: string|null, title: string, full_name: string|null, locality: string|null, area: int|null, name: string|null, address: string|null, phone: string|null, map_url: string|null, map_query: string|null, lat: float|null, lng: float|null, approximate: bool, image_media_id: int|null}
  * @phpstan-type PrintedRow array{style: string, dark: bool, height: string, dev: string, titles: string, layout: string, bar: bool, cells: list<PrintedCell>}
  */
 final readonly class RowsView
@@ -39,7 +41,7 @@ final readonly class RowsView
     /**
      * @param  array<string, mixed>  $brand  the business identity with its images, in the page's language
      * @param  array<string, string>  $roles  the website's colours (ThemeResolver::cssVariables)
-     * @param  list<array<string, mixed>>  $branches  StorefrontChrome::branches()
+     * @param  list<Place>  $branches  StorefrontChrome::branches()
      * @param  array<array-key, mixed>  $menus  the footer menu's groups of links
      * @param  list<array<string, mixed>>  $languages  StorefrontChrome::languages()
      * @param  string|null  $about  the footer's own words about the company; null = the profile's
@@ -58,11 +60,11 @@ final readonly class RowsView
     ) {}
 
     /**
-     * The footer's rows, and what its last line still has to say: the company's name and number, and
-     * the mark of the Ministry of Industry and Trade, each left out only where an item every visitor
-     * sees already shows it.
+     * The footer's rows, the page scripts they need, and its last line: how it is set, whom it names and
+     * what it still has to say: the company's name and number, and the mark of the Ministry of Industry
+     * and Trade, each left out only where an item every visitor sees already shows it.
      *
-     * @return array{rows: list<PrintedRow>, last: array{style: string, legal: list<string>, seal: string|null}}
+     * @return array{rows: list<PrintedRow>, scripts: array<string, true>, last: array{style: string, align: string, legal: list<string>, links: array<string, mixed>|null, holder: string|null, from: int|null, credit: array{label: string, url: string|null}|null, seal: string|null}}
      */
     public function footer(ChromeRows $rows): array
     {
@@ -75,9 +77,16 @@ final readonly class RowsView
         }
         $legal = array_values(array_filter([$this->company(), $this->number()], static fn (?string $line): bool => $line !== null));
 
-        return ['rows' => $printed, 'last' => [
-            'style' => RowTones::style('dark', $this->roles),
+        $line = $rows->copyright;
+
+        return ['rows' => $printed, 'scripts' => $this->data->blocks->scripts + ($this->hasMap($rows) ? ['branchMapScript' => true] : []), 'last' => [
+            'style' => RowTones::style($line->bg ?? 'dark', $this->roles),
+            'align' => $line->align ?? 'l',
             'legal' => $this->showsCompany($rows) ? [] : $legal,
+            'links' => $line === null || $line->links === '' ? null : $this->policies($line->links),
+            'holder' => $line->holder ?? self::text($this->brand['name'] ?? null),
+            'from' => $line?->startYear,
+            'credit' => $line?->creditLabel === null ? null : ['label' => $line->creditLabel, 'url' => $line->creditUrl],
             'seal' => $this->everywhere($rows, ItemType::TradeSeal) === [] ? $this->seal() : null,
         ]];
     }
@@ -87,11 +96,11 @@ final readonly class RowsView
     {
         $dark = RowTones::for($row->bg, $this->roles)['dark'];
         // whether a cell has others beside it, and is the last of them, counts only the cells with something to show
-        $filled = array_keys(array_filter($row->cells, fn (array $cell): bool => $this->cell($cell, $dark, false, false) !== []));
+        $filled = array_keys(array_filter($row->cells, fn (array $cell): bool => $this->cell($cell, $row->bg, $dark, false, false) !== []));
         $shared = count($filled) > 1;
         $cells = [];
         foreach ($row->cells as $place => $stored) {
-            $items = $this->cell($stored, $dark, $shared, $shared && $place === end($filled));
+            $items = $this->cell($stored, $row->bg, $dark, $shared, $shared && $place === end($filled));
             if ($items !== []) {
                 $devs = array_unique(array_column($items, 'dev'));
                 $cells[] = ['dev' => count($devs) === 1 ? $devs[0] : 'all', 'strip' => array_filter($items, static fn (array $item): bool => $item['type'] !== ItemType::Image) === [], 'items' => $items];
@@ -158,7 +167,7 @@ final readonly class RowsView
      * @param  bool  $end  it is the last of them: a list opened in it opens toward the left
      * @return list<array{type: ItemType, view: string, dev: string, data: array<string, mixed>}>
      */
-    private function cell(array $stored, bool $dark, bool $narrow, bool $end): array
+    private function cell(array $stored, string $bg, bool $dark, bool $narrow, bool $end): array
     {
         $items = [];
         $title = null;   // where the last title stands, while nothing under it has been printed
@@ -167,7 +176,7 @@ final readonly class RowsView
             if ($item->type === ItemType::Title && $title !== null && $lost) {
                 unset($items[$title]);
             }
-            $data = $this->item($item, $dark, $narrow, $end);
+            $data = $this->item($item, $bg, $dark, $narrow, $end);
             if ($data === null) {
                 $lost = true;
 
@@ -190,7 +199,7 @@ final readonly class RowsView
      *
      * @return array<string, mixed>|null
      */
-    private function item(ChromeItem $item, bool $dark, bool $narrow, bool $end): ?array
+    private function item(ChromeItem $item, string $bg, bool $dark, bool $narrow, bool $end): ?array
     {
         return match ($item->type) {
             ItemType::Logo => $this->logo($item, $dark),
@@ -198,6 +207,8 @@ final readonly class RowsView
             ItemType::About => self::filled('rwText', $this->about ?? self::text($this->brand['description'] ?? null)),
             ItemType::Contact => self::filled('rwLines', $this->contact($item->lines)),
             ItemType::Branch => $this->places($item, $narrow),
+            ItemType::Map => $this->map($item, $bg),
+            ItemType::Block, ItemType::Form => $this->block($item, $bg, $narrow),
             ItemType::Phone => $this->phones($item, $end),
             ItemType::Email => $this->email(),
             ItemType::Address => self::filled('rwText', self::text($this->brand['address'] ?? null)),
@@ -292,20 +303,74 @@ final readonly class RowsView
         return $href === null ? null : ['rwText' => $this->brand['email'], 'rwHref' => $href];
     }
 
-    /** @return array<string, mixed>|null */
-    private function places(ChromeItem $item, bool $narrow): ?array
+    /**
+     * The places an item points at: the headquarters, which is the company's own address, and the branches.
+     *
+     * @return list<Place>
+     */
+    private function picked(ChromeItem $item): array
     {
         $address = self::text($this->brand['address'] ?? null);
         $office = $address === null ? [] : [[
-            'title' => Cast::string(__('storefront.head_office')), 'address' => $address,
-            'phone' => $this->numbers()[0]['number'] ?? null, 'map_query' => $address,
+            'key' => null, 'title' => Cast::string(__('storefront.head_office')), 'full_name' => null, 'locality' => null, 'area' => null, 'name' => null,
+            'address' => $address, 'phone' => $this->numbers()[0]['number'] ?? null, 'map_url' => null, 'map_query' => $address,
+            'lat' => null, 'lng' => null, 'approximate' => false, 'image_media_id' => null,
         ]];
-        $places = RowItems::places(match ($item->pick) {
+
+        return match ($item->pick) {
             'hq' => $office,
             'allhq' => [...$office, ...$this->branches],
             'all' => $this->branches,
-            default => array_values(array_filter($this->branches, static fn (array $branch): bool => ($branch['key'] ?? null) === $item->pick)),
-        }, $this->locale);
+            default => array_values(array_filter($this->branches, static fn (array $branch): bool => $branch['key'] === $item->pick)),
+        };
+    }
+
+    /** @return array<string, mixed>|null the map with its chooser; a place nobody can find on a map is not in it */
+    private function map(ChromeItem $item, string $bg): ?array
+    {
+        $places = BranchMap::mapped($this->picked($item), $this->locale);
+
+        return $places === [] ? null : ['rwPlaces' => $places, 'rwCall' => $this->numbers()[0]['href'] ?? null, 'rwGround' => $bg === 'light' ? '' : ' sf-rw__ground'];
+    }
+
+    private function hasMap(ChromeRows $rows): bool
+    {
+        foreach ($rows->rows as $row) {
+            foreach (array_merge(...$row->cells) as $item) {
+                if ($item->type === ItemType::Map && $this->map($item, $row->bg) !== null) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A shared block or a form, already drawn (RowsBlocks). On a light row it stands as on a page. On any other
+     * it takes the row's colours through the colour set a section of that kind has, else the page's light ground.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function block(ChromeItem $item, string $bg, bool $narrow): ?array
+    {
+        $html = $this->data->blocks->html[$item->id] ?? null;
+
+        return $html === null ? null : ['rwHtml' => $html, 'rwNarrow' => $narrow, 'rwGround' => match (true) {
+            $bg === 'light' => '',
+            ! ($this->data->blocks->follows[$item->id] ?? false) => ' sf-rw__ground',
+            default => ' sf-s sf-rw__set sf-s--sch-'.match ($bg) {
+                'dark' => 'dark',
+                'brand', 'second' => 'brand',
+                default => 'soft',
+            },
+        }];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function places(ChromeItem $item, bool $narrow): ?array
+    {
+        $places = RowItems::places($this->picked($item), $this->locale);
 
         return $places === [] ? null : ['rwPlaces' => $places, 'rwNarrow' => $narrow, 'rwLook' => $item->style === 'line' ? 'line' : 'card'];
     }
@@ -324,16 +389,32 @@ final readonly class RowsView
     /** @return array<string, mixed>|null one group of links, its own name the heading over them */
     private function menu(ChromeItem $item): ?array
     {
+        $found = $this->group($item->pick);
+        if ($found === null) {
+            return null;
+        }
+        $look = Arrangement::links(count($found['rwLinks']), false, $item->style ?? 'auto');
+
+        return $found['rwLinks'] === [] && ($look === 'row' || ($found['rwGroup']['url'] ?? '#') === '#') ? null : [...$found, 'rwLook' => $look];
+    }
+
+    /** @return array<string, mixed>|null the links of the last line, side by side; the group gone or without links = none */
+    private function policies(string $code): ?array
+    {
+        $found = $this->group($code);
+
+        return $found === null || $found['rwLinks'] === [] ? null : [...$found, 'rwLook' => 'row'];
+    }
+
+    /** @return array{rwGroup: array<array-key, mixed>, rwLinks: list<mixed>}|null one group of the footer menu and its links that lead somewhere */
+    private function group(string $code): ?array
+    {
         foreach (array_values($this->menus) as $place => $group) {
             $group = Cast::arr($group);
             // the one column that stands in for a footer without a menu of its own has no code
-            if (($group['code'] ?? 'g'.($place + 1)) !== $item->pick) {
-                continue;
+            if (($group['code'] ?? 'g'.($place + 1)) === $code) {
+                return ['rwGroup' => $group, 'rwLinks' => array_values(array_filter(Cast::arr($group['children'] ?? null), static fn (mixed $link): bool => is_array($link) && ($link['url'] ?? '#') !== '#'))];
             }
-            $links = array_values(array_filter(Cast::arr($group['children'] ?? null), static fn (mixed $link): bool => is_array($link) && ($link['url'] ?? '#') !== '#'));
-            $look = Arrangement::links(count($links), false, $item->style ?? 'auto');
-
-            return $links === [] && ($look === 'row' || ($group['url'] ?? '#') === '#') ? null : ['rwGroup' => $group, 'rwLinks' => $links, 'rwLook' => $look];
         }
 
         return null;
