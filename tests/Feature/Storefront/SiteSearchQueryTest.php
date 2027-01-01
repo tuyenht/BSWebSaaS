@@ -428,6 +428,12 @@ function searchBulkProducts(int $count, int $minutes, array $words, array $categ
     return DB::table('products')->whereIn('id', $ids)->orderByDesc('published_at')->pluck('id')->map(intval(...))->all();
 }
 
+/** As autovacuum does soon after many rows came in: without it the planner knows nothing of them. Only committed rows are counted. */
+function searchAnalyzeProducts(): void
+{
+    DB::connection('pgsql_admin')->statement('analyze products, product_translations, product_site_words, product_taxonomies, taxonomies');
+}
+
 it('keeps a search within a product group to its products and its sub-groups\' products, whatever else matches', function (): void {
     $theirs = app(Tenancy::class)->enter(2, function (): int {
         $group = searchCategory('Khuôn', vocabulary: 'product_cat');
@@ -493,14 +499,18 @@ it('walks a large group\'s own products, past a window that held no match, and s
 });
 
 it('looks for a very large group\'s products among the site\'s newest, a bounded number per window, and passes none over', function (): void {
-    app(Tenancy::class)->enter(1, function (): void {
+    [$root, $between, $inside] = app(Tenancy::class)->enter(1, function (): array {
         // a product filed under many of the group's categories counts once for each: a few products make it large
         $root = searchCategory('Kệ', vocabulary: 'product_cat');
         $shelves = array_map(fn (int $n): int => searchCategory('Ngăn '.$n, $root->id, 'product_cat')->id, range(1, 20));
         $between = searchBulkProducts(2, 1, ['hang'], $shelves);
         searchBulkProducts(SiteSearch::GROUP_READ, 10, [], []);
-        $inside = [...$between, ...searchBulkProducts(SiteSearch::GATHER + 5, 30000, ['hang'], $shelves)];
 
+        return [$root, $between, [...$between, ...searchBulkProducts(SiteSearch::GATHER + 5, 30000, ['hang'], $shelves)]];
+    });
+    searchAnalyzeProducts();
+
+    app(Tenancy::class)->enter(1, function () use ($root, $between, $inside): void {
         // two in the first window, then one of other products alone is passed
         [$ids, $count, $capped, $more, $after] = searchWithin('hang', $root->id);
         expect([$ids, $count, $capped, $more])->toBe([$between, 2, true, true]);
@@ -546,12 +556,12 @@ function searchWithinToTheEnd(string $typed, int $category): array
 }
 
 it('finds a big group\'s products by every road, each once and in order, and none a visitor may not see', function (int $filings): void {
-    app(Tenancy::class)->enter(1, function () use ($filings): void {
+    $all = SiteSearch::EXAMINE * SiteSearch::GROUP_WINDOWS;
+    [$group, $few, $newer, $older] = app(Tenancy::class)->enter(1, function () use ($filings, $all): array {
         // the website keeps products that are out of stock off its lists
         foreach (['mode' => ['value' => 'commerce'], 'display' => ['out_of_stock' => 'hide']] as $key => $value) {
             SiteSetting::query()->create(['group_name' => 'catalog', 'key' => $key, 'value' => $value]);
         }
-        $all = SiteSearch::EXAMINE * SiteSearch::GROUP_WINDOWS;
         $group = searchCategory('Kệ', vocabulary: 'product_cat');
         $shelves = array_map(fn (int $n): int => searchCategory('Ngăn '.$n, $group->id, 'product_cat')->id, range(1, $filings));
         $jigs = searchCategory('Đồ gá', vocabulary: 'product_cat')->id;
@@ -577,6 +587,13 @@ it('finds a big group\'s products by every road, each once and in order, and non
 
         $filed = DB::table('product_taxonomies')->whereIn('taxonomy_id', [...$shelves, $jigsInGroup])->count();
         expect($filed > SiteSearch::GROUP_READ)->toBe($filings > 1);
+
+        return [$group, $few, $newer, $older];
+    });
+    searchAnalyzeProducts();
+
+    app(Tenancy::class)->enter(1, function () use ($filings, $all, $group, $few, $newer, $older): void {
+        $pick = fn (int ...$places): array => array_map(fn (int $place): int => $newer[$place], $places);
 
         expect([
             'a few products: themselves' => searchWithinToTheEnd('hang', $few),
@@ -607,7 +624,7 @@ it('finds a big group\'s products by every road, each once and in order, and non
 })->with(['read itself' => 1, 'looked for among the site\'s newest' => 5]);
 
 it('walks a very large group when a matched category is too large to be asked whole, rather than say nothing was found', function (): void {
-    app(Tenancy::class)->enter(1, function (): void {
+    [$group, $both] = app(Tenancy::class)->enter(1, function (): array {
         $make = function (string $name): array {
             $root = searchCategory($name, vocabulary: 'product_cat');
 
@@ -620,6 +637,10 @@ it('walks a very large group when a matched category is too large to be asked wh
         $both = searchBulkProducts(1, 90000, ['hang'], [$shelves[0], $jigs[0]]);
         searchBulkProducts($each, 60000, ['hang'], $shelves);
         searchBulkProducts($each, 50000, ['hang'], $jigs);
-        expect(array_slice(searchWithin('do ga', $group) ?? [], 0, 4))->toBe([$both, 1, true, false]);
+
+        return [$group, $both];
     });
+    searchAnalyzeProducts();
+
+    app(Tenancy::class)->enter(1, fn () => expect(array_slice(searchWithin('do ga', $group) ?? [], 0, 4))->toBe([$both, 1, true, false]));
 });
