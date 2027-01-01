@@ -7079,6 +7079,7 @@
     "storefront.language_others": "Ngôn ngữ khác",
     "storefront.language_none": "Không có ngôn ngữ nào khớp.",
     "storefront.head_office": "Trụ sở",
+    "storefront.representative": "Người đại diện",
     "storefront.license_full": "Mã số doanh nghiệp: :number do :issuer cấp ngày :date",
     "storefront.license_no_date": "Mã số doanh nghiệp: :number do :issuer cấp",
     "storefront.factory_area": "Diện tích: :area m²",
