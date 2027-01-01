@@ -499,6 +499,23 @@ final class StorefrontChrome
         return $branches;
     }
 
+    /**
+     * The stored `storefront.footer` value with the places alone that may have something to show on a map: an
+     * address, or a position that is not a guess. For a caller that wants the first few of those (branches()).
+     */
+    public static function located(mixed $raw): mixed
+    {
+        if (! is_array($raw)) {
+            return $raw;
+        }
+        $raw['factories'] = array_values(array_filter(Cast::arr($raw['factories'] ?? null), static fn (mixed $item): bool => is_array($item) && (
+            (isset($item['lat'], $item['lng']) && ($item['approximate'] ?? false) !== true)
+            || array_any((array) ($item['address'] ?? []), static fn (mixed $text): bool => is_string($text) && trim($text) !== '')
+        )));
+
+        return $raw;
+    }
+
     /** A coordinate in degrees within ±$limit, as a float; null for anything else. */
     private static function degrees(mixed $value, int $limit): ?float
     {
