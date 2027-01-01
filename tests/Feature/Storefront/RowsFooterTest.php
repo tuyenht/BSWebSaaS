@@ -591,16 +591,24 @@ it('prints no empty band for a row whose items are all for the other kind of scr
     rfSources();
     $site = rfSite('bang-trong.platform.test');
     $row = fn (string $row, string $item): array => rfRow([[['t' => 'text', 'text' => ['vi' => 'Chữ '.$row.' '.$item], 'dev' => $item]]], ['dev' => $row]);
-    $form = ['t' => 'form', 'pick' => rfForm($site['id'])];
     rfSave($site['id'], [$row('desk', 'phone'), $row('phone', 'desk'), $row('desk', 'desk'), $row('phone', 'phone'),
-        rfRow([[['t' => 'title', 'text' => ['vi' => 'Đường đi']], ['t' => 'map', 'pick' => 'all', 'dev' => 'phone']]], ['dev' => 'desk']),
-        rfRow([[['t' => 'title', 'text' => ['vi' => 'Tên đứng một mình']], ['t' => 'title', 'text' => ['vi' => 'Tên bị ẩn'], 'dev' => 'phone']]], ['dev' => 'desk']),
-        rfRow([[[...$form, 'dev' => 'desk']], [$form]], ['dev' => 'phone'])]);
+        rfRow([[['t' => 'title', 'text' => ['vi' => 'Đường đi']], ['t' => 'map', 'pick' => 'all', 'dev' => 'phone']]], ['dev' => 'desk'])]);
 
     expect($this->get('http://'.$site['host'].'/lien-he-mau')->getContent())->not->toContain('sf-branch-map.js')->not->toContain('Đường đi');
-    expect(rfFooter($site['host']))->toContain('Chữ desk desk')->toContain('Chữ phone phone')->not->toContain('Chữ desk phone')->not->toContain('Chữ phone desk')
-        ->toContain('Tên đứng một mình')->not->toContain('Tên bị ẩn')
-        // the one that no screen shows was not drawn: the other is the first of its kind
+    expect(rfFooter($site['host']))->toContain('Chữ desk desk')->toContain('Chữ phone phone')->not->toContain('Chữ desk phone')->not->toContain('Chữ phone desk');
+});
+
+it('leaves an item no screen shows out of the count, and lets its title take no other with it', function (): void {
+    $site = rfSite('khong-man-hinh.platform.test');
+    $form = rfForm($site['id']);
+    $block = rfBlock($site['id'], 'mau-an', [['type' => 'form', 'props' => ['form_key' => 'nhan-tin']]]);
+    rfSave($site['id'], [
+        rfRow([[['t' => 'title', 'text' => ['vi' => 'Tên đứng một mình']], ['t' => 'title', 'text' => ['vi' => 'Tên bị ẩn'], 'dev' => 'phone']]], ['dev' => 'desk']),
+        rfRow([[['t' => 'block', 'pick' => $block, 'dev' => 'desk']], [['t' => 'form', 'pick' => $form]]], ['dev' => 'phone']),
+    ]);
+
+    // the block that no screen shows was not drawn: the form in it has not been counted
+    expect(rfFooter($site['host']))->toContain('Tên đứng một mình')->not->toContain('Tên bị ẩn')
         ->toContain('/forms/nhan-tin?_from=ft"')->not->toContain('_from=ft2');
 });
 
