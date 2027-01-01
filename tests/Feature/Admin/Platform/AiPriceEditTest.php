@@ -450,6 +450,11 @@ it('starts again from the price to come after one added in the meantime, where n
     // what the person typed stays
     $screen->call('savePrice')->assertHasErrors('prTyped.out')->set('prTyped.out', '25')->call('savePrice')->assertHasErrors('prFrom')
         ->assertSet('prTyped.in', '5')->assertSet('prTyped.out', '25')->assertSet('prRefilled', '');
+
+    // also where the amounts stay the same: the price of that later day may be the one that was corrected
+    $screen = apxScreen($this->admin)->call('openPrice', $bedrock->ulid)->set('prFrom', '2027-03-01')->set('prFrom', '2027-02-01')->assertSet('prRefilled', '2027-02-01')->set('prFrom', '2026-12-20');
+    apxTyped(apxPerson('super_admin'), $bedrock, ['in' => '7'], '2027-03-01')->call('savePrice')->assertHasNoErrors();
+    $screen->call('savePrice')->assertHasErrors('prFrom')->assertSet('prTyped.in', '5')->assertSet('prRefilled', '');
 });
 
 it('waits for a price of the same channel that is being added, then begins after it', function (): void {
