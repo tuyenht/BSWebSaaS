@@ -281,6 +281,28 @@ it('shows every branch, one under another beside other cells', function (): void
     expect(rfFooter($site['host']))->toContain('<p class="sf-rw__place-name">Cửa hàng Mẫu</p>')->not->toContain('Trụ sở chính');
 });
 
+it('writes the name of the head office as plain text, on its own website and in its language', function (): void {
+    $site = rfSite('ten-rieng.platform.test');
+    $other = rfSite('ten-khac.platform.test');
+    foreach ([$site, $other] as $each) {
+        rfSave($each['id'], [rfRow([[['t' => 'branch', 'pick' => 'hq']]]), rfRow([[['t' => 'map', 'pick' => 'allhq']]])]);
+        rfSetting($each['id'], ['factories' => [['key' => 'noi-1', 'title' => 'Chi nhánh 1', 'address' => 'Lô 1', 'map_query' => 'Lô 1, KCN Thử']]]);
+    }
+    app(Tenancy::class)->enter($site['id'], function (): void {
+        $profile = SiteProfile::query()->firstOrFail();
+        foreach (['vi' => ' Cửa hàng <b>"Mẫu"</b> ', 'en' => 'Sample & Co'] as $locale => $name) {
+            SiteProfileTranslation::query()->updateOrCreate(['site_profile_id' => $profile->id, 'locale' => $locale], ['address_label' => $name]);
+        }
+    });
+
+    $vi = rfFooter($site['host']);
+    expect($vi)->toContain('<p class="sf-rw__place-name">Cửa hàng &lt;b&gt;&quot;Mẫu&quot;&lt;/b&gt;</p>')
+        ->toContain('data-name="Cửa hàng &lt;b&gt;&quot;Mẫu&quot;&lt;/b&gt;"')
+        ->not->toContain('<b>"Mẫu"')->not->toContain('Trụ sở chính')
+        ->and(rfFooter($site['host'], '/en/contact-sample'))->toContain('<p class="sf-rw__place-name">Sample &amp; Co</p>')->not->toContain('Cửa hàng')
+        ->and(rfFooter($other['host']))->toContain('<p class="sf-rw__place-name">Trụ sở chính</p>')->not->toContain('Mẫu&quot;');
+});
+
 it('prints the last line alone for a footer saved with no rows', function (): void {
     $site = rfSite('khong-hang.platform.test');
     rfSave($site['id'], []);

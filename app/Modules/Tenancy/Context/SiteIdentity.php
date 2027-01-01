@@ -189,6 +189,9 @@ final readonly class SiteIdentity
         foreach (self::LOCALIZED as $key => $column) {
             $values[$key] = $row[$column] ?? null;
         }
+        if (is_string($values['address_label'])) {
+            $values['address_label'] = mb_trim($values['address_label']);   // printed right before «: address»
+        }
 
         return $values;
     }

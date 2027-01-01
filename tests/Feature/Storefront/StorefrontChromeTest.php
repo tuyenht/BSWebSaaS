@@ -642,7 +642,7 @@ it('writes the name of the address before it in the footer, «Trụ sở chính�
 
     app(Tenancy::class)->enter($siteId, function (): void {
         $profile = SiteProfile::query()->firstOrFail();
-        SiteProfileTranslation::query()->updateOrCreate(['site_profile_id' => $profile->id, 'locale' => 'vi'], ['address_label' => 'Cửa hàng <Hà Nội>']);
+        SiteProfileTranslation::query()->updateOrCreate(['site_profile_id' => $profile->id, 'locale' => 'vi'], ['address_label' => ' Cửa hàng <Hà Nội> ']);
     });
     expect($footer())->toContain('<span>Cửa hàng &lt;Hà Nội&gt;: Số 1 Đường Thử, TP Hà Nội</span>')->not->toContain('Trụ sở chính:')
         ->and($footer('khac'))->toContain('<span>Trụ sở chính: ')->not->toContain('Cửa hàng');
