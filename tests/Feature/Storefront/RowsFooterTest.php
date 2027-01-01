@@ -15,6 +15,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
+use App\Modules\Storefront\Support\TermsPageLink;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
@@ -433,6 +434,11 @@ function rfSources(): void
         {
             return new HtmlString(implode('', array_map(static fn (string $entry): string => '<link href="/'.$entry.'">', (array) $entrypoints)));
         }
+
+        public function asset($asset, $buildDirectory = null): string
+        {
+            return '/'.$asset;
+        }
     });
 }
 
@@ -476,6 +482,45 @@ it('puts on the map the places that can be found on one, and nothing without any
     $map('noi-2');
     expect(rfFooter($site['host']))->not->toContain('sf-rw__map')->not->toContain('sf-rw__item');
     $this->get('http://'.$site['host'].'/lien-he-mau')->assertDontSee('resources/js/sf-branch-map.js', false);
+});
+
+it('leaves the rows, their styles and their scripts out of a page without a footer, and keeps the link to the terms', function (): void {
+    rfSources();
+    $site = rfSite('khong-chan.platform.test');
+    rfSave($site['id'], [rfRow([[['t' => 'map', 'pick' => 'hq']]])]);
+    app(Tenancy::class)->enter($site['id'], function () use ($site): void {
+        SiteSetting::query()->create(['group_name' => TermsPageLink::SETTING_GROUP, 'key' => TermsPageLink::SETTING_KEY, 'value' => ['ulid' => $site['page']]]);
+    });
+    $html = fn (): string => (string) $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk()->getContent();
+    expect($html())->toContain('sf-rw__map')->toContain('resources/js/sf-branch-map.js')->toContain('resources/css/sf-rows.css');
+
+    app(Tenancy::class)->enter($site['id'], fn () => Entry::query()->where('ulid', $site['page'])->firstOrFail()->update(['meta' => ['frame' => ['foot' => 'none']]]));
+    expect($html())->not->toContain('sf-rw')->not->toContain('resources/js/sf-branch-map.js')->not->toContain('resources/css/sf-rows.css')
+        ->toMatch('~<footer class="sf-page-end">.*href="/lien-he-mau".*</footer>~s');
+});
+
+it('keeps the script a large panel of the menu needs on a page without a footer', function (): void {
+    rfSources();
+    $site = rfSite('bang-lon.platform.test');
+    $gallery = app(Tenancy::class)->enter($site['id'], function () use ($site): array {
+        $gallery = ['type' => 'gallery', 'props' => ['images' => [['image' => StorefrontCards::media('anh-xuong')->id, 'caption' => 'Xưởng']]]];
+        SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'header'], ['value' => ['sticky' => false]]);
+        $panel = ContentBlock::query()->create(['key' => 'bang-anh', 'name' => 'Bảng ảnh', 'region' => 'menu', 'status' => 'published']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $panel->id, 'locale' => 'vi', 'body' => ['blocks' => [$gallery]]]);
+        $menu = Menu::query()->create(['name' => 'Chính', 'handle' => 'menu-chinh']);
+        $item = MenuItem::query()->create(['menu_id' => $menu->id, 'link_type' => 'url', 'url' => 'https://example.com/a', 'position' => 0, 'meta' => ['mega' => ['type' => 'block', 'block' => $panel->ulid]]]);
+        $item->translations()->create(['locale' => 'vi', 'label' => 'Mở bảng']);
+        MenuAssignment::query()->updateOrCreate(['region_key' => 'primary', 'locale' => 'vi'], ['menu_id' => $menu->id, 'same_as_region' => null]);
+        Entry::query()->where('ulid', $site['page'])->firstOrFail()->update(['meta' => ['frame' => ['foot' => 'none']]]);
+
+        return $gallery;
+    });
+    rfSave($site['id'], [rfRow([[['t' => 'block', 'pick' => rfBlock($site['id'], 'anh-chan', [$gallery])]], [['t' => 'map', 'pick' => 'hq']]])]);
+
+    $html = (string) $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk()->getContent();
+    expect($html)->not->toContain('sf-rw')->not->toContain('resources/js/sf-branch-map.js')
+        ->and(substr_count($html, 'data-sf-zoom="gallery"'))->toBe(1)
+        ->and($html)->toContain('resources/js/sf-viewer.js')->toContain('<template id="sf-viewer">');
 });
 
 it('prints the published shared blocks of the website, in the colours of their row, with no second heading of the page', function (): void {

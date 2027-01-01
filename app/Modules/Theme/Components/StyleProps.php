@@ -117,20 +117,43 @@ final class StyleProps
         // them on the block's «Trình bày» panel (board 27), never in its content form.
         'heading_decor' => ['type' => 'enum', 'options' => HeadingDecor::BLOCK_CHOICES, 'default' => 'inherit', 'group' => 'heading'],
         'heading_align' => ['type' => 'enum', 'options' => HeadingDecor::HEAD_ALIGNS, 'default' => 'center', 'group' => 'heading'],
+        // The block in the page's contents bar (PageFrame): a short name instead of its heading, or left out.
+        // Set on the page's «Khung trang» card, never in the block's own form.
+        'nav_label' => ['type' => 'text', 'group' => 'frame'],
+        'nav_hide' => ['type' => 'enum', 'options' => self::NAV_HIDE, 'default' => 'no', 'group' => 'frame'],
     ];
+
+    /** Whether the contents bar leaves the block out. */
+    public const array NAV_HIDE = ['no', 'yes'];
+
+    /** The longest name a block takes in the contents bar. */
+    public const int NAV_LABEL_MAX = 40;
 
     /**
      * Names a block's own schema may never declare: the props above, the ones reserved for later
      * (overlay_tone, divider_top/bottom, border, motion_stagger) and the editor's own
      * state (ink, spacing_split), and heading_decor / heading_align (the decoration and the alignment of a section heading, only on a block
-     * that has one). page_header and hero_slider had their own `overlay` (how dark their
+     * that has one), and the block's place in the contents bar (nav_label, nav_hide). page_header and hero_slider had their own `overlay` (how dark their
      * photo is, a number) before; schemaFor() keeps theirs, and the wrapper photo is not offered there.
      */
     public const array RESERVED = [
         'scheme', 'bg', 'bg_image', 'overlay', 'spacing_top', 'spacing_bottom', 'width', 'align', 'corner',
         'shadow', 'hide_on', 'anchor_id', 'motion', 'overlay_tone', 'divider_top', 'divider_bottom', 'border',
-        'motion_stagger', 'extra_style', 'ink', 'spacing_split', 'heading_decor', 'heading_align',
+        'motion_stagger', 'extra_style', 'ink', 'spacing_split', 'heading_decor', 'heading_align', 'nav_label', 'nav_hide',
     ];
+
+    /**
+     * The class that hides a block on the screens its «Ẩn trên» names ('' for none): for what goes with the
+     * block elsewhere on the page, such as its entry in the contents bar.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function hideClass(array $props): string
+    {
+        $on = SectionProps::choice($props, 'hide_on', self::HIDE_ON);
+
+        return $on === self::HIDE_ON[0] ? '' : "sf-s--hide-{$on}";
+    }
 
     /**
      * The wrapper around one rendered block, or null when the block sets no look and does not move (it

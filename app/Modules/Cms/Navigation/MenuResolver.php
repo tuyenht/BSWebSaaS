@@ -179,7 +179,7 @@ final readonly class MenuResolver
                 if ($one !== '') {
                     $html[$ulid] = new HtmlString($one);
                     // The scripts the panel's blocks need load on every page that shows the panel (PageChrome).
-                    $scripts[$ulid] = app(PageRenderer::class)->scriptFlags(['blocks' => $blocks[$ulid]]) + (($drawn[$i]['bgVideo'] ?? false) ? ['bgVideoScript' => true] : []);
+                    $scripts[$ulid] = app(PageRenderer::class)->scriptFlags(['blocks' => $blocks[$ulid]], $one) + (($drawn[$i]['bgVideo'] ?? false) ? ['bgVideoScript' => true] : []);
                 }
             }
         }

@@ -63,7 +63,7 @@ final class FieldGroups
 
     /**
      * Whether the content form draws this prop: not a look (StyleProps, the section heading's decoration
-     * and alignment, list display: all on «Trình bày», board 27),
+     * and alignment, list display: all on «Trình bày», board 27), not its place in the page's contents bar (the «Khung trang» card),
      * not a background video (kept as saved), not an article grid's old slug (its category is picked), not a
      * tick of what a card shows (the panel's own group, LookRows::ticks) nor a list's filter (the form under a row has none),
      * not a choice of the picture's box (LookRows::framed: drawn under the picture).
@@ -72,7 +72,7 @@ final class FieldGroups
      */
     public static function drawn(string $type, string $prop, array $spec): bool
     {
-        return ! in_array($spec['group'] ?? null, ['style', 'heading', 'display'], true)
+        return ! in_array($spec['group'] ?? null, ['style', 'heading', 'display', 'frame'], true)
             && ! in_array($spec['type'] ?? null, ['video', 'bool'], true)
             && ! ($type === GridCategoryKey::TYPE && $prop === 'taxonomy_slug')
             && ! LookRows::framed($type, $prop);
