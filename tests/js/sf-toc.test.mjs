@@ -160,3 +160,11 @@ test('the product bar shows its arrows and edge fade only on the side that has m
     assert.equal(next.hidden, true);
     assert.equal(nav.hasAttribute('data-fade-start'), true);
 });
+
+test('the contents bar of a page marks the section being read the same way', async () => {
+    const body = bar.replaceAll('product-toc', 'sf-ptoc');
+    const p = page({ 'muc-a': -400, 'muc-b': 100, 'muc-c': 900 }, { body });
+    p.doc.querySelector('.sf-ptoc__list').scrollBy = () => {};
+    await p.start();
+    assert.deepEqual(p.current(), ['#muc-b']);
+});

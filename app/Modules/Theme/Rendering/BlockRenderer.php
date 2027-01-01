@@ -258,6 +258,7 @@ final readonly class BlockRenderer
             // The page's one high-priority image is still unclaimed (only the page's own body may hold it).
             $high = $isOwn;
             $bgVideo = false;
+            $lead = null;
             foreach (is_array($body['blocks'] ?? null) ? $body['blocks'] : [] as $block) {
                 if (! is_array($block)) {
                     continue;
@@ -323,8 +324,9 @@ final readonly class BlockRenderer
                 // on a page whose layout has no photo of its own above the body.
                 $high = $high && $leadAnyBlock && ! $wrapperPhoto && ! str_contains($section, '<img');
                 $first = false;
+                $lead ??= strlen($html);
             }
-            $out[] = ['html' => $html, 'bgVideo' => $bgVideo];
+            $out[] = ['html' => $html, 'bgVideo' => $bgVideo, 'lead' => $lead ?? 0];
         }
 
         return $out;

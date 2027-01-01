@@ -23,11 +23,13 @@ use App\Modules\Storefront\Library\LibraryPost;
 use App\Modules\Storefront\Support\ArticleData;
 use App\Modules\Storefront\Support\Breadcrumbs;
 use App\Modules\Storefront\Support\JobPosting;
+use App\Modules\Storefront\Support\PageGroup;
 use App\Modules\Storefront\Support\PostDetail;
 use App\Modules\Storefront\Support\SlotContext;
 use App\Modules\Storefront\Support\ThankYouPages;
 use App\Modules\Storefront\Support\TitleDisambiguator;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Rendering\PageFrame;
 use App\Modules\Theme\Rendering\PageRenderer;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use Symfony\Component\HttpFoundation\Response;
@@ -191,7 +193,14 @@ final readonly class EntryPage
             $extra['slotContext'] = $this->slots->context($slotBlocks, $category, $locale, $brandData, is_array($extra['recent'] ?? null) ? $extra['recent'] : [], $entry->id);
             unset($extra['recent']);
         } else {
-            $body = $expander->expand($body, [], $locale)['body'];
+            // «Khung trang»: what stands around this page's content, its side column read here.
+            $frame = PageFrame::ofMeta($entry->meta, $path === '/');
+            $extra['frame'] = $frame;
+            $side = $frame['side'] !== 'none' && $frame['side_from'] === 'shared' ? $this->slots->blocks(['post_aside'], $locale, null) : [];
+            ['body' => $body, 'slots' => $sideBlocks] = $expander->expand($body, $side, $locale);
+            if ($frame['side'] !== 'none') {
+                $extra += $this->side($entry, $locale, $frame, $sideBlocks['post_aside'] ?? [], $chrome);
+            }
             if ($path !== '/') {
                 $extra['breadcrumb'] = [$this->crumbs->home($locale), ...$this->crumbs->parentPages($entry, $locale), $self];
                 $extra['crumbsShown'] = $this->crumbs->visible($extra['breadcrumb'], false);
@@ -243,6 +252,29 @@ final readonly class EntryPage
         );
 
         return response($html);
+    }
+
+    /**
+     * The side column of a page: the pages of its group, or the blocks the website keeps in its own side
+     * column (a block that draws from the post around it has nothing to draw on a page and prints nothing).
+     *
+     * @param  array{head: string, foot: string, toc: bool, side: string, side_from: string}  $frame
+     * @param  array<array-key, mixed>  $blocks
+     * @param  array<string, mixed>  $chrome
+     * @return array<string, mixed>
+     */
+    private function side(Entry $entry, string $locale, array $frame, array $blocks, array $chrome): array
+    {
+        if ($frame['side_from'] === 'group') {
+            return ['sideGroup' => app(PageGroup::class)->of($entry, $locale)];
+        }
+        $list = array_values(array_filter($blocks, 'is_array'));
+        $brand = data_get($chrome, 'brand');
+
+        return $list === [] ? [] : [
+            'slotBlocks' => [PageFrame::SIDE_SLOT => $list],
+            'slotContext' => ['recent' => [], 'categories' => [], 'posts' => [], 'contact' => SlotContext::contact(is_array($brand) ? $brand : null)],
+        ];
     }
 
     /**

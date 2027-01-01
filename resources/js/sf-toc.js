@@ -1,4 +1,4 @@
-// A post's table of contents (the side column's list) or a product's section bar: marks the entry
+// A post's table of contents (the side column's list), a product's section bar or a page's contents bar: marks the entry
 // being read with aria-current, which the stylesheet draws as the highlighted row (or pill). The entry is the last heading
 // whose top has passed a line a third down the window (33%) (the first until then), or the last one once
 // the page is scrolled to its end (a short closing section never reaches the line). IntersectionObservers
@@ -6,8 +6,8 @@
 // The list is plain anchor links and works without this file; nothing here moves the page (the
 // product bar only slides sideways inside itself to keep the marked pill in view), and the
 // row's colour change is switched off for visitors who asked for reduced motion (stylesheet).
-const nav = document.querySelector('.post-toc, .product-toc');
-const strip = nav?.querySelector('.product-toc__list');
+const nav = document.querySelector('.post-toc, .product-toc, .sf-ptoc');
+const strip = nav?.querySelector('.product-toc__list, .sf-ptoc__list');
 const links = nav ? [...nav.querySelectorAll('a[href^="#"]')] : [];
 const target = (link) => {
     try {
