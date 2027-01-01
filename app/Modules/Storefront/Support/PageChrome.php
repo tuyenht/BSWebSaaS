@@ -69,7 +69,7 @@ final readonly class PageChrome
         $footerRaw = $this->settings->get('storefront', 'footer');
         $footer = StorefrontChrome::footer($footerRaw, $locale, $default, $mapHosts);
         // A footer saved as rows (null = not, and the footer is the one above): what its items point at is looked up once.
-        $footerRows = ChromeRows::footer($footerRaw, $locale, $default);
+        $footerRows = $footer === null ? null : ChromeRows::footer($footerRaw, $locale, $default);
         // The header in the same way, with the notice above it: a page kept in a cache ends with the notice's last day.
         $headerRows = ChromeRows::header($headerRaw, $locale, $default);
         $zone = SiteTime::zoneFrom($this->settings->get('general', 'timezone'));

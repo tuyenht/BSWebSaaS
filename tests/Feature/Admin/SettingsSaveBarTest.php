@@ -10,6 +10,7 @@ use App\Modules\Admin\Livewire\IntegrationsSettings;
 use App\Modules\Admin\Livewire\LoginSecuritySettings;
 use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Livewire\Settings\AiVoice;
+use App\Modules\Admin\Livewire\Settings\Places;
 use App\Modules\Admin\Livewire\SiteChromeSettings;
 use App\Modules\Admin\Livewire\SocialSettings;
 use App\Modules\Admin\Livewire\WebsiteAppearanceSettings;
@@ -163,6 +164,7 @@ it('shows exactly one bar on every settings section that saves, with the shared 
     'brand writing style' => ['/admin/settings/ai-voice', fn () => sbVoiceAdmin()],
     'floating contact' => ['/admin/settings/floating-contact'],
     'header and footer' => ['/admin/settings/header-footer', fn () => sbOperator()],
+    'places' => ['/admin/settings/places'],
     'integrations' => ['/admin/settings/integrations'],
 ]);
 
@@ -190,6 +192,7 @@ it('turns the bar on after one change, and "Bỏ thay đổi" puts the saved val
     'brand writing style' => [AiVoice::class, fn (Testable $lw) => $lw->call('toggle'), 'on', true, fn () => sbVoiceAdmin()],
     'floating contact' => [FloatingContactSettings::class, fn (Testable $lw) => $lw->call('toggleEnabled'), 'enabled', false],
     'header and footer' => [SiteChromeSettings::class, fn (Testable $lw) => $lw->set('header.text_size', true), 'header.text_size', false, fn () => sbOperator()],
+    'places' => [Places::class, fn (Testable $lw) => $lw->call('add'), 'order', []],
     'integrations' => [IntegrationsSettings::class, fn (Testable $lw) => $lw->set('tokens.google', 'abcdefghijklmnopqrstuvwxyz'), 'tokens.google', ''],
     'login security' => [LoginSecuritySettings::class, fn (Testable $lw) => $lw->set('turnstileLogin', false), 'turnstileLogin', true, fn () => sbOperator()],
     'website appearance: "Có tìm kiếm"' => [WebsiteAppearanceSettings::class, fn (Testable $lw) => $lw->call('toggleSearch'), 'search', true, fn () => sbHeaderAdmin()],

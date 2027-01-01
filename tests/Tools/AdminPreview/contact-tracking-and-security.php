@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Livewire\Settings\Billing as CustomerBillingPage;
+use App\Modules\Admin\Livewire\Settings\Places;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\TransferAccount;
@@ -196,7 +197,8 @@ return function (Preview $preview): void {
         file_put_contents($dir.'/'.$name.'.html', $html);
     }
 
-    // «Đầu trang & chân trang»: nothing set yet, then a filled top bar, footer and two branches.
+    // «Đầu trang & chân trang»: nothing set yet, then a filled top bar and footer. With it,
+    // «Địa điểm & chi nhánh»: no place, then the list, then one place open with its fields.
     // Drawn for a super admin: the screen is the platform's alone.
     $platformAdmin = User::factory()->create(['name' => 'Trần Thu Hà']);
     app(PlatformAccess::class)->onPlatform(fn () => $platformAdmin->assignRole('super_admin'));
@@ -221,7 +223,17 @@ return function (Preview $preview): void {
         $this->flushSession();
         $html = $this->actingAs($platformAdmin)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/header-footer')->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', $html);
+        $this->flushSession();
+        $html = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/places')->assertOk()->getContent();
+        file_put_contents($dir.'/'.($filled ? 'places' : 'places-empty').'.html', $html);
     }
+    $open = app(Tenancy::class)->enter(1, static function () use ($owner): string {
+        $lw = Livewire::actingAs($owner)->test(Places::class);
+
+        return $lw->call('toggle', $lw->instance()->order[0])->html();
+    });
+    // the page as it was sent, with the component as it is once a place is open
+    file_put_contents($dir.'/places-open.html', (string) preg_replace_callback('~(<main\b[^>]*>).*(</main>)~s', static fn (array $m): string => $m[1].$open.$m[2], $html));
 
     // "Tích hợp & Theo dõi": Google verified, Bing switched on but empty, Facebook off.
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'verification'], ['value' => [
