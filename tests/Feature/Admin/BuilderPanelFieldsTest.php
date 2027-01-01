@@ -115,7 +115,7 @@ it('names a list group after its one list, and «Danh sách» when there are two
 })->with([
     'faq' => ['faq', [], 'Các câu hỏi'],
     'partners' => ['partners', [], 'Các logo'],
-    'slides' => ['hero_slider', [], 'Các ảnh trượt'],
+    'slides' => ['hero_slider', [], 'Các ảnh chạy'],
     'plans' => ['pricing', [], 'Các gói giá'],
     'steps' => ['process', [], 'Các bước'],
     'figures' => ['stats', [], 'Các số liệu'],

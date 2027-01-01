@@ -16,7 +16,7 @@ use App\Modules\Theme\Components\SectionProps;
  * has an icon, a label and a one-line summary read when it is closed. Presentation only: the fields
  * themselves (inputs, wire:model, validation) are drawn by block-form as before, in groups.
  *
- * A field's group (board 27's rule, first hit wins): side · more (the wording the board marks as extra,
+ * A field's group (board 27's rule, first hit wins): the home slider's cat (the list beside it) · ads · side · more (the wording the board marks as extra,
  * EXTRA) · btn · contact (a contact block's Zalo and hours) · media · src · list · contact (an address,
  * phone, email or map anywhere) · text · more. The src rule comes before list so a grid's hand-picked
  * keys stay with its source. Groups follow the order their first field has in the schema, «Tùy chọn
@@ -31,6 +31,8 @@ final class FieldGroups
 {
     /** Each group's icon (the admin's inline Remix set). */
     public const array ICONS = [
+        'cat' => 'ri-layout-left-2',
+        'ads' => 'ri-layout-right-2',
         'side' => 'ri-bar-chart-box',
         'btn' => 'ri-cursor',
         'contact' => 'ri-map-pin',
@@ -105,6 +107,8 @@ final class FieldGroups
         return match (true) {
             self::filters($prop, $spec) => 'src',
             $kind === 'bool' => 'show',
+            $type === SliderListPicker::TYPE && str_starts_with($prop, 'cat_') => 'cat',
+            $type === SliderListPicker::TYPE && $prop === 'ads' => 'ads',
             in_array($prop, ['side', 'side_items'], true) => 'side',
             in_array($prop, self::EXTRA, true) => 'more',
             preg_match('/^(cta|button|view_all)/', $prop) === 1 => 'btn',
@@ -120,13 +124,13 @@ final class FieldGroups
 
     /**
      * Whether a prop does nothing under the block's present source, so the form leaves it out
-     * (ProductPicker, EntryPicker).
+     * (ProductPicker, EntryPicker, SliderListPicker).
      *
      * @param  array<array-key, mixed>  $props
      */
     public static function idle(string $type, string $prop, array $props): bool
     {
-        return ProductPicker::idle($type, $prop, $props) || EntryPicker::idle($type, $prop, $props);
+        return ProductPicker::idle($type, $prop, $props) || EntryPicker::idle($type, $prop, $props) || SliderListPicker::idle($type, $prop, $props);
     }
 
     /**
@@ -192,6 +196,10 @@ final class FieldGroups
     public static function placeholder(array $block, string $prop, string $locale): ?string
     {
         $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+        // an older slider saved without its number of rows draws this many
+        if ($prop === 'cat_max') {
+            return (string) SectionProps::SLIDER_LIST_ROWS;
+        }
         $variant = $props['variant'] ?? null;
         $key = match ($prop) {
             // only the card look prints a title over an address, a number or an email
@@ -221,6 +229,12 @@ final class FieldGroups
         $text = static fn (string $prop): string => is_string($props[$prop] ?? null) ? trim($props[$prop]) : '';
 
         switch ($key) {
+            case 'cat':
+                return self::sideList($props);
+            case 'ads':
+                $ads = is_array($props['ads'] ?? null) ? count($props['ads']) : 0;
+
+                return Cast::string($ads > 0 ? __('entries.grp.ads_n', ['n' => $ads]) : __('entries.grp.ads_none'));
             case 'text':
                 $title = $text('heading') !== '' ? $text('heading') : $text('title');
 
@@ -268,6 +282,26 @@ final class FieldGroups
             default:
                 return $count;
         }
+    }
+
+    /**
+     * Where the list beside the home slider comes from, a menu by its name.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    private static function sideList(array $props): string
+    {
+        $from = SliderListPicker::from($props);
+        if ($from !== 'menu') {
+            return Cast::string(__('entries.opt_cat_from_'.$from));
+        }
+        $key = $props['cat_menu'] ?? null;
+        if (! is_string($key) || $key === '') {
+            return Cast::string(__('entries.grp.menu_unset'));
+        }
+        $menu = array_find(app(SliderListPicker::class)->menus([['type' => SliderListPicker::TYPE, 'props' => $props]]), static fn (array $menu): bool => $menu['key'] === $key);
+
+        return Cast::string($menu !== null ? __('entries.grp.menu_named', ['name' => $menu['name']]) : __('entries.grp.menu_gone'));
     }
 
     /**

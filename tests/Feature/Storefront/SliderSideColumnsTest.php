@@ -114,6 +114,9 @@ it('shows the pictures of the categories that have one and a tinted square for t
     $list = sideList(sidePage());
 
     expect(substr_count($list, '<span class="sf-hc__pic">'))->toBe(4)
+        // a category without a picture shows a sign in the same square, never an empty one
+        ->and(preg_match_all('~<span class="sf-hc__pic">\s*<svg~', $list))->toBe(4 - substr_count($list, 'sf-hc__img'))
+        ->and($list)->not->toContain('@')
         ->and(substr_count($list, 'class="sf-hc__img"'))->toBe(2)
         ->and($list)->toContain('loading="lazy"');
 });
