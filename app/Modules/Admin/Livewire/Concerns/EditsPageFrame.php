@@ -19,6 +19,7 @@ use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\ItemFields;
 use App\Modules\Theme\Components\SchemaHtml;
 use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Rendering\PageContents;
@@ -39,7 +40,7 @@ use Livewire\Attributes\Locked;
 trait EditsPageFrame
 {
     /** Blocks that lead on by what they are: a form, a way to call, or a list whose cards are links. */
-    private const array LEADING = ['contact', 'consult', 'form', 'branches', 'recent_posts', 'category_list', 'latest_posts', 'entry_grid', 'product_grid'];
+    private const array LEADING = ['consult', 'form', 'recent_posts', 'category_list', 'latest_posts', 'entry_grid', 'product_grid'];
 
     /**
      * Every part of the frame, always in PageFrame's order; [] on a post, and on a form opened before the
@@ -373,7 +374,7 @@ trait EditsPageFrame
     /**
      * Whether a block gives the visitor somewhere to go: a form or a way to call, a list whose cards are links, a
      * shared block (not read here), a link in its formatted text, or a button or link the block's own schema
-     * names as one. A picture's or a video's address is none.
+     * names as one and the page draws. A picture's or a video's address is none.
      */
     private function leadsOn(mixed $block): bool
     {
@@ -382,7 +383,16 @@ trait EditsPageFrame
         }
         $type = Cast::string($block['type'] ?? null);
         $props = Cast::arr($block['props'] ?? null);
-        if (BlockReference::is($block) || in_array($type, self::LEADING, true) || ($type === 'hero_slider' && SectionProps::choice($props, 'cat_from', SectionProps::SLIDER_LISTS) !== 'none')) {
+        $own = match ($type) {
+            'contact' => array_any(['phone', 'email', 'zalo', 'map_embed'], static fn (string $key): bool => SectionProps::text($props, $key) !== ''),
+            'hero_slider' => match (SectionProps::choice($props, 'cat_from', SectionProps::SLIDER_LISTS)) {
+                'cats' => true,
+                'menu' => preg_match(SectionProps::ULID_PATTERN, SectionProps::text($props, 'cat_menu')) === 1,
+                default => false,
+            },
+            default => in_array($type, self::LEADING, true),
+        };
+        if ($own || BlockReference::is($block)) {
             return true;
         }
         $registry = app(ComponentRegistry::class);
@@ -390,18 +400,36 @@ trait EditsPageFrame
             return false;
         }
         $schema = $registry->schemaFor($type);
-        $found = array_any(SchemaHtml::values($props, $schema), static fn (string $html): bool => preg_match('/<a\s[^>]*href=/i', $html) === 1);
-        // the button as it was set, else the older address: as the page reads it (ButtonLink::of)
-        ButtonLink::walk($props, $schema, static function (array $do) use (&$found): array {
-            $found = $found || ButtonLink::isSet($do);
 
-            return $do;
-        }, static function (string $raw) use (&$found): string {
-            $found = $found || ButtonLink::legacy($raw) !== null;
+        return self::drawsButton($props, $schema)
+            || array_any(SchemaHtml::values($props, $schema), static fn (string $html): bool => preg_match('/<a\s[^>]*href=/i', $html) === 1);
+    }
 
-            return $raw;
-        });
+    /**
+     * Whether a button or link named by the schema, in the block or in an item of its lists, is one the page draws:
+     * it goes somewhere (the button as it was set, else the older address, as ButtonLink::of reads them) and it has
+     * something to press, its text or, for a link on a picture (the one that has an `alt`), the picture.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @param  array<array-key, mixed>  $schema
+     */
+    private static function drawsButton(array $props, array $schema): bool
+    {
+        foreach ($schema as $prop => $spec) {
+            $label = ButtonLink::labelProp($spec);
+            if ($label !== null) {
+                $do = $props[$prop.ButtonLink::SUFFIX] ?? null;
+                $press = isset($schema['alt']) ? array_keys(array_filter($schema, static fn (mixed $field): bool => is_array($field) && ($field['type'] ?? null) === 'image')) : [$label];
+                if ((is_array($do) ? ButtonLink::isSet($do) : ButtonLink::legacy($props[$prop] ?? null) !== null)
+                    && array_any($press, static fn (int|string $key): bool => SectionProps::text($props, (string) $key) !== '')) {
+                    return true;
+                }
+            } elseif (is_array($spec) && ($spec['type'] ?? null) === 'list' && is_array($spec['of'] ?? null) && ! isset($spec['of']['type'])
+                && array_any(Cast::arr($props[$prop] ?? null), static fn (mixed $item): bool => is_array($item) && self::drawsButton($item, ItemFields::of($spec, $item)))) {
+                return true;
+            }
+        }
 
-        return $found;
+        return false;
     }
 }

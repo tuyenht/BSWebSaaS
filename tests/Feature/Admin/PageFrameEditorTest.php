@@ -466,6 +466,16 @@ it('calls a page with neither header nor footer a dead end only when no block of
     'a list of products' => [['type' => 'product_grid', 'props' => ['heading' => 'SP']], false],
     'a slider beside the website\'s categories' => [['type' => 'hero_slider', 'props' => ['cat_from' => 'cats', 'slides' => [['heading' => 'x']]]], false],
     'a slider alone' => [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'x']]]], true],
+    'branches, which print no link' => [['type' => 'branches', 'props' => ['heading' => 'Chi nhánh']], true],
+    'a contact block with a number' => [['type' => 'contact', 'props' => ['phone' => '0900 000 000']], false],
+    'a contact block with an address alone' => [['type' => 'contact', 'props' => ['address' => '1 Phố Huế']], true],
+    'a slider whose menu is not picked yet' => [['type' => 'hero_slider', 'props' => ['cat_from' => 'menu', 'slides' => [['heading' => 'x']]]], true],
+    'a slider beside a menu' => [['type' => 'hero_slider', 'props' => ['cat_from' => 'menu', 'cat_menu' => '01hzzzzzzzzzzzzzzzzzzzzzzz', 'slides' => [['heading' => 'x']]]], false],
+    'an advertising photo that links' => [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'x']], 'ads' => [['image_url' => '/images/a.jpg', 'url' => '/x']]]], false],
+    'an advertising link without its photo' => [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'x']], 'ads' => [['alt' => 'Giảm giá', 'url' => '/x']]]], true],
+    'a button without its text' => [['type' => 'hero', 'props' => ['heading' => 'H', 'cta_url' => '/x']], true],
+    'a photo that links in a column' => [['type' => 'columns', 'props' => ['items' => [['kind' => 'image', 'col' => '1', 'image' => '/images/a.jpg', 'url' => '/x']]]], false],
+    'a button turned into a text in a column' => [['type' => 'columns', 'props' => ['items' => [['kind' => 'text', 'col' => '1', 'text' => 'Chữ', 'label' => 'Xem', 'url' => '/x']]]], true],
     'a card without a link' => [['type' => 'features', 'props' => ['heading' => 'F', 'items' => [['title' => 'X', 'url' => '']]]], true],
 ]);
 
