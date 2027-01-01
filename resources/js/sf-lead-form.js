@@ -2,6 +2,32 @@
 // screen. The send stays here instead, what was typed stays in the boxes, and the form's hidden line says so,
 // with its «Gửi lại». Runs before the anti-spam check's listener (capture), so an offline send never waits on it.
 // A send that does go out shows «Đang gửi…» on the main button, and a second press sends nothing.
+//
+// The browser's word is only a hint: after sleep or with a VPN it may say offline on a connected device. So the
+// held send first asks for this script's own file: with an answer it goes out by itself, and the line never shows.
+const ASK = 3000;
+// How long an answer counts: the anti-spam check may send the form again up to 15 seconds later.
+const SURE = 60000;
+let sure = -SURE;
+const asking = new WeakSet();
+const reached = () => Promise.race([
+    fetch(import.meta.url, { method: 'HEAD', mode: 'no-cors', cache: 'no-store', credentials: 'omit' }).then(() => true, () => false),
+    new Promise((go) => setTimeout(go, ASK, false)),
+]);
+
+function hold(form, note, by) {
+    note.setAttribute('role', 'alert');
+    note.hidden = false;
+    // The server's «Chưa gửi được» banner gives way to this one: one alert at a time.
+    const failed = form.querySelector(':scope > .lead-form__fail');
+    if (failed) {
+        failed.hidden = true;
+        if (failed.contains(by)) {
+            note.querySelector('button')?.focus();
+        }
+    }
+}
+
 document.addEventListener('submit', (e) => {
     const note = e.target.querySelector?.(':scope > .lead-form__alert[id$="--offline"]');
     if (!note) {
@@ -15,18 +41,21 @@ document.addEventListener('submit', (e) => {
     }
     // Held only while the line is still hidden: once it shows, «Gửi lại» always goes out, so a browser that
     // wrongly reports offline can never lock the form.
-    if (navigator.onLine === false && note.hidden) {
+    if (navigator.onLine === false && note.hidden && performance.now() - sure >= SURE) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        note.setAttribute('role', 'alert');
-        note.hidden = false;
-        // The server's «Chưa gửi được» banner gives way to this one: one alert at a time.
-        const failed = e.target.querySelector(':scope > .lead-form__fail');
-        if (failed) {
-            failed.hidden = true;
-            if (failed.contains(e.submitter)) {
-                note.querySelector('button')?.focus();
-            }
+        const [form, by] = [e.target, e.submitter];
+        if (!asking.has(form)) {
+            asking.add(form);
+            reached().then((yes) => {
+                asking.delete(form);
+                if (yes && form.requestSubmit) {
+                    sure = performance.now();
+                    form.requestSubmit(by?.form === form ? by : undefined);
+                } else {
+                    hold(form, note, by);
+                }
+            });
         }
         return;
     }
