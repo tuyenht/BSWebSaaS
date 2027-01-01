@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\VideoEmbed;
 use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Theme\Chrome\BranchMap;
 use App\Modules\Theme\Chrome\StorefrontChrome;
+use App\Modules\Theme\Components\HeroSliderComponent;
 use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
@@ -65,6 +66,9 @@ final readonly class PageRenderer
         if (self::hasTabs($body)) {
             $flags['tabsScript'] = true;
         }
+        if (self::hasSideList($body)) {
+            $flags['sideListScript'] = true;
+        }
         if ($this->hasBranchMap($body)) {
             $flags['branchMapScript'] = true;
         }
@@ -108,6 +112,8 @@ final readonly class PageRenderer
         // The tab script loads only on a page with an article list that asks for tabs (it draws them
         // from two sub-categories up; the script is a few hundred bytes).
         $extra += self::hasTabs($scripts) ? ['tabsScript' => true] : [];
+        // The script of the list beside a slider loads only on a page whose slider asks for one.
+        $extra += self::hasSideList($scripts) ? ['sideListScript' => true] : [];
         // The branch chooser's script loads only on a page with a form that draws the branches' map.
         $extra += $this->hasBranchMap($scripts) ? ['branchMapScript' => true] : [];
         // A page led by a hero shows no breadcrumb (the hero is its opening), so its head lists none
@@ -299,6 +305,7 @@ final readonly class PageRenderer
             'videoScript' => self::playsVideo($scripts) || $this->blocks->playsRichVideo($scripts),
             'statsScript' => self::countsUp($scripts),
             'tabsScript' => self::hasTabs($scripts),
+            'sideListScript' => self::hasSideList($scripts),
             'branchMapScript' => $this->hasBranchMap($scripts),
             'bgVideoScript' => array_filter($drawn, fn (array $one): bool => $one['bgVideo']) !== [],
             'viewerScript' => self::zooms(...array_values($slotHtml)),
@@ -364,6 +371,22 @@ final readonly class PageRenderer
             $tabs = $props['tabs'] ?? 'off';
             // The job look's filter buttons use the same script (no tab panels, one grid).
             if ((in_array($variant, SectionProps::TAB_VARIANTS, true) && in_array($tabs, ['auto', 'filter'], true)) || ($variant === 'job' && $tabs === 'filter')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a slider on the page asks for a list beside its photos. Pure: no query.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    private static function hasSideList(array $body): bool
+    {
+        foreach (is_array($body['blocks'] ?? null) ? $body['blocks'] : [] as $block) {
+            if (is_array($block) && ($block['type'] ?? null) === HeroSliderComponent::TYPE && is_array($block['props'] ?? null) && HeroSliderComponent::wantsList($block['props'])) {
                 return true;
             }
         }
