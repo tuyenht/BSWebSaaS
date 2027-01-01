@@ -257,7 +257,7 @@ final readonly class AiPriceEditor
     /** The moment the nearest price to come after $from begins, or null: from then on it takes the place of this one. */
     public function nextAfter(string $ulid, CarbonImmutable $from): ?CarbonImmutable
     {
-        return AiModelPrice::query()->where('channel_id', $this->find($ulid)->id)->where('effective_from', '>', $from)->notCorrected()
+        return AiModelPrice::query()->whereRelation('channel', 'ulid', $ulid)->where('effective_from', '>', $from)->notCorrected()
             ->orderBy('effective_from')->first(['effective_from'])?->effective_from->toImmutable();
     }
 

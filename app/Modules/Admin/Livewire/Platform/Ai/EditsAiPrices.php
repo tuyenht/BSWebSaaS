@@ -33,7 +33,7 @@ trait EditsAiPrices
     #[Locked]
     public array $prKinds = [];
 
-    /** @var list<Row> read as the dialog opens, and again when somebody else added a price since */
+    /** @var list<Row> read as the dialog opens, and again when another price was added since */
     #[Locked]
     public array $prHistory = [];
 
@@ -65,9 +65,7 @@ trait EditsAiPrices
         $this->prUlid = $channel->ulid;
         $this->prName = $channel->model->display_name ?? '';
         $this->readPrices($channel);
-        $from = array_find($this->prHistory, static fn (array $row): bool => $row['state'] === 'next')
-            ?? array_find($this->prHistory, static fn (array $row): bool => $row['state'] === 'now');
-        $this->fillPrices($from['price'] ?? []);
+        $this->fillPrices($this->priceToStartFrom());
         $this->prOpen = true;
     }
 
@@ -125,7 +123,8 @@ trait EditsAiPrices
             $channel = $prices->find($this->prUlid);
             $this->readPrices($channel);
             $before = $prices->before($channel, $this->prFrom);
-            if ($before !== null && $this->fillPrices($before)) {
+            // where none counts on that day, they start from the price to come, as in openPrice()
+            if ($this->fillPrices($before ?? $this->priceToStartFrom()) && $before !== null) {
                 $this->prRefilled = $this->prFrom;
             }
             $this->addError('prFrom', __('admin.aic.pr_wrong_stale'));
@@ -148,6 +147,15 @@ trait EditsAiPrices
         $words = ['name' => $name, 'date' => $time->forDisplay($from)?->format($later ? 'H:i d/m/Y' : 'd/m/Y') ?? ''];
         $this->notify($next === null ? __('admin.aic.pr_added', $words)
             : __('admin.aic.pr_added_until', [...$words, 'next' => $time->forDisplay($next)?->format('d/m/Y') ?? '']));
+    }
+
+    /** @return array<string, int> the amounts of the price to come, else of the one in force */
+    private function priceToStartFrom(): array
+    {
+        $row = array_find($this->prHistory, static fn (array $row): bool => $row['state'] === 'next')
+            ?? array_find($this->prHistory, static fn (array $row): bool => $row['state'] === 'now');
+
+        return $row['price'] ?? [];
     }
 
     private function readPrices(AiModelChannel $channel): void

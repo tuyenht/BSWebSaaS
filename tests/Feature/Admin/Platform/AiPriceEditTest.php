@@ -433,13 +433,14 @@ it('asks the second of two people to look again at the prices the first one chan
     expect(apxInput())->toBe(3_000_000);
 });
 
-it('leaves the fields alone after a price added in the meantime, where none counts on the day chosen', function (): void {
+it('starts again from the price to come after one added in the meantime, where none counts on the day chosen', function (): void {
     $bedrock = apxChannel('global.anthropic.claude-sonnet-5-5');
     expect(apxPrices($bedrock))->toBe([]);
     apxTyped($this->admin, $bedrock, ['in' => '3', 'out' => '15'], '2027-02-01')->call('savePrice')->assertHasNoErrors();
     $screen = apxScreen($this->admin)->call('openPrice', $bedrock->ulid)->set('prFrom', '2026-12-20')->assertSet('prTyped.in', '3');
     apxTyped(apxPerson('super_admin'), $bedrock, ['in' => '4', 'out' => '20'], '2027-02-01')->call('savePrice')->assertHasNoErrors();
-    $screen->call('savePrice')->assertHasErrors('prFrom')->assertSet('prTyped.in', '3')->assertSet('prTyped.out', '15')->assertSet('prRefilled', '');
+    $screen->call('savePrice')->assertHasErrors('prFrom')->assertSet('prTyped.in', '4')->assertSet('prTyped.out', '20')
+        ->assertSet('prRefilled', ''); // no price has these amounts on that day, so the line does not say so
 });
 
 it('waits for a price of the same channel that is being added, then begins after it', function (): void {

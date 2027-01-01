@@ -6,5 +6,5 @@ namespace App\Modules\Admin\Support\Ai\Console;
 
 use RuntimeException;
 
-/** Somebody else added a price to the channel since the person read its prices: nothing is added. */
+/** Another price was added to the channel since the person read its prices: nothing is added. */
 final class AiPricesChanged extends RuntimeException {}
