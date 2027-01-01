@@ -356,9 +356,9 @@ final readonly class AiProviderEditor
         $this->audit($actor, 'platform.ai_provider.key', ['provider' => $provider, 'key' => $key->label, 'key_id' => $key->id, 'last4' => $key->last4, 'change' => $change]);
     }
 
-    /** @param  array<string, mixed>  $meta */
+    /** @param  array<string, mixed>  $meta  `provider`, its name, is also what the log names as the thing changed */
     private function audit(User $actor, string $action, array $meta): void
     {
-        Audit::record($action, ['site_id' => null, 'actor_id' => $actor->id, 'meta' => $meta]);
+        Audit::record($action, ['site_id' => null, 'actor_id' => $actor->id, 'meta' => ['name' => $meta['provider'] ?? null, ...$meta]]);
     }
 }

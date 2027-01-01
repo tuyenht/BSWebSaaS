@@ -138,8 +138,8 @@ it('stores a new key at once but uses it only after saving, and shows its last f
         ->and($this->claude->refresh()->status)->toBe('active');
     $id = AiProviderKey::query()->sole()->id;
     expect(apeAudit())->toBe([
-        ['action' => 'platform.ai_provider.key', 'actor' => $this->admin->id, 'key' => 'Khoá 1', 'last4' => '1111', 'change' => 'stored', 'key_id' => $id, 'provider' => 'Anthropic'],
-        ['action' => 'platform.ai_provider.key', 'actor' => $this->admin->id, 'key' => 'Khoá 1', 'last4' => '1111', 'change' => 'on', 'key_id' => $id, 'provider' => 'Anthropic'],
+        ['action' => 'platform.ai_provider.key', 'actor' => $this->admin->id, 'key' => 'Khoá 1', 'name' => 'Anthropic', 'last4' => '1111', 'change' => 'stored', 'key_id' => $id, 'provider' => 'Anthropic'],
+        ['action' => 'platform.ai_provider.key', 'actor' => $this->admin->id, 'key' => 'Khoá 1', 'name' => 'Anthropic', 'last4' => '1111', 'change' => 'on', 'key_id' => $id, 'provider' => 'Anthropic'],
     ]);
 });
 
@@ -531,7 +531,7 @@ it('stores the daily ceiling, says in the log what it was and is, and lets calls
 
     apeCeiling($this->admin, $this->claude, null);
     apeCeiling($this->admin, $this->claude, null);
-    $of = fn (?int $before, ?int $after): array => ['action' => 'platform.ai_provider.updated', 'actor' => $this->admin->id, 'provider' => 'Anthropic',
+    $of = fn (?int $before, ?int $after): array => ['action' => 'platform.ai_provider.updated', 'actor' => $this->admin->id, 'name' => 'Anthropic', 'provider' => 'Anthropic',
         'fields' => ['daily_budget_micro_usd'], 'ceiling_micro_usd' => $after, 'ceiling_micro_usd_before' => $before];
     expect(apeAudit())->toEqual([$of(null, 0), $of(0, 5_500_000), $of(5_500_000, null)]);
 });

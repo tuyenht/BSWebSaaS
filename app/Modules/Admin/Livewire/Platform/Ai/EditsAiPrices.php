@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Platform\Ai;
 
+use App\Modules\Admin\Models\Ai\AiModelChannel;
 use App\Modules\Admin\Support\Ai\Console\AiMoney;
 use App\Modules\Admin\Support\Ai\Console\AiPriceEditor;
+use App\Modules\Admin\Support\Ai\Console\AiPricesChanged;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
+use Carbon\CarbonImmutable;
 use Livewire\Attributes\Locked;
 
 /**
@@ -31,9 +34,13 @@ trait EditsAiPrices
     #[Locked]
     public array $prKinds = [];
 
-    /** @var list<Row> read as the dialog opens */
+    /** @var list<Row> read as the dialog opens, and again when somebody else added a price since */
     #[Locked]
     public array $prHistory = [];
+
+    /** How many prices the model had as they were read (AiPriceEditor::count()). */
+    #[Locked]
+    public int $prKnown = 0;
 
     /** @var array<array-key, mixed> the amounts in USD as they are typed, by the keys of AiPriceEditor::COLUMNS */
     public array $prTyped = [];
@@ -58,8 +65,7 @@ trait EditsAiPrices
         $this->closePrice();
         $this->prUlid = $channel->ulid;
         $this->prName = $channel->model->display_name ?? '';
-        $this->prHistory = $prices->history($channel);
-        $this->prKinds = $prices->kinds($channel, $this->prHistory);
+        $this->readPrices($channel);
         $from = array_find($this->prHistory, static fn (array $row): bool => $row['state'] === 'next')
             ?? array_find($this->prHistory, static fn (array $row): bool => $row['state'] === 'now');
         $this->fillPrices($from['price'] ?? []);
@@ -114,7 +120,18 @@ trait EditsAiPrices
         }
         $begins = $prices->mayBegin($this->prFrom);
         $read = count($amounts) === count($this->prKinds);
-        $from = $begins && $read ? $prices->add($user, $this->prUlid, $this->prFrom, $amounts) : null;
+        try {
+            $from = $begins && $read ? $prices->add($user, $this->prUlid, $this->prFrom, $amounts, $this->prKnown) : null;
+        } catch (AiPricesChanged) {
+            $channel = $prices->find($this->prUlid);
+            $this->readPrices($channel);
+            if ($this->fillPrices($prices->before($channel, $this->prFrom) ?? [])) {
+                $this->prRefilled = $this->prFrom;
+            }
+            $this->addError('prFrom', __('admin.aic.pr_wrong_stale'));
+
+            return;
+        }
         if (! $begins || ($read && $from === null)) {
             $this->addError('prFrom', __('admin.aic.pr_wrong_from'));
         }
@@ -122,11 +139,23 @@ trait EditsAiPrices
             return;
         }
         $name = $this->prName;
+        // the nearest price to come after this one: it counts whole, with amounts of its own
+        $next = array_find($this->prHistory, static fn (array $row): bool => $row['state'] === 'next' && CarbonImmutable::parse($row['from'])->gt($from));
         $this->closePrice();
         $time = app(SiteTime::class);
         // it waits for a price that begins later today: the day alone would say it counts already
         $later = $from->isAfter(now()->addSeconds(5)) && $time->forDisplay($from)?->isSameDay($time->now()) === true;
-        $this->notify(__('admin.aic.pr_added', ['name' => $name, 'date' => $time->forDisplay($from)?->format($later ? 'H:i d/m/Y' : 'd/m/Y') ?? '']));
+        $words = ['name' => $name, 'date' => $time->forDisplay($from)?->format($later ? 'H:i d/m/Y' : 'd/m/Y') ?? ''];
+        $this->notify($next === null ? __('admin.aic.pr_added', $words)
+            : __('admin.aic.pr_added_until', [...$words, 'next' => $time->forDisplay(CarbonImmutable::parse($next['from']))?->format('d/m/Y') ?? '']));
+    }
+
+    private function readPrices(AiModelChannel $channel): void
+    {
+        $prices = app(AiPriceEditor::class);
+        $this->prKnown = $prices->count($channel); // first: one added while the rest is read is then found at the save
+        $this->prHistory = $prices->history($channel);
+        $this->prKinds = $prices->kinds($channel, $this->prHistory);
     }
 
     /**
@@ -153,7 +182,7 @@ trait EditsAiPrices
 
     private function closePrice(): void
     {
-        $this->reset('prOpen', 'prUlid', 'prName', 'prKinds', 'prHistory', 'prTyped', 'prFilled', 'prRefilled', 'prFrom');
+        $this->reset('prOpen', 'prUlid', 'prName', 'prKinds', 'prHistory', 'prKnown', 'prTyped', 'prFilled', 'prRefilled', 'prFrom');
         $this->resetErrorBag();
     }
 }

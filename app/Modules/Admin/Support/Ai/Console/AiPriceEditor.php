@@ -59,6 +59,12 @@ final readonly class AiPriceEditor
         return $channel ?? abort(404);
     }
 
+    /** How many prices the channel has: none is ever changed or removed, so a new number is a new price. */
+    public function count(AiModelChannel $channel): int
+    {
+        return AiModelPrice::query()->where('channel_id', $channel->id)->count();
+    }
+
     /**
      * The channel's prices by date: the one in force after the newest it took the place of (`old`), then the nearest of
      * those to come. A price that was corrected before it began is on neither side: it counted for a second at most.
@@ -207,12 +213,18 @@ final readonly class AiPriceEditor
      * one day are added one after the other, the second sees the first, and neither meets the unique moment of the other.
      *
      * @param  array<string, int>  $amounts  key of COLUMNS => micro-USD, 0 for a prompt cache price nobody knows
+     * @param  int  $known  count() as the person read the prices: theirs may rest on one that no longer counts
+     *
+     * @throws AiPricesChanged when there is another price since
      */
-    public function add(User $actor, string $ulid, string $day, array $amounts): ?CarbonImmutable
+    public function add(User $actor, string $ulid, string $day, array $amounts, int $known): ?CarbonImmutable
     {
         $meta = null;
-        $from = DB::transaction(function () use ($actor, $ulid, $day, $amounts, &$meta): ?CarbonImmutable {
+        $from = DB::transaction(function () use ($actor, $ulid, $day, $amounts, $known, &$meta): ?CarbonImmutable {
             $channel = $this->find($ulid, lock: true);
+            if ($this->count($channel) !== $known) {
+                throw new AiPricesChanged;
+            }
             // asked again: midnight may have passed since. One clock for all that follows, for the same reason
             $now = $this->time->now();
             $from = $this->mayBegin($day, $now) ? $this->begins($channel, $day, $now) : null;
@@ -227,6 +239,8 @@ final readonly class AiPriceEditor
             }
             AiModelPrice::query()->create(['channel_id' => $channel->id, ...$price, 'effective_from' => $from, 'created_by' => $actor->id]);
             $meta = [
+                // what the log names as the thing changed; the amounts are kept with the entry
+                'name' => $channel->model?->display_name.' · '.$channel->provider?->name,
                 'provider' => $channel->provider?->name, 'model' => $channel->model?->display_name, 'model_ref' => $channel->model_ref,
                 'effective_from' => $from->toIso8601String(), 'price' => $price, 'price_before' => $before,
             ];

@@ -7,6 +7,8 @@ use App\Modules\Admin\Models\Ai\AiModelChannel;
 use App\Modules\Admin\Models\Ai\AiModelPrice;
 use App\Modules\Admin\Support\Ai\Console\AiConsoleData;
 use App\Modules\Admin\Support\Ai\Console\AiPriceEditor;
+use App\Modules\Admin\Support\AuditEntryView;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
@@ -111,6 +113,14 @@ it('lets only the administrators read or add a price, whatever is asked', functi
     expect(AiModelPrice::query()->count())->toBe(7);
 })->with(['openPrice', 'savePrice'])->with(['billing', 'support']);
 
+it('gives no amounts to somebody who lost the right while the dialog was open', function (): void {
+    $person = apxPerson('super_admin');
+    $screen = apxScreen($person)->call('openPrice', $this->haiku->ulid);
+    app(PlatformStaffRoster::class)->setRole($person, 'support');
+    app(PlatformAccess::class)->forgetMemo();
+    $screen->set('prFrom', '2026-12-20')->assertForbidden();
+});
+
 it('sends no button and no dialog to whoever has no models tab', function (string $role, bool $cost): void {
     $screen = apxScreen(apxPerson($role))->assertDontSee('openPrice')->assertDontSee('ai-g-');
     expect($screen->get('tab'))->not->toBe('models')
@@ -136,7 +146,7 @@ it('adds nothing while signed in for support', function (): void {
 
 it('takes from the browser nothing it decides by', function (string $property, mixed $value): void {
     apxScreen($this->admin)->call('openPrice', $this->haiku->ulid)->set($property, $value);
-})->with([['prUlid', 'X'], ['prName', 'X'], ['prKinds', ['image']], ['prHistory', []], ['prFilled', ['in' => '9']]])->throws(CannotUpdateLockedPropertyException::class);
+})->with([['prUlid', 'X'], ['prName', 'X'], ['prKinds', ['image']], ['prHistory', []], ['prKnown', 9], ['prFilled', ['in' => '9']]])->throws(CannotUpdateLockedPropertyException::class);
 
 it('saves nothing that is not open', function (): void {
     apxScreen($this->admin)->call('savePrice')->assertNotFound();
@@ -211,7 +221,7 @@ it('adds the price as a new row from now on, charges the next call at it and say
     expect(apxInput())->toBe(1_000_000);
     apxTyped($this->admin, $this->haiku, ['in' => '2,5', 'out' => '12.5', 'write' => '3,125', 'read' => ' 0,25 '])
         ->call('savePrice')->assertHasNoErrors()->assertSet('prOpen', false)->assertSet('prTyped', [])
-        ->assertSet('toast', __('admin.aic.pr_added', ['name' => 'Claude Haiku 4.5', 'date' => '20/12/2026']))
+        ->assertSet('toast', __('admin.aic.pr_added', ['name' => 'Claude Haiku 4.5', 'date' => '20/12/2026']))->assertSee(__('admin.aic.pr_added', ['name' => 'Claude Haiku 4.5', 'date' => '20/12/2026']))
         ->assertSee('2,5 / 12,5 USD mỗi triệu token vào / ra')->assertDontSee(__('admin.aic.price_next', ['date' => '20/12/2026']));
 
     expect(apxPrices($this->haiku))->toBe([
@@ -224,6 +234,20 @@ it('adds the price as a new row from now on, charges the next call at it and say
             'effective_from' => '2026-12-20T05:00:00+00:00',
         ])->and(apxAudit()[0]['price']['input_micro_usd_per_mtok'])->toBe(2_500_000)
         ->and(apxAudit()[0]['price_before']['input_micro_usd_per_mtok'])->toBe(1_000_000);
+    // the log names the model; the amounts stay out of it, for whoever may read the log but not what the AI costs
+    $entry = AuditLog::on('pgsql_admin')->where('action', 'platform.ai_price.added')->sole();
+    $view = new AuditEntryView([], 'Bảo Sơn');
+    expect($view->target($entry))->toBe('Claude Haiku 4.5 · Anthropic')->and($view->details($entry))->toBe([]);
+});
+
+it('says from which day a price planned before takes the place of the one just added', function (): void {
+    apxTyped($this->admin, $this->haiku, ['in' => '2'], '2027-02-01')->call('savePrice')->assertHasNoErrors()
+        ->assertSet('toast', __('admin.aic.pr_added', ['name' => 'Claude Haiku 4.5', 'date' => '01/02/2027']));
+    $words = ['name' => 'Claude Haiku 4.5', 'next' => '01/02/2027'];
+    apxTyped($this->admin, $this->haiku, ['read' => '0,1'])->call('savePrice')->assertSet('toast', __('admin.aic.pr_added_until', [...$words, 'date' => '20/12/2026']));
+    // a correction of the planned one has none after it
+    apxTyped($this->admin, $this->haiku, ['read' => '0,1'], '2027-02-01')->call('savePrice')
+        ->assertSet('toast', __('admin.aic.pr_added', ['name' => 'Claude Haiku 4.5', 'date' => '01/02/2027']));
 });
 
 it('uses a price for a later day only from midnight there, in Vietnam', function (): void {
@@ -308,7 +332,7 @@ it('adds nothing for a day that ends while it waits for its turn', function (): 
             $this->travelTo('2026-12-20 17:00:00');
         }
     });
-    expect(app(AiPriceEditor::class)->add($this->admin, $this->haiku->ulid, '2026-12-20', ['in' => 3_000_000, 'out' => 5_000_000]))->toBeNull()
+    expect(app(AiPriceEditor::class)->add($this->admin, $this->haiku->ulid, '2026-12-20', ['in' => 3_000_000, 'out' => 5_000_000], known: 1))->toBeNull()
         ->and(now()->toDateTimeString())->toBe('2026-12-20 17:00:00')
         ->and(apxPrices($this->haiku))->toHaveCount(1);
 });
@@ -390,10 +414,14 @@ it('lets a price for today win over one that was to begin later today', function
     expect(array_slice(array_column(apxPrices($flash), 1, 0), -2, null, true))->toBe(['2027-01-01 00:00:00' => 1_500_000, '2027-01-01 00:00:01' => 2_000_000]);
 });
 
-it('keeps both prices of two people who save at the same moment, the last one counting', function (): void {
-    $first = apxTyped($this->admin, $this->haiku, ['in' => '2']);
+it('asks the second of two people to look again at the prices the first one changed, then adds theirs after it', function (): void {
+    $first = apxTyped($this->admin, $this->haiku, ['in' => '2', 'out' => '9']);
     $second = apxTyped(apxPerson('super_admin'), $this->haiku, ['in' => '3']);
     $first->call('savePrice')->assertHasNoErrors()->assertSet('prOpen', false);
+    // what was typed stays, the other fields and the list take the price of the first
+    $second->call('savePrice')->assertHasErrors('prFrom')->assertSee(__('admin.aic.pr_wrong_stale'))->assertSet('prOpen', true)
+        ->assertSet('prTyped', ['in' => '3', 'out' => '9', 'write' => '', 'read' => ''])->assertSet('prRefilled', '2026-12-20');
+    expect(array_column($second->get('prHistory'), 'state'))->toBe(['old', 'now'])->and(apxPrices($this->haiku))->toHaveCount(2);
     $second->call('savePrice')->assertHasNoErrors()->assertSet('prOpen', false);
     expect(array_slice(array_column(apxPrices($this->haiku), 1, 0), 1, null, true))->toBe([APX_NOW => 2_000_000, '2026-12-20 05:00:01' => 3_000_000]);
     $this->travel(1)->seconds();
@@ -401,7 +429,7 @@ it('keeps both prices of two people who save at the same moment, the last one co
 });
 
 it('waits for a price of the same channel that is being added, then begins after it', function (): void {
-    $add = fn () => app(AiPriceEditor::class)->add($this->admin, $this->haiku->ulid, '2026-12-20', ['in' => 3_000_000, 'out' => 5_000_000]);
+    $add = fn () => app(AiPriceEditor::class)->add($this->admin, $this->haiku->ulid, '2026-12-20', ['in' => 3_000_000, 'out' => 5_000_000], known: 2);
     $other = DB::connection('pgsql_admin');
     $other->beginTransaction();
     try {
