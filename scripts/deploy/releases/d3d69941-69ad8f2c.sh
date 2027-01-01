@@ -53,7 +53,8 @@
 #     session from before it counts from its first request after the reload;
 #   - «Mất kết nối» in the admin shows only when the server gives no answer, twice in a row, and goes by itself (#2699);
 #   - while a category moves, is renamed, merged or deleted, whoever publishes or approves a post in it waits a moment or is asked to try
-#     again, and the post then has the right address (#2686, #2707). A post or product due to come down at that moment does so a minute later. The list of posts, the editor, the inbox and the import say «thử lại» in more places
+#     again, and the post then has the right address (#2686, #2707). A post or product due to come down at that moment may leave the
+#     lists a minute or more later. The list of posts, the editor, the inbox and the import say «thử lại» in more places
 #     where two people work at once (#2700). Posts and categories already there do not change;
 #   - both pages of an invitation (a website's, and the platform's staff) say first whether the link still holds, and take ten sends a minute
 #     from one address (#2694). Open invitations stay good.
@@ -84,12 +85,12 @@
 #   - the older code does not know the table; a website or an account can be deleted as before, since the foreign keys do their part;
 #   - «Dữ liệu & Phục hồi» and its download are gone. AN EXPORT MADE BEFORE STAYS IN THE PRIVATE STORE, past its 24 hours too: nobody can take it
 #     out, and nothing deletes it until this release is back, whose hourly command then does. The rollback prints how many there are. One that
-#     was cut off while it was packed can leave its texts in /tmp/site-exports of the Horizon container, until this release is back or the
-#     container is made anew: the rollback says whether that folder is there. An
+#     was cut off while it was packed can leave its texts in /tmp/site-exports of the Horizon container, until the first
+#     export made after this release is back, or until the container is made anew: the rollback says whether that folder is there. An
 #     export or its mail that still waits in the queue ends among the failed jobs; once this release is back the export is marked failed;
 #   - the minutes without use are kept and count for nothing: a session lasts as long as the server keeps it. Nobody is signed out by the way
-#     back. GOING UP AGAIN later than those minutes does sign out whoever had used this release before the rollback, at the first request: tell
-#     people to save first;
+#     back. GOING UP AGAIN can sign out, at the first request, whoever had used this release before the rollback: the minutes count from the last
+#     use under it. Tell people to save first;
 #   - a cost price added meanwhile stays and is used: the older code reads the same table. Only the way to add one is gone;
 #   - the addresses posts got stay, redirects included; a category and a post published in it at the same moment can miss each other again;
 #   - a password set meanwhile works; on the server and at the sign-up the list of leaked ones is not asked;
@@ -558,7 +559,7 @@ release_rollback() { # after the engine has put d3d69941 back
     n=$(rel_leftover) || n='không đọc được'
     [ "$n" = 0 ] || note "!! Một bản xuất bị ngắt giữa chừng có thể còn để nội dung ở thư mục tạm của máy Horizon (kết quả: $n): nhắn AI."
     note "Bản xuất hay email báo còn đang chờ thì không chạy nữa, có thể nằm trong danh sách việc nền bị lỗi."
-    note "Số phút tự đăng xuất đã chọn không còn tác dụng, vẫn được giữ cho lần lên lại; không ai bị đăng xuất vì lùi. Nhưng lên lại sau hơn số phút đó thì ai đã dùng bản này trước khi lùi phải đăng nhập lại: nhắc mọi người lưu trước."
+    note "Số phút tự đăng xuất đã chọn không còn tác dụng, vẫn được giữ cho lần lên lại; không ai bị đăng xuất vì lùi. Nhưng khi lên lại, ai đã dùng bản này trước khi lùi có thể phải đăng nhập lại: nhắc mọi người lưu trước."
     note "Giá vốn AI đã thêm vẫn còn và vẫn được dùng để tính chi phí; chỉ không thêm được giá mới trên màn hình."
     note "Từ lúc tệp đổi về tới lúc nạp lại vừa rồi, trang quản trị mở mới và việc lưu bài hay chuyên mục có thể đã báo lỗi: mở lại là được."
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
