@@ -609,6 +609,12 @@ it('draws the session dialog\'s steps for text kept on this device, the exit ask
     expect((string) preg_replace('/\s+/', ' ', substr($dialog, $line, (int) strpos($dialog, 'x-on:click="back()"') - $line)))
         ->toContain('<p class="te-werr" role="alert">')
         ->toContain('<span>'.e(__('errors.warn.wipe_exit_failed')).'</span>');
+    // «Tiếp tục làm việc» that could not be confirmed: the same red line, above the first step's buttons
+    $line = (int) strpos($dialog, '<template x-if="! asking && ! ended && extendFailed">');
+    expect($line)->toBeGreaterThan(0)->toBeLessThan((int) strpos($dialog, 'x-on:click="extend()"'));
+    expect((string) preg_replace('/\s+/', ' ', substr($dialog, $line, (int) strpos($dialog, 'x-on:click="extend()"') - $line)))
+        ->toContain('<p class="te-werr" role="alert">')
+        ->toContain('<span>'.e(__('errors.warn.continue_failed')).'</span>');
     expect(substr_count($dialog, 'data-te-first="data-te-first"'))->toBe(2); // one per step, each step in its own x-if
     expect(preg_match('/<button[^>]*data-te-first[^>]*x-on:click="back\(\)"|<button[^>]*x-on:click="back\(\)"[^>]*data-te-first/', $dialog))->toBe(1);
     // «Quay lại» is described by the question, so a screen reader says it as the step appears

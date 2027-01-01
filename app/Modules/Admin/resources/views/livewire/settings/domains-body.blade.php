@@ -26,7 +26,7 @@
     </div>
 @else
     {{-- Notices: offline, support sign-in, view only, console, a name taken by another site --}}
-    <div x-data="{ off: ! navigator.onLine }" x-on:online.window="off = false" x-on:offline.window="off = true" x-show="off" x-cloak>
+    <div x-data="{ off: window.bsNetOff?.() === true }" x-on:bs-net-on.window="off = false" x-on:bs-net-off.window="off = true" x-show="off" x-cloak>
         <x-bs-admin::alert color="warning" icon="ri-wifi-off">{{ __('admin.domains_offline') }}</x-bs-admin::alert>
     </div>
     @if ($locked)

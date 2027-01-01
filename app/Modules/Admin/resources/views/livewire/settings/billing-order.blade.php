@@ -22,11 +22,11 @@
                               init() { this.timer = setInterval(() => this.ask(), 5000) },
                               destroy() { clearInterval(this.timer) },
                               ask() {
-                                  if (document.hidden || ! navigator.onLine || Date.now() - this.asked < 30000) { return }
+                                  if (document.hidden || window.bsNetOff?.() || Date.now() - this.asked < 30000) { return }
                                   this.asked = Date.now();
                                   this.$wire.$refresh();
                               },
-                          }" x-on:visibilitychange.document="ask()" x-on:online.window="ask()"></span>
+                          }" x-on:visibilitychange.document="ask()" x-on:bs-net-on.window="ask()"></span>
                 @endif
                 <div class="flex flex-wrap items-start justify-between gap-3">
                     <div class="min-w-0">
