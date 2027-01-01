@@ -1436,7 +1436,37 @@ final class Editor extends Component
     /** @var array<int, string|false|null> section keys of categories the card's read never reached, by id */
     private array $unreadSections = [];
 
-    /** The post categories of this website, read once per request. */
+    /**
+     * Under the post's row lock: forget what this request read of the sections and categories before it waited for
+     * the row. A category may have moved to another section since, and that section decides whether the save is held
+     * back for an approval, whether the post is still where the form was opened, and what it may be filed under; the
+     * checks after this read them anew. A member's category limits follow the tree too, so a limited member is
+     * asked about again here; whether a member is limited at all is the answer from before the wait where it was no
+     * (CategoryScopes::forgetReach), as asking again would cost every save a query.
+     *
+     * @throws ValidationException the post, or the category picked, is no longer inside the member's limits
+     */
+    private function askSectionsAgain(Entry $entry): void
+    {
+        app(SectionResolver::class)->flush();
+        $this->choicesMemo = null;
+        $this->unreadSections = [];
+        $this->homeGovernedMemo = null;
+        $this->workflowMemo = null;
+        $this->workflowMemoFor = null;
+
+        $user = $this->user();
+        $scopes = app(CategoryScopes::class);
+        $scopes->forgetReach();
+        if (! $scopes->isLimited($user)) {
+            return;
+        }
+        if (! $scopes->coversEntry($user, $entry) || ! $scopes->coversId($user, $this->categoryId)) {
+            throw ValidationException::withMessages(['categoryId' => $scopes->refusal($user)]);
+        }
+    }
+
+    /** The post categories of this website, read once per request (and once more by a save that waited: askSectionsAgain). */
     private function choices(): PostCategoryChoices
     {
         return $this->choicesMemo ??= PostCategoryChoices::read(app(CurrentSite::class)->id(), $this->locale, app(SiteLocale::class)->default(), app(CategorySections::class));
@@ -2749,6 +2779,9 @@ final class Editor extends Component
             // A tab that still shows the tier-1 button after the flow was switched on: the
             // draft is saved, and the next render swaps in the approval block.
             $this->addError('workflow', __('entries.workflow_governed'));
+        } catch (AuthorizationException $refused) {
+            // no longer this member's to publish: what was saved stays
+            $this->addError('workflow', SectionReadOnlyException::said($refused) ?? EntryRefusal::for($this->user(), $entry, 'status'));
         } catch (Throwable $e) {
             $this->addError('workflow', $this->conflict($e));   // what was saved stays; the step that met the other write is taken back
         }
@@ -2908,7 +2941,7 @@ final class Editor extends Component
 
             return;
         } catch (AuthorizationException $refused) {
-            $this->addError('workflow', SectionReadOnlyException::said($refused) ?? __('admin.wfb.err_forbidden'));
+            $this->addError('workflow', EntryRefusal::ofStep($this->user(), $entry, $refused));
 
             return;
         } catch (EntryNotGovernedException) {
@@ -4648,6 +4681,10 @@ final class Editor extends Component
                 if ($live === null) {
                     return ['gone', ''];
                 }
+                app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
+                if (! Gate::forUser($this->user())->allows('delete', $live)) {
+                    return ['held', EntryRefusal::for($this->user(), $live, 'delete')];
+                }
                 if ($live->type === 'page' && Entry::query()->where('type', 'page')->where('parent_id', $live->id)->exists()) {
                     return ['kids', ''];
                 }
@@ -6019,6 +6056,9 @@ final class Editor extends Component
             // committed meanwhile is kept, not written over), without a second read.
             $locked = Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
             $entry->setRawAttributes($locked->getAttributes(), true);
+            if ($this->type === 'post') {
+                $this->askSectionsAgain($entry);
+            }
 
             // A post approved for later goes live as it was approved, and a scheduled one is written only by a
             // member who may publish it (SaveEntryDraft::scheduleLock): nothing until «Hủy hẹn giờ».

@@ -537,6 +537,18 @@ final class CategoryScopes
     }
 
     /**
+     * Forget which categories the limited members reach, once a write holds the post it waited for: a category may
+     * have moved in or out of somebody's limits meanwhile, and the next check reads them anew. The next check of a
+     * member with limits on record here (an owner's from before count too) is one more query, after each call: for
+     * each post of a bulk run. A member who had none when this request asked costs none, and is still not limited.
+     */
+    public function forgetReach(): void
+    {
+        $this->rows = array_filter($this->rows, static fn (array $read): bool => $read['roots'] === []);
+        $this->pathless = [];
+    }
+
+    /**
      * The site's categories whose ltree path is not written yet (normally none), read once per
      * request and only when a limited member's check misses.
      *

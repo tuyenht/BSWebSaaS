@@ -143,6 +143,10 @@ final class FeatureRegistry
             // config('tenancy.writes_by_plan') is on, a website without one keeps and reads its posts, takes
             // them offline and deletes them, and adds, changes and publishes none (Cms SectionWrites). What the
             // website shows is not decided by them yet.
+            // Turning one on may do more than that. A section Cms opens by itself with its feature (its listener on
+            // SiteFeatureOverridden for a website's own value, its daily command for a plan's; «Văn bản» is one) is
+            // created on a website that has the feature and not yet the section: an entry in the admin menu
+            // and a public category. Turned off again, what was created stays.
             'sections.news' => ['name' => 'Mục Tin tức', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             'sections.services' => ['name' => 'Mục Dịch vụ', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             'sections.projects' => ['name' => 'Mục Dự án, công trình', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],

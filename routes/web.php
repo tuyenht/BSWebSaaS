@@ -19,6 +19,7 @@ use App\Modules\Admin\Http\Controllers\PricePageController;
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
 use App\Modules\Admin\Http\Controllers\ScreenLockController;
 use App\Modules\Admin\Http\Controllers\SessionController;
+use App\Modules\Admin\Http\Controllers\SiteExportDownloadController;
 use App\Modules\Admin\Http\Controllers\SupportBackController;
 use App\Modules\Admin\Http\Controllers\SupportSignInController;
 use App\Modules\Admin\Http\Controllers\ThemePreferenceController;
@@ -98,6 +99,7 @@ use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Livewire\Settings\AiVoice as AiVoiceSettings;
 use App\Modules\Admin\Livewire\Settings\Billing as BillingSettings;
 use App\Modules\Admin\Livewire\Settings\BillingOrder;
+use App\Modules\Admin\Livewire\Settings\DataExport;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
 use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
 use App\Modules\Admin\Livewire\Settings\PlanUsage;
@@ -563,8 +565,8 @@ Route::prefix(config('admin.prefix', 'admin'))
         // The website switcher's rows, asked for when its panel opens: any member, their own websites alone. The one
         // read a paused website answers without being reopened (ResumePausedSite).
         Route::get('/websites/mine', MemberWebsitesController::class)->middleware('throttle:60,1,member-websites')->name('admin.websites.mine');
-        // Header, top bar, footer words and branches. settings.manage, checked by the component
-        // (a member without it gets the no-permission card).
+        // Header, top bar, footer words and branches: the platform's super admins only, on a website through a
+        // support session; checked by the component (anyone else gets the no-permission card).
         Route::get('/settings/header-footer', SiteChromeSettings::class)->name('admin.settings.chrome');
         Route::get('/settings/appearance', WebsiteAppearanceSettings::class)->middleware('can:settings.manage')->name('admin.settings.appearance');
         Route::get('/settings/admin-ui', AdminUiSettings::class)->middleware('can:settings.manage')->name('admin.settings.admin-ui');
@@ -582,6 +584,12 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::get('/settings/advanced', AdvancedSettings::class)->middleware('can:settings.manage')->name('admin.settings.advanced');
         // What visitors see while the website is under maintenance (a signed-in member sees the site).
         Route::get('/settings/advanced/preview', MaintenancePreviewController::class)->middleware('can:settings.manage')->name('admin.settings.advanced.preview');
+        // «Dữ liệu & Phục hồi»: the website's own content taken out as a file. The component and the download ask
+        // for the rest of SiteExportAccess, so a member who lacks it reads why.
+        Route::get('/settings/backup', DataExport::class)->middleware('can:settings.manage')->name('admin.settings.backup');
+        Route::get('/settings/backup/download/{ulid}', SiteExportDownloadController::class)
+            ->where('ulid', '[0-9A-Za-z]{26}')->middleware(['can:settings.manage', 'throttle:10,1'])
+            ->name('admin.settings.backup.download');
         // The address format of pages, posts and products. settings.manage, checked by the component
         // itself (no route gate: a member without it gets the board's no-permission card).
         Route::get('/settings/permalinks', PermalinkSettings::class)->name('admin.settings.permalinks');

@@ -15,6 +15,7 @@ use App\Modules\Provisioning\Exceptions\OwnerIsPlatformStaffException;
 use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
 use App\Modules\Provisioning\Exceptions\TenantSelectionException;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\NewPassword;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
@@ -24,7 +25,7 @@ use Illuminate\Console\Command;
 
 /**
  * Provision a site end-to-end (idempotent). The owner password is typed at a secret
- * prompt — never an argument.
+ * prompt — never an argument — and held to the rule of every new password.
  *
  * A NEW website names its customer explicitly: `--tenant` (ulid, or exact name) for one that
  * exists, `--new-tenant` to create one — never by default, so a typo or a missing flag cannot mint
@@ -85,6 +86,13 @@ final class ProvisionSiteCommand extends Command
         }
 
         $secret = $this->secret('Owner password (leave blank: the owner sets one with the forgot-password link)');
+        $password = is_string($secret) && $secret !== '' ? $secret : null;
+        $refusal = $password === null ? null : NewPassword::refusal($password);
+        if ($refusal !== null) {
+            $this->error($refusal);
+
+            return self::FAILURE;
+        }
 
         try {
             $site = $action->handle(new ProvisionSiteData(
@@ -96,7 +104,7 @@ final class ProvisionSiteCommand extends Command
                 hostname: $host,
                 ownerEmail: $ownerEmail,
                 ownerName: $this->stringOption('owner-name') ?: 'Owner',
-                ownerPassword: is_string($secret) && $secret !== '' ? $secret : null,
+                ownerPassword: $password,
                 defaultLocale: $this->stringOption('locale') ?: 'vi',
             ));
         } catch (HostnameNotPlatformSubdomainException $e) {

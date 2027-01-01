@@ -7,6 +7,7 @@ use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Storefront\Models\ContactClickDaily;
 use App\Modules\Storefront\Tracking\SiteIntegration;
@@ -196,6 +197,10 @@ return function (Preview $preview): void {
     }
 
     // «Đầu trang & chân trang»: nothing set yet, then a filled top bar, footer and two branches.
+    // Drawn for a super admin: the screen is the platform's alone.
+    $platformAdmin = User::factory()->create(['name' => 'Trần Thu Hà']);
+    app(PlatformAccess::class)->onPlatform(fn () => $platformAdmin->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
     foreach (['site-chrome-empty' => false, 'site-chrome' => true] as $name => $filled) {
         if ($filled) {
             app(Tenancy::class)->enter(1, function (): void {
@@ -214,7 +219,7 @@ return function (Preview $preview): void {
             });
         }
         $this->flushSession();
-        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/header-footer')->assertOk()->getContent();
+        $html = $this->actingAs($platformAdmin)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/header-footer')->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', $html);
     }
 

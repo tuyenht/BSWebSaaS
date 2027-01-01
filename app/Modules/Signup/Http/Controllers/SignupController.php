@@ -12,6 +12,7 @@ use App\Modules\Billing\Support\TrialClaimKind;
 use App\Modules\Billing\Support\TrialClaims;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\NewPassword;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Signup\Actions\ReopenSignup;
@@ -300,6 +301,11 @@ final readonly class SignupController
         }
         if (! $this->turnstile->passes(self::text($request, 'cf-turnstile-response'), $ip)) {
             return self::backToForm($request)->withErrors(['bot' => __('signup.page.error.bot')]);
+        }
+        // asked last: it calls an outside service, which nobody but a person may make this server do
+        $leaked = NewPassword::leaked(self::text($request, 'password'));
+        if ($leaked !== null) {
+            return self::backToForm($request)->withErrors(['password' => $leaked]);
         }
 
         $session = $request->session();

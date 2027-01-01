@@ -1411,6 +1411,29 @@ final class IntegrationsSettings extends Component
         return $out;
     }
 
+    /** @return array<string, list<string>> */
+    protected function storedFields(): array
+    {
+        $fields = [
+            'cloudflare' => ['cloudflareOn', 'cloudflareToken'],
+            'consent_mode' => ['consentMode'],
+            'server_side' => ['serverSide'],
+        ];
+        foreach (array_keys(SiteVerification::PROVIDERS) as $provider) {
+            $fields[$provider] = ['on.'.$provider, 'tokens.'.$provider];
+        }
+        foreach (array_keys(TrackingProviders::all()) as $tool) {
+            $fields['tool.'.$tool] = ['on.'.$tool, 'ids.'.$tool, 'strategy.'.$tool, 'scope.'.$tool, 'sample.'.$tool, 'secretSaved.'.$tool];
+        }
+
+        return $fields;
+    }
+
+    protected function loadStored(): void
+    {
+        $this->load();
+    }
+
     private function load(): void
     {
         $this->needsDomain = $this->chatFound = [];

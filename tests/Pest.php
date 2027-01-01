@@ -3,6 +3,7 @@
 use App\Modules\Admin\Support\Ai\StoredAiKeys;
 use App\Modules\Admin\Support\ListMenuKit;
 use App\Modules\Admin\Support\PassedFirstStep;
+use App\Modules\Admin\Support\SignInRules;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
@@ -528,6 +529,12 @@ function warmPlatformBrand(): void
 {
     app(PlatformBrand::class)->name();
     app()->forgetInstance(PlatformBrand::class);
+}
+
+/** Fills the shared copy of the minutes a session may go unused, as a request of the last minute has in production. */
+function warmIdleMinutes(): void
+{
+    app(SignInRules::class)->idleMinutes();
 }
 
 /** Fills the shared copy of which AI providers may be called, as a request of the last minute has in production. */

@@ -1,5 +1,6 @@
 @php
     use App\Modules\Admin\Models\Ai\AiModelPrice;
+    use App\Modules\Admin\Models\Ai\AiProvider;
     use App\Modules\Admin\Support\Ai\Console\AiCallFilter as Calls;
     use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess as Access;
     use App\Modules\Admin\Support\Ai\Console\AiConsoleData as Data;
@@ -16,13 +17,27 @@
     $icons = [Access::OVERVIEW => 'ri-dashboard-3', Access::PROVIDERS => 'ri-building', Access::MODELS => 'ri-cpu', Access::ROUTES => 'ri-route', Access::LOG => 'ri-file-list-3', Access::REQUESTS => 'ri-customer-service-2'];
     $jobIcons = ['translate' => 'ri-translate-2', 'seo' => 'ri-search-eye', 'label' => 'ri-quill-pen', 'post' => 'ri-article', 'research' => 'ri-global', 'image' => 'ri-image-ai'];
     $capIcons = ['text' => 'ri-text', 'text_long' => 'ri-article', 'image_gen' => 'ri-image-ai', 'web_search' => 'ri-global'];
-    $attention = $catalog?->attention($cost) ?? [];
+    $attention = $catalog === null ? [] : [...$catalog->ceilingAttention($spend), ...$catalog->attention($cost)];
     if ($waiting > 0) {
         array_unshift($attention, ['kind' => 'requests', 'subject' => (string) Number::format($waiting, locale: app()->getLocale()), 'channel' => null]);
     }
+    // a running provider has a ceiling and the day's cost could not be read: nothing is said that hangs on it
+    $unread = $spend === [] && ($catalog?->hasCeiling() ?? false);
     $tabRow = array_map(fn (string $key): array => ['key' => $key, 'label' => __('admin.aic.tab_'.$key), 'icon' => $icons[$key]]
-        + ($key === Access::OVERVIEW && $attention !== [] ? ['count' => count($attention)] : [])
+        + ($key === Access::OVERVIEW && $attention !== [] && ! $unread ? ['count' => count($attention)] : [])
         + ($key === Access::REQUESTS && $waiting > 0 ? ['count' => $waiting] : []), $tabs);
+    // whole percents of a daily ceiling, rounded down: 100% is said only once it is reached
+    $share = fn (int $spent, int $budget): int => $budget > 0 ? intdiv($spent * 100, $budget) : 100;
+    // what a provider's ceiling does to the jobs that run on it
+    $atCeiling = function (?AiProvider $provider) use ($catalog, $spend, $jobsOf, $unread): string {
+        $jobs = $provider === null ? [] : $jobsOf($provider);
+
+        return match (true) {
+            $jobs === [], $unread => __('admin.aic.cap_pauses'),
+            $catalog->anotherTakesCallsOf($provider, $spend) => __('admin.aic.cap_moves'),
+            default => trans_choice('admin.aic.cap_stops', count($jobs), ['name' => $provider->name, 'n' => count($jobs), 'jobs' => implode(', ', array_map(fn (string $job): string => __('admin.aic.job_'.$job), $jobs))]),
+        };
+    };
     $date = fn (?\DateTimeInterface $at): string => $time->forDisplay($at)?->format('d/m/Y') ?? '—';
     $priceText = function (?AiModelPrice $p): string {
         if ($p === null) {
@@ -31,6 +46,9 @@
         $parts = [];
         if ($p->input_micro_usd_per_mtok > 0 || $p->output_micro_usd_per_mtok > 0) {
             $parts[] = __('admin.aic.price_tokens', ['in' => AiMoney::exact($p->input_micro_usd_per_mtok), 'out' => AiMoney::exact($p->output_micro_usd_per_mtok)]);
+            $cache = fn (int $micro): string => $micro === 0 ? __('admin.aic.price_cache_guess') : AiMoney::exact($micro);
+            $parts[] = $p->cache_write_micro_usd_per_mtok === 0 && $p->cache_read_micro_usd_per_mtok === 0 ? __('admin.aic.price_cache_none')
+                : __('admin.aic.price_cache', ['write' => $cache($p->cache_write_micro_usd_per_mtok), 'read' => $cache($p->cache_read_micro_usd_per_mtok)]);
         }
         if ($p->image_micro_usd > 0) {
             $parts[] = __('admin.aic.price_image', ['n' => AiMoney::exact($p->image_micro_usd)]);
@@ -88,20 +106,23 @@
                 @php
                     $daily = $catalog->dailyBudget();
                     $ceiling = $daily === null ? 0 : $daily * 30;
-                    $pct = $ceiling > 0 ? intdiv($cost * 100 + intdiv($ceiling, 2), $ceiling) : 0;
+                    $pct = $ceiling > 0 ? intdiv($cost * 100 + intdiv($ceiling, 2), $ceiling) : 100;
+                    $uncapped = $catalog->withoutCeiling();
                     $most = max([1, ...array_column($split, 'micro')]);
                 @endphp
                 <div class="grid grid-cols-1 gap-4 @min-[30rem]/ai:grid-cols-2 @min-[64rem]/ai:grid-cols-4">
                     <div class="flex flex-col gap-1 {{ $card }} p-4">
                         <span class="text-small text-text-muted">{{ __('admin.aic.kpi_cost', ['n' => $day]) }}</span>
                         <span class="text-[calc(1.375rem+var(--user-text-boost))] font-bold leading-tight tabular-nums text-text-strong">{{ AiMoney::usd($cost) }}</span>
-                        @if ($ceiling > 0)
+                        @if ($daily !== null)
                             <span class="text-caption text-text-muted">{{ __('admin.aic.kpi_ceiling', ['amount' => AiMoney::usd($ceiling)]) }}</span>
                             <div class="mt-1 h-2 overflow-hidden rounded bg-surface-hover" role="img" aria-label="{{ __('admin.aic.kpi_meter', ['n' => $pct]) }}">
                                 <i @class(['block h-full rounded', 'bg-warning-base' => $pct > 80, 'bg-primary-text' => $pct <= 80]) style="width:{{ min(100, $pct) }}%"></i>
                             </div>
                         @elseif ($catalog->ranWithoutProvider($cost))
                             <span class="text-caption text-text-muted">{{ __('admin.aic.kpi_no_ceiling') }}</span>
+                        @elseif ($uncapped !== null)
+                            <span class="text-caption text-text-muted [overflow-wrap:anywhere]">{{ __('admin.aic.kpi_no_month_ceiling', ['name' => $uncapped->name]) }}</span>
                         @endif
                     </div>
                     @php
@@ -169,8 +190,11 @@
                             @endif
                             @foreach ($attention as $item)
                                 @php
+                                    $near = isset($item['provider']) ? $catalog->providers->firstWhere('id', $item['provider']) : null;
+                                    $stops = $near !== null && $jobsOf($near) !== [] && ! $catalog->anotherTakesCallsOf($near, $spend);
                                     [$icon, $ink, $goes] = match ($item['kind']) {
                                         'requests' => ['ri-customer-service-2', 'text-primary-text', Access::REQUESTS],
+                                        'ceiling_near', 'ceiling_reached' => ['ri-funds', $stops ? 'text-danger-text' : 'text-warning-text', Access::PROVIDERS],
                                         'no_provider' => ['ri-plug', 'text-warning-text', Access::PROVIDERS],
                                         'data' => ['ri-shield-keyhole', 'text-primary-text', null],
                                         'data_running' => ['ri-shield-keyhole', 'text-warning-text', Access::PROVIDERS],
@@ -181,16 +205,18 @@
                                     $next = $item['channel'] === null ? null : $catalog->next->get($item['channel']);
                                     $name = in_array($item['kind'], ['no_route', 'one_provider'], true) ? __('admin.aic.job_'.$item['subject']) : $item['subject'];
                                     // a running provider without its commitments has the paused one's title
-                                    $title = $item['kind'] === 'data_running' ? 'data' : $item['kind'];
+                                    $title = $near !== null ? 'ceiling' : ($item['kind'] === 'data_running' ? 'data' : $item['kind']);
+                                    $percent = $near === null ? '' : (string) Number::format($share($spend[$near->id]['spent'], $near->daily_budget_micro_usd), locale: app()->getLocale());
                                 @endphp
                                 <div class="flex flex-wrap items-start gap-2.5 border-b border-border py-2.5 last:border-b-0">
                                     <x-bs-admin::icon :name="$icon" class="mt-0.5 size-[calc(1.125rem+var(--user-text-boost))] shrink-0 {{ $ink }}" />
-                                    <div class="min-w-0 flex-1">
-                                        <b class="block text-body text-text-strong">{{ __('admin.aic.attn_'.$title, ['name' => $name, 'date' => $date($next?->effective_from)]) }}</b>
-                                        <p class="{{ $sub }}">{{ $item['kind'] === 'price' ? $priceText($next) : __('admin.aic.attn_'.$item['kind'].'_text') }}</p>
+                                    {{-- on a phone the button goes below: beside it the words would stand in a column of one word --}}
+                                    <div class="min-w-0 flex-[1_1_12rem]">
+                                        <b class="block text-body text-text-strong">{{ __('admin.aic.attn_'.$title, ['name' => $name, 'date' => $date($next?->effective_from), 'n' => $percent]) }}</b>
+                                        <p class="{{ $sub }}">{{ match (true) { $near !== null => $atCeiling($near), $item['kind'] === 'price' => $priceText($next), default => __('admin.aic.attn_'.$item['kind'].'_text') } }}</p>
                                     </div>
                                     @if ($goes !== null && in_array($goes, $tabs, true))
-                                        <x-bs-admin::button size="sm" color="light" wire:click="openTab('{{ $goes }}')">{{ __('admin.aic.go_'.$goes.($item['kind'] === 'data_running' ? '_data' : '')) }}</x-bs-admin::button>
+                                        <x-bs-admin::button size="sm" color="light" wire:click="openTab('{{ $goes }}')">{{ __('admin.aic.go_'.$goes.($near !== null || $item['kind'] === 'data_running' ? '_data' : '')) }}</x-bs-admin::button>
                                     @endif
                                 </div>
                             @endforeach
@@ -279,15 +305,29 @@
                     </div>
                 </section>
             @elseif ($tab === Access::PROVIDERS)
-                @php $cols = '@min-[64rem]/ai:grid @min-[64rem]/ai:grid-cols-[minmax(12.5rem,1fr)_11rem_8rem_9rem_19rem]'; @endphp
+                {{-- the narrowest columns fit the 64rem they begin at: what they do and the buttons wrap first --}}
+                @php $cols = '@min-[64rem]/ai:grid @min-[64rem]/ai:grid-cols-[minmax(11rem,1fr)_minmax(7.5rem,11rem)_8rem_9rem_9rem_minmax(11rem,19rem)]'; @endphp
                 <div class="{{ $card }}">
                     <div class="hidden {{ $cols }} gap-3 rounded-t-md border-b border-border bg-surface-muted px-4 py-2 text-small font-semibold text-text-muted" aria-hidden="true">
-                        @foreach (['provider', 'does', 'activity', 'data', 'actions'] as $key)
+                        @foreach (['provider', 'does', 'activity', 'spend', 'data', 'actions'] as $key)
                             <div>{{ __('admin.aic.col_'.$key) }}</div>
                         @endforeach
                     </div>
                     @foreach ($catalog->providers as $provider)
-                        @php $paused = $provider->status !== 'active'; $ok = $catalog->dataCommitted($provider); @endphp
+                        @php
+                            $paused = $provider->status !== 'active';
+                            $ok = $catalog->dataCommitted($provider);
+                            // the day's cost may not be known: the list stands without it
+                            ['spent' => $spent, 'state' => $state] = $spend[$provider->id] ?? ['spent' => null, 'state' => null];
+                            $shown = $spent === null ? '—' : AiMoney::usd($spent);
+                            $budget = $provider->daily_budget_micro_usd;
+                            [$ink, $icon, $word] = match (true) {
+                                $paused => ['secondary', 'ri-pause-circle', 'paused'],
+                                $state === 'reached' => ['danger', 'ri-forbid', 'capped'],
+                                $unread && $budget !== null => ['secondary', 'ri-question', 'cap_unread'],
+                                default => ['success', 'ri-checkbox-circle', 'running'],
+                            };
+                        @endphp
                         <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-4 py-3 last:border-b-0 {{ $cols }}" wire:key="provider-{{ $provider->ulid }}">
                             <div class="min-w-0 basis-full">
                                 <div class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $provider->name }}</div>
@@ -299,7 +339,11 @@
                                 @endforeach
                             </div>
                             <div>
-                                <x-bs-admin::badge :color="$paused ? 'secondary' : 'success'" soft pill><x-bs-admin::icon :name="$paused ? 'ri-pause-circle' : 'ri-checkbox-circle'" />{{ __($paused ? 'admin.aic.paused' : 'admin.aic.running') }}</x-bs-admin::badge>
+                                <x-bs-admin::badge :color="$ink" soft pill><x-bs-admin::icon :name="$icon" />{{ __('admin.aic.'.$word) }}</x-bs-admin::badge>
+                            </div>
+                            <div class="min-w-0 flex-auto tabular-nums" data-ai-spend>
+                                <span class="sr-only">{{ __('admin.aic.col_spend') }}: </span>{{ $budget === null ? __('admin.aic.no_cap', ['spent' => $shown]) : $shown.' / '.AiMoney::usd($budget) }}
+                                <div class="mt-1 h-2 overflow-hidden rounded bg-surface-hover" aria-hidden="true"><i @class(['block h-full rounded', 'bg-warning-base' => $state !== null, 'bg-primary-text' => $state === null]) style="width:{{ $budget === null || $spent === null ? 0 : min(100, $share($spent, $budget)) }}%"></i></div>
                             </div>
                             <div><x-bs-admin::badge :color="$ok ? 'success' : 'warning'" soft pill><x-bs-admin::icon :name="$ok ? 'ri-shield-check' : 'ri-shield-keyhole'" />{{ __($ok ? 'admin.aic.data_ok' : 'admin.aic.data_missing') }}</x-bs-admin::badge></div>
                             <div class="flex flex-wrap gap-1.5">
@@ -330,10 +374,17 @@
                                     @endforeach
                                 </div>
                                 <div class="@min-[64rem]/ai:w-[9.375rem]"><x-bs-admin::badge :color="$high ? 'primary' : 'info'" soft pill>{{ __($high ? 'admin.aic.tier_high' : 'admin.aic.tier_even') }}</x-bs-admin::badge></div>
-                                <div class="min-w-0 flex-[1_1_15rem] tabular-nums">{{ $priceText($price) }}@if ($price !== null)<p class="{{ $sub }}">{{ __('admin.aic.price_from', ['date' => $date($price->effective_from)]) }}</p>@endif</div>
-                                @if ($next !== null)
-                                    <x-bs-admin::badge color="warning" soft pill><x-bs-admin::icon name="ri-calendar-event" />{{ __('admin.aic.price_next', ['date' => $date($next->effective_from)]) }}</x-bs-admin::badge>
-                                @endif
+                                <div class="min-w-0 flex-[1_1_15rem] tabular-nums">{{ $priceText($price) }}@if ($price !== null)<p class="{{ $sub }}">{{ __('admin.aic.price_from', ['date' => $date($price->effective_from)]) }}</p>@endif
+                                    {{-- in the price's own cell: beside the button it made the columns of its row narrower than the others' --}}
+                                    @if ($next !== null)
+                                        <x-bs-admin::badge class="mt-1" color="warning" soft pill><x-bs-admin::icon name="ri-calendar-event" />{{ __('admin.aic.price_next', ['date' => $date($next->effective_from)]) }}</x-bs-admin::badge>
+                                    @endif
+                                </div>
+                                <div>
+                                    @if ($manages)
+                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="openPrice('{{ $channel->ulid }}')" :aria-label="__('admin.aic.pr_open').' '.$channel->model->display_name.' · '.$provider->name"><x-bs-admin::icon name="ri-price-tag-3" :class="$glyph" />{{ __('admin.aic.pr_open') }}</x-bs-admin::button>
+                                    @endif
+                                </div>
                             </div>
                         @endforeach
                     @endforeach
@@ -385,7 +436,8 @@
             @endif
         </div>
     @endif
-    @if ($manages && $tab === Access::PROVIDERS && ! $failed && ! $empty)
-        @include('admin::livewire.platform.ai.partials.provider-dialog')
+    @if ($manages && in_array($tab, [Access::PROVIDERS, Access::MODELS], true) && ! $failed && ! $empty)
+        @include('admin::livewire.platform.ai.partials.'.($tab === Access::PROVIDERS ? 'provider' : 'price').'-dialog')
+        <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :undo="$undo !== null ? 'undoPause' : null" :seq="$toastSeq" :sticky="$toastTone === 'warn'" />
     @endif
 </div>

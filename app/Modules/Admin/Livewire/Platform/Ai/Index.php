@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Ai\Console\AiCallFilter;
 use App\Modules\Admin\Support\Ai\Console\AiCallLog;
 use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
+use App\Modules\Admin\Support\Ai\Console\AiConsoleCatalog;
 use App\Modules\Admin\Support\Ai\Console\AiConsoleData;
 use App\Modules\Admin\Support\AuditLogFilter;
 use App\Modules\Admin\Support\Staff\PlatformStaffWords;
@@ -27,7 +28,7 @@ use Livewire\Component;
 
 /**
  * «Điều phối AI» (console): what the AI costs this month and what needs attention, the
- * providers (EditsAiProviders changes them), their models and prices, each job's route, the log of the calls of every website, and customers'
+ * providers (EditsAiProviders changes them), their models and prices (EditsAiPrices adds one), each job's route, the log of the calls of every website, and customers'
  * requests for more (Requests, a screen of its own that this one only counts).
  * AiConsoleAccess decides the tabs on every request, actions included; staff with none read why, and those
  * who may not see costs are never sent one.
@@ -36,6 +37,7 @@ use Livewire\Component;
 final class Index extends Component
 {
     use ConsoleOnly;
+    use EditsAiPrices;
     use EditsAiProviders;
 
     #[Url(except: AiConsoleAccess::OVERVIEW)]
@@ -158,6 +160,7 @@ final class Index extends Component
         $data = app(AiConsoleData::class);
         $log = app(AiCallLog::class);
         $catalog = $today = $calls = $counts = null;
+        $spend = [];
         $this->failed = false;
         $cost = $waiting = 0;
         $split = [];
@@ -174,6 +177,10 @@ final class Index extends Component
                 // the catalog holds prices: it is not read for whoever may not see one
                 if ($access->maySeeCost($user)) {
                     $catalog = $data->catalog($this->tab === AiConsoleAccess::ROUTES);
+                    // on every tab, as a ceiling come near counts among what needs attention; nothing is asked while none is entered
+                    if ($this->tab === AiConsoleAccess::PROVIDERS || $catalog->hasCeiling()) {
+                        $spend = $this->spentToday($data, $catalog);
+                    }
                 }
                 // with no provider entered, the cost also decides what needs attention, on every tab
                 if ($this->tab === AiConsoleAccess::OVERVIEW || $catalog?->providers->isEmpty()) {
@@ -192,6 +199,7 @@ final class Index extends Component
                 // the requests' tab shows none of these figures: its list stays, with the result being written in it
                 $this->failed = $this->tab !== AiConsoleAccess::REQUESTS;
                 $catalog = null;
+                $spend = [];
             }
         }
         if ($calls !== null && $calls['newer'] === null) {
@@ -209,6 +217,8 @@ final class Index extends Component
             'waiting' => $waiting,
             'group' => PlatformStaffWords::group(app(PlatformStaffRoster::class)->roleOf($user) ?? ''),
             'catalog' => $catalog,
+            'spend' => $spend,
+            'jobsOf' => $this->editor()->jobsOf(...),
             'cost' => $cost,
             'split' => $split,
             'day' => $data->dayOfMonth(),
@@ -217,6 +227,27 @@ final class Index extends Component
         $view->title(__('admin.aic.title'));
 
         return $view;
+    }
+
+    /**
+     * AiConsoleData::today(), read apart: the sum has a shorter time limit than the lists, and one that fails must not
+     * take away the list where a provider is paused or its ceiling changed. The overview does fail with it: without it
+     * a provider near its ceiling would be missing from what needs attention.
+     *
+     * @return array<int, array{spent: int, state: 'near'|'reached'|null}> empty: not known
+     */
+    private function spentToday(AiConsoleData $data, AiConsoleCatalog $catalog): array
+    {
+        try {
+            return $data->today($catalog);
+        } catch (QueryException $e) {
+            if ($this->tab === AiConsoleAccess::OVERVIEW) {
+                throw $e;
+            }
+            report($e);
+
+            return [];
+        }
     }
 
     /** The log from its newest call, of every website and every result. */

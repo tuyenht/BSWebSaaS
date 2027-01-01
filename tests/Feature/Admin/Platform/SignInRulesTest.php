@@ -7,9 +7,11 @@ use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Livewire\LoginSecuritySettings;
 use App\Modules\Admin\Livewire\Platform\Staff\Accept;
 use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Support\AuditEntryView;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SignInRules;
 use App\Modules\Admin\Support\Staff\PlatformStaffInvitationMail;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Actions\InviteMember;
 use App\Modules\Rbac\Actions\InvitePlatformStaff;
@@ -30,8 +32,8 @@ use Illuminate\Validation\Rules\Password as PasswordRule;
 use Livewire\Livewire;
 
 /*
- * The platform's two sign-in numbers: how long a new password is at least, and how many wrong tries come
- * before the wait. Here: what is stored and read, the console's card, and every admin page that sets a
+ * The platform's three sign-in numbers: how long a new password is at least, how many wrong tries come
+ * before the wait, and how many minutes a session may go unused (what ends there: SessionIdleTest). Here: what is stored and read, the console's card, and every admin page that sets a
  * password. The wrong tries at the sign-in itself: LoginGuardTest; the sign-up form: SignupPagesTest.
  */
 
@@ -49,6 +51,7 @@ beforeEach(function (): void {
     fakePwnedVerifier();
     Notification::fake();
     Cache::forget('security:password-min');
+    Cache::forget('security:idle-minutes');
     app()->setLocale('vi');
 });
 
@@ -56,6 +59,7 @@ beforeEach(function (): void {
 afterEach(function (): void {
     DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
     Cache::forget('security:password-min');
+    Cache::forget('security:idle-minutes');
 });
 
 /** @param  array<string, mixed>  $value */
@@ -95,7 +99,7 @@ function sirHint(int $min): string
 // ── what is read ──────────────────────────────────────────────────────────────────────
 
 it('asks for ten characters and stops after five tries while nothing is stored', function (): void {
-    expect(app(SignInRules::class)->both())->toBe(['password_min' => 10, 'tries' => 5])
+    expect(app(SignInRules::class)->all())->toBe(['password_min' => 10, 'tries' => 5, 'idle_minutes' => 120])
         ->and(app(SignInRules::class)->passwordMin())->toBe(10)
         ->and(app(SignInRules::class)->tries())->toBe(5)
         ->and(PasswordRule::defaults()->appliedRules())->toMatchArray(['min' => 10, 'uncompromised' => true]);
@@ -103,30 +107,30 @@ it('asks for ten characters and stops after five tries while nothing is stored',
 
 it('follows the stored numbers from the next read on, the breach check kept', function (): void {
     sirStore(['password_min' => 14, 'tries' => 3]);
-    expect(app(SignInRules::class)->both())->toBe(['password_min' => 14, 'tries' => 3])
+    expect(app(SignInRules::class)->all())->toBe(['password_min' => 14, 'tries' => 3, 'idle_minutes' => 120])
         ->and(PasswordRule::defaults()->appliedRules())->toMatchArray(['min' => 14, 'uncompromised' => true]);
 
     sirStore(['password_min' => 64, 'tries' => 10]);
-    expect(app(SignInRules::class)->both())->toBe(['password_min' => 64, 'tries' => 10])
+    expect(app(SignInRules::class)->all())->toBe(['password_min' => 64, 'tries' => 10, 'idle_minutes' => 120])
         ->and(PasswordRule::defaults()->appliedRules()['min'])->toBe(64);
 });
 
 it('reads a stored number that is no whole number in its range as the default, and keeps the other one', function (mixed $broken): void {
     sirStore(['password_min' => $broken, 'tries' => 3]);
-    expect(app(SignInRules::class)->both())->toBe(['password_min' => 10, 'tries' => 3]);
+    expect(app(SignInRules::class)->all())->toBe(['password_min' => 10, 'tries' => 3, 'idle_minutes' => 120]);
 
     sirStore(['password_min' => 14, 'tries' => $broken]);
-    expect(app(SignInRules::class)->both())->toBe(['password_min' => 14, 'tries' => 5]);
+    expect(app(SignInRules::class)->all())->toBe(['password_min' => 14, 'tries' => 5, 'idle_minutes' => 120]);
 })->with([
     'too low' => [2], 'negative' => [-1], 'too high' => [65], 'text' => ['14'], 'a decimal' => [12.5],
     'nothing' => [null], 'yes' => [true], 'a list' => [[14]],
 ]);
 
-it('reads both defaults from a row that holds neither number', function (): void {
+it('reads the defaults from a row that holds none of the numbers', function (): void {
     sirStore([]);
-    expect(app(SignInRules::class)->both())->toBe(['password_min' => 10, 'tries' => 5]);
+    expect(app(SignInRules::class)->all())->toBe(['password_min' => 10, 'tries' => 5, 'idle_minutes' => 120]);
     sirStore([14, 3]);
-    expect(app(SignInRules::class)->both())->toBe(['password_min' => 10, 'tries' => 5]);
+    expect(app(SignInRules::class)->all())->toBe(['password_min' => 10, 'tries' => 5, 'idle_minutes' => 120]);
 });
 
 it('takes a kept copy of the length only when it is a length the setting allows', function (mixed $kept, int $min): void {
@@ -170,6 +174,60 @@ it('goes on with ten characters when the length cannot be read, and keeps no cop
         ->and(countQueries(fn () => app(SignInRules::class)->sharedPasswordMin()))->toBe(0);
 });
 
+it('counts two hours without use unless a whole number from 15 to 120 is stored, never more than a session is kept', function (mixed $stored, int $minutes): void {
+    if ($stored !== null) {
+        sirStore(['idle_minutes' => $stored, 'tries' => 3]);
+    }
+    expect(app(SignInRules::class)->idleMinutes())->toBe($minutes);
+
+    config(['session.lifetime' => 20]);
+    expect(app(SignInRules::class)->idleMinutes())->toBe(min(20, $minutes));
+})->with([
+    'no row' => [null, 120], 'fifteen' => [15, 15], 'two hours' => [120, 120], 'too low' => [14, 120], 'too high' => [121, 120],
+    'text' => ['15', 120], 'a decimal' => [15.5, 120], 'a list' => [[15], 120], 'no' => [false, 120],
+]);
+
+it('counts two hours without reading a table when the store of the copy fails', function (): void {
+    Exceptions::fake();
+    sirStore(['idle_minutes' => 15]);
+    $store = Cache::getFacadeRoot();
+    Cache::shouldReceive('get')->once()->andThrow(new RuntimeException('staged'));
+    $minutes = null;
+    $queries = countQueries(function () use (&$minutes): void {
+        $minutes = app(SignInRules::class)->idleMinutes();
+    });
+    Cache::swap($store);
+
+    expect([$minutes, $queries])->toBe([120, 0]);
+    Exceptions::assertReportedCount(1);
+});
+
+it('counts two hours when the row cannot be read, and keeps no copy of that', function (): void {
+    Exceptions::fake();
+    sirStore(['idle_minutes' => 15]);
+    $on = true;
+    DB::beforeExecuting(function (string $query, array $bindings) use (&$on): void {
+        if ($on && str_starts_with($query, 'select') && in_array('sign_in_rules', $bindings, true)) {
+            DB::unprepared("do \$\$ begin raise exception 'staged' using errcode = '57014'; end \$\$");
+        }
+    });
+
+    expect(app(SignInRules::class)->idleMinutes())->toBe(120);
+    $on = false;
+
+    Exceptions::assertReportedCount(1);
+    expect(app(SignInRules::class)->idleMinutes())->toBe(15)
+        ->and(countQueries(fn () => app(SignInRules::class)->idleMinutes()))->toBe(0);
+});
+
+it('follows a change of the minutes at once', function (): void {
+    $admin = sirSuperAdmin();
+    expect(app(SignInRules::class)->idleMinutes())->toBe(120);
+    app(SignInRules::class)->change($admin, ['idle_minutes' => 45]);
+    expect(app(SignInRules::class)->idleMinutes())->toBe(45)
+        ->and(fn () => app(SignInRules::class)->change($admin, ['idle_minutes' => 121]))->toThrow(InvalidArgumentException::class);
+});
+
 // ── who changes them ──────────────────────────────────────────────────────────────────
 
 it('changes nothing for anyone but a super admin, and takes no number out of range', function (): void {
@@ -184,22 +242,45 @@ it('changes nothing for anyone but a super admin, and takes no number out of ran
 
 // ── the console's card ────────────────────────────────────────────────────────────────
 
-it('shows both numbers with their unit and what they do, and saves what was typed', function (): void {
+it('shows the numbers with their unit and what they do, and saves what was typed', function (): void {
     $admin = sirSuperAdmin();
     $page = Livewire::actingAs($admin)->test(LoginSecuritySettings::class)
         ->assertSet('passwordMin', 10)->assertSet('tries', 5)
-        ->assertSeeInOrder(['Mật khẩu & phiên đăng nhập', 'Độ dài mật khẩu tối thiểu', 'ký tự', 'Từ 10 đến 64.', 'Khóa tài khoản sau', 'lần sai', 'Từ 3 đến 10.', 'Tài khoản không bị khóa'])
-        ->assertSeeHtml('aria-describedby="ls-pw-min-u ls-pw-min-h"')->assertSeeHtml('aria-describedby="ls-tries-u ls-tries-h"');
+        ->assertSeeInOrder(['Mật khẩu & phiên đăng nhập', 'Độ dài mật khẩu tối thiểu', 'ký tự', 'Từ 10 đến 64.', 'Khóa tài khoản sau', 'lần sai', 'Từ 3 đến 10.', 'Tài khoản không bị khóa', 'Tự đăng xuất khi không dùng', 'phút', 'Từ 15 đến 120.', '«Phiên làm việc sắp hết»'])
+        ->assertSeeHtml('aria-describedby="ls-pw-min-u ls-pw-min-h"')->assertSeeHtml('aria-describedby="ls-tries-u ls-tries-h"')
+        ->assertSet('idleMinutes', 120)->assertSeeHtml('min="15" max="120"')->assertSeeHtml('aria-describedby="ls-idle-u ls-idle-h"');
 
     // a browser sends a number field as a number or as text
-    $page->set('passwordMin', '14')->set('tries', 3)->assertViewHas('changes', 2)
+    $page->set('passwordMin', '14')->set('tries', 3)->set('idleMinutes', '30')->assertViewHas('changes', 3)
         ->call('save')->assertHasNoErrors()->assertReturned(true)
-        ->assertSet('passwordMin', 14)->assertSet('tries', 3)->assertViewHas('changes', 0);
+        ->assertSet('passwordMin', 14)->assertSet('tries', 3)->assertSet('idleMinutes', 30)->assertViewHas('changes', 0);
 
-    expect(sirStored())->toEqual(['password_min' => 14, 'tries' => 3])
-        ->and(sirAudit())->toEqual([[$admin->id, ['password_min' => ['from' => 10, 'to' => 14], 'tries' => ['from' => 5, 'to' => 3]]]])
+    expect(sirStored())->toEqual(['password_min' => 14, 'tries' => 3, 'idle_minutes' => 30])
+        ->and(sirAudit())->toEqual([[$admin->id, ['password_min' => ['from' => 10, 'to' => 14], 'tries' => ['from' => 5, 'to' => 3], 'idle_minutes' => ['from' => 120, 'to' => 30]]]])
         // the card's other settings are not written with them
         ->and(app(PlatformSettings::class)->get('security'))->toBeNull();
+});
+
+it('says in the log what each changed number was and is, with its unit', function (): void {
+    app(SignInRules::class)->change(sirSuperAdmin(), ['password_min' => 14, 'tries' => 5, 'idle_minutes' => 30]);
+    $row = AuditLog::query()->where('action', 'platform.security.sign_in_rules')->sole();
+    $details = fn (): array => (new AuditEntryView([], 'Nền tảng'))->details($row);
+
+    // the number of tries stayed as it was and is not named
+    expect($details())->toBe([
+        ['label' => 'Độ dài mật khẩu tối thiểu', 'value' => 'từ 10 thành 14 ký tự'],
+        ['label' => 'Tự đăng xuất khi không dùng', 'value' => 'từ 120 thành 30 phút'],
+    ]);
+    app()->setLocale('en');
+    expect(array_column($details(), 'value'))->toBe(['from 10 to 14 characters', 'from 120 to 30 minutes']);
+    app()->setLocale('vi');
+
+    // another action that uses these words, or a row written otherwise, shows none of it
+    $row->action = 'auth.login';
+    expect($details())->toBe([]);
+    $row->action = 'platform.security.sign_in_rules';
+    $row->meta = ['password_min' => 14, 'tries' => ['from' => '5', 'to' => null], 'idle_minutes' => []];
+    expect($details())->toBe([]);
 });
 
 it('writes and records nothing when no number changed', function (): void {
@@ -235,7 +316,7 @@ it('refuses what is no whole number in range with one plain sentence, saves noth
 
     // the right number clears the sentence, and everything typed is saved together
     $page->set('passwordMin', 12)->assertHasNoErrors()->call('save')->assertReturned(true);
-    expect(app(SignInRules::class)->both())->toBe(['password_min' => 12, 'tries' => 4]);
+    expect(app(SignInRules::class)->all())->toBe(['password_min' => 12, 'tries' => 4, 'idle_minutes' => 120]);
 })->with([
     'nine' => [9], 'sixty-five' => [65], 'empty' => [''], 'null' => [null], 'words' => ['mười'], 'a decimal' => [12.5],
     'a decimal as text' => ['12.5'], 'a list' => [[12]], 'a nested list' => [[['min' => 12]]], 'an empty list' => [[]], 'a huge number' => ['99999999999999999999'],
@@ -247,9 +328,16 @@ it('refuses a number of tries out of its range', function (int $typed): void {
     expect(sirStored())->toBeNull();
 })->with([2, 11, 0, -3]);
 
+it('refuses minutes out of their range, or no number, and keeps the input', function (mixed $typed): void {
+    Livewire::actingAs(sirSuperAdmin())->test(LoginSecuritySettings::class)
+        ->set('idleMinutes', $typed)->assertHasErrors('idleMinutes')->call('save')->assertHasErrors('idleMinutes')
+        ->assertSet('idleMinutes', $typed)->assertSee('Nhập một số nguyên từ 15 đến 120.');
+    expect(sirStored())->toBeNull();
+})->with([14, 121, 0, '', null, 'x', 15.5, [[15]]]);
+
 it('names what to enter in every language', function (string $locale): void {
     app()->setLocale($locale);
-    foreach (['title', 'password_min', 'password_unit', 'password_hint', 'tries', 'tries_unit', 'tries_hint', 'error'] as $key) {
+    foreach (['title', 'password_min', 'password_unit', 'password_hint', 'tries', 'tries_unit', 'tries_hint', 'idle', 'idle_unit', 'idle_hint', 'error'] as $key) {
         expect(trans()->hasForLocale('admin.sign_in_rules.'.$key, $locale))->toBeTrue();
     }
     $page = Livewire::actingAs(sirSuperAdmin())->test(LoginSecuritySettings::class)->set('tries', 99);
@@ -274,11 +362,22 @@ it('writes only the number this tab changed over what another tab saved meanwhil
         ]);
 });
 
+it('leaves the minutes another tab chose when this one saves a different number', function (): void {
+    $admin = sirSuperAdmin();
+    $one = Livewire::actingAs($admin)->test(LoginSecuritySettings::class);
+    $two = Livewire::actingAs($admin)->test(LoginSecuritySettings::class);
+
+    $one->set('idleMinutes', 30)->call('save')->assertHasNoErrors();
+    $two->set('tries', 3)->call('save')->assertHasNoErrors()->assertSet('idleMinutes', 30);
+
+    expect(sirStored())->toEqual(['idle_minutes' => 30, 'tries' => 3]);
+});
+
 it('puts the saved numbers back when the changes are dropped', function (): void {
     sirStore(['password_min' => 14, 'tries' => 3]);
     Livewire::actingAs(sirSuperAdmin())->test(LoginSecuritySettings::class)
-        ->set('passwordMin', 'x')->set('tries', 9)->call('resetChanges')
-        ->assertHasNoErrors()->assertSet('passwordMin', 14)->assertSet('tries', 3)->assertViewHas('changes', 0);
+        ->set('passwordMin', 'x')->set('tries', 9)->set('idleMinutes', 20)->call('resetChanges')
+        ->assertHasNoErrors()->assertSet('idleMinutes', 120)->assertSet('passwordMin', 14)->assertSet('tries', 3)->assertViewHas('changes', 0);
 });
 
 it('refuses the card to anyone but a super admin, on every call', function (): void {
@@ -286,6 +385,7 @@ it('refuses the card to anyone but a super admin, on every call', function (): v
     $calls = [
         fn ($page) => $page->set('passwordMin', 14),
         fn ($page) => $page->set('tries', 3),
+        fn ($page) => $page->set('idleMinutes', 30),
         fn ($page) => $page->call('save'),
         fn ($page) => $page->call('resetChanges'),
     ];

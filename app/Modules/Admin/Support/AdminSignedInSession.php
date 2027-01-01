@@ -20,7 +20,8 @@ use Illuminate\Support\Facades\Auth;
  * sessions of TrackSignedInDevice (one signed in on another host counts as ended), the support-session
  * limits of EnforceSupportSession and the website's address limit of RestrictAdminAddress (a request
  * from an address its admin refuses is a visitor's here too), and a locked screen of
- * RequireUnlockedScreen. Each middleware keeps acting on its own
+ * RequireUnlockedScreen, and a session unused for too long (SessionIdle, which HoldSessionToHost ends on
+ * the admin's pages). A session that holds is in use here too: only pages for members ask. Each middleware keeps acting on its own
  * pages; this only answers whether they would let the session on.
  */
 final class AdminSignedInSession extends AuthenticateSession implements SignedInSession
@@ -41,8 +42,13 @@ final class AdminSignedInSession extends AuthenticateSession implements SignedIn
             return true;
         }
 
-        return $this->passwordHolds($request) && ! $this->devices->endedFor($request) && ! $this->support->over() && $this->address->admits($request)
-            && ! $this->screen->holds($request);
+        $holds = ! SessionIdle::over($request) && $this->passwordHolds($request) && ! $this->devices->endedFor($request) && ! $this->support->over()
+            && $this->address->admits($request) && ! $this->screen->holds($request);
+        if ($holds) {
+            SessionIdle::used($request);
+        }
+
+        return $holds;
     }
 
     /**

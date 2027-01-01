@@ -11,6 +11,8 @@ use App\Modules\Admin\Support\Ai\AiKeyVault;
 use App\Modules\Admin\Support\Ai\StoredAiKeys;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\ConfiguredAiKeys;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -22,7 +24,7 @@ use Illuminate\Support\Facades\DB;
  * provider's row and is refused when the provider is no longer what the person saw, so two people never undo
  * each other's work. Every change is audited, with a key's name and last four characters only.
  *
- * @phpstan-type Seen array{name: string, no_training: bool, dpa: bool, status: string, base_url: string|null, keys: array<string, bool>}
+ * @phpstan-type Seen array{name: string, no_training: bool, dpa: bool, status: string, base_url: string|null, ceiling: int|null, keys: array<string, bool>}
  */
 final readonly class AiProviderEditor
 {
@@ -62,8 +64,21 @@ final readonly class AiProviderEditor
 
         return [
             'name' => $provider->name, 'no_training' => $provider->no_training, 'dpa' => $provider->dpa_signed_at !== null,
-            'status' => $provider->status, 'base_url' => $provider->base_url, 'keys' => $on,
+            'status' => $provider->status, 'base_url' => $provider->base_url,
+            'ceiling' => $provider->daily_budget_micro_usd, 'keys' => $on,
         ];
+    }
+
+    /**
+     * Whether the provider is no longer what a person saw. The order of the keys says nothing, so the whole is compared
+     * loosely; the ceiling is not, as 0 (no call at all) and null (no ceiling) would be the same.
+     *
+     * @param  Seen  $now
+     * @param  Seen  $seen
+     */
+    private static function differs(array $now, array $seen): bool
+    {
+        return $now != $seen || $now['ceiling'] !== $seen['ceiling'];
     }
 
     /**
@@ -95,6 +110,40 @@ final readonly class AiProviderEditor
     {
         return $this->server->mayCall($provider->driver)
             && ! AiKeyVault::stored(AiProviderKey::query()->where('provider_id', $provider->id))->exists();
+    }
+
+    /**
+     * Whether a daily ceiling of the provider would miss calls: a job that goes to it is switched on, its calls are made
+     * with the server configuration's key and name no channel, so their cost counts toward no ceiling (AiProviderSpend).
+     * When that key is used, StoredAiKeys tells: every account at the vendor runs and none ever had a key in use. The
+     * tables are read, not its kept answer, in which a provider stopped by its ceiling would look like a paused one.
+     *
+     * @param  bool  $running  the provider runs, or will once the dialog is saved
+     */
+    public function ceilingMissesCalls(AiProvider $provider, bool $running): bool
+    {
+        if (! $running || ! $this->server->mayCall($provider->driver)) {
+            return false;
+        }
+        $accounts = AiProvider::query()->where('driver', $provider->driver)->get(['id', 'status']);
+        if ($accounts->where('id', '<>', $provider->id)->where('status', '<>', 'active')->isNotEmpty()
+            || AiKeyVault::stored(AiProviderKey::query()->whereIn('provider_id', $accounts->modelKeys()))->exists()) {
+            return false;
+        }
+
+        // a job that is not wired has no provider in the configuration, and one that has no switch is always on
+        return array_any(AiTask::cases(), static fn (AiTask $task): bool => config("bs-ai.{$task->value}.provider") === $provider->driver
+            && config("bs-ai.{$task->value}.enabled", true) === true && ! AiGateway::channelKnownOnServerKey($task));
+    }
+
+    /**
+     * Whether the provider, now running, makes calls that a daily ceiling set on an account at its vendor would miss.
+     * A ceiling of 0 misses none: it stops every call.
+     */
+    public function runsPastCeiling(AiProvider $provider): bool
+    {
+        return AiProvider::query()->where('driver', $provider->driver)->where('daily_budget_micro_usd', '>', 0)->exists()
+            && $this->ceilingMissesCalls($provider, running: true);
     }
 
     /** Stores a key that waits for save(); null when it is stored already. */
@@ -155,16 +204,17 @@ final readonly class AiProviderEditor
      * @param  Seen  $seen  the provider as the dialog opened with it
      * @param  array<string, bool>  $keys  the keys to keep, ulid → in use; the others of $seen are deleted
      * @param  list<string>  $added  those of $keys that wait to be put in use
+     * @param  int|null  $ceiling  the most a UTC day may cost, in micro-USD (AiMoney::micro()); null: no ceiling
      */
-    public function save(User $actor, string $ulid, array $seen, string $name, bool $noTraining, bool $dpa, array $keys, array $added, bool $turnOn): AiProviderResult
+    public function save(User $actor, string $ulid, array $seen, string $name, bool $noTraining, bool $dpa, array $keys, array $added, bool $turnOn, ?int $ceiling): AiProviderResult
     {
         $audits = [];
         try {
-            $result = DB::transaction(function () use ($actor, $ulid, $seen, $name, $noTraining, $dpa, $keys, $added, $turnOn, &$audits): AiProviderResult {
+            $result = DB::transaction(function () use ($actor, $ulid, $seen, $name, $noTraining, $dpa, $keys, $added, $turnOn, $ceiling, &$audits): AiProviderResult {
                 $provider = $this->find($ulid, lock: true);
                 $stored = $this->keys($provider);
                 $new = AiKeyVault::pending(AiProviderKey::query()->where('provider_id', $provider->id)->whereIn('ulid', $added))->get();
-                if ($this->seen($provider, $stored) != $seen || $new->count() !== count($added)) {
+                if (self::differs($this->seen($provider, $stored), $seen) || $new->count() !== count($added)) {
                     return AiProviderResult::Stale;
                 }
                 $kept = $stored->concat($new)->filter(fn (AiProviderKey $key): bool => array_key_exists($key->ulid, $keys));
@@ -180,15 +230,19 @@ final readonly class AiProviderEditor
                         $audits[] = fn () => $this->auditKey($actor, $name, $key, $change);
                     }
                 }
-                [$before, $signed] = [$provider->status, $provider->dpa_signed_at];
+                [$before, $signed, $capped] = [$provider->status, $provider->dpa_signed_at, $provider->daily_budget_micro_usd];
                 $provider->forceFill([
                     'name' => $name, 'no_training' => $noTraining, 'status' => $status,
                     'dpa_signed_at' => $dpa ? ($provider->dpa_signed_at ?? now()) : null,
+                    'daily_budget_micro_usd' => $ceiling,
                 ]);
                 $fields = array_values(array_diff(array_keys($provider->getDirty()), ['status']));
                 // what was committed to, and since when, is told from the log also after it was taken back
                 $data = array_intersect(['no_training', 'dpa_signed_at'], $fields) === [] ? []
                     : ['no_training' => $noTraining, 'dpa' => $dpa, 'dpa_before' => $signed?->toIso8601String()];
+                if (in_array('daily_budget_micro_usd', $fields, true)) {
+                    $data += ['ceiling_micro_usd' => $ceiling, 'ceiling_micro_usd_before' => $capped];
+                }
                 $provider->save();
                 $this->source->changed();
                 if ($fields !== []) {
@@ -240,7 +294,7 @@ final readonly class AiProviderEditor
      */
     public function undoPause(User $actor, string $ulid, array $seen): AiProviderResult
     {
-        return $this->turn($actor, $ulid, 'active', fn (AiProvider $provider): ?AiProviderResult => $this->seen($provider) != $seen ? AiProviderResult::Stale : null);
+        return $this->turn($actor, $ulid, 'active', fn (AiProvider $provider): ?AiProviderResult => self::differs($this->seen($provider), $seen) ? AiProviderResult::Stale : null);
     }
 
     /** @param  \Closure(AiProvider): ?AiProviderResult  $refuses  asked under the lock */
@@ -302,9 +356,9 @@ final readonly class AiProviderEditor
         $this->audit($actor, 'platform.ai_provider.key', ['provider' => $provider, 'key' => $key->label, 'key_id' => $key->id, 'last4' => $key->last4, 'change' => $change]);
     }
 
-    /** @param  array<string, mixed>  $meta */
+    /** @param  array<string, mixed>  $meta  `provider`, its name, is also what the log names as the thing changed */
     private function audit(User $actor, string $action, array $meta): void
     {
-        Audit::record($action, ['site_id' => null, 'actor_id' => $actor->id, 'meta' => $meta]);
+        Audit::record($action, ['site_id' => null, 'actor_id' => $actor->id, 'meta' => ['name' => $meta['provider'] ?? null, ...$meta]]);
     }
 }

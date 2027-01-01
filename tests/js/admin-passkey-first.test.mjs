@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
-const wait = () => new Promise((go) => setTimeout(go, 5));
+/** Turns, not milliseconds: closing an offer takes a timer of its own, and a busy machine starts that one late. */
+const wait = async () => { for (let i = 0; i < 6; i++) { await new Promise((go) => setTimeout(go, 1)); } };
 const CRED = { toJSON: () => ({ id: 'AQID' }) };
 let log;
 let gets;

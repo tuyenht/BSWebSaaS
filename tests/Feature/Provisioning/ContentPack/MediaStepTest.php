@@ -597,15 +597,23 @@ it('locks the files a load writes together with the files of the published docum
     $locks = [];
     DB::listen(static function (QueryExecuted $query) use (&$locks): void {
         if (str_contains($query->sql, 'from "media"') && str_ends_with($query->sql, 'for key share')) {
-            $locks[] = [$query->sql, $query->bindings];
+            $locks[] = $query->sql;
         }
     });
 
     [$exit, $output] = ContentPacks::run(options: ['--apply' => true, '--plan' => ContentPacks::fingerprint($output)]);
 
     expect($exit)->toBe(0, $output)
-        ->and($locks[0][0])->toContain('"mediables"')->toContain('order by "id"')
-        ->and($locks[0][1])->toContain(packMedia($this->siteId)['header.png']);
+        ->and($locks[0])->toEndWith('order by "id" asc for key share')
+        ->and(preg_match('/"id" in \(([\d, ]+)\)/', $locks[0], $named))->toBe(1);
+    $keys = [packMedia($this->siteId)['header.png'], "s{$this->siteId}/library/catalogue-abcdef123456.pdf"];
+    $files = ContentPacks::in($this->siteId, fn (): array => Media::query()->whereIn('storage_key', $keys)->pluck('id')->all());
+    $locked = array_map(intval(...), explode(', ', $named[1]));
+    $sorted = $locked;
+    sort($sorted);
+    expect($files)->toHaveCount(2)
+        ->and(array_diff($files, $locked))->toBe([])
+        ->and($locked)->toBe($sorted);
 });
 
 it('reads every file a load writes in one locked query, whatever the number of items naming them', function (): void {

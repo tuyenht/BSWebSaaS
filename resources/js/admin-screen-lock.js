@@ -282,11 +282,12 @@ function post(url, body, token) {
     });
 }
 
-// Refused for its form token, a request that still stands is sent once more with the live session's. 401: nobody is
-// signed in any more; 503: the server did not say.
+// Refused for its form token, or sent on to the sign-in (the session is over: a browser that names where a request
+// comes from needs no token, so none is refused), a request that still stands is sent once more with the live
+// session's token. 401: nobody is signed in any more; 503: the server did not say.
 async function ask(url, body, stands) {
     const answer = await post(url, body);
-    if (answer.status !== 419 || !stands()) {
+    if ((answer.status !== 419 && answer.type !== 'opaqueredirect') || !stands()) {
         return answer;
     }
     const live = await serverState(urls.state, false);

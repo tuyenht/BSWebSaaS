@@ -227,6 +227,28 @@ test('a lock pressed on a page with an old form token is told with the live one:
     assert.deepEqual(moves, []);
 });
 
+test('an unlock sent on to the sign-in opens "session ended" once the server says nobody is signed in', async () => {
+    const sentOn = { ok: false, status: 0, type: 'opaqueredirect', json: async () => { throw new SyntaxError('empty'); } };
+    open();
+    answer = () => new Response(null, { status: 204 });
+    lock();
+    await settle();
+
+    // the server does not say: the box stays, to be tried again
+    answer = () => sentOn;
+    box.value = 'right';
+    await box.unlock();
+    assert.deepEqual(moves, []);
+    assert.equal(box.state, 'failed');
+
+    live = { signedIn: false };
+    box.value = 'right';
+    await box.unlock();
+    assert.equal(moves.length, 1);
+    assert.match(String(moves[0]), /expired/);
+    assert.equal(covered(), true);
+});
+
 test('it is told later when the server does not say which token is live', async () => {
     open();
     answer = () => new Response(null, { status: tokens.at(-1) === 'tok' ? 419 : 204 });

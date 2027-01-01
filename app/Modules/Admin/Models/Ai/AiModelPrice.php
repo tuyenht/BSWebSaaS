@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Models\Ai;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Carbon;
 
 /**
@@ -29,6 +30,9 @@ final class AiModelPrice extends Model
 {
     public const UPDATED_AT = null;
 
+    /** A second price for a day begins this long after the one it corrects. */
+    public const int CORRECTS_AFTER_SECONDS = 1;
+
     #[\Override]
     protected $table = 'ai_model_prices';
 
@@ -45,6 +49,19 @@ final class AiModelPrice extends Model
     {
         return $query->where('channel_id', $channelId)->where('effective_from', '<=', $at)
             ->orderByDesc('effective_from')->limit(1);
+    }
+
+    /**
+     * Leaves out a price that was corrected: it does begin, but for a second only.
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeNotCorrected(Builder $query): Builder
+    {
+        return $query->whereNotExists(fn (QueryBuilder $q): QueryBuilder => $q->selectRaw('1')->from('ai_model_prices as later')
+            ->whereColumn('later.channel_id', 'ai_model_prices.channel_id')->whereColumn('later.effective_from', '>', 'ai_model_prices.effective_from')
+            ->whereRaw('later.effective_from <= ai_model_prices.effective_from + make_interval(secs => ?)', [self::CORRECTS_AFTER_SECONDS]));
     }
 
     /**

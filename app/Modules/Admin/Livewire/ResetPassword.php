@@ -256,7 +256,8 @@ final class ResetPassword extends Component
 
         // First, before the checks: the new password's breach check calls out and holds a worker too.
         if (ForgotPassword::tooFast('admin-reset-ip-minute:')) {
-            $this->addError('email', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(ForgotPassword::fastKey('admin-reset-ip-minute:'))]));
+            $this->resetErrorBag();   // what the last send said of the password may not hold for this one
+            $this->addError('email', __('auth.too_many_attempts', ['seconds' => ForgotPassword::fastWait('admin-reset-ip-minute:')]));
 
             return;
         }
@@ -534,7 +535,6 @@ final class ResetPassword extends Component
             'title' => $title,
             'masked' => self::masked($this->email),
             'minutes' => app(ResetLinks::class)->minutes(),
-            'minLength' => Cast::int(PasswordRule::defaults()->appliedRules()['min'], 10),
             'offerResend' => $this->mayOfferResend(),
             'closed' => $closed,
             'providers' => $closed === null ? array_intersect_key(self::linkableProviders(), $this->stillLinked) : [],

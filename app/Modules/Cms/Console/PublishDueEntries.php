@@ -89,7 +89,7 @@ class PublishDueEntries extends Command
                 return false;
             }
 
-            // a category that changed section meanwhile is ordinary work of a colleague, not a fault
+            // a category moved meanwhile, to another section or another place, is ordinary work of a colleague, not a fault
             if (! $e instanceof SectionChangedMeanwhileException) {
                 report($e);
             }

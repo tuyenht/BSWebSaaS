@@ -1435,6 +1435,24 @@ label.text-base {
   margin: 6px 0 0;
 }
 
+/* What is wrong with the field, under it (and under its hint, which stays). */
+.rp-ferr {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  font-size: 13px;
+  color: #b91c1c;
+  line-height: 1.45;
+  margin: 4px 0 0;
+}
+
+.rp-ferr svg {
+  width: 1.2em;
+  height: 1.2em;
+  margin-top: 0.12em;
+  flex: none;
+}
+
 /* After a reset: the sign-in accounts still linked and where to unlink them. */
 .rp-box {
   margin-top: 14px;

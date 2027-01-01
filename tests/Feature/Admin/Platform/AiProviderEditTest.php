@@ -16,6 +16,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Shared\Ai\AiKeyUnavailable;
 use Database\Seeders\AiCatalogSeeder;
+use Dom\HTMLDocument;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
@@ -137,8 +138,8 @@ it('stores a new key at once but uses it only after saving, and shows its last f
         ->and($this->claude->refresh()->status)->toBe('active');
     $id = AiProviderKey::query()->sole()->id;
     expect(apeAudit())->toBe([
-        ['action' => 'platform.ai_provider.key', 'actor' => $this->admin->id, 'key' => 'Khoá 1', 'last4' => '1111', 'change' => 'stored', 'key_id' => $id, 'provider' => 'Anthropic'],
-        ['action' => 'platform.ai_provider.key', 'actor' => $this->admin->id, 'key' => 'Khoá 1', 'last4' => '1111', 'change' => 'on', 'key_id' => $id, 'provider' => 'Anthropic'],
+        ['action' => 'platform.ai_provider.key', 'actor' => $this->admin->id, 'key' => 'Khoá 1', 'name' => 'Anthropic', 'last4' => '1111', 'change' => 'stored', 'key_id' => $id, 'provider' => 'Anthropic'],
+        ['action' => 'platform.ai_provider.key', 'actor' => $this->admin->id, 'key' => 'Khoá 1', 'name' => 'Anthropic', 'last4' => '1111', 'change' => 'on', 'key_id' => $id, 'provider' => 'Anthropic'],
     ]);
 });
 
@@ -204,6 +205,7 @@ it('refuses to save over what somebody else changed meanwhile', function (Closur
     'a field' => [fn (AiProvider $provider) => AiProvider::query()->whereKey($provider->id)->update(['no_training' => true])],
     'a key' => [fn (AiProvider $provider) => apeKey($provider, 'test-key-third-3333')],
     'the added key' => [fn () => AiKeyVault::pending(AiProviderKey::query())->delete()],
+    'the ceiling' => [fn (AiProvider $provider) => AiProvider::query()->whereKey($provider->id)->update(['daily_budget_micro_usd' => 5_000_000])],
 ]);
 
 it('writes nothing when a key goes while the dialog is being saved', function (): void {
@@ -229,7 +231,7 @@ it('always leaves a key in use once one was stored, so calls never go back to th
     $off = apeKey($this->claude, APE_SECOND, 'off');
     $editor = app(AiProviderEditor::class);
     foreach ([[], [$off->ulid => false], [$on->ulid => false, $off->ulid => false]] as $keys) {
-        $result = $editor->save($this->admin, $this->claude->ulid, $editor->seen($this->claude->refresh()), 'Khác', false, false, $keys, [], false);
+        $result = $editor->save($this->admin, $this->claude->ulid, $editor->seen($this->claude->refresh()), 'Khác', false, false, $keys, [], false, null);
         expect($result)->toBe(AiProviderResult::NoKey);
     }
     expect(AiProviderKey::query()->orderBy('id')->pluck('status')->all())->toBe(['active', 'off'])
@@ -461,7 +463,7 @@ it('keeps at most ten keys of a provider', function (): void {
 
 it('takes from the browser nothing it decides by', function (string $property, mixed $value): void {
     apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set($property, $value);
-})->with([['pvUlid', 'x'], ['pvSeen', []], ['pvKeys', []], ['pvServerKey', false], ['pvTurnOn', true], ['undo', []]])
+})->with([['pvUlid', 'x'], ['pvSeen', []], ['pvKeys', []], ['pvServerKey', false], ['pvCeilingMisses', true], ['pvTurnOn', true], ['undo', []]])
     ->throws(CannotUpdateLockedPropertyException::class);
 
 it('writes down what the commitments became, and since when one was given that is taken back', function (): void {
@@ -507,4 +509,179 @@ it('tries no more than a few times a minute, and nothing without a key', functio
     }
     Http::assertSentCount(6);
     $screen->assertSet('toast', __('admin.aic.pv_test_often'))->assertSet('toastTone', 'error');
+});
+
+/** Saves $provider as it is stored, with the ceiling $ceiling. */
+function apeCeiling(User $as, AiProvider $provider, ?int $ceiling, ?array $seen = null): AiProviderResult
+{
+    $editor = app(AiProviderEditor::class);
+
+    return $editor->save($as, $provider->ulid, $seen ?? $editor->seen($provider->refresh()), $provider->name, $provider->no_training, $provider->dpa_signed_at !== null, [], [], false, $ceiling);
+}
+
+it('stores the daily ceiling, says in the log what it was and is, and lets calls through again at once', function (): void {
+    expect(apeCeiling($this->admin, $this->claude, 0))->toBe(AiProviderResult::Saved)
+        ->and($this->claude->refresh()->daily_budget_micro_usd)->toBe(0);
+    warmAiProviderStates();
+    expect(app(StoredAiKeys::class)->mayCall('anthropic'))->toBeFalse();
+
+    apeCeiling($this->admin, $this->claude, 5_500_000);
+    app()->forgetInstance(StoredAiKeys::class);
+    expect(app(StoredAiKeys::class)->mayCall('anthropic'))->toBeTrue()->and(app(StoredAiKeys::class)->keyFor('anthropic'))->toBeNull();
+
+    apeCeiling($this->admin, $this->claude, null);
+    apeCeiling($this->admin, $this->claude, null);
+    $of = fn (?int $before, ?int $after): array => ['action' => 'platform.ai_provider.updated', 'actor' => $this->admin->id, 'name' => 'Anthropic', 'provider' => 'Anthropic',
+        'fields' => ['daily_budget_micro_usd'], 'ceiling_micro_usd' => $after, 'ceiling_micro_usd_before' => $before];
+    expect(apeAudit())->toEqual([$of(null, 0), $of(0, 5_500_000), $of(5_500_000, null)]);
+});
+
+it('refuses a save by a person who saw another ceiling', function (): void {
+    $seen = app(AiProviderEditor::class)->seen($this->claude);
+    AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => 3_000_000]);
+
+    expect(apeCeiling($this->admin, $this->claude, 9_000_000, $seen))->toBe(AiProviderResult::Stale)
+        ->and($this->claude->refresh()->daily_budget_micro_usd)->toBe(3_000_000)->and(apeAudit())->toBe([]);
+});
+
+it('refuses it too when the ceiling went between none and no call at all', function (?int $saw, ?int $now): void {
+    AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => $saw]);
+    $seen = app(AiProviderEditor::class)->seen($this->claude->refresh());
+    AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => $now]);
+
+    expect(apeCeiling($this->admin, $this->claude, $saw, $seen))->toBe(AiProviderResult::Stale)
+        ->and($this->claude->refresh()->daily_budget_micro_usd)->toBe($now);
+
+    AiProvider::query()->whereKey($this->claude->id)->update(['status' => 'paused']);
+    expect(app(AiProviderEditor::class)->undoPause($this->admin, $this->claude->ulid, [...$seen, 'status' => 'paused']))->toBe(AiProviderResult::Stale);
+})->with(['none, now nothing' => [null, 0], 'nothing, now none' => [0, null]]);
+
+it('leaves the ceiling as it is, to its last digit, when the dialog is saved without touching it', function (?int $ceiling, string $shown): void {
+    AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => $ceiling]);
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSet('pvCeiling', $shown)->set('pvName', 'Claude')->call('saveProvider')->assertHasNoErrors();
+
+    expect($this->claude->refresh())->name->toBe('Claude')->daily_budget_micro_usd->toBe($ceiling)
+        ->and(apeAudit()[0]['fields'])->toBe(['name']);
+})->with([[3_000_000, '3'], [1_125_001, '1,125001'], [1_125_000, '1,1250'], [null, '']]);
+
+it('stores the ceiling typed in the dialog, with a comma or a dot, and shows it again', function (string $typed, ?int $ceiling, string $shown): void {
+    AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => 3_000_000]);
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSet('pvCeiling', '3')->set('pvCeiling', $typed)
+        ->call('saveProvider')->assertHasNoErrors()->assertSet('pvOpen', false)->assertSet('pvCeiling', '');
+    expect($this->claude->refresh()->daily_budget_micro_usd)->toBe($ceiling)
+        ->and(apeAudit())->toHaveCount(1)->and(apeAudit()[0])->toMatchArray(['ceiling_micro_usd' => $ceiling, 'ceiling_micro_usd_before' => 3_000_000]);
+    $screen->call('editProvider', $this->claude->ulid)->assertSet('pvCeiling', $shown);
+})->with([
+    ['20', 20_000_000, '20'], ['10,5', 10_500_000, '10,5'], ['10.5', 10_500_000, '10,5'], [' 0,125 ', 125_000, '0,1250'],
+    ['100000', 100_000_000_000, '100000'], ['', null, ''], ['   ', null, ''],
+]);
+
+it('refuses a ceiling that is no amount above zero, says so at the field and keeps what was typed', function (string $typed): void {
+    AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => 3_000_000]);
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('addKey', 'Mới', APE_FIRST)->set('pvName', 'Khác')->set('pvCeiling', $typed)
+        ->call('saveProvider')->assertHasErrors('pvCeiling')->assertSee(__('admin.aic.pv_cap_wrong'))
+        ->assertSet('pvOpen', true)->assertSet('pvCeiling', $typed)->assertSet('pvName', 'Khác')->assertCount('pvKeys', 1);
+    $field = HTMLDocument::createFromString($screen->html(), LIBXML_NOERROR)->getElementById('ai-p-cap');
+    expect($field?->getAttribute('aria-invalid'))->toBe('true')->and($field?->getAttribute('aria-describedby'))->toBe('ai-p-cap-hint ai-p-cap-error')
+        ->and($field?->getAttribute('inputmode'))->toBe('decimal')
+        ->and($this->claude->refresh())->name->toBe('Anthropic')->daily_budget_micro_usd->toBe(3_000_000)
+        ->and(array_column(apeAudit(), 'change'))->toBe(['stored']);
+
+    $screen->set('pvCeiling', '4')->call('saveProvider')->assertHasNoErrors();
+    expect($this->claude->refresh()->daily_budget_micro_usd)->toBe(4_000_000);
+})->with(['0', '0,00', '-5', 'mười', '1.000', '1e3', '20 USD', '100000,01', '100001']);
+
+it('names every field to correct at once', function (): void {
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set('pvName', ' ')->set('pvCeiling', '0')
+        ->call('saveProvider')->assertHasErrors(['pvName', 'pvCeiling']);
+});
+
+it('says at the ceiling what stops when it is reached', function (): void {
+    $words = fn (AiProvider $provider): string => (string) preg_replace('/\s+/u', ' ', HTMLDocument::createFromString(
+        apeScreen($this->admin)->call('editProvider', $provider->ulid)->html(), LIBXML_NOERROR)->getElementById('ai-p-cap-hint')?->textContent);
+    $jobs = fn (string ...$jobs): string => implode(', ', array_map(fn (string $job): string => __('admin.aic.job_'.$job), $jobs));
+
+    expect($words($this->claude))->toBe(__('admin.aic.pv_cap_hint', ['then' => trans_choice('admin.aic.cap_stops', 4, ['name' => 'Anthropic', 'n' => 4, 'jobs' => $jobs('translate', 'seo', 'label', 'post')])]))
+        ->not->toContain(__('admin.aic.cap_moves'));
+    // no job runs on it, and none on one that is paused
+    $openai = AiProvider::query()->where('driver', 'openai')->sole();
+    expect($words($openai))->toBe(__('admin.aic.pv_cap_hint', ['then' => __('admin.aic.cap_pauses')]));
+
+    foreach (['seo_pair', 'rewrite', 'write_post', 'check', 'learn_voice'] as $task) {
+        config(["bs-ai.{$task}.provider" => 'openai']);
+    }
+    expect($words($this->claude))->toContain(trans_choice('admin.aic.cap_stops', 1, ['name' => 'Anthropic', 'n' => 1, 'jobs' => $jobs('translate')]));
+});
+
+it('warns at the ceiling while it would miss calls made with the server configuration\'s key', function (Closure $entered, bool $warns): void {
+    config(['bs-ai.write_post.enabled' => false, 'bs-ai.rewrite.enabled' => false, 'bs-ai.learn_voice.enabled' => false]);
+    $entered($this->claude);
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSet('pvCeilingMisses', $warns);
+    expect(str_contains($screen->html(), 'id="ai-p-cap-misses"'))->toBe($warns);
+    if ($warns) {
+        // it is there for a ceiling alone, goes as a key is added and is back once that key is taken out again
+        $screen->assertSeeHtml('x-effect="typed = $wire.pvCeiling.trim() !== \'\'"')->assertSee(__('admin.aic.pv_cap_misses_why'));
+        expect($screen->call('addKey', 'Khoá mới', APE_FIRST)->html())->not->toContain('id="ai-p-cap-misses"')
+            ->and($screen->call('dropKey', $screen->get('pvKeys')[0]['ulid'])->html())->toContain('id="ai-p-cap-misses"');
+    }
+})->with([
+    'one account, each model entered once' => [fn () => null, false],
+    'a second account at the vendor' => [fn (AiProvider $provider) => $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second'])->save(), true],
+    'an address of its own' => [fn (AiProvider $provider) => $provider->update(['base_url' => 'https://gateway.example']), true],
+    'a model that is not entered' => [fn () => config(['bs-ai.translate.model' => 'claude-unknown']), true],
+    'a model of a job that is off' => [fn () => config(['bs-ai.write_post.model' => 'claude-unknown']), false],
+    'paused' => [function (AiProvider $provider): void {
+        $provider->update(['status' => 'paused', 'base_url' => 'https://gateway.example']);
+    }, false],
+    'at its ceiling, which is to be raised' => [fn (AiProvider $provider) => $provider->update(['base_url' => 'https://gateway.example', 'daily_budget_micro_usd' => 0]), true],
+    'another account is paused, so nothing is called' => [fn (AiProvider $provider) => $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second', 'status' => 'paused'])->save(), false],
+    'another account is retired, so nothing is called' => [fn (AiProvider $provider) => $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second', 'status' => 'retired'])->save(), false],
+    'the other account had a key that is off now, so nothing is called' => [function (AiProvider $provider): void {
+        $other = $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second']);
+        $other->save();
+        apeKey($other, APE_SECOND)->update(['status' => 'off']);
+    }, false],
+    'the server has no key' => [function (AiProvider $provider): void {
+        $provider->update(['base_url' => 'https://gateway.example']);
+        config(['ai.providers.anthropic.key' => '']);
+    }, false],
+    'the other account has a key, which the calls use' => [function (AiProvider $provider): void {
+        $other = $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second']);
+        $other->save();
+        apeKey($other, APE_SECOND);
+    }, false],
+]);
+
+it('warns at the ceiling of a paused provider that saving the dialog turns on', function (): void {
+    $this->claude->update(['status' => 'paused', 'base_url' => 'https://gateway.example']);
+    apeScreen($this->admin)->call('resumeProvider', $this->claude->ulid)->assertSet('pvOpen', true)->assertSet('pvTurnOn', true)->assertSet('pvCeilingMisses', true);
+});
+
+it('says so as a provider turned on without the dialog makes calls a ceiling misses', function (Closure $entered, bool $warns): void {
+    apeCommit($this->claude, 'paused');
+    $entered($this->claude);
+    $told = [__($warns ? 'admin.aic.pv_on_cap_misses' : 'admin.aic.pv_on_toast', ['name' => 'Anthropic']), $warns ? 'warn' : 'success'];
+    $screen = apeScreen($this->admin)->call('resumeProvider', $this->claude->ulid)->assertSet('pvOpen', false)->assertSet('toast', $told[0])->assertSet('toastTone', $told[1]);
+    // a warning has no timer: it stays until it is closed
+    expect(str_contains($screen->html(), 'this.arm(6000)'))->toBe(! $warns);
+    // taking a pause back tells the same
+    $screen->call('pauseProvider', $this->claude->ulid);
+    if ($screen->get('pauseOpen')) {
+        $screen->call('confirmPause');
+    }
+    $screen->call('undoPause')->assertSet('toast', $told[0])->assertSet('toastTone', $told[1]);
+    expect($this->claude->refresh()->status)->toBe('active');
+})->with([
+    'its own ceiling' => [fn (AiProvider $provider) => $provider->update(['base_url' => 'https://gateway.example', 'daily_budget_micro_usd' => 10_000_000]), true],
+    'the ceiling of another account at the vendor' => [fn (AiProvider $provider) => $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second', 'status' => 'active', 'daily_budget_micro_usd' => 10_000_000])->save(), true],
+    'a ceiling of nothing, which stops every call' => [fn (AiProvider $provider) => $provider->update(['base_url' => 'https://gateway.example', 'daily_budget_micro_usd' => 0]), false],
+    'no ceiling' => [fn (AiProvider $provider) => $provider->update(['base_url' => 'https://gateway.example']), false],
+    'a ceiling that counts every call' => [fn (AiProvider $provider) => $provider->update(['daily_budget_micro_usd' => 10_000_000]), false],
+]);
+
+it('says so too as the dialog that turns a provider on is saved with a ceiling', function (): void {
+    $this->claude->update(['status' => 'paused', 'base_url' => 'https://gateway.example']);
+    apeScreen($this->admin)->call('resumeProvider', $this->claude->ulid)->set('pvNoTrain', true)->set('pvDpa', true)->set('pvCeiling', '10')->call('saveProvider')
+        ->assertSet('pvOpen', false)->assertSet('toast', __('admin.aic.pv_on_cap_misses', ['name' => 'Anthropic']))->assertSet('toastTone', 'warn');
+    expect($this->claude->refresh()->status)->toBe('active');
 });

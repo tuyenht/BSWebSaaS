@@ -144,6 +144,19 @@ final class AdminUiSettings extends Component
         );
     }
 
+    /** @return array<string, list<string>> */
+    protected function storedFields(): array
+    {
+        $fields = array_keys(AdminChromeResolver::siteFields());
+
+        return array_combine($fields, array_map(static fn (string $field): array => [$field], $fields));
+    }
+
+    protected function loadStored(): void
+    {
+        $this->load();
+    }
+
     private function load(): void
     {
         $config = app(SettingsRepository::class)->get('admin_theme') ?? [];

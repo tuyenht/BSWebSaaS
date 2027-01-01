@@ -8,6 +8,7 @@ use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryContentWriter;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryDraftApplier;
@@ -124,6 +125,7 @@ final readonly class SaveEntryDraft
             // applied, by the caller ahead in the queue and still be written over here.
             Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
             $entry->refresh();
+            app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
 
             // Judged again on the row as it is now: someone may have re-filed the post while this
             // waited, outside the actor's category limits.

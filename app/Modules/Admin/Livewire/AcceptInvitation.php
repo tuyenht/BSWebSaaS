@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
@@ -39,6 +40,7 @@ use Livewire\Component;
 #[Layout('admin::layouts.auth')]
 final class AcceptInvitation extends Component
 {
+    use FocusesAuthField;
     use SwitchesLocale;
 
     #[Locked]
@@ -82,13 +84,22 @@ final class AcceptInvitation extends Component
 
     public function createAccount(): mixed
     {
-        $this->validate([
-            'name' => ['required', 'string', 'max:120'],
-            'password' => ['required', 'confirmed', PasswordRule::defaults()],
-        ]);
+        // First, before the checks: the new password's breach check calls out and holds a worker.
+        if (ForgotPassword::tooFast('admin-invite-ip-minute:')) {
+            $this->resetErrorBag();   // what the last send said of the password may not hold for this one
+            $this->addError('invitation', __('auth.too_many_attempts', ['seconds' => ForgotPassword::fastWait('admin-invite-ip-minute:')]));
 
+            return null;
+        }
+
+        $accept = app(AcceptInvitationAction::class);
         try {
-            app(AcceptInvitationAction::class)->withNewAccount($this->token, $this->name, $this->password);
+            $accept->find($this->token);   // a link that no longer holds is said before a password is looked at
+            $this->validateOrFocus([
+                'name' => ['required', 'string', 'max:120'],
+                'password' => ['required', 'confirmed', PasswordRule::defaults()],
+            ]);
+            $accept->withNewAccount($this->token, $this->name, $this->password);
         } catch (InvitationRejectedException $e) {
             $this->reset('password', 'password_confirmation');
             $this->addError('invitation', __('rbac.invitation.error_'.$e->reason));

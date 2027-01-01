@@ -1,10 +1,11 @@
-{{-- «Sửa nhà cung cấp», the question before a pause stops AI, and what a change answered. The key typed here
+{{-- «Sửa nhà cung cấp» and the question before a pause stops AI. The key typed here
      stays in the browser until «Thêm khoá» sends it once; the field is emptied as it leaves
      and gets the key back when it was refused or never arrived. «Lưu» and «Kiểm tra
      kết nối» send a key still in the field first, after the one on its way, and stop when one is refused; the two fields
      take nothing new meanwhile. Escape or a press beside the dialog does not close it while a key typed or
      added in it waits for «Lưu» (stray()): a vendor shows a new key once. «Hủy» and ✕ do. An answer to an earlier test is
-     hidden from the start of a new one (stale), and stays so when that one fails. --}}
+     hidden from the start of a new one (stale), and stays so when that one fails. A refused save puts the focus in the
+     first field to correct (toWrong()), which may be out of sight. --}}
 @php
     $lab = 'text-body font-medium text-text-strong';
     $hint = 'm-0 text-small text-text-muted [overflow-wrap:anywhere]';
@@ -18,8 +19,9 @@
             const back = () => { if ($wire.pvOpen) { this.secret ||= key; } };
             return this.sending = $wire.addKey(label, key).then((ok) => { if (! ok) { back(); } else if (this.label === label) { this.label = ''; } return ok; }, (e) => { back(); throw e; }).finally(() => { this.sending = null; }); },
         press() { if (! this.busy && ! this.sending) { this.add().then(() => this.toKey()); } },
+        toWrong() { this.$nextTick(() => ['ai-p-name', 'ai-p-cap'].map((id) => document.getElementById(id)).find((field) => field?.matches('[aria-invalid=true]'))?.focus()); },
         toKey() { this.$nextTick(() => document.getElementById('ai-p-key')?.focus()); },
-        async withKey(method) { if (this.busy) { return; } this.busy = true; try { if (await this.add()) { if (method === 'testDraft') { this.stale = true; } await $wire[method](); if (method === 'testDraft') { this.stale = false; } } else { this.toKey(); } } finally { this.busy = false; } } }"
+        async withKey(method) { if (this.busy) { return; } this.busy = true; try { if (await this.add()) { if (method === 'testDraft') { this.stale = true; } await $wire[method](); if (method === 'testDraft') { this.stale = false; } else { this.toWrong(); } } else { this.toKey(); } } finally { this.busy = false; } } }"
      x-effect="if (! $wire.pvOpen) { label = ''; secret = ''; }">
 <x-bs-admin::modal model="pvOpen" size="wide" dismiss="dropDraft" hold="stray()" wire:loading.attr="aria-busy" wire:target="{{ $writes }}"
     :title="__('admin.aic.pv_title', ['name' => $pvSeen['name'] ?? ''])" :subtitle="__('admin.aic.pv_sub')" :close-label="__('admin.aic.pv_close')">
@@ -87,6 +89,18 @@
         <x-bs-admin::alert color="warning" icon="ri-information" role="note">{{ $pvOrg === '' ? __('admin.aic.pv_one_org_unnamed') : __('admin.aic.pv_one_org', ['org' => $pvOrg]) }}</x-bs-admin::alert>
     </div>
 
+    {{-- `typed` changes only as the ceiling is filled or emptied, so its warning is not read out at every digit --}}
+    <div class="flex flex-col gap-1.5" x-data="{ typed: false }" x-effect="typed = $wire.pvCeiling.trim() !== ''">
+        <label for="ai-p-cap" class="{{ $lab }}">{{ __('admin.aic.pv_cap') }}</label>
+        <x-bs-admin::input id="ai-p-cap" wire:model="pvCeiling" inputmode="decimal" :placeholder="__('admin.aic.pv_cap_example')" autocomplete="off" aria-describedby="ai-p-cap-hint" />
+        <p id="ai-p-cap-hint" class="{{ $hint }}">{{ __('admin.aic.pv_cap_hint', ['then' => $atCeiling($catalog->providers->firstWhere('ulid', $pvUlid))]) }}</p>
+        {{-- a key added in the dialog ends it: the calls then say whose they are --}}
+        @if ($pvCeilingMisses && $pvKeys === [])
+            <div id="ai-p-cap-misses" x-show="typed" x-cloak aria-hidden="true"><x-bs-admin::alert color="warning" icon="ri-alert" role="note"><b class="font-semibold">{{ __('admin.aic.pv_cap_misses') }}</b> {{ __('admin.aic.pv_cap_misses_why') }}</x-bs-admin::alert></div>
+            <x-bs-admin::sr-live x-text="typed ? {{ Js::from(__('admin.aic.pv_cap_misses').' '.__('admin.aic.pv_cap_misses_why')) }} : ''" />
+        @endif
+    </div>
+
     <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
         <legend class="mb-2 p-0 {{ $lab }}">{{ __('admin.aic.pv_data') }}</legend>
         @foreach (['pvNoTrain' => 'no_train', 'pvDpa' => 'dpa'] as $prop => $word)
@@ -122,5 +136,3 @@
 <x-bs-admin::confirm-dialog model="pauseOpen" :title="__('admin.aic.pv_pause_title', ['name' => $pauseName])" icon="ri-pause-circle" danger ok-icon="ri-pause-circle" :ok="__('admin.aic.paused')" confirm="confirmPause" cancel="cancelPause">
     <x-bs-admin::alert color="danger" role="note">{{ trans_choice('admin.aic.pv_pause_stops', max(1, count($pauseJobs)), ['name' => $pauseName, 'n' => count($pauseJobs), 'jobs' => implode(', ', array_map(fn (string $job): string => __('admin.aic.job_'.$job), $pauseJobs))]) }}</x-bs-admin::alert>
 </x-bs-admin::confirm-dialog>
-
-<x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :undo="$undo !== null ? 'undoPause' : null" :seq="$toastSeq" />

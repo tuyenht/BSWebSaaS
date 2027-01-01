@@ -13,8 +13,11 @@ use App\Modules\Shared\Ai\ConfiguredAiKeys;
 use App\Modules\Shared\Contracts\AiKeySource;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use stdClass;
+use Throwable;
 
 /**
  * The key of an AI call, from the console's providers and keys:
@@ -28,15 +31,21 @@ use Illuminate\Support\Facades\DB;
  *  5. stored keys but none of them usable → no call, never the server configuration;
  *  6. the chosen key cannot be read → reported (without it) and no call.
  *
+ * An active provider whose cost of the UTC day has reached its daily ceiling (AiProviderSpend) is left out like a
+ * paused one until the day ends; which costs count is told there. A part that has begun goes on: once keyFor() has
+ * let a call of a provider through, the ceiling is not asked again in that request or job, so no second call is cut
+ * off after the first was paid for. What runs when the last cost is written can therefore pass the ceiling; no
+ * request or job that asks later does. A cost that cannot be read stops no call; it is reported once.
+ *
  * A provider is matched by its laravel/ai driver, the name `ai.providers` goes by. Of several, the active
  * ones share their keys, and the server configuration is used only while all are active and none has a stored
  * key. A key added on the console and not saved yet (AiKeyVault::pending()) is
  * not a stored key.
  *
- * mayCall() reads the provider's state, never a key, kept for one request and in the shared cache for
- * CACHE_SECONDS; every change drops it after its commit (changed()), and the lifetime heals a lost drop. A
+ * mayCall() reads the provider's state (and the day's cost only while a ceiling is entered), never a key, kept for
+ * one request and in the shared cache for CACHE_SECONDS; every change drops it after its commit (changed()), and the lifetime heals a lost drop. A
  * cache that is down is reported and passed by.
- * keyFor() always reads the tables, so a pause or a new key holds from the next call. Scoped: one per
+ * keyFor() always reads the tables, so a pause, a new key or a raised ceiling holds from the next call. Scoped: one per
  * request or queued job.
  */
 final class StoredAiKeys implements AiKeySource
@@ -57,10 +66,19 @@ final class StoredAiKeys implements AiKeySource
     /** @var array<string, bool> provider → whether keyFor() was asked and has let no call through yet */
     private array $refused = [];
 
+    /** @var array<string, list<int>> provider → its rows at their ceiling, as the last keyFor() that asked found them */
+    private array $stopped = [];
+
+    /** A provider read for a call has a daily ceiling. */
+    private bool $capped = false;
+
+    /** A cost that could not be read was reported. */
+    private bool $told = false;
+
     /** This request changed the providers: what it reads may still be rolled back, so it is not shared. */
     private bool $changing = false;
 
-    public function __construct(private readonly AiKeyVault $vault, private readonly ConfiguredAiKeys $configured) {}
+    public function __construct(private readonly AiKeyVault $vault, private readonly ConfiguredAiKeys $configured, private readonly AiProviderSpend $spend) {}
 
     public function mayCall(string $provider): bool
     {
@@ -85,18 +103,32 @@ final class StoredAiKeys implements AiKeySource
         return $this->refused[$provider] ?? false;
     }
 
+    /** Whether a provider this request or job asked a key of has a daily ceiling: only then may a cost come near one. */
+    public function capped(): bool
+    {
+        return $this->capped;
+    }
+
     /** @throws AiKeyUnavailable */
     private function find(string $provider): ?AiStoredKey
     {
-        $rows = AiProvider::query()->where('driver', $provider)->get(['id', 'status']);
+        $rows = AiProvider::query()->where('driver', $provider)->get(['id', 'name', 'status', 'daily_budget_micro_usd']);
         $active = $rows->where('status', 'active');
+        $this->capped = $this->capped || $active->whereNotNull('daily_budget_micro_usd')->isNotEmpty();
+        if ($this->refused[$provider] ?? true) {
+            $this->stopped[$provider] = $this->atCeiling($active->toBase());
+        }
+        $stopped = array_intersect($this->stopped[$provider] ?? [], $active->modelKeys());
+        $active = $active->whereNotIn('id', $stopped);
         $key = $active->isEmpty() || ! AiProviderCall::takesStoredKey($provider) ? null
             : self::usable(AiProviderKey::query()->whereIn('provider_id', $active->modelKeys()))
                 ->orderByRaw("(purpose = 'batch')")->orderBy('id')->first();
         if ($key === null) {
             return $active->count() === $rows->count() && AiKeyVault::stored(AiProviderKey::query()->whereIn('provider_id', $rows->modelKeys()))->doesntExist()
                 ? $this->configured->keyFor($provider)
-                : throw new AiKeyUnavailable("The AI provider {$provider} is paused, or none of its stored keys can be used.");
+                : throw new AiKeyUnavailable($stopped === []
+                    ? "The AI provider {$provider} is paused, or none of its stored keys can be used."
+                    : "The AI provider {$provider} has reached its spending ceiling of the day.");
         }
         try {
             return $this->vault->forCall($key);
@@ -127,6 +159,45 @@ final class StoredAiKeys implements AiKeySource
             ->where(static fn (Builder $q): Builder => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()));
     }
 
+    /**
+     * Those of $providers whose cost of the day has reached their ceiling; the operator is told of them, once. Only a
+     * ceiling above 0 needs the cost.
+     *
+     * @param  Collection<int, covariant AiProvider|stdClass>  $providers
+     * @return list<int>
+     */
+    private function atCeiling(Collection $providers): array
+    {
+        $entered = $names = [];
+        foreach ($providers as $provider) {
+            if ($provider->daily_budget_micro_usd !== null) {
+                $id = Cast::int($provider->id);
+                $entered[$id] = Cast::int($provider->daily_budget_micro_usd);
+                $names[$id] = Cast::string($provider->name);
+            }
+        }
+        $spent = [];
+        $day = AiProviderSpend::day();
+        try {
+            $spent = $this->spend->on($day, array_keys(array_filter($entered)));
+        } catch (Throwable $e) {
+            if (! $this->told) {
+                $this->told = true;
+                report($e);
+            }
+        }
+
+        $stopped = [];
+        foreach ($entered as $id => $ceiling) {
+            if (AiProviderSpend::reached($spent[$id] ?? 0, $ceiling)) {
+                $stopped[] = ['id' => $id, 'name' => $names[$id], 'spent' => $spent[$id] ?? 0, 'ceiling' => $ceiling];
+            }
+        }
+        $this->spend->stopped($day, $stopped);
+
+        return array_column($stopped, 'id');
+    }
+
     /** @return array<string, string> */
     private function states(): array
     {
@@ -149,22 +220,24 @@ final class StoredAiKeys implements AiKeySource
         return $this->states = $states;
     }
 
-    /** @return array<string, string> one query, every provider */
+    /** @return array<string, string> one query, every provider; a second one, for the day's cost, only while a ceiling is entered */
     private function read(): array
     {
         $states = [];
         // the subqueries name their column: the database refuses the app a `select *` of the keys
         $keys = static fn (): Builder => AiProviderKey::query()->select('ai_provider_keys.id')
             ->whereColumn('ai_provider_keys.provider_id', 'ai_providers.id')->limit(1);
-        $rows = AiProvider::query()->orderBy('id')->select(['id', 'driver', 'status'])
+        $rows = AiProvider::query()->orderBy('id')->select(['id', 'name', 'driver', 'status', 'daily_budget_micro_usd'])
             ->selectSub(AiKeyVault::stored($keys()), 'stored_key')
             ->selectSub(self::usable($keys()), 'usable_key')
-            ->toBase()->get()->groupBy('driver');
-        foreach ($rows as $driver => $entered) {
+            ->toBase()->get();
+        $stopped = $this->atCeiling($rows->where('status', 'active'));
+        $runs = static fn (stdClass $row): bool => $row->status === 'active' && ! in_array($row->id, $stopped, true);
+        foreach ($rows->groupBy('driver') as $driver => $entered) {
             $states[(string) $driver] = match (true) {
-                $entered->contains(static fn (object $row): bool => $row->status === 'active' && $row->usable_key !== null)
+                $entered->contains(static fn (stdClass $row): bool => $runs($row) && $row->usable_key !== null)
                     && AiProviderCall::takesStoredKey((string) $driver) => self::STORED,
-                $entered->contains(static fn (object $row): bool => $row->status !== 'active' || $row->stored_key !== null) => self::OFF,
+                $entered->contains(static fn (stdClass $row): bool => ! $runs($row) || $row->stored_key !== null) => self::OFF,
                 default => self::SERVER,
             };
         }

@@ -8,10 +8,13 @@ use App\Modules\Admin\Models\Ai\AiEvalRun;
 use App\Modules\Admin\Models\Ai\AiModelChannel;
 use App\Modules\Admin\Models\Ai\AiModelPrice;
 use App\Modules\Admin\Models\Ai\AiProvider;
+use App\Modules\Admin\Models\Ai\AiProviderKey;
 use App\Modules\Admin\Models\Ai\AiTaskRoute;
 use App\Modules\Admin\Models\Ai\AiUsageDaily;
 use App\Modules\Admin\Models\Ai\AiUsageMonthly;
+use App\Modules\Admin\Support\Ai\AiProviderSpend;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
+use App\Modules\Admin\Support\Ai\StoredAiKeys;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\Cast;
 use Carbon\CarbonImmutable;
@@ -52,22 +55,23 @@ final readonly class AiConsoleData
     /** A line of the split: a provider or a job by its name. */
     public const string NAMED = 'named';
 
-    /** The calls recorded without a channel: whose they were is not known for certain. */
+    /** The calls recorded without a channel or a stored key still kept: whose they were is not known for certain. */
     public const string SHARED = 'shared';
 
     /** What the month's total holds beyond the lines above it. */
     public const string REST = 'rest';
 
-    public function __construct(private BoundedRead $bounded) {}
+    public function __construct(private BoundedRead $bounded, private AiProviderSpend $spend) {}
 
     /** @param  bool  $forRoutes  read the routes' model names and eval scores too */
     public function catalog(bool $forRoutes = false): AiConsoleCatalog
     {
         return $this->bounded->run(function () use ($forRoutes): AiConsoleCatalog {
             $now = now();
-            $price = ['channel_id', 'input_micro_usd_per_mtok', 'output_micro_usd_per_mtok', 'image_micro_usd', 'search_micro_usd', 'effective_from'];
+            [$keys, $callable] = $this->keysInUse();
+            $price = ['channel_id', ...array_values(AiPriceEditor::COLUMNS), 'effective_from'];
             $channels = AiModelChannel::query()->with('model:id,display_name,lab,capabilities,quality_tier,status')
-                ->where('status', '<>', 'retired')->orderBy('id')->get(['id', 'model_id', 'provider_id', 'model_ref', 'status']);
+                ->where('status', '<>', 'retired')->orderBy('id')->get(['id', 'ulid', 'model_id', 'provider_id', 'model_ref', 'status']);
 
             return new AiConsoleCatalog(
                 AiProvider::query()->where('status', '<>', 'retired')->orderBy('id')
@@ -76,14 +80,16 @@ final readonly class AiConsoleData
                 AiModelPrice::query()->selectRaw('DISTINCT ON (channel_id) '.implode(', ', $price))
                     ->where('effective_from', '<=', $now)->orderBy('channel_id')->orderByDesc('effective_from')->get()->keyBy('channel_id'),
                 AiModelPrice::query()->selectRaw('DISTINCT ON (channel_id) '.implode(', ', $price))
-                    ->where('effective_from', '>', $now)->orderBy('channel_id')->orderBy('effective_from')->get()->keyBy('channel_id'),
+                    ->where('effective_from', '>', $now)->notCorrected()
+                    ->orderBy('channel_id')->orderBy('effective_from')->get()->keyBy('channel_id'),
                 AiTaskRoute::query()->when($forRoutes, fn (Builder $q): Builder => $q->with('model:id,display_name'))
                     ->whereNull('plan_id')->orderBy('task')->orderBy('position')->get(['task', 'position', 'model_id']),
-                $this->activeKeys(),
+                $keys,
                 $forRoutes
                     ? AiEvalRun::query()->selectRaw('DISTINCT ON (channel_id, task) channel_id, task, score_bp, cost_micro_usd, latency_p50_ms')
                         ->orderBy('channel_id')->orderBy('task')->orderByDesc('created_at')->orderByDesc('id')->get()
                     : new Collection,
+                $callable,
             );
         });
     }
@@ -122,6 +128,30 @@ final readonly class AiConsoleData
         return $split;
     }
 
+    /**
+     * What each provider of $catalog has cost this UTC day and how it stands to its daily ceiling: null while it has
+     * none or is below 80% of it. One query.
+     *
+     * @return array<int, array{spent: int, state: 'near'|'reached'|null}> by provider id
+     */
+    public function today(AiConsoleCatalog $catalog): array
+    {
+        $spent = $this->spend->on(AiProviderSpend::day(), array_values($catalog->providers->map(static fn (AiProvider $provider): int => $provider->id)->all()));
+        $today = [];
+        foreach ($catalog->providers as $provider) {
+            $cost = $spent[$provider->id] ?? 0;
+            $ceiling = $provider->daily_budget_micro_usd;
+            $today[$provider->id] = ['spent' => $cost, 'state' => match (true) {
+                $ceiling === null => null,
+                AiProviderSpend::reached($cost, $ceiling) => 'reached',
+                AiProviderSpend::near($cost, $ceiling) => 'near',
+                default => null,
+            }];
+        }
+
+        return $today;
+    }
+
     /** The day of the month it is, where the month is metered. */
     public function dayOfMonth(): int
     {
@@ -146,18 +176,21 @@ final readonly class AiConsoleData
     }
 
     /**
-     * Left joins, so no call's cost is dropped: a call recorded without a channel is on the SHARED line, and
-     * one whose channel is gone from the catalog is left to the REST line.
+     * Whose a call is comes from the same place as for the daily ceiling (AiProviderSpend::withProvider()). No call's
+     * cost is dropped: one on the shared connection that names no stored key still kept is on the SHARED line, and one
+     * whose channel is gone from the catalog is left to the REST line.
      *
      * @return list<array{kind: self::NAMED|self::SHARED, key: string, micro: int}>
      */
     private function byProvider(QueryBuilder $rows): array
     {
         $lines = [];
-        $rows->leftJoin('ai_model_channels as c', 'c.id', '=', 'ai_usage_daily.channel_id')
-            ->leftJoin('ai_providers as p', 'p.id', '=', 'c.provider_id')
-            ->groupBy('p.name')->groupByRaw('ai_usage_daily.channel_id = '.AiQuotaBook::ENV_CHANNEL)
-            ->selectRaw('p.name AS name, ai_usage_daily.channel_id = '.AiQuotaBook::ENV_CHANNEL.' AS shared, sum(cost_micro_usd) AS micro');
+        $shared = 'p.name IS NULL AND ai_usage_daily.channel_id = '.AiQuotaBook::ENV_CHANNEL;
+        AiProviderSpend::withProvider($rows)
+            ->leftJoin('ai_providers as p', 'p.id', '=', DB::raw(AiProviderSpend::PROVIDER))
+            // a provider has one line, whether its cost names a channel or only its key
+            ->groupBy('p.name')->groupByRaw($shared)
+            ->selectRaw("p.name AS name, {$shared} AS shared, sum(cost_micro_usd) AS micro");
         foreach ($rows->get() as $row) {
             if ($row->name !== null) {
                 $lines[] = ['kind' => self::NAMED, 'key' => Cast::string($row->name), 'micro' => Cast::int($row->micro)];
@@ -181,14 +214,21 @@ final readonly class AiConsoleData
         return $task;
     }
 
-    /** @return array<int, int> provider id → keys in use */
-    private function activeKeys(): array
+    /** @return array{array<int, int>, list<int>} provider id → keys in use, and the providers of which a call may use one */
+    private function keysInUse(): array
     {
-        $counts = [];
-        foreach (DB::table('ai_provider_keys')->where('status', 'active')->groupBy('provider_id')->selectRaw('provider_id, count(id) AS n')->get() as $row) {
-            $counts[Cast::int($row->provider_id)] = Cast::int($row->n);
+        $counts = $callable = [];
+        $rows = DB::table('ai_provider_keys as k')->where('k.status', 'active')
+            ->leftJoinSub(StoredAiKeys::usable(AiProviderKey::query()->select('id')), 'u', 'u.id', '=', 'k.id')
+            ->groupBy('k.provider_id')->selectRaw('k.provider_id, count(k.id) AS n, count(u.id) AS usable')->get();
+        foreach ($rows as $row) {
+            $provider = Cast::int($row->provider_id);
+            $counts[$provider] = Cast::int($row->n);
+            if (Cast::int($row->usable) > 0) {
+                $callable[] = $provider;
+            }
         }
 
-        return $counts;
+        return [$counts, $callable];
     }
 }

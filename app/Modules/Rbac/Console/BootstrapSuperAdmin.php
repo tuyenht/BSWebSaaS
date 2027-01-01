@@ -6,6 +6,7 @@ namespace App\Modules\Rbac\Console;
 
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
+use App\Modules\Shared\Support\NewPassword;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Hash;
 use SensitiveParameter;
@@ -13,7 +14,7 @@ use SensitiveParameter;
 /**
  * Genesis: create (or promote) the first Bảo Sơn operator as a platform super_admin.
  * The password is typed into the operator's terminal (secret prompt) — never passed
- * as an argument or pasted into a chat. An account of a website or a customer is refused:
+ * as an argument or pasted into a chat — and held to the rule of every new password. An account of a website or a customer is refused:
  * nobody is on the platform's staff and on websites at once (PlatformStaffRoster). Someone who
  * is a super_admin already stays one.
  */
@@ -41,6 +42,12 @@ final class BootstrapSuperAdmin extends Command
             $confirm = $this->secret('Confirm password');
             if ($password === '' || $password !== (is_string($confirm) ? $confirm : '')) {
                 $this->error('Passwords are empty or do not match.');
+
+                return self::FAILURE;
+            }
+            $refusal = NewPassword::refusal($password);
+            if ($refusal !== null) {
+                $this->error($refusal);
 
                 return self::FAILURE;
             }
