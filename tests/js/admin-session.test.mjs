@@ -1059,8 +1059,70 @@ test('«Tiếp tục làm việc» without an answer: the strip when the line is
     miss = 9;
     await g.extend();
     await wait(20);
-    assert.deepEqual([g.open, log.fetch.length], [true, 4], 'no third try');
+    assert.deepEqual([g.open, log.fetch.length, g.extendFailed], [true, 4, true], 'no third try, and it says so');
+    miss = 0;
+    await g.extend();
+    assert.deepEqual([g.open, g.extendFailed], [false, false]);
+    assert.equal(lost.extendFailed, false, 'a lost line is the strip\'s to say');
 });
+
+test('«Tiếp tục làm việc» answered with a fault says it was not kept for sure; the next press and «Đăng xuất» take the line away', async () => {
+    store.clear();
+    let status = 503;
+    const { g } = guard({ answers: { '/admin/session/ping': () => answer({ status }) } });
+    g.init();
+    g.show();
+    await g.extend();
+    assert.deepEqual([g.open, g.extendFailed, g.net], [true, true, 'none']);
+    store.setItem(KEPT, '{}');
+    g.secondary();
+    assert.deepEqual([g.asking, g.extendFailed], [true, false]);
+    g.back();
+    await g.extend();
+    assert.equal(g.extendFailed, true);
+    status = 204;
+    await g.extend();
+    assert.deepEqual([g.open, g.extendFailed], [false, false]);
+    status = 503;
+    g.show();
+    await g.extend();
+    g.close();
+    g.show();
+    assert.equal(g.extendFailed, false, 'a dialog that opens again starts clean');
+    store.clear();
+});
+
+// What may come between the press and the answer about the line: each one is the newer word.
+for (const [name, meanwhile, left] of [
+    ['the time runs out', (g) => {
+        g.lastAt = Date.now() - 601_000;
+        store.setItem('bs-admin-activity', String(g.lastAt));
+        g.tick();
+    }, { open: true, ended: true, submit: 0 }],
+    ['another tab kept the session and the dialog opens again', (g) => {
+        g.seen(Date.now() + 5);
+        assert.equal(g.open, false);
+        g.show();
+    }, { open: true, ended: false, submit: 0 }],
+    ['«Đăng xuất» with no text kept', (g) => g.secondary(), { open: true, ended: false, submit: 1 }],
+]) {
+    test(`«Tiếp tục làm việc» is being checked and ${name}: nothing is sent again, no page opens, no line appears`, async () => {
+        store.clear();
+        const { g, log } = guard({ answers: { '/admin/session/ping': NO_LINE } });
+        g.init();
+        g.show();
+        let there;
+        line = () => new Promise((go) => { there = () => go(answer()); });
+        await g.extend();
+        meanwhile(g);
+        there();
+        await wait(20);
+        assert.deepEqual([log.fetch.length, log.went], [1, []]);
+        assert.deepEqual({ open: g.open, ended: g.ended, submit: log.submit }, left);
+        assert.equal(g.extendFailed, false);
+        store.clear();
+    });
+}
 
 test('«Đăng xuất» chosen while «Tiếp tục làm việc» is checked wins: nothing is sent again, the question stays', async () => {
     store.clear();

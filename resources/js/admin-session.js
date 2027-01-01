@@ -263,6 +263,8 @@ export function sessionGuard(cfg) {
         exiting: false,
         // the last «Xoá và thoát» could not get the server's word: the red line above the two buttons
         exitFailed: false,
+        // the last «Tiếp tục làm việc» got no word, or a fault, from a server that is there: the red line above the buttons
+        extendFailed: false,
         clock: '2:00',
         net: 'none',
         live: '',
@@ -385,6 +387,7 @@ export function sessionGuard(cfg) {
             this.kept = hasKept();
             this.asking = false;
             this.exitFailed = false;
+            this.extendFailed = false;
             this.open = true;
             this.focusFirst();
             // again once the dialog's own trap is on: a form dialog behind gave the focus back to itself
@@ -412,7 +415,8 @@ export function sessionGuard(cfg) {
 
         // At 0:00 the dialog has already said the session ended: "Đăng nhập lại" opens the sign-in
         // straight away (the server remembers this page to come back to), never a second notice.
-        // No answer: once more by itself when the line turns out to be there, else the strip says it is lost.
+        // No answer: once more by itself when the line turns out to be there, then the red line; the strip
+        // says it when the line is lost.
         async extend(again = false) {
             if (this.ended || !cfg.ping) {
                 this.go(expiredUrl(cfg.expired, this.ended));
@@ -423,6 +427,8 @@ export function sessionGuard(cfg) {
             }
             this._busy = true;
             const step = ++this._exitRun; // signing out, going back a step or a newer press is the newer choice
+            const here = () => step === this._exitRun && this.open && !this.ended;
+            this.extendFailed = false;
             try {
                 const response = await fetch(cfg.ping, {
                     method: 'POST',
@@ -452,9 +458,20 @@ export function sessionGuard(cfg) {
                     this.lastAt = markActivity();
                     this.close();
                     this.announce(cfg.words?.extended);
+                } else if (here()) {
+                    this.extendFailed = true;
                 }
             } catch {
-                askNet().then((there) => there !== false && !again && step === this._exitRun && this.open && !this.ended && this.extend(true));
+                askNet().then((there) => {
+                    if (there === false || !here()) {
+                        return;
+                    }
+                    if (again) {
+                        this.extendFailed = true;
+                    } else {
+                        this.extend(true);
+                    }
+                });
             } finally {
                 this._busy = false;
             }
@@ -471,6 +488,7 @@ export function sessionGuard(cfg) {
         secondary() {
             this._exitRun++;
             this.exiting = false;
+            this.extendFailed = false;
             this.exitFailed = false;
             if (this.ended && this.caughtUp()) {
                 return;

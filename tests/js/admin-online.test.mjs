@@ -162,6 +162,9 @@ test('nothing else in the admin goes by the browser\'s word, and every view wait
     for (const f of files) {
         const text = readFileSync(new URL(f, root), 'utf8');
         assert.doesNotMatch(text, /navigator\.onLine|x-on:o(n|ff)line\b|@o(n|ff)line\b|wire:offline/, f);
+        // the lock only sends its waiting request sooner on the browser's `online`; it tells nobody anything by it
+        const hints = f === 'resources/js/admin-screen-lock.js' ? ['online'] : [];
+        assert.deepEqual([...text.matchAll(/(?:addEventListener\(\s*|\[\s*|,\s*)['"](o(?:n|ff)line)['"]\s*,\s*(?:\(|async|function)/g)].map((m) => m[1]), hints, f);
         for (const [name] of text.matchAll(/bs-net-\w+/g)) {
             assert.ok(['bs-net-on', 'bs-net-off'].includes(name), `${f}: ${name}`);
         }

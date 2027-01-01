@@ -72,6 +72,12 @@
                             <span x-show="ended && kept">{{ __('errors.warn.ended_line_kept') }}</span>
                         </p>
                     </template>
+                    {{-- «Tiếp tục làm việc» without the server's word, twice, or answered with a fault (gone at the next press). --}}
+                    <template x-if="! asking && ! ended && extendFailed">
+                        <p class="te-werr" role="alert">
+                            <x-bs-admin::icon name="ri-error-warning" class="size-5 shrink-0" /><span>{{ __('errors.warn.continue_failed') }}</span>
+                        </p>
+                    </template>
                     <template x-if="! asking">
                         <div class="te-dlg-a">
                             <template x-if="! ended || kept">
