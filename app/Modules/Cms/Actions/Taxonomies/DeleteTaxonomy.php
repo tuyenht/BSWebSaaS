@@ -243,7 +243,7 @@ final readonly class DeleteTaxonomy
             // cascade, unseen: hold the rows the delete takes, and ask what is filed there now. Locks, in
             // order: the tree (lockTree), the posts refile() moves, by id (the live ones that are lifted among them),
             // their files when they may come into the document library or a lift writes addresses again, the sections
-            // for such a lift, the invitations and members above, and the category rows last, by id: the lock the
+            // for such a lift, then the files again when its posts come into the library, the invitations and members above, and the category rows last, by id: the lock the
             // DELETE below takes anyway, so it adds no wait of its own. Two writes of a post can still meet a lift that
             // holds the sections: one of a post filed here after the posts were locked, which refile() locks then, and
             // one that files a live post here, which holds this category's row. Both wait for the sections meanwhile.
