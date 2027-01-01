@@ -1,4 +1,4 @@
-@props(['active' => '', 'unsaved' => null, 'save' => 'save', 'discard' => 'resetChanges', 'hints' => [], 'head' => true, 'invalid' => 0, 'liveErrors' => false, 'firstError' => null, 'firstErrorDetail' => [], 'card' => 'normal', 'guide' => true, 'below' => false])
+@props(['active' => '', 'unsaved' => null, 'save' => 'save', 'discard' => 'resetChanges', 'hints' => [], 'head' => true, 'invalid' => 0, 'liveErrors' => false, 'firstError' => null, 'firstErrorDetail' => [], 'card' => 'normal', 'guide' => true, 'below' => false, 'place' => null])
 @php
     // The section's title row: its name, then an (i) button stuck to it (the same button and in-place
     // note as a field's explanation) that opens "Về mục <name>" right under the row, with the full
@@ -29,6 +29,10 @@
     // brings its own frame close to the edge, 'none' for a section drawn as separate cards of its own.
     // A screen under a section (the usage log under the quotas) passes `below`: the section's row stays
     // marked, and leads back to the section.
+    // A screen of its own under a section (an item of the menu with a `sub`: the places under «Thông tin chung»)
+    // leads back there: the trail has that section as a step, the phone's «‹» goes to it, and it is the one
+    // marked in the column. `place` names the spot of that section it was opened from (its data-jump): who goes
+    // back, by whichever way, returns to it (admin-jump.js).
     // The section menu, in the design board's groups (Navigation\SettingsMenu), each item with its icon.
     $groups = \App\Modules\Admin\Navigation\SettingsMenu::groups($active);
     $items = array_merge([], ...array_column($groups, 'items'));
@@ -39,6 +43,9 @@
     $listHash = \App\Modules\Admin\Navigation\SettingsMenu::LIST_HASH;
     $current = collect($items)->firstWhere('key', $active);
     $sectionName = (string) ($current['label'] ?? '');
+    $parent = ($current['sub'] ?? '') !== '' ? collect($items)->firstWhere('key', $current['sub']) : null;
+    $marked = $parent['key'] ?? $active;
+    $backName = $parent['label'] ?? $root;
     $short = \Illuminate\Support\Facades\Lang::has('admin.set.sd.'.$active) ? __('admin.set.sd.'.$active) : '';
     $full = \Illuminate\Support\Facades\Lang::has('admin.set.desc.'.$active) ? __('admin.set.desc.'.$active) : '';
     $learned = array_values(array_filter((array) $hints, static fn (mixed $text, mixed $key): bool => is_string($key) && \App\Modules\Admin\Support\FirstHints::dismissed($key) && is_string($text) && $text !== '', ARRAY_FILTER_USE_BOTH));
@@ -53,11 +60,12 @@
     // and app.js keeps it in step across wire:navigate through [data-set-shell]. Per request only.
     request()->attributes->set('admin.sidebar_fold', true);
 @endphp
-<div data-set-shell>
+<div data-set-shell @if ($parent !== null && $place !== null) data-jump-back="{{ parse_url(route($parent['route']), PHP_URL_PATH) }}#{{ $place }}" @endif>
     {{-- ⌂ › Cài đặt › section. Below 768px the section row carries the way back instead. --}}
     @if ($sectionName !== '' && $rootUrl !== null)
         <x-bs-admin::breadcrumb class="mb-2 max-md:hidden" :items="[
             ['label' => $root, 'url' => $rootUrl],
+            ...($parent !== null ? [['label' => $parent['label'], 'url' => route($parent['route'])]] : []),
             ['label' => $sectionName],
         ]" />
     @endif
@@ -68,9 +76,9 @@
         <div class="mb-5 flex flex-col gap-1 max-md:mb-2" x-data="{ secInfo: false }"
              x-on:keydown.escape="if (secInfo) { secInfo = false; $refs.secInfoBtn.focus() }">
             <div class="flex min-w-0 items-start gap-x-0.5">
-                {{-- Below 768px: «‹» back to the list of sections. --}}
-                <a href="{{ $listHash }}" data-set-back class="max-md:[[data-set-list]_&]:hidden hit-area -ms-3 inline-flex size-hit shrink-0 items-center justify-center rounded-md text-primary-text transition-colors hover:bg-surface-hover md:hidden"
-                   title="{{ __('admin.set.back_aria', ['name' => $root]) }}" aria-label="{{ __('admin.set.back_aria', ['name' => $root]) }}">
+                {{-- Below 768px: «‹» back to the list of sections, or to the section this screen is under. --}}
+                <a href="{{ $parent !== null ? route($parent['route']) : $listHash }}" @if ($parent !== null) wire:navigate @endif data-set-back class="max-md:[[data-set-list]_&]:hidden hit-area -ms-3 inline-flex size-hit shrink-0 items-center justify-center rounded-md text-primary-text transition-colors hover:bg-surface-hover md:hidden"
+                   title="{{ __('admin.set.back_aria', ['name' => $backName]) }}" aria-label="{{ __('admin.set.back_aria', ['name' => $backName]) }}">
                     <x-bs-admin::icon name="ri-arrow-left-s" class="size-[min(1.75rem,calc(1.5rem+var(--user-text-boost)))]" />
                 </a>
                 <h1 class="min-w-0 py-[max(0rem,calc((var(--spacing-control)-1.4em)/2))] text-[min(1.375rem,calc(1rem+var(--user-text-boost)))] leading-[1.4] font-semibold text-text-strong [overflow-wrap:break-word] [text-wrap:pretty] md:text-[calc(1.375rem+var(--user-text-boost))]"><span class="max-md:[[data-set-list]_&]:hidden">{{ $sectionName }}</span><span class="hidden max-md:[[data-set-list]_&]:inline" data-set-root>{{ $root }}</span></h1>
@@ -151,11 +159,12 @@
                         <ul id="set-g-{{ $group['key'] }}" class="space-y-0.5" @if ($group['fold']) x-show="exp || searching" @unless ($openNow) x-cloak @endunless @endif>
                             @foreach ($group['items'] as $item)
                                 @php
-                                    $on = $active === $item['key'];
+                                    $on = $marked === $item['key'];
+                                    $under = $item['sub'] !== '';
                                     $fullDesc = \Illuminate\Support\Facades\Lang::has('admin.set.desc.'.$item['key']) ? __('admin.set.desc.'.$item['key']) : '';
                                 @endphp
-                                <li x-show="hit($el.dataset.find)" data-find="{{ trim($item['label'].' '.$item['desc'].' '.$fullDesc) }}">
-                                    <a href="{{ route($item['route']) }}" data-set-item="{{ $item['key'] }}" @if ($on && ! $below) aria-current="page" x-on:click="openCurrent($event)" @else @if ($on) aria-current="true" @endif wire:navigate @endif
+                                <li x-show="{{ $under ? 'searching && ' : '' }}hit($el.dataset.find)" @if ($under) x-cloak @endif data-find="{{ trim($item['label'].' '.$item['desc'].' '.$fullDesc.' '.$item['words']) }}">
+                                    <a href="{{ route($item['route']) }}" data-set-item="{{ $item['key'] }}" @if ($on && ! $below && $parent === null) aria-current="page" x-on:click="openCurrent($event)" @else @if ($on) aria-current="true" @endif wire:navigate @endif
                                        @class([
                                            'flex min-h-menu-row items-center gap-[11px] rounded-md px-3 py-[9px] text-[calc(0.8125rem+var(--user-text-boost))] transition-colors any-pointer-coarse:min-h-menu-row-touch',
                                            'bg-primary/10 font-semibold text-primary-text' => $on,

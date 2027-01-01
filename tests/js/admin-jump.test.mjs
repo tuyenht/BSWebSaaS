@@ -281,3 +281,46 @@ test('motion reduced: the scroll is instant', async (t) => {
     looks(t, 2);
     assert.equal(scrolls.at(-1)?.options.behavior, 'instant', 'also the scroll after late content');
 });
+
+/** The page at `path`, just shown by Livewire; `history`: by the browser's Back. */
+async function show(t, path, html, { history = false } = {}) {
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    window.history.pushState(null, '', path);
+    doc.body.innerHTML = html;
+    scrolls.length = 0;
+    doc.dispatchEvent(new window.CustomEvent('livewire:navigate', { detail: { history } }));
+    doc.dispatchEvent(new window.Event('livewire:navigated'));
+    await settle();
+    looks(t, 3);
+}
+
+const UNDER = '<div data-jump-back="/admin/settings/general#other-places"><input id="own"></div>';
+const ABOVE = '<div data-jump="other-places"><a id="way" href="/admin/settings/places" data-jump-focus>Quản lý</a></div>';
+
+test('going back from a screen to the one it is under returns to the place it was opened from', async (t) => {
+    for (const history of [false, true]) {
+        await show(t, '/admin/settings/places', UNDER);
+        assert.equal(doc.activeElement, doc.body, 'the screen itself is not jumped in');
+        await show(t, '/admin/settings/general', ABOVE, { history });
+        assert.equal(doc.activeElement.id, 'way', history ? 'the browser’s Back' : 'a link');
+        // once only: the same page opened again opens as it always does
+        await show(t, '/admin/settings/general', ABOVE);
+        assert.equal(doc.activeElement, doc.body);
+    }
+    // the browser's Back to an address that had been opened by a link to the same place
+    await show(t, '/admin/settings/places', UNDER);
+    await show(t, '/admin/settings/general#other-places', ABOVE, { history: true });
+    assert.equal(doc.activeElement.id, 'way');
+});
+
+test('a screen in between forgets the place, and a link to another place wins', async (t) => {
+    await show(t, '/admin/settings/places', UNDER);
+    await show(t, '/admin/settings/seo', '<input>');
+    await show(t, '/admin/settings/general', ABOVE);
+    assert.equal(doc.activeElement, doc.body);
+
+    await show(t, '/admin/settings/places', UNDER);
+    await show(t, '/admin/settings/general#phone', `${ABOVE}<div data-jump="phone"><input id="phone"></div>`);
+    assert.equal(doc.activeElement.id, 'phone');
+});
