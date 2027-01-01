@@ -322,7 +322,7 @@ final readonly class BlockRenderer
                 }
                 // The claim is spent once a block drew any image; a block with none passes it on, but only
                 // on a page whose layout has no photo of its own above the body.
-                $high = $high && $leadAnyBlock && ! $wrapperPhoto && ! str_contains($section, '<img');
+                $high = $high && $leadAnyBlock && ! ($wrapperPhoto && $drawn !== $section) && ! str_contains($section, '<img');
                 $first = false;
             }
             $out[] = ['html' => $html, 'bgVideo' => $bgVideo];

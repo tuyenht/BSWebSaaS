@@ -173,10 +173,14 @@ final readonly class RowsView
         $title = null;   // where the last title stands, while nothing under it has been printed
         $lost = false;
         foreach ($stored as $item) {
+            $shown = RowsNeeds::shown($row, $item);
+            if ($item->type === ItemType::Title && ! $shown) {
+                continue;   // on no screen: nothing of the title before it was lost
+            }
             if ($item->type === ItemType::Title && $title !== null && $lost) {
                 unset($items[$title]);
             }
-            $data = RowsNeeds::shown($row, $item) ? $this->item($item, $row->bg, $dark, $narrow, $end) : null;
+            $data = $shown ? $this->item($item, $row->bg, $dark, $narrow, $end) : null;
             if ($data === null) {
                 $lost = true;
 
