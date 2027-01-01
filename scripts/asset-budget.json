@@ -94,7 +94,7 @@
     },
     "resources/css/sf-rows.css": {
       "js": 0,
-      "css": 4561
+      "css": 4895
     },
     "resources/css/sf-floating.css": {
       "js": 0,
@@ -241,7 +241,7 @@
       "css": 0
     },
     "resources/js/storefront.js": {
-      "js": 3922,
+      "js": 4078,
       "css": 0
     }
   },
