@@ -16,35 +16,40 @@
 // Only the page's writing frame uses this; the page builder's text areas know no cards.
 // Plain DOM and strings, testable without the page (tests/js/admin-rich-editor-video.test.mjs).
 
-const NAME = `[^\\s"'=<>/]+`;
-const VALUE = `(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s"'>]+))?`;
-const ATTRS = `(?:\\s+${NAME}${VALUE})*\\s*`;
-const INSIDE = `\\s*<iframe(${ATTRS})>[^<]*</iframe>\\s*`;
+// The white space of a tag as the browser knows it; a no-break space is none.
+const GAP = '[ \\t\\n\\f\\r]';
+const NAME = `[^ \\t\\n\\f\\r"'=<>/]+`;
+const VALUE = `(?:${GAP}*=${GAP}*(?:"[^"]*"|'[^']*'|[^ \\t\\n\\f\\r"'>]+))?`;
+const ATTRS = `(?:${GAP}+${NAME}${VALUE})*${GAP}*`;
+const INSIDE = `${GAP}*<iframe(${ATTRS})>[^<]*</iframe>${GAP}*`;
 const BOX = new RegExp(`<div(${ATTRS})>(?:(${INSIDE})</div>)?`, 'gi');
 const ONE = new RegExp(`^${INSIDE}$`, 'i');
-const ATTR = new RegExp(`\\s+(${NAME})${VALUE}`, 'g');
-const TAG = new RegExp(`<([a-z][\\w-]*)(${ATTRS})>((?:\\s|<br>)*)|</div>`, 'gi');
+const ATTR = new RegExp(`${GAP}+(${NAME})(?:="([^"]*)"|${VALUE})`, 'g'); // its name, and its value in double quotes
+const TAG = new RegExp(`<([a-z][\\w-]*)(${ATTRS})>((?:${GAP}|<br>)*)|</div>`, 'gi');
 const HELD_INSIDE = new RegExp(`<input data-bs-card-del=""${ATTRS}>|<jodit-media${ATTRS}>(?:<hr>)?|</jodit-media>`, 'gi');
-const MINE = /^(?:data-bs-card|data-bs-line|contenteditable|tabindex|role|aria-label)$/i;
+const MINE = /^(?:data-bs-card|data-bs-line|data-bs-mixed|contenteditable|tabindex|role|aria-label)$/i;
 const PLAYER = /^(?:https?:)?\/\/(?:www\.youtube(?:-nocookie)?\.com\/embed\/(?!videoseries|live_stream)([\w-]{5,20})|player\.vimeo\.com\/video\/\d{6,12})(?=[/?#]|$)/i;
-const VIDEO_CLASS = /\sclass="(?:[^"]*\s)?video-embed(?:\s[^"]*)?"/i;
+const VIDEO_CLASS = new RegExp(`(?:^|${GAP})video-embed(?:${GAP}|$)`, 'i');
 const CARD = '[data-bs-card]';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 const optionsOf = (src) => new URLSearchParams(String(src).split('#')[0].split('?')[1] || '');
 
-const namesOf = (frame) => [...String(frame).matchAll(ATTR)].map(([, name]) => name.toLowerCase());
-// What the engine's own cleaning takes off a frame; a card's frame does not pass through it.
-const runs = (frame) => namesOf(frame).some((name) => name === 'srcdoc' || name.startsWith('on'));
+// The attributes in a tag's text, one by one: what looks like one inside the value of another is none.
+const readAttrs = (attrs) => [...String(attrs).matchAll(ATTR)].map(([, name, value]) => [name.toLowerCase(), value]);
+const namesOf = (attrs) => readAttrs(attrs).map(([name]) => name);
 
-// The player address in a frame's attributes when it plays one video, or null. Of two addresses the browser takes
-// the first, whatever this reads.
+// The value of the one attribute of that name, written in double quotes as we and the server write it.
+function valueOf(attrs, name) {
+    const own = readAttrs(attrs).filter(([key]) => key === name);
+
+    return own.length === 1 ? own[0][1] : undefined;
+}
+
+// The player address in a frame's attributes when it plays one video, or null.
 function playerOf(frame) {
-    if (namesOf(frame).filter((name) => name === 'src').length !== 1) {
-        return null;
-    }
-    const src = /\ssrc="([^"]*)"/i.exec(frame)?.[1].replace(/&amp;/g, '&');
+    const src = valueOf(frame, 'src')?.replace(/&amp;/g, '&');
     const known = src && PLAYER.exec(src);
     const options = optionsOf(src);
 
@@ -52,17 +57,43 @@ function playerOf(frame) {
     return known && !options.has('list') && [null, known[1]].includes(options.get('playlist')) ? src : null;
 }
 
+// Whether the browser, in a document that is not shown and loads nothing, finds in this text the same as the
+// patterns above: that one frame with these attributes and this address, none of which runs something.
+function readsTheSame(inside, frame, src) {
+    if (!globalThis.DOMParser) {
+        return false;
+    }
+    const { body } = new globalThis.DOMParser().parseFromString(`<body>${inside}`, 'text/html');
+    const found = body.firstElementChild;
+    const names = [...(found?.attributes || [])].map(({ name }) => name);
+
+    return found?.nodeName === 'IFRAME' && body.querySelectorAll('*').length === 1
+        && [...body.childNodes].every((node) => node === found || (node.nodeType === 3 && !/[^ \t\n\f\r]/.test(node.data)))
+        && names.join(' ') === namesOf(frame).join(' ') && found.getAttribute('src') === src
+        && !names.some((name) => name === 'srcdoc' || name.startsWith('on'));
+}
+
+// The player address when this text is the frame of one video and nothing else, or null. Every road asks here
+// before it takes a frame as a video. A card's frame does not pass through the engine's cleaning, so a frame is
+// taken only when the browser reads it the same way; any other stays the engine's.
+function oneVideo(inside) {
+    const frame = ONE.exec(inside)?.[1];
+    const src = frame ? playerOf(frame) : null;
+
+    return src && readsTheSame(inside, frame, src) ? src : null;
+}
+
 // What a card's `data-bs-card` holds, as { inside, src }; null when it is not one video, as in a box typed or
 // pasted with such an attribute of its own.
 function videoIn(held) {
     let inside = '';
     try {
-        inside = decodeURIComponent(held);
+        // only the signs encodeURIComponent writes: they are the same in the text and in the card itself
+        inside = /[^\w.!~*'()%-]/.test(held) ? '' : decodeURIComponent(held);
     } catch {
         // not written here
     }
-    const frame = ONE.exec(inside)?.[1];
-    const src = frame && !runs(frame) ? playerOf(frame) : null;
+    const src = oneVideo(inside);
 
     return src ? { inside, src } : null;
 }
@@ -82,6 +113,18 @@ export function videoLine(src, className, words = {}) {
     ].filter(Boolean).join(' · ');
 }
 
+// The card, as text, for a box with these attributes whose inside is one video with this address.
+function cardOf(div, inside, src, words) {
+    const line = videoLine(src, valueOf(div, 'class'), words);
+    const card = ` data-bs-card="${encodeURIComponent(inside)}" contenteditable="false" tabindex="0" role="button" aria-label="${esc(`${words.edit || ''}: ${line}`)}" data-bs-line="${esc(line)}"`;
+    // a field, as the engine takes an empty span out; its word is no part of the text's words
+    const del = `<input data-bs-card-del="" type="button" tabindex="-1" aria-hidden="true" value="${esc(words.remove || '')}" title="${esc(words.removeTitle || '')}">`;
+
+    // the hidden rule tells the engine there is content: once the last words are deleted it empties a text
+    // that holds no picture, table, frame or rule, and the videos would go too
+    return `<div${div}${card}>${del}<jodit-media><hr></jodit-media></div>`;
+}
+
 /** Stored text → what the writing area holds. Text already held comes back with every card whole. */
 export function holdVideos(text, words = {}) {
     const html = releaseVideos(text);
@@ -89,25 +132,16 @@ export function holdVideos(text, words = {}) {
         return html;
     }
 
-    return html.replace(BOX, (all, div, inside, frame) => {
-        if (!VIDEO_CLASS.test(div)) {
+    return html.replace(BOX, (all, div, inside) => {
+        if (!VIDEO_CLASS.test(valueOf(div, 'class'))) {
             return all;
         }
-        if (frame === undefined) {
+        if (inside === undefined) {
             return `<div${div} data-bs-mixed="">`;
         }
-        const src = playerOf(frame);
-        if (!src || runs(frame)) {
-            return all;
-        }
-        const line = videoLine(src, /\sclass="([^"]*)"/i.exec(div)[1], words);
-        const card = ` data-bs-card="${encodeURIComponent(inside)}" contenteditable="false" tabindex="0" role="button" aria-label="${esc(`${words.edit || ''}: ${line}`)}" data-bs-line="${esc(line)}"`;
-        // a field, as the engine takes an empty span out; its word is no part of the text's words
-        const del = `<input data-bs-card-del="" type="button" tabindex="-1" aria-hidden="true" value="${esc(words.remove || '')}" title="${esc(words.removeTitle || '')}">`;
+        const src = oneVideo(inside);
 
-        // the hidden rule tells the engine there is content: once the last words are deleted it empties a text
-        // that holds no picture, table, frame or rule, and the videos would go too
-        return `<div${div}${card}>${del}<jodit-media><hr></jodit-media></div>`;
+        return src ? cardOf(div, inside, src, words) : all;
     });
 }
 
@@ -122,10 +156,12 @@ export function releaseVideos(html) {
         if (!name) {
             return boxes.pop() ? '' : tag;
         }
-        const held = /\sdata-bs-card(?:="([^"]*)")?/i.exec(attrs);
-        const own = held ? attrs.replace(ATTR, (attr, key) => (MINE.test(key) ? '' : attr)) : attrs.replace(' data-bs-mixed=""', '');
+        const names = /data-bs-/i.test(attrs) ? namesOf(attrs) : [];
+        const held = names.includes('data-bs-card');
+        const own = held || names.includes('data-bs-mixed')
+            ? attrs.replace(ATTR, (attr, key) => ((held ? MINE : /^data-bs-mixed$/i).test(key) ? '' : attr)) : attrs;
         const box = name.toLowerCase() === 'div';
-        const video = box && held && videoIn(held[1]);
+        const video = box && held && videoIn(valueOf(attrs, 'data-bs-card'));
         if (box) {
             boxes.push(!!video);
         }
@@ -149,19 +185,23 @@ export function videoEvents(words) {
             data.value = releaseVideos(data.value);
         },
         // The cleaning of pasted text drops the box's class, and with it the video: each video waits outside,
-        // a mark that the cleaning leaves alone holds its place, and it goes back in as a card.
+        // a mark that the cleaning leaves alone holds its place, and it goes back in as the card made of it here.
+        // Nothing cleans what is put in then, so that is a card or nothing.
         processPaste: (event, text) => {
             if (typeof text !== 'string') {
                 return undefined;
             }
             pasted = [];
             const marked = releaseVideos(text).replace(BOX, (all, div, inside, frame) => {
-                if (frame === undefined || !VIDEO_CLASS.test(div) || !playerOf(frame)) {
+                const name = valueOf(div, 'class');
+                const kept = VIDEO_CLASS.test(name) && frame
+                    ? `<iframe${frame.replace(ATTR, (attr, key) => (PASTED.test(key) ? attr : '')).trimEnd()}></iframe>` : '';
+                const src = oneVideo(kept);
+                if (!src) {
                     return all;
                 }
-                const shape = /\svideo-embed--\d+x\d+(?=[\s"])/i.exec(div)?.[0].trim();
-                const kept = frame.replace(ATTR, (attr, name) => (PASTED.test(name) ? attr : ''));
-                pasted.push(`<div class="video-embed${shape ? ` ${shape}` : ''}"><iframe${kept.trimEnd()}></iframe></div>`);
+                const shape = /(?:^|\s)(video-embed--\d+x\d+)(?!\S)/i.exec(name)?.[1];
+                pasted.push(cardOf(` class="video-embed${shape ? ` ${shape}` : ''}"`, kept, src, words));
 
                 return `<div rel="bs-video-${pasted.length - 1}"></div>`;
             });
@@ -169,7 +209,7 @@ export function videoEvents(words) {
             return marked === text ? undefined : marked;
         },
         beforePasteInsert: (html) => (typeof html === 'string' && html.includes('bs-video-')
-            ? html.replace(/<div rel="bs-video-(\d+)"><\/div>/g, (all, n) => holdVideos(pasted[n] || '', words))
+            ? html.replace(/<div rel="bs-video-(\d+)"><\/div>/g, (all, n) => pasted[n] || '')
             : undefined),
     };
 }
@@ -452,21 +492,34 @@ export function cardBeside(body, range, key) {
 const isWhole = (card) => card.childNodes.length === 2 && card.lastChild.nodeName === 'JODIT-MEDIA';
 
 // A card that lost its inside, or got words into it, as it was: the words go after it, a caret in them with them.
+// Only its own empty tag is read as text, to learn what belongs in it; what stands in it is moved as it is. The
+// browser cleaned a piece from another page as it came in, and written out and read again it could be another one.
 function mendCard(editor, card, words) {
     const caret = card.contains(editor.s.sel?.anchorNode);
     if (caret) {
         editor.s.save();
     }
     const box = card.ownerDocument.createElement('div');
-    box.innerHTML = holdVideos(card.outerHTML, words);
-    const [whole, ...rest] = box.childNodes;
-    if (isCard(whole) && !isWhole(whole)) {
-        card.removeAttribute('data-bs-card'); // a tag typed by hand that does not read as one of ours
-    } else if (isCard(whole)) {
-        card.replaceChildren(...whole.childNodes);
+    box.innerHTML = card.nodeName === 'DIV' ? holdVideos(card.cloneNode(false).outerHTML, words) : '';
+    const drawn = [...(box.firstElementChild?.childNodes || [])];
+    for (const part of card.querySelectorAll('input[data-bs-card-del], jodit-media')) {
+        if (part.closest(CARD) === card) {
+            if (part.firstChild?.nodeName === 'HR') {
+                part.firstChild.remove();
+            }
+            part.replaceWith(...part.childNodes);
+        }
+    }
+    if (drawn.length) {
+        while (card.firstChild?.nodeName === 'BR' || (card.firstChild?.nodeType === 3 && BLANK.test(card.firstChild.data))) {
+            card.firstChild.remove();
+        }
+        const rest = [...card.childNodes];
+        card.replaceChildren(...drawn);
         card.after(...rest);
-    } else {
-        card.replaceWith(whole, ...rest);
+    }
+    if (drawn.at(-1)?.nodeName !== 'JODIT-MEDIA') { // not a card of ours: a tag typed by hand, a box that lost its class
+        [...card.attributes].filter(({ name }) => MINE.test(name)).forEach(({ name }) => card.removeAttribute(name));
     }
     if (caret) {
         editor.s.restore();

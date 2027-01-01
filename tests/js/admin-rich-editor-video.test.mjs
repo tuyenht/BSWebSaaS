@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    A, B, C, OTHER, PLAYLIST, SAID, TEXT, VIMEO, WORDS, YT, calls, caret, chooseText, click, doc, drawn, embed, here,
+    A, B, C, OTHER, PLAYLIST, SAID, TEXT, VIMEO, WORDS, YT, calls, caret, chooseText, click, clip, doc, drawn, embed, here,
     inCard, key, listeners, mount, mountAt, place, press, proseAreas, toasts, undo, video, videosIn, wait, window,
 } from './admin-rich-editor-video-frame.mjs';
 
@@ -179,6 +179,8 @@ test('a piece dropped in with a mark of its own brings no frame that does more t
     const frames = [
         `${play} onload="x()"`, `${play} ONLOAD=x()`, `onload='x()' ${play}`, `${play} srcdoc="&lt;b>"`, `src='https://evil.test/x' ${play}`, `src=https://evil.test/x ${play}`,
         `${play} src="https://www.youtube.com/embed/BBBBBBBBBBB"`,
+        // a player's address in another attribute is not the frame's; a no-break space parts no attributes
+        `title=' ${play}' src='https://evil.test/x'`, `x=\u00a0"a onload=x() " ${play}`, `x=\u000b"a srcdoc=b " ${play}`,
     ];
     for (const attrs of frames) {
         const mark = encodeURIComponent(`<iframe ${attrs}></iframe>`);
@@ -191,8 +193,77 @@ test('a piece dropped in with a mark of its own brings no frame that does more t
             assert.ok(at.text().includes('chữ') && !/iframe|evil|onload|srcdoc|data-bs-/i.test(at.text()), at.text());
         }
         // written out in the source view it is the engine's, as any frame: never a card, which would skip its cleaning
-        assert.equal(holdVideos(`<div class="video-embed"><iframe ${attrs}></iframe></div>`, WORDS), `<div class="video-embed"><iframe ${attrs}></iframe></div>`);
+        // (a tag that does not read as one marks its box as one that holds more)
+        const written = `<div class="video-embed"><iframe ${attrs}></iframe></div>`;
+        assert.equal(holdVideos(written, WORDS).replace(' data-bs-mixed=""', ''), written);
     }
+    // what stands in the piece is moved as the browser let it in, and never read anew as text
+    const good = encodeURIComponent(`<iframe ${play}></iframe>`);
+    for (const tag of ['<div data-bs-card="">', `<div class="video-embed" data-bs-card="${good}">`]) {
+        const at = mount('<p>Một</p>');
+        await drawn();
+        assert.ok((await dropped(at, `${tag}<xmp></<jodit-media>xmp><img src="x"></xmp><b>chữ</b></div>`)) < 2, tag);
+        assert.equal(at.body.querySelector('img'), null, tag);
+        assert.deepEqual([...at.body.querySelectorAll('xmp, b')].map((el) => el.textContent), ['</<jodit-media>xmp><img src="x">', 'chữ'], tag);
+        assert.equal(videoCards(at.body).length, tag.includes(good) ? 1 : 0, tag);
+    }
+});
+
+test('an empty cell with a mark keeps its place and gets no words', async () => {
+    const at = mount('<p>Một</p>');
+    await drawn();
+    await dropped(at, '<table><tbody><tr><td data-bs-card=""></td><td>chữ</td></tr></tbody></table>');
+    assert.equal(at.text(), '<p>Một</p><table><tbody><tr><td></td><td>chữ</td></tr></tbody></table>');
+});
+
+test('a frame is taken as a video only when the browser reads it the same way', async () => {
+    const player = 'https://www.youtube.com/embed/AAAAAAAAAAA';
+    const taken = (attrs) => {
+        const frame = `<iframe ${attrs}></iframe>`;
+        const box = `<div class="video-embed">${frame}</div>`;
+        const mark = `<div class="video-embed" data-bs-card="${encodeURIComponent(frame)}"></div>`;
+        const roads = [holdVideos(box, WORDS) !== box, releaseVideos(mark) === box];
+        assert.equal(roads[0], roads[1], attrs);
+
+        return roads[0];
+    };
+    assert.equal(taken(`src="${player}?rel=0" title="a"`), true);
+    for (const attrs of [
+        `src="${player}?rel=0&#38;list=PLabc"`, // one video as text, a list once the browser has read the address
+        `src="${player}" title="a" title="b"`, `src="${player}" a\u0000="b"`,
+    ]) {
+        assert.equal(taken(attrs), false, attrs);
+    }
+    const at = await mountAt('<p>Một¦</p>');
+    clip(place(), 'paste', { 'text/html': `<div class="video-embed"><iframe src="${player}?rel=0&#38;list=PLabc"></iframe></div>` });
+    assert.equal(videoCards(at.body).length, 0);
+    // with nothing to read it with, no frame is taken
+    const { DOMParser } = globalThis;
+    globalThis.DOMParser = undefined;
+    try {
+        assert.equal(taken(`src="${player}"`), false);
+    } finally {
+        globalThis.DOMParser = DOMParser;
+    }
+});
+
+test('the class and the mark of a box are its own, not words in another attribute', () => {
+    const [frame, packed] = [B.slice('<div class="video-embed">'.length, -'</div>'.length)].flatMap((text) => [text, encodeURIComponent(text)]);
+    for (const attrs of [`title=' class="video-embed"'`, 'class="a\u00a0video-embed"', 'class="a" class="video-embed"']) {
+        assert.equal(holdVideos(`<div ${attrs}>${frame}</div>`, WORDS), `<div ${attrs}>${frame}</div>`);
+    }
+    const named = `<div title=' data-bs-card="${packed}"'>chữ</div>`;
+    assert.equal(releaseVideos(named), named);
+    // a mark is written in the signs of encodeURIComponent alone, so the text and the card give the same
+    assert.equal(releaseVideos(`<div class="video-embed" data-bs-card="${packed.replace('%3C', '&#37;3C')}">chữ</div>`), '<div class="video-embed">chữ</div>');
+});
+
+test('a pasted video goes back in as the card that was made of it, whatever its title says', async () => {
+    const at = await mountAt('<p>Một¦</p>');
+    const title = `data-bs- <jodit-<jodit-media>media x='`;
+    clip(place(), 'paste', { 'text/html': `<div class="video-embed" data-bs-x=""><iframe title="${title}" src="https://www.youtube.com/embed/AAAAAAAAAAA" allow=' >" onload=x() "'></iframe></div>` });
+    assert.equal(at.body.querySelector('iframe, [onload]'), null, at.body.innerHTML);
+    assert.equal(videoCards(at.body).length, 1);
 });
 
 test('a tag with a mark that does not read as one of ours loses the mark and keeps its words', async () => {
