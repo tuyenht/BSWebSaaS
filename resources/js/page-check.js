@@ -99,7 +99,7 @@ export function leadForm(form) {
         field.name = '_check';
         form.querySelector('input[type="hidden"]').after(field);
     }
-    return prepare(field, `/_check/contact?form=${form.getAttribute('action').split('/').pop()}`);
+    return prepare(field, `/_check/contact?form=${form.getAttribute('action').split('?')[0].split('/').pop()}`);
 }
 
 // A page brought back by the browser's Back button is as it was left: what its forms sent is used up.

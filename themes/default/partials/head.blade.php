@@ -233,6 +233,9 @@
 @if (! empty($galleryScript))
 @vite(['resources/js/sf-gallery.js'])
 @endif
+@if (! empty($sideListScript))
+@vite(['resources/js/sf-hero-side.js'])
+@endif
 @if (! empty($tabsScript))
 @vite(['resources/js/sf-tabs.js'])
 @endif

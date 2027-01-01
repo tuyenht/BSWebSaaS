@@ -19,6 +19,7 @@ use App\Modules\Cms\Queries\ContentBlockList;
 use App\Modules\Cms\Queries\ContentBlockUsages;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Chrome\Rows\RowSources;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -526,7 +527,11 @@ final class Library extends Component
      */
     private function place(array $place): array
     {
-        $slot = $place['slot'] === null ? '' : __('blocks.slot.'.$place['slot']);
+        $slot = match (true) {
+            $place['slot'] === null => '',
+            in_array($place['slot'], RowSources::SETTINGS, true) => __('blocks.region.'.$place['slot']),
+            default => __('blocks.slot.'.$place['slot']),
+        };
 
         return match ($place['kind']) {
             'page', 'post' => [

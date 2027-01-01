@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Admin\Support\Builder\LookRows;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
@@ -276,6 +277,13 @@ function lookShowSite(string $type): int
         $news = StorefrontCards::news();
         $goods = StorefrontCards::category('Sản phẩm', 'san-pham', vocabulary: 'product_cat');
         StorefrontCards::catalog($goods);
+        if ($type === 'hero_slider') {
+            // the list beside the slides: two categories, one with a picture, and the product a list needs
+            SiteModule::query()->updateOrCreate(['module_key' => 'catalog'], ['enabled' => true]);
+            StorefrontCards::category('Có ảnh', 'co-anh', $goods, vocabulary: 'product_cat')->update(['cover_media_id' => $photo->id]);
+            StorefrontCards::category('Không ảnh', 'khong-anh', $goods, vocabulary: 'product_cat');
+            StorefrontCards::product('Hàng', 'hang', $goods, $photo);
+        }
         foreach (range(1, 8) as $n) {
             match ($type) {
                 'product_grid' => StorefrontCards::product('Hàng '.$n, 'hang-'.$n, $goods, $photo, summary: 'Tóm tắt'),
@@ -476,7 +484,7 @@ it('shows the visitor every choice «Trình bày» offers', function (string $ty
     $schema = $registry->schemaFor($type);
     $props = lookShowSample($registry->get($type)->schema());
     if ($data) {
-        $props = array_intersect_key($props, ['heading' => true, 'variant' => true]) + match ($type) {
+        $props = $type === 'hero_slider' ? ['cat_from' => 'cats'] + $props : array_intersect_key($props, ['heading' => true, 'variant' => true]) + match ($type) {
             'entry_grid' => ['taxonomy_slug' => 'tin-tuc'],
             'product_grid' => ['taxonomy_slug' => 'san-pham'],
             default => [],

@@ -40,11 +40,19 @@
     // registered per request (nothing leaks between requests under Octane): the key reduced to
     // [a-z0-9_] (runs of anything else become one "_", so "__" and "-" never occur inside it), and
     // "--n" when that base is already taken by a copy or by another key reducing to the same text.
-    $sfNth = (int) request()->attributes->get('lead_form_seen.'.$sfFormKey, 0);
+    // A form of the footer (`$sfSlot['place']`) is on every page and is drawn before the page's body: it counts
+    // apart, its ids start with the place, and each of its copies shows its own outcome.
+    $sfPlace = is_string($sfSlot['place'] ?? null) ? $sfSlot['place'] : '';
+    $sfSeen = 'lead_form_seen.'.($sfPlace === '' ? '' : $sfPlace.':').$sfFormKey;
+    $sfNth = (int) request()->attributes->get($sfSeen, 0);
     if ($sfFormKey !== '') {
-        request()->attributes->set('lead_form_seen.'.$sfFormKey, $sfNth + 1);
+        request()->attributes->set($sfSeen, $sfNth + 1);
     }
-    $sfBase = \App\Modules\Forms\Components\FormComponent::domId($sfFormKey);
+    $sfFrom = $sfPlace === '' ? '' : $sfPlace.($sfNth > 0 ? $sfNth + 1 : '');
+    $sfPlaced = $sfFrom === '' ? '' : '?'.\App\Modules\Forms\Components\FormComponent::FROM.'='.$sfFrom;
+    $sfName = \App\Modules\Forms\Components\FormComponent::sentName($sfFormKey, $sfFrom);
+    $sfShows = $sfPlace !== '' || $sfNth === 0;
+    $sfBase = ($sfPlace === '' ? '' : $sfPlace.'_').\App\Modules\Forms\Components\FormComponent::domId($sfFormKey);
     $sfTaken = (int) request()->attributes->get('lead_form_ids.'.$sfBase, 0);
     request()->attributes->set('lead_form_ids.'.$sfBase, $sfTaken + 1);
     $sfFormId = $sfBase.($sfTaken > 0 ? '--'.($sfTaken + 1) : '');
@@ -62,7 +70,7 @@
     // server names the posted form in the flashed input (StoreLeadRequest), so nothing is guessed.
     // The admin's preview draws the form switched off: no address, a disabled button, no outcome.
     $sfPreview = ! empty($preview);
-    $sfMine = ! $sfPreview && $sfNth === 0 && $sfFormKey !== '' && old('lead_form') === $sfFormKey;
+    $sfMine = ! $sfPreview && $sfShows && $sfFormKey !== '' && old('lead_form') === $sfName;
     $sfErr = $sfMine ? $errors : new \Illuminate\Support\MessageBag();
     // What was typed, back into a one-value box: text only. A crafted post can flash a list under any key; a list
     // is never a value to print (e() and strval() would fail on it), so it comes back as nothing.
@@ -76,7 +84,7 @@
     $sfFieldErr = fn (string $key): string => $sfErr->first($key) ?: $sfErr->first($key.'.*');
     // A visitor who brings no session cookie has no session at all (StorefrontSession): nothing to read.
     $sfSession = request()->hasSession() ? request()->session() : null;
-    $sfSent = ! $sfPreview && $sfNth === 0 && $sfSession?->get('form_success_key') === $sfFormKey ? $sfSession?->get('form_success') : null;
+    $sfSent = ! $sfPreview && $sfShows && $sfSession?->get('form_success_key') === $sfName ? $sfSession?->get('form_success') : null;
     $sfFirstBad = null;
     foreach ($fields as $sfField) {
         if ($sfFieldErr($sfField['key']) !== '') {
@@ -164,7 +172,7 @@
                 <a class="lead-form__again" href="{{ request()->getPathInfo() }}#{{ $sfFormId }}">{{ __('forms.send_another') }}</a>
             </div>
         @else
-        <form class="lead-form__form"@if (! $sfPreview) method="POST" action="{{ $action }}"@if ($sfFiles) enctype="multipart/form-data"@endif
+        <form class="lead-form__form"@if (! $sfPreview) method="POST" action="{{ $action.$sfPlaced }}"@if ($sfFiles) enctype="multipart/form-data"@endif
 @endif novalidate>
             @if ($sfFailed)
                 @php

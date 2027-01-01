@@ -48,8 +48,19 @@ final readonly class BranchMap
      */
     public function places(string $locale, string $pick = 'allhq'): array
     {
+        return self::mapped($this->of($pick, $locale), $locale);
+    }
+
+    /**
+     * Those of $branches (SitePlaces::of) that can be shown on a map, as places() gives them. Pure.
+     *
+     * @param  list<array{title: string, full_name: string|null, locality: string|null, area: int|null, name: string|null, address: string|null, phone: string|null, map_query: string|null, lat: float|null, lng: float|null, approximate: bool, ...}>  $branches
+     * @return list<array{title: string, short: string, full_name: string, locality: string, area: string|null, role: string|null, address: string|null, tel: string|null, approximate: bool, embed: string, dir: string, open: string}>
+     */
+    public static function mapped(array $branches, string $locale): array
+    {
         $places = [];
-        foreach ($this->of($pick, $locale) as $branch) {
+        foreach ($branches as $branch) {
             $urls = self::urls($branch, $locale);
             if ($urls === null) {
                 continue;
