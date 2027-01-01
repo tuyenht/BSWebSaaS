@@ -90,9 +90,10 @@ final readonly class ReflowSitePermalinks
     public const string ERROR = 'error';
 
     /**
-     * How long a chunk waits for each thing someone else holds: the categories, an item, an address. Shorter than the
-     * time after which PostgreSQL looks for a deadlock (deadlock_timeout, 1 s): where a chunk and someone else wait for
-     * each other, it is nearly always the chunk that gives way.
+     * How long a chunk, or another step of the background run, waits for each thing someone else holds: the categories,
+     * an item, an address, the place of the run. Shorter than the time after which PostgreSQL looks for a deadlock
+     * (deadlock_timeout, 1 s): where a chunk and someone else wait for each other, it is nearly always the chunk that
+     * gives way.
      */
     private const string HOLD_WAIT = '900ms';
 
@@ -194,7 +195,7 @@ final readonly class ReflowSitePermalinks
             return ['last' => null, 'rows' => []];
         }
         if ($hold) {
-            DB::select("select set_config('lock_timeout', ?, true)", [self::HOLD_WAIT]);
+            self::limitWaits();
             try {
                 TaxonomyTree::lock($this->site->id());
             } catch (Throwable $e) {
@@ -272,6 +273,12 @@ final readonly class ReflowSitePermalinks
             ) select id from above', [$site, '{'.implode(',', $ids).'}', $site]);
 
         return array_map(Cast::int(...), array_column($rows, 'id'));
+    }
+
+    /** From here to its end the current transaction waits HOLD_WAIT at most for any lock; busy() tells when one was not free. */
+    public static function limitWaits(): void
+    {
+        DB::select("select set_config('lock_timeout', ?, true)", [self::HOLD_WAIT]);
     }
 
     /**
