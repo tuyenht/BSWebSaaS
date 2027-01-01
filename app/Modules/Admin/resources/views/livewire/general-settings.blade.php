@@ -25,10 +25,12 @@
         'tiktok' => 'https://tiktok.com/@tencongty', 'instagram' => 'https://instagram.com/tencongty', 'linkedin' => 'https://linkedin.com/company/tencongty', 'zalo' => '0901 234 567'];
     $placeholder = static fn (string $key): string => isset($examples[$key]) ? __('admin.gs.ph.example', ['value' => $examples[$key]]) : (Lang::has('admin.gs.ph.'.$key) ? __('admin.gs.ph.'.$key) : '');
 
-    $hintOf = static function (string $key) use ($province, $provinces): ?string {
+    $hintOf = static function (string $key) use ($province, $provinces, $placesInFooter): ?string {
         return match (true) {
             $key === 'wardId' => $province !== null ? __('admin.gs.hint.wardId', ['province' => $province->name]) : __('admin.gs.hint.wardFirst'),
             $key === 'provinceId' && $provinces->isEmpty() => __('admin.gs.no_catalog'),
+            // the classic footer prints the address without a name
+            $key === 'address_label' && ! $placesInFooter => null,
             Lang::has('admin.gs.hint.'.$key) => __('admin.gs.hint.'.$key),
             default => null,
         };

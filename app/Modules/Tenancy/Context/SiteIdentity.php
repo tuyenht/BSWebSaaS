@@ -49,6 +49,7 @@ final readonly class SiteIdentity
         'tagline' => 't_tagline',
         'description' => 't_description',
         'address_line' => 't_address_line',
+        'address_label' => 't_address_label',
         'representative' => 't_representative',
         'opening_hours' => 't_opening_hours',
         'license_text' => 't_license',
@@ -88,7 +89,7 @@ final readonly class SiteIdentity
                 'p.logo_media_id', 'p.logo_dark_media_id', 'p.favicon_media_id', 'p.og_image_media_id',
                 't.locale as t_locale', 't.brand_name as t_brand_name', 't.legal_name as t_legal_name',
                 't.tagline as t_tagline', 't.short_description as t_description', 't.address_line as t_address_line',
-                't.representative as t_representative', 't.opening_hours_text as t_opening_hours',
+                't.address_label as t_address_label', 't.representative as t_representative', 't.opening_hours_text as t_opening_hours',
                 't.license_text as t_license',
             ])
             ->selectSub(fn (Builder $setting) => $this->brandSetting($setting)->where('s.site_id', $siteId), 'brand_setting')

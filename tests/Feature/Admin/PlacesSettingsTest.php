@@ -14,8 +14,10 @@ use App\Modules\Tenancy\Context\SiteLocale as SiteLocaleContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
+use App\Modules\Tenancy\Models\SiteProfileTranslation;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontChrome;
+use Dom\HTMLDocument;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
@@ -192,6 +194,48 @@ it('holds the limit, and refuses a row it does not have', function (): void {
             ->call('move', $before[0], -1)->call('move', $before[0], 2)->call('move', 'zz', 1)->call('remove', 'zz')->call('toggle', 'zz')
             ->assertSet('order', $before)->assertSet('open', '');
     });
+});
+
+it('shows the head office first, read only, with the way to where it is entered', function (): void {
+    placesScreenEnglish();
+    $profile = app(Tenancy::class)->enter(1, fn () => SiteProfile::query()->updateOrCreate([], ['phone' => '0901 234 567', 'province' => 'TP Hà Nội']));
+    app(Tenancy::class)->enter(2, fn () => SiteProfile::query()->updateOrCreate([], ['phone' => '0999 999 999', 'address_line' => 'Số 9 phố Khác']));
+    $text = fn (string $locale, array $values) => app(Tenancy::class)->enter(1, fn () => SiteProfileTranslation::query()->updateOrCreate(['site_profile_id' => $profile->id, 'locale' => $locale], $values));
+    $row = function (string $locale = 'vi'): array {
+        $html = '';
+        placesScreenOn(function (Testable $lw) use (&$html, $locale): void {
+            $html = $lw->call('setLocale', $locale)->html();
+        });
+        $doc = HTMLDocument::createFromString("<!doctype html><body>{$html}", LIBXML_NOERROR);
+        $hq = $doc->querySelectorAll('[data-hq]');
+        expect($hq->length)->toBe(1)->and($hq->item(0)?->querySelectorAll('input, button')->length)->toBe(0);
+        $words = fn (string $at): string => trim((string) preg_replace('/\\s+/u', ' ', (string) $hq->item(0)?->querySelector($at)?->textContent));
+
+        return [$words('#pl-hq-t'), $words('#pl-hq-d'), $words('a'), (string) $hq->item(0)?->querySelector('a')?->getAttribute('href'), $hq->item(0)?->getAttribute('data-find')];
+    };
+    $way = route('admin.settings.general').'#address';
+
+    $text('vi', ['address_line' => 'Số 1 phố Mẫu']);
+    expect($row())->toBe(['Trụ sở chính', 'Số 1 phố Mẫu, TP Hà Nội · 0901 234 567', 'Sửa ở Thông tin chung', $way, 'Trụ sở chính Số 1 phố Mẫu, TP Hà Nội'])
+        ->and($row('en')[0])->toBe('Head office');
+
+    $text('vi', ['address_label' => 'Cửa hàng Hà Nội']);
+    expect($row()[0])->toBe('Cửa hàng Hà Nội')->and($row('en')[0])->toBe('Cửa hàng Hà Nội');
+    $text('en', ['address_label' => 'Hanoi store', 'address_line' => '1 Sample Street']);
+    expect(array_slice($row('en'), 0, 2))->toBe(['Hanoi store', '1 Sample Street, TP Hà Nội · 0901 234 567']);
+
+    $text('vi', ['address_line' => null]);
+    app(Tenancy::class)->enter(1, fn () => $profile->update(['province' => null]));
+    expect(array_slice($row(), 0, 4))->toBe(['Trụ sở chính', 'Chưa nhập địa chỉ', 'Nhập ở Thông tin chung', $way]);
+});
+
+it('counts and writes only the other places, the head office aside', function (): void {
+    app(Tenancy::class)->enter(1, fn () => SiteProfile::query()->updateOrCreate([], ['address_line' => 'Số 1 phố Mẫu']));
+    placesScreenOn(function (Testable $lw): void {
+        $lw->assertSeeHtml('data-hq')->assertSee('0 nơi')->assertSee('Chưa có địa điểm nào khác')
+            ->call('add')->set('places.'.$lw->instance()->order[0].'.title.vi', 'Kho')->call('save')->assertReturned(true);
+    });
+    expect(placesScreenFooter()['factories'] ?? null)->toHaveCount(1);
 });
 
 it('offers a removed place back where it was, with what was typed in it', function (): void {

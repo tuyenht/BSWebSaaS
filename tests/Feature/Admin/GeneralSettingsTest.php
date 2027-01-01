@@ -490,6 +490,36 @@ it('lists the page in the settings menu for settings.manage only', function (): 
         ->assertSee(route('admin.settings.general', [], false));
 });
 
+it('keeps the name of the address per language, and the website says it before the address', function (): void {
+    $admin = gsAdmin();
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        SiteLocaleModel::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+        app(SiteLocale::class)->forget();
+        $lw = gsValid(Livewire::actingAs($admin)->test(GeneralSettings::class))->assertSee('Tên gọi của địa chỉ này')
+            ->set('i18n.vi.address_label', str_repeat('a', GeneralSettings::MAX + 1))->assertHasErrors('i18n.vi.address_label')
+            ->set('i18n.vi.address_label', '  Cửa hàng Hà Nội ')->call('save')->assertHasNoErrors();
+        expect(app(SiteIdentity::class)->for('vi')['address_label'])->toBe('Cửa hàng Hà Nội')
+            ->and(app(SiteIdentity::class)->for('en')['address_label'])->toBe('Cửa hàng Hà Nội');   // none of its own yet
+
+        $lw->set('i18n.en.address_label', 'Hanoi store')->call('save')->assertHasNoErrors();
+        expect(app(SiteIdentity::class)->for('en')['address_label'])->toBe('Hanoi store')
+            ->and(app(SiteIdentity::class)->for('vi')['address_label'])->toBe('Cửa hàng Hà Nội');
+
+        $lw->set('i18n.vi.address_label', '')->set('i18n.en.address_label', '')->call('save')->assertHasNoErrors();
+        expect(app(SiteIdentity::class)->for('vi'))->not->toHaveKey('address_label');
+    });
+    expect(gsTranslation('en')['address_label'])->toBeNull();
+});
+
+it('says where the name of the address shows only on a website whose footer prints it', function (): void {
+    $admin = gsAdmin();
+    $hint = 'Hiện trên thẻ địa chỉ ở chân trang. Để trống thì ghi «Trụ sở chính».';
+    $screen = fn (): Testable => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(GeneralSettings::class));
+    $screen()->assertDontSee($hint);
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'footer', 'value' => ['about' => ['vi' => 'Giới thiệu']]]));
+    $screen()->assertSee($hint);
+});
+
 it('puts Zalo in the contact group right after the phone, and keeps it out of the social group', function (): void {
     $keys = static fn (string $group): array => array_map(static fn (array $field): string => $field[0], GeneralSettings::GROUPS[$group]);
 

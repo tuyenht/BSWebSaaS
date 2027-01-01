@@ -164,7 +164,7 @@ function bsPlaceList() {
         },
 
         get none() {
-            return this.turn >= 0 && fold(this.q) !== '' && ![...this.$root.querySelectorAll('[data-find]')].some((el) => this.hit(el));
+            return this.turn >= 0 && fold(this.q) !== '' && ![...this.$root.querySelectorAll('[data-find]:not([data-hq])')].some((el) => this.hit(el));
         },
 
         // The first of the named controls that is shown and can be used (a row the search leaves out is hidden).

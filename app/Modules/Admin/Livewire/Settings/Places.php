@@ -333,14 +333,15 @@ final class Places extends Component
     public function render(): View
     {
         $locales = app(SiteLocale::class);
-        $phone = '';
+        $business = [];
         if (! $this->failed) {
             $this->clean();
-            if ($this->open !== '') {
-                $business = app(SiteIdentity::class)->for($this->locale);
-                $phone = Cast::string($business['hotline'] ?? null) ?: Cast::string($business['phone'] ?? null);
-            }
+            $business = app(SiteIdentity::class)->for($this->locale) ?? [];
         }
+        $phone = Cast::string($business['hotline'] ?? null) ?: Cast::string($business['phone'] ?? null);
+        $address = Cast::string($business['address'] ?? null);
+        // a name without an address names nothing
+        $named = $address !== '' ? Cast::string($business['address_label'] ?? null) : '';
 
         $view = view('admin::livewire.settings.places', [
             'changes' => $this->failed ? 0 : $this->changeCount(),
@@ -348,6 +349,7 @@ final class Places extends Component
             'defaultLocale' => $locales->default(),
             'mapHosts' => implode(', ', Cast::strings(config('cms.map_hosts'))),
             'sitePhone' => $phone,
+            'headOffice' => ['title' => $named ?: Cast::string(__('storefront.head_office', [], $this->locale)), 'address' => $address, 'phone' => $phone],
             'canPick' => Gate::allows('media.view'),
             'wrongLocales' => $this->wrongLocales(...),
             // the classic footer lists no place: nothing here may say that it does
