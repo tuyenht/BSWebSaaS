@@ -63,6 +63,10 @@ trait EditsAiProviders
     #[Locked]
     public bool $pvServerKey = false;
 
+    /** As the dialog opened, a daily ceiling would miss calls of this provider (AiProviderEditor::ceilingMissesCalls()). */
+    #[Locked]
+    public bool $pvCeilingMisses = false;
+
     public string $pvName = '';
 
     /** The daily ceiling in USD as it is typed (AiMoney::micro()); '' for none. */
@@ -129,7 +133,7 @@ trait EditsAiProviders
         $result = $this->editor()->resume($user, $ulid);
         $provider = $this->editor()->find($ulid);
         if ($result === AiProviderResult::Running) {
-            $this->notify(__('admin.aic.pv_on_toast', ['name' => $provider->name]));
+            $this->tellRunning($provider);
 
             return;
         }
@@ -174,8 +178,16 @@ trait EditsAiProviders
         /** @var array{ulid: string, seen: Seen} $undo */
         $result = $this->editor()->undoPause($user, $undo['ulid'], $undo['seen']);
         $result === AiProviderResult::Running
-            ? $this->notify(__('admin.aic.pv_on_toast', ['name' => $undo['seen']['name']]))
+            ? $this->tellRunning($this->editor()->find($undo['ulid']))
             : $this->notify(__('admin.aic.pv_stale'), 'error');
+    }
+
+    /** Says that the provider runs, and when a daily ceiling now misses its calls: turned on so, no dialog tells it. */
+    private function tellRunning(AiProvider $provider): void
+    {
+        $this->editor()->runsPastCeiling($provider)
+            ? $this->notify(__('admin.aic.pv_on_cap_misses', ['name' => $provider->name]), 'warn')
+            : $this->notify(__('admin.aic.pv_on_toast', ['name' => $provider->name]));
     }
 
     /** «Thêm khoá»: stores the key, waiting for «Lưu», and shows it in the draft as in use. False when it was refused. */
@@ -264,7 +276,6 @@ trait EditsAiProviders
         }
         $result = $this->editor()->save($user, $this->pvUlid, $this->pvSeen, $this->pvName, $this->pvNoTrain, $this->pvDpa,
             array_column($this->pvKeys, 'on', 'ulid'), $this->addedKeys(), $this->pvTurnOn, $ceiling);
-        $name = ['name' => $this->pvName];
         switch ($result) {
             case AiProviderResult::NameTaken:
                 $this->addError('pvName', __('validation.unique', ['attribute' => __('admin.aic.pv_name')]));
@@ -280,9 +291,16 @@ trait EditsAiProviders
                 return;
             default:
         }
+        if ($result === AiProviderResult::Running) {
+            $provider = $this->editor()->find($this->pvUlid);
+            $this->closeDraft();
+            $this->tellRunning($provider);
+
+            return;
+        }
+        $name = ['name' => $this->pvName];
         $text = match (true) {
             $result === AiProviderResult::Paused => __('admin.aic.pv_saved_missing', $name),
-            $result === AiProviderResult::Running => __('admin.aic.pv_on_toast', $name),
             $this->pvSeen['status'] === 'active' && ! ($this->pvNoTrain && $this->pvDpa) => __('admin.aic.pv_saved_running', $name),
             $this->pvSeen['status'] === 'active' => __('admin.aic.pv_saved', $name),
             default => __('admin.aic.pv_saved_paused', $name),
@@ -335,6 +353,7 @@ trait EditsAiProviders
         $this->pvTurnOn = $turnOn;
         $this->pvOrg = $provider->org_ref === 'default' ? '' : $provider->org_ref;
         $this->pvServerKey = $keys->isEmpty() && $this->editor()->onServerKey($provider);
+        $this->pvCeilingMisses = $this->editor()->ceilingMissesCalls($provider, $turnOn || $provider->status === 'active');
         $this->pvName = $provider->name;
         $this->pvCeiling = $this->pvSeen['ceiling'] === null ? '' : AiMoney::typed($this->pvSeen['ceiling']);
         $this->pvNoTrain = $this->pvSeen['no_training'];
@@ -346,7 +365,7 @@ trait EditsAiProviders
 
     private function closeDraft(): void
     {
-        $this->reset('pvOpen', 'pvUlid', 'pvSeen', 'pvTurnOn', 'pvOrg', 'pvServerKey', 'pvName', 'pvCeiling', 'pvNoTrain', 'pvDpa', 'pvKeys', 'pvTest');
+        $this->reset('pvOpen', 'pvUlid', 'pvSeen', 'pvTurnOn', 'pvOrg', 'pvServerKey', 'pvCeilingMisses', 'pvName', 'pvCeiling', 'pvNoTrain', 'pvDpa', 'pvKeys', 'pvTest');
         $this->resetErrorBag();
     }
 

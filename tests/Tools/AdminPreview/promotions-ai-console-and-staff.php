@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Platform\Ai\Index as AiConsoleIndex;
 use App\Modules\Admin\Livewire\Platform\Promotions\Edit as PromotionForm;
 use App\Modules\Admin\Livewire\Platform\Staff\Index as PlatformStaffIndex;
 use App\Modules\Admin\Models\Ai\AiModelChannel;
+use App\Modules\Admin\Models\Ai\AiModelPrice;
 use App\Modules\Admin\Models\Ai\AiTaskRoute;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
@@ -20,6 +21,7 @@ use App\Modules\Rbac\Actions\InvitePlatformStaff;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
+use App\Modules\Tenancy\Context\SiteTime;
 use Carbon\CarbonImmutable;
 use Database\Seeders\AiCatalogSeeder;
 use Dom\HTMLDocument;
@@ -125,6 +127,7 @@ return function (Preview $preview): void {
     $aiConsoleStates = [
         'ai-console-provider-edit' => $aiConsoleDraft,
         'ai-console-provider-first-key' => ['pvKeys' => [], 'pvServerKey' => true] + $aiConsoleDraft,
+        'ai-console-provider-ceiling-misses' => ['pvKeys' => [], 'pvServerKey' => true, 'pvCeilingMisses' => true, 'pvCeiling' => '10'] + $aiConsoleDraft,
         'ai-console-provider-ceiling-error' => ['pvCeiling' => '0'] + $aiConsoleDraft,
         'ai-console-provider-pause' => ['pauseOpen' => true, 'pauseUlid' => $aiConsoleProvider->ulid, 'pauseName' => $aiConsoleProvider->name, 'pauseJobs' => ['translate', 'post']],
         'ai-console-provider-undo' => ['toast' => __('admin.aic.pv_paused_toast', ['name' => $aiConsoleProvider->name]), 'toastSeq' => 1, 'undo' => []],
@@ -153,6 +156,28 @@ return function (Preview $preview): void {
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
     }
     $aiConsoleShot('ai-console-models', AiConsoleAccess::MODELS, 'admin.aic.price_note');
+    // «Giá vốn» with both prompt cache prices left empty, with every amount to correct and no day, and with the amounts
+    // changed by the day chosen: a price to come was in the fields
+    foreach (['ai-console-price' => null, 'ai-console-price-error' => '0', 'ai-console-price-day' => 'day'] as $name => $typed) {
+        if ($typed === 'day') {
+            AiModelPrice::query()->create(['channel_id' => $aiConsoleChannel->id, 'input_micro_usd_per_mtok' => 2_000_000, 'output_micro_usd_per_mtok' => 9_000_000, 'effective_from' => now()->addDays(10)->startOfDay()]);
+        }
+        $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/ai-console-models.html'), LIBXML_NOERROR);
+        $screen = Livewire::withQueryParams(['tab' => AiConsoleAccess::MODELS])->actingAs($top)->test(AiConsoleIndex::class)->call('openPrice', $aiConsoleChannel->ulid);
+        if ($typed === 'day') {
+            $screen->set('prFrom', app(SiteTime::class)->now()->toDateString())->assertSee(__('admin.aic.pr_refilled', ['date' => app(SiteTime::class)->now()->format('d/m/Y')]));
+        } elseif ($typed !== null) {
+            $screen->set('prTyped', ['in' => $typed, 'out' => $typed, 'write' => $typed, 'read' => ''])->call('savePrice')->assertHasErrors(['prTyped.in', 'prTyped.write', 'prFrom']);
+        }
+        $now = HTMLDocument::createFromString('<!doctype html><body>'.$screen->html(), LIBXML_NOERROR)->body?->firstElementChild;
+        $was = $page->querySelector('[wire\\:snapshot*="admin.platform.ai.index"]');
+        expect($was)->not->toBeNull()->and($now?->querySelector('#ai-g-in'))->not->toBeNull();
+        // the answer to a call leaves the component's data out, and without it nothing on the page starts
+        $now?->setAttribute('wire:snapshot', (string) json_encode($screen->snapshot));
+        $now?->setAttribute('wire:effects', '[]');
+        $was?->replaceWith($page->importNode($now, true));
+        file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
+    }
     $aiConsoleShot('ai-console-routes', AiConsoleAccess::ROUTES, 'admin.aic.no_eval');
     $aiConsoleShot('ai-console-log-empty', AiConsoleAccess::LOG, 'admin.aic.log_none');
     DB::connection('pgsql_admin')->statement('select public.ai_usage_months_ensure()');
