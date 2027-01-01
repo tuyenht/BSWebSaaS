@@ -15,6 +15,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Theme\Rendering\LayoutSlots;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -59,6 +60,41 @@ final readonly class ContentBlockUsages
         $out = [];
         foreach ($rows as $row) {
             $out[Cast::int($row->content_block_id)] = Cast::int($row->places);
+        }
+
+        return $out;
+    }
+
+    /**
+     * How many categories show shared blocks of their own in each slot on the pages of one language,
+     * in one grouped read: a category with no list of its own in that language shows its main-language
+     * one, as LayoutSlotBlocks reads them (an empty list is a list of its own, and shows nothing).
+     *
+     * @return array<string, int> slot → categories (slots with none are absent)
+     */
+    public function categoryOverrides(string $locale): array
+    {
+        $main = $this->locales->default();
+        $query = BlockUsage::query()->whereNotNull('block_usages.taxonomy_id');
+        if ($locale === $main) {
+            $query->where('block_usages.locale', $locale);
+        } else {
+            $query->join('taxonomies', 'taxonomies.id', '=', 'block_usages.taxonomy_id')
+                ->where(fn (Builder $shown): Builder => $shown
+                    ->where('block_usages.locale', $locale)
+                    ->orWhere(fn (Builder $follows): Builder => $follows
+                        ->where('block_usages.locale', $main)
+                        ->whereRaw("jsonb_typeof(taxonomies.meta #> array[?, block_usages.slot, ?, 'blocks']::text[]) is distinct from 'array'", [LayoutSlots::META_KEY, $locale])));
+        }
+        $rows = $query
+            ->groupBy('block_usages.slot')
+            ->select(['block_usages.slot', DB::raw('count(distinct block_usages.taxonomy_id) as categories')])
+            ->toBase()
+            ->get();
+
+        $out = [];
+        foreach ($rows as $row) {
+            $out[Cast::string($row->slot)] = Cast::int($row->categories);
         }
 
         return $out;

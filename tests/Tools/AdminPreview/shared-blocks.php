@@ -7,7 +7,9 @@ use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\BlockReference;
+use App\Modules\Theme\Rendering\LayoutSlots;
 use Livewire\Livewire;
 use Tests\Tools\AdminPreview\Preview;
 
@@ -31,6 +33,15 @@ return function (Preview $preview): void {
         ->call('askDelete', $footerBlock->ulid)->assertSet('confirmOpen', true)->html());
     expect($askBlock)->toContain('role="alertdialog"', __('blocks.del_title'));
     file_put_contents($dir.'/blocks-delete.html', str_replace('</body>', $askBlock.'</body>', $blocksPage));
+    // «Vị trí đặt»: the footer block placed at the end of a post, the other places empty.
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(
+        ['group_name' => LayoutSlots::SETTING_GROUP, 'key' => LayoutSlots::SETTING_KEY],
+        ['value' => ['after_post' => ['vi' => ['blocks' => [['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => strtoupper($footerBlock->ulid)]]]]]]],
+    ));
+    app('livewire')->flushState();
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/blocks?view=places')->assertOk()->getContent();
+    expect($html)->toContain('data-slot-row="after_post"');
+    file_put_contents($dir.'/blocks-places.html', $html);
     // Trình đơn with a large panel built from a shared block still in draft: the row's «Khối tự dựng»
     // chip, the editor's two ways and block list, the preview box and the self-check line.
     app(Tenancy::class)->enter(1, function (): void {
