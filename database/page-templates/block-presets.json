@@ -79,6 +79,132 @@
    }
   },
   {
+   "key": "preset:hero-cats",
+   "group": "Mở đầu trang",
+   "label": "Danh mục sản phẩm + băng ảnh",
+   "hint": "Trang chủ bán hàng: danh mục bên trái, ảnh chạy bên phải",
+   "icon": "ri-layout-left-2-line",
+   "body": {
+    "vi": [
+     {
+      "type": "hero_slider",
+      "props": {
+       "slides": [
+        {
+         "image_url": {
+          "media": "sl-s1"
+         },
+         "heading": "GIẢI PHÁP TRỌN GÓI CHO DOANH NGHIỆP",
+         "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
+        },
+        {
+         "image_url": {
+          "media": "sl-s2"
+         },
+         "heading": "SẢN PHẨM & DỊCH VỤ CHẤT LƯỢNG",
+         "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
+        },
+        {
+         "image_url": {
+          "media": "sl-s3"
+         },
+         "heading": "CAM KẾT CHẤT LƯỢNG",
+         "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
+        }
+       ],
+       "autoplay": 6,
+       "overlay": 60,
+       "cat_from": "cats",
+       "cat_title": "Danh mục sản phẩm",
+       "cat_max": 8
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:hero-cats-ads",
+   "group": "Mở đầu trang",
+   "label": "Danh mục + băng ảnh + 2 ảnh quảng cáo",
+   "hint": "Cửa hàng nhiều mặt hàng: ba cột cao bằng nhau",
+   "icon": "ri-layout-column-line",
+   "body": {
+    "vi": [
+     {
+      "type": "hero_slider",
+      "props": {
+       "slides": [
+        {
+         "image_url": {
+          "media": "sl-s1"
+         },
+         "heading": "GIẢI PHÁP TRỌN GÓI CHO DOANH NGHIỆP",
+         "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
+        },
+        {
+         "image_url": {
+          "media": "sl-s2"
+         },
+         "heading": "SẢN PHẨM & DỊCH VỤ CHẤT LƯỢNG",
+         "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
+        },
+        {
+         "image_url": {
+          "media": "sl-s3"
+         },
+         "heading": "CAM KẾT CHẤT LƯỢNG",
+         "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
+        }
+       ],
+       "autoplay": 6,
+       "overlay": 60,
+       "cat_from": "cats",
+       "cat_title": "Danh mục sản phẩm",
+       "cat_max": 8,
+       "ads": [
+        {
+         "image_url": {
+          "media": "sl-s2"
+         },
+         "url": "/san-pham"
+        },
+        {
+         "image_url": {
+          "media": "sl-s3"
+         },
+         "url": "/lien-he"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
    "key": "preset:ph-photo",
    "group": "Mở đầu trang",
    "label": "Băng tiêu đề trang có ảnh",

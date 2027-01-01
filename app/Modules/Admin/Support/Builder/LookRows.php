@@ -39,6 +39,7 @@ final class LookRows
         'video' => ['player_width'],
         'page_header' => ['overlay', 'pattern', 'mark'],
         'columns' => ['ratio'],
+        'hero_slider' => ['cat_side', 'cat_icon'],
     ];
 
     /** How dark the layer over a page title band's photo can be made, in percent (board 27). */
@@ -343,6 +344,8 @@ final class LookRows
                 && (($props['variant'] ?? null) !== 'card' || trim(Cast::string($props['button2_label'] ?? '')) === '');
             // the thin lines are drawn on a plain band, never over a photo; once on, they can be turned off
             $idle = $idle || ($prop === 'pattern' && ($props['pattern'] ?? null) !== 'on' && self::photoBehind($type, $props));
+            // the home slider's choices about its list, only while it has one that uses them
+            $idle = $idle || SliderListPicker::idle($type, $prop, $props);
             if (is_array($spec) && (! $idle || self::unlisted($prop, $spec, $props))) {
                 $rows[] = self::row($prop, $spec, $props);
             }
