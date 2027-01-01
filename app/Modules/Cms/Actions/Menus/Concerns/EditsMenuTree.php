@@ -7,11 +7,18 @@ namespace App\Modules\Cms\Actions\Menus\Concerns;
 use App\Modules\Cms\Exceptions\MenuChangeRejectedException;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuItem;
+use App\Modules\Cms\Navigation\MenuGroupCodes;
 use App\Modules\Cms\Navigation\MenuRules;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Shared steps of the actions that change a menu's tree. Callers run inside a transaction.
+ *
+ * A footer names a group of links by the code of its top-level row (MenuGroupCodes). So an action that
+ * adds, moves, removes or restores rows calls settleCodes() before its change and codeNewGroups() after
+ * it, both under the menu lock: no group changes its code, and a number once given is never given again
+ * (`menus.meta.next_group`, which outlives the rows). Both write nothing when nothing is to be written.
  */
 trait EditsMenuTree
 {
@@ -32,6 +39,84 @@ trait EditsMenuTree
     private function hasRoom(int $menuId, int $adding): bool
     {
         return MenuItem::query()->where('menu_id', $menuId)->count() + $adding <= MenuRules::ITEMS_MAX;
+    }
+
+    /**
+     * Before the change: save on each top-level row the code it is read by now, which its place may
+     * decide until then.
+     *
+     * @return array<int, string> the code of every top-level row by its id, for codeNewGroups()
+     */
+    private function settleCodes(int $menuId): array
+    {
+        $site = 0;
+        $stored = [];
+        foreach (MenuItem::query()->where('menu_id', $menuId)->whereNull('parent_id')->orderBy('position')->orderBy('id')->get(['id', 'site_id', 'meta']) as $row) {
+            $site = $row->site_id;
+            $stored[$row->id] = $row->meta;
+        }
+        $codes = MenuGroupCodes::of($stored);
+        $this->writeCodes($site, $menuId, array_filter($codes, static fn (string $code, int $id): bool => ($stored[$id]['code'] ?? null) !== $code, ARRAY_FILTER_USE_BOTH));
+
+        return $codes;
+    }
+
+    /**
+     * After the change: a top-level row without a code, or with one another row holds, gets the next
+     * number never given in this menu, the rows in its trash and under other rows counted.
+     *
+     * @param  array<int, string>  $held  what settleCodes() returned: these rows keep their code whoever comes before them now
+     */
+    private function codeNewGroups(int $menuId, array $held): void
+    {
+        $menu = Menu::query()->whereKey($menuId)->firstOrFail(['id', 'site_id', 'meta']);
+        $given = $menu->meta['next_group'] ?? null;
+        $given = is_int($given) && $given > 0 ? $given : 1;
+
+        $rows = MenuItem::withTrashed()->where('menu_id', $menuId)
+            ->where(static fn ($query) => $query->whereNull('parent_id')->orWhereRaw("jsonb_typeof(meta->'code') = 'string'"))
+            ->orderBy('position')->orderBy('id')
+            ->selectRaw("id, parent_id, deleted_at, case when jsonb_typeof(meta->'code') = 'string' then meta->>'code' end as code")
+            ->toBase()->get();
+        $next = $given;
+        $top = [];
+        foreach ($rows as $row) {
+            $code = is_string($row->code) ? $row->code : null;
+            $next = max($next, MenuGroupCodes::number($code) + 1);
+            if ($row->parent_id === null && $row->deleted_at === null) {
+                $top[Cast::int($row->id)] = ['code' => $code];
+            }
+        }
+
+        $saved = MenuGroupCodes::saved(array_replace(array_intersect_key($held, $top), $top));
+        $new = [];
+        foreach (array_keys(array_diff_key($top, $saved)) as $id) {
+            $new[$id] = 'g'.$next++;
+        }
+        $this->writeCodes($menu->site_id, $menuId, $new);
+        if ($next !== $given) {
+            $menu->forceFill(['meta' => [...$menu->meta ?? [], 'next_group' => $next]])->save();
+        }
+    }
+
+    /**
+     * One statement for all rows; the rest of each row's options stays as it is.
+     *
+     * @param  array<int, string>  $codes  row id → code
+     */
+    private function writeCodes(int $siteId, int $menuId, array $codes): void
+    {
+        if ($codes === []) {
+            return;
+        }
+        // a row whose options were never set holds an empty list, which takes no key
+        DB::update(
+            "update menu_items set updated_at = now(),
+                 meta = (case when jsonb_typeof(menu_items.meta) = 'object' then menu_items.meta else '{}'::jsonb end) || jsonb_build_object('code', v.code)
+             from jsonb_each_text(?::jsonb) as v(id, code)
+             where menu_items.id = v.id::bigint and menu_items.site_id = ? and menu_items.menu_id = ?",
+            [json_encode((object) $codes, JSON_THROW_ON_ERROR), $siteId, $menuId],
+        );
     }
 
     /**

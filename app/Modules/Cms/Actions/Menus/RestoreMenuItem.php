@@ -23,7 +23,8 @@ use Illuminate\Support\Facades\Gate;
  * stays in the trash, to be restored by itself). It goes back under its parent at its old
  * position; when the parent is in the trash too, or already deleted for good, or the tree there
  * would grow past MenuRules::MAX_DEPTH levels, it goes to the end of the top level of the same
- * menu instead, so it never becomes an item the tree cannot show. The siblings are renumbered. One transaction,
+ * menu instead, so it never becomes an item the tree cannot show. The siblings are renumbered. It keeps
+ * its group code, unless a top-level row holds that code meanwhile: it then gets a new one. One transaction,
  * serialised with the other tree edits of the menu. Only someone who may manage menus can restore.
  * Returns how many items came back.
  */
@@ -58,6 +59,7 @@ final readonly class RestoreMenuItem
             }
 
             $this->ensureRoom($trashed->menu_id, count($branch));   // coming back counts like being added
+            $codes = $this->settleCodes($trashed->menu_id);
             $restored = Cast::int(MenuItem::onlyTrashed()->whereKey(array_keys($branch))->update(['deleted_at' => null]));
 
             $siblings = array_map(static fn (mixed $id): int => Cast::int($id), MenuItem::query()
@@ -69,6 +71,7 @@ final readonly class RestoreMenuItem
             $position = $parentId === $trashed->parent_id ? $trashed->position : count($siblings);
             array_splice($siblings, max(0, min($position, count($siblings))), 0, [$trashed->id]);
             $this->renumber($trashed->menu_id, $parentId, array_values($siblings));
+            $this->codeNewGroups($trashed->menu_id, $codes);
 
             Audit::record('cms.menu_item.restored', [
                 'auditable_type' => MenuItem::class,

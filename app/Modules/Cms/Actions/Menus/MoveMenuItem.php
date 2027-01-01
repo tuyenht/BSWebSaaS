@@ -59,6 +59,7 @@ final readonly class MoveMenuItem
                 throw new MenuChangeRejectedException('depth_exceeded');
             }
 
+            $codes = $this->settleCodes($item->menu_id);
             $oldParent = $item->fresh()?->parent_id;
             $siblings = array_map(static fn (mixed $id): int => Cast::int($id), MenuItem::query()
                 ->where('menu_id', $item->menu_id)
@@ -72,6 +73,7 @@ final readonly class MoveMenuItem
             if ($oldParent !== $parent?->id) {
                 $this->renumber($item->menu_id, $oldParent);
             }
+            $this->codeNewGroups($item->menu_id, $codes);
             $item->refresh();
 
             Audit::record('cms.menu_item.moved', [

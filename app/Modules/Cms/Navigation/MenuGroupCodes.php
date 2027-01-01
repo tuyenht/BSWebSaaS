@@ -21,14 +21,7 @@ final class MenuGroupCodes
      */
     public static function of(array $metas): array
     {
-        $saved = [];
-        foreach ($metas as $id => $meta) {
-            $code = is_array($meta) ? ($meta['code'] ?? null) : null;
-            if (is_string($code) && preg_match(self::PATTERN, $code) === 1 && ! in_array($code, $saved, true)) {
-                $saved[$id] = $code;
-            }
-        }
-
+        $saved = self::saved($metas);
         $codes = [];
         $place = 0;
         foreach (array_keys($metas) as $id) {
@@ -45,5 +38,30 @@ final class MenuGroupCodes
         }
 
         return $codes;
+    }
+
+    /**
+     * The codes the rows hold for good; of two rows with one code, the first holds it.
+     *
+     * @param  array<int, mixed>  $metas  as of() takes them
+     * @return array<int, string> only the rows that hold one
+     */
+    public static function saved(array $metas): array
+    {
+        $saved = [];
+        foreach ($metas as $id => $meta) {
+            $code = is_array($meta) ? ($meta['code'] ?? null) : null;
+            if (is_string($code) && preg_match(self::PATTERN, $code) === 1 && ! in_array($code, $saved, true)) {
+                $saved[$id] = $code;
+            }
+        }
+
+        return $saved;
+    }
+
+    /** The number of a code `g<n>`; 0 for any other. */
+    public static function number(?string $code): int
+    {
+        return preg_match('/\Ag([1-9][0-9]{0,8})\z/', $code ?? '', $found) === 1 ? (int) $found[1] : 0;
     }
 }
