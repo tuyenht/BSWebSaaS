@@ -1,0 +1,16 @@
+{
+    "about": "The day after its last day: null, and no room is left for it.",
+    "part": "notice",
+    "locale": "vi",
+    "default": "vi",
+    "today": "2027-02-20",
+    "saves": true,
+    "stored": {
+        "on": true,
+        "texts": {
+            "vi": "Nghỉ lễ"
+        },
+        "until": "2027-02-19"
+    },
+    "drawn": null
+}

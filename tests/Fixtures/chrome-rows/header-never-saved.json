@@ -1,0 +1,12 @@
+{
+    "about": "No rows saved: null, and the header is drawn as before.",
+    "part": "header",
+    "locale": "vi",
+    "default": "vi",
+    "saves": false,
+    "stored": {
+        "sticky": true,
+        "text_size": true
+    },
+    "drawn": null
+}
