@@ -431,6 +431,7 @@ function mountFrame(wrap) {
         remove: (card) => frame.changeVideo(card, null),
         usable: () => editor.getMode() === Jodit.constants.MODE_WYSIWYG && !editor.getReadOnly?.() && !el.disabled,
         range: liveRange,
+        words: videoWords,
     });
 
     // ── footer: block under the caret + counts ──

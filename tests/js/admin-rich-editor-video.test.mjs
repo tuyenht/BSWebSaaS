@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    A, B, C, OTHER, PLAYLIST, SAID, TEXT, VIMEO, WORDS, YT, calls, caret, click, doc, drawn, embed, here,
+    A, B, C, OTHER, PLAYLIST, SAID, TEXT, VIMEO, WORDS, YT, calls, caret, chooseText, click, doc, drawn, embed, here,
     inCard, key, listeners, mount, mountAt, place, press, proseAreas, toasts, undo, video, videosIn, wait, window,
 } from './admin-rich-editor-video-frame.mjs';
 
@@ -22,6 +22,137 @@ test('a held text gives back the stored one byte for byte, and no frame in it ha
     box.innerHTML = held;
     assert.equal(videoCards(box).length, 3);
     assert.equal(box.querySelectorAll('iframe').length, 0);
+});
+
+// The browser draws a block anew without what is not shown: the box stays with its attributes, its inside goes.
+const emptied = (html) => html.replace(/<input data-bs-card-del=""[^>]*>|<jodit-media[^>]*>|<\/jodit-media>|<hr>/g, '');
+const spaced = '<div class="video-embed" style="width:50%">\n  <iframe title="a &quot;b&quot; &amp; c > d 100%" src="https://player.vimeo.com/video/123456789?h=abc&amp;loop=1" allowfullscreen>Nói &nbsp;gì</iframe>\n</div>';
+
+test('a card whose inside is gone gives its stored form back, and words put in its box come after it', () => {
+    for (const stored of [TEXT, spaced, `<table><tbody><tr><td>Hai</td><td>${A}</td></tr></tbody></table><div><p>x</p></div>`]) {
+        const held = holdVideos(stored, WORDS);
+        const empty = emptied(held);
+        assert.equal(releaseVideos(held), stored);
+        assert.ok(!/jodit-media|<input/.test(empty) && empty !== held);
+        assert.equal(releaseVideos(empty), stored);
+        assert.equal(holdVideos(empty, WORDS), held, 'an emptied text that is set again has its cards whole');
+    }
+    const put = (words) => releaseVideos(emptied(holdVideos(`<div><p>Một</p>${A}</div><p>Hai</p>`, WORDS)).replace('></div></div>', `>${words}</div></div>`));
+    for (const [words, kept] of [['q', 'q'], ['<br>', ''], ['<div>q<div>w</div></div>', '<div>q<div>w</div></div>'], [`${B}<p>q</p>`, `${B}<p>q</p>`]]) {
+        assert.equal(put(words), `<div><p>Một</p>${A}${kept}</div><p>Hai</p>`);
+    }
+});
+
+test('a card the browser empties is drawn again at once: one undo step, the caret where it was, the words in it after it', async () => {
+    const text = `<p>Một</p><table><tbody><tr><td>Hai</td><td>${A}</td></tr></tbody></table><p>Ba</p>`;
+    const at = await mountAt(text.replace('Hai', 'H¦ai'));
+    const [card] = videoCards(at.body);
+    const whole = at.body.innerHTML;
+    at.body.querySelector('p').textContent = 'Mới';
+    card.replaceChildren();
+    await Promise.resolve();
+    assert.equal(at.body.innerHTML, whole.replace('Một', 'Mới'));
+    assert.deepEqual([here().startContainer.data, here().startOffset], ['Hai', 1]);
+    press('F2');
+    await wait();
+    assert.equal(at.carrier.value, text.replace('Một', 'Mới'));
+    click(card);
+    assert.equal(calls.at(-1)[2], 'https://www.youtube-nocookie.com/embed/AAAAAAAAAAA?rel=0');
+    await undo();
+    assert.equal(at.carrier.value, text);
+
+    const typed = videoCards(at.body)[0];
+    typed.replaceChildren('q');
+    caret(typed.firstChild, 1);
+    await Promise.resolve();
+    assert.equal(videoCards(at.body).length, 1);
+    assert.equal(inCard(), false);
+    assert.deepEqual([here().startContainer.data, here().startOffset], ['q', 1]);
+    press('F2');
+    await wait();
+    assert.equal(at.carrier.value, text.replace(A, `${A}q`));
+});
+
+test('a line and the rule under it, taken out in front of a video, leave the video whole', async () => {
+    const whole = { Delete: '<p></p>', q: '<p></p>', Enter: '<p><br></p><p><br></p>' };
+    for (const block of [A, `<ul><li>${A}</li><li>Hai</li></ul>`]) {
+        const text = `<p>Đầu</p><p>Một</p><hr>\n${block}<p>Ba</p>`;
+        for (const [k, line] of Object.entries(whole)) {
+            const at = mount(text);
+            await drawn();
+            // as the line, the rule and the start of the next line chosen with Shift and the arrows
+            chooseText(at.body, ['Một', 0], [block === A ? 'Ba' : 'Hai', 0]);
+            press(k);
+            await wait();
+            assert.equal(at.carrier.value, `<p>Đầu</p>${line}\n${block}<p>Ba</p>`, k);
+            assert.equal(videoCards(at.body)[0].childNodes.length, 2, k);
+            await undo();
+            assert.equal(at.carrier.value, text, k);
+        }
+    }
+});
+
+test('a choice from a video to the next line, taken out by the engine, joins nothing into the video’s box', async () => {
+    for (const k of ['Delete', 'Enter']) {
+        const at = mount(`<p>Một</p>${A}<hr><p>Hai</p>`);
+        await drawn();
+        const [card] = videoCards(at.body);
+        const range = doc.createRange();
+        range.setStartAfter(card);
+        range.setEnd(at.body.lastChild.firstChild, 1);
+        at.body.focus();
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+        press(k);
+        await wait();
+        assert.equal(at.carrier.value.split(A).length, 2, at.carrier.value);
+        assert.equal(videosIn(at.carrier.value), 'A', k);
+        assert.match(at.carrier.value, /^<p>Một.*ai<\/p>$/s, k);
+    }
+});
+
+test('a delete the engine breaks off, as no words are chosen, leaves nothing of ours in the text', async () => {
+    const text = `<table><tbody><tr><td><p>Một</p><hr>${A}<p>Hai</p></td></tr></tbody></table><p>Ba</p>`;
+    const at = mount(text);
+    await drawn();
+    const cell = at.body.querySelector('td');
+    at.body.focus();
+    window.getSelection().setBaseAndExtent(cell.firstChild.firstChild, 3, cell, 1);
+    press('Delete');
+    await drawn();
+    assert.equal(releaseVideos(at.body.innerHTML), text);
+});
+
+test('a box that names itself a card makes no frame but one video’s, and its marks are never stored', async () => {
+    const pack = encodeURIComponent;
+    const evil = [
+        pack('<iframe src="https://evil.test/x"></iframe>'),
+        pack('<iframe src="https://www.youtube.com/embed/videoseries?list=PLabc"></iframe>'),
+        pack(`${B.slice('<div class="video-embed">'.length, -'</div>'.length)}<script>x()</script>`),
+        pack('<img src=x onerror=x()>'),
+        '%E0%A4%A', '', 'x',
+    ];
+    for (const value of evil) {
+        for (const box of [
+            `<div class="video-embed" data-bs-card="${value}" role="button">chữ</div>`,
+            `<div data-bs-card='${value}' class=video-embed>chữ`,
+            `<p data-bs-card="${value}">chữ</p>`,
+            `<div class="video-embed" data-bs-card="${value}"><input data-bs-card-del=""><jodit-media data-bs-src="https://evil.test/x"><hr>chữ</jodit-media></div>`,
+        ]) {
+            const at = mount('<p>Một</p>');
+            listeners['admin-editor-set-html']({ target: 'bodyHtml', html: box });
+            await drawn();
+            assert.equal(videoCards(at.body).length, 0, box);
+            assert.equal(at.body.querySelector('iframe, script, img'), null, box);
+            for (const now of [releaseVideos(box), at.text()]) {
+                assert.ok(now.includes('chữ') && !/data-bs-|<iframe|evil|jodit-media/.test(now), now);
+            }
+        }
+    }
+    // one real video in the mark is that video, as if its frame had been written
+    const box = `<div class="video-embed" data-bs-card="${pack(B.slice('<div class="video-embed">'.length, -'</div>'.length))}"></div>`;
+    assert.equal(releaseVideos(box), B);
+    assert.equal(holdVideos(box, WORDS), holdVideos(B, WORDS));
 });
 
 test('the line of a card names the provider and only the options that are on', () => {

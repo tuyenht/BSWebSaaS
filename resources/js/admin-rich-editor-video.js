@@ -2,11 +2,11 @@
 // player, and a press on the card opens its dialog (App\…\WithMediaLibraryPicker::openVideoEdit).
 //
 // The stored text keeps its own form, `<div class="video-embed"><iframe src="…"></iframe></div>`.
-// holdVideos() turns that into the card the writing area shows: the frame becomes an element of our own
-// (`jodit-media`, its address in `data-bs-src`) that loads nothing and that the engine keeps as it is: it
-// removes an iframe whose address it does not know, and puts a `<br>` in a box that holds only a tag it
-// does not count as content. releaseVideos() takes exactly those additions off again. Both work on the
-// text, so what they do not touch stays as it was, byte for byte.
+// holdVideos() turns that into the card the writing area shows: all that stood in the box goes into the box's
+// own `data-bs-card`. The browser leaves out what is not shown whenever it draws a block anew, but a box keeps
+// its attributes; so what stands in the card itself is for the screen and the engine, and may go at any time.
+// releaseVideos() writes the box from that attribute again. Both work on the text, so what they do not touch
+// stays as it was, byte for byte.
 //
 // Only a box that holds one video and nothing else becomes a card: a card is changed and removed whole, so
 // words or a second video in its box would go with it. Such a box stays the engine's, marked so that the
@@ -19,10 +19,13 @@
 const NAME = `[^\\s"'=<>/]+`;
 const VALUE = `(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s"'>]+))?`;
 const ATTRS = `(?:\\s+${NAME}${VALUE})*\\s*`;
-const BOX = new RegExp(`<div(${ATTRS})>(?:(\\s*)<iframe(${ATTRS})>([^<]*)</iframe>(\\s*)</div>)?`, 'gi');
-const HELD_BOX = new RegExp(`<div${ATTRS}>`, 'gi');
-const HELD_FRAME = new RegExp(`<jodit-media${ATTRS}>(?:<hr>)?`, 'gi');
-const HELD_DEL = new RegExp(`<input data-bs-card-del=""${ATTRS}>`, 'gi');
+const INSIDE = `\\s*<iframe(${ATTRS})>[^<]*</iframe>\\s*`;
+const BOX = new RegExp(`<div(${ATTRS})>(?:(${INSIDE})</div>)?`, 'gi');
+const ONE = new RegExp(`^${INSIDE}$`, 'i');
+const ATTR = new RegExp(`\\s+(${NAME})${VALUE}`, 'g');
+const TAG = new RegExp(`<([a-z][\\w-]*)(${ATTRS})>((?:\\s|<br>)*)|</div>`, 'gi');
+const HELD_INSIDE = new RegExp(`<input data-bs-card-del=""${ATTRS}>|<jodit-media${ATTRS}>(?:<hr>)?|</jodit-media>`, 'gi');
+const MINE = /^(?:data-bs-card|data-bs-line|contenteditable|tabindex|role|aria-label)$/i;
 const PLAYER = /^(?:https?:)?\/\/(?:www\.youtube(?:-nocookie)?\.com\/embed\/(?!videoseries|live_stream)([\w-]{5,20})|player\.vimeo\.com\/video\/\d{6,12})(?=[/?#]|$)/i;
 const VIDEO_CLASS = /\sclass="(?:[^"]*\s)?video-embed(?:\s[^"]*)?"/i;
 const CARD = '[data-bs-card]';
@@ -41,6 +44,20 @@ function playerOf(frame) {
     return known && !options.has('list') && [null, known[1]].includes(options.get('playlist')) ? src : null;
 }
 
+// What a card's `data-bs-card` holds, as { inside, src }; null when it is not one video, as in a box typed or
+// pasted with such an attribute of its own.
+function videoIn(held) {
+    let inside = '';
+    try {
+        inside = decodeURIComponent(held);
+    } catch {
+        // not written here
+    }
+    const src = playerOf(ONE.exec(inside)?.[1]);
+
+    return src ? { inside, src } : null;
+}
+
 /** The line of a card: the provider and, of the options in its address, the ones that are on. */
 export function videoLine(src, className, words = {}) {
     const query = optionsOf(src);
@@ -56,14 +73,15 @@ export function videoLine(src, className, words = {}) {
     ].filter(Boolean).join(' · ');
 }
 
-/** Stored text → what the writing area holds. Text already held comes back unchanged. */
-export function holdVideos(html, words = {}) {
+/** Stored text → what the writing area holds. Text already held comes back with every card whole. */
+export function holdVideos(text, words = {}) {
+    const html = releaseVideos(text);
     if (typeof html !== 'string' || !/<iframe\b/i.test(html)) {
         return html;
     }
 
-    return html.replace(BOX, (all, div, gap, frame, inside, end) => {
-        if (!VIDEO_CLASS.test(div) || div.includes(' data-bs-')) {
+    return html.replace(BOX, (all, div, inside, frame) => {
+        if (!VIDEO_CLASS.test(div)) {
             return all;
         }
         if (frame === undefined) {
@@ -74,29 +92,37 @@ export function holdVideos(html, words = {}) {
             return all;
         }
         const line = videoLine(src, /\sclass="([^"]*)"/i.exec(div)[1], words);
-        const card = ` data-bs-card="" contenteditable="false" tabindex="0" role="button" aria-label="${esc(`${words.edit || ''}: ${line}`)}" data-bs-line="${esc(line)}"`;
+        const card = ` data-bs-card="${encodeURIComponent(inside)}" contenteditable="false" tabindex="0" role="button" aria-label="${esc(`${words.edit || ''}: ${line}`)}" data-bs-line="${esc(line)}"`;
         // a field, as the engine takes an empty span out; its word is no part of the text's words
         const del = `<input data-bs-card-del="" type="button" tabindex="-1" aria-hidden="true" value="${esc(words.remove || '')}" title="${esc(words.removeTitle || '')}">`;
 
         // the hidden rule tells the engine there is content: once the last words are deleted it empties a text
         // that holds no picture, table, frame or rule, and the videos would go too
-        return `<div${div}${card}>${gap}${del}<jodit-media${frame.replace(/\ssrc="/i, ' data-bs-src="')}><hr>${inside}</jodit-media>${end}</div>`;
+        return `<div${div}${card}>${del}<jodit-media><hr></jodit-media></div>`;
     });
 }
 
-/** What the writing area holds → the text that is stored. */
+/** What the writing area holds → the text that is stored. Words that came into a card's box go after it. */
 export function releaseVideos(html) {
     if (typeof html !== 'string' || !html.includes('data-bs-')) {
         return html;
     }
+    const boxes = []; // for each box that is open: whether its end is written already
 
-    return html
-        .replace(HELD_DEL, '')
-        .replace(HELD_BOX, (tag) => (tag.includes(' data-bs-card=""')
-            ? tag.replace(/\s(?:data-bs-card|data-bs-line|contenteditable|tabindex|role|aria-label)="[^"]*"/g, '')
-            : tag.replace(' data-bs-mixed=""', '')))
-        .replace(HELD_FRAME, (tag) => tag.replace(/<hr>$/, '').replace('<jodit-media', '<iframe').replace(/\sdata-bs-src="/, ' src="'))
-        .replaceAll('</jodit-media>', '</iframe>');
+    return html.replace(HELD_INSIDE, '').replace(TAG, (tag, name, attrs, gap) => {
+        if (!name) {
+            return boxes.pop() ? '' : tag;
+        }
+        const held = /\sdata-bs-card(?:="([^"]*)")?/i.exec(attrs);
+        const own = held ? attrs.replace(ATTR, (attr, key) => (MINE.test(key) ? '' : attr)) : attrs.replace(' data-bs-mixed=""', '');
+        const box = name.toLowerCase() === 'div';
+        const video = box && held && videoIn(held[1]);
+        if (box) {
+            boxes.push(!!video);
+        }
+
+        return video ? `<${name}${own}>${video.inside}</div>` : `<${name}${own}>${gap}`;
+    });
 }
 
 // What a pasted box and frame may keep: the engine's cleaning takes everything but the address, and the text
@@ -120,12 +146,12 @@ export function videoEvents(words) {
                 return undefined;
             }
             pasted = [];
-            const marked = releaseVideos(text).replace(BOX, (all, div, gap, frame) => {
+            const marked = releaseVideos(text).replace(BOX, (all, div, inside, frame) => {
                 if (frame === undefined || !VIDEO_CLASS.test(div) || !playerOf(frame)) {
                     return all;
                 }
                 const shape = /\svideo-embed--\d+x\d+(?=[\s"])/i.exec(div)?.[0].trim();
-                const kept = frame.replace(new RegExp(`\\s+(${NAME})${VALUE}`, 'g'), (attr, name) => (PASTED.test(name) ? attr : ''));
+                const kept = frame.replace(ATTR, (attr, name) => (PASTED.test(name) ? attr : ''));
                 pasted.push(`<div class="video-embed${shape ? ` ${shape}` : ''}"><iframe${kept.trimEnd()}></iframe></div>`);
 
                 return `<div rel="bs-video-${pasted.length - 1}"></div>`;
@@ -143,7 +169,7 @@ export const videoCards = (body) => [...body.querySelectorAll(CARD)];
 
 /** The player address and wrapper classes of a card, as the server reads them. */
 export function videoOf(card) {
-    return { src: card.querySelector('jodit-media')?.getAttribute('data-bs-src') || '', className: card.className };
+    return { src: videoIn(card.dataset.bsCard)?.src || '', className: card.className };
 }
 
 // ── places in the text around a card ──
@@ -314,7 +340,8 @@ export function spareCards(editor, redraws = false) {
         next = next.parentNode;
     }
     const between = isVideo(near);
-    if (!between && !(redraws && near && next.nodeType === 1 && next.querySelector(CARD))) {
+    // (a rule has no place for the end but right in front of that block)
+    if (!between && !(redraws && near && near.nodeName !== 'HR' && next.nodeType === 1 && next.querySelector(CARD))) {
         return false;
     }
     while (isVideo(near)) {
@@ -412,6 +439,26 @@ export function cardBeside(body, range, key) {
     return isCard(near) ? near : null;
 }
 
+// A card that lost its inside, or got words into it, as it was: the words go after it, a caret in them with them.
+function mendCard(editor, card, words) {
+    const caret = card.contains(editor.s.sel?.anchorNode);
+    if (caret) {
+        editor.s.save();
+    }
+    const box = card.ownerDocument.createElement('div');
+    box.innerHTML = holdVideos(card.outerHTML, words);
+    const [whole, ...rest] = box.childNodes;
+    if (isCard(whole)) {
+        card.replaceChildren(...whole.childNodes);
+        card.after(...rest);
+    } else {
+        card.replaceWith(whole, ...rest);
+    }
+    if (caret) {
+        editor.s.restore();
+    }
+}
+
 /**
  * What keeps a card whole while the engine works: its keys never take a card out on their own (cardBeside
  * decides that), nothing is put inside a card, and a card put into a line stands on its own.
@@ -488,7 +535,7 @@ export function changeVideo(editor, card, html, words) {
  * Press, keys and «Xóa» on the cards of one writing area. `open(card)` asks for the dialog,
  * `remove(card)` takes it out; `usable()` is false while the area may not be written in.
  */
-export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
+export function bindVideoCards(wrap, editor, { open, remove, usable, range, words }) {
     const body = editor.editor;
     // Everything chosen with Ctrl+A has the videos at the end too, though the browser's range may be the very one
     // it makes for a line above them. Where the text ends with the video itself, with no line after it, that range
@@ -496,11 +543,22 @@ export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
     let all = false;
     let line = false; // the last press in the text was a triple click, which chooses one line
     const spare = (redraws) => !all && spareCards(editor, redraws);
-    editor.events.on('beforeCommand', (command) => {
-        if (command === 'delete') {
-            spare();
-        }
-    });
+    const walls = [];
+    const mend = () => {
+        walls.splice(0).forEach((wall) => wall.remove());
+        videoCards(body)
+            .filter((card) => card.childNodes.length !== 2 || card.lastChild.nodeName !== 'JODIT-MEDIA')
+            .forEach((card) => mendCard(editor, card, words));
+    };
+    editor.events
+        .on('beforeCommand', (command) => {
+            if (command === 'delete') {
+                spare();
+                // the engine joins what stands after the deleted part to the line before it, and would open a card
+                (editor.s.isCollapsed() ? [] : videoCards(body)).forEach((card) => walls.push(new Comment()) && card.before(walls.at(-1)));
+            }
+        })
+        .on('afterCommand', mend);
     const take = (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -548,20 +606,29 @@ export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
             // «Process» is a letter on its way through an input method
             leaveCards(editor, true);
             spare(true);
-            // over more than one cell the browser's letter drops the table as its cut does, see onCarry
+            // over more than one cell the browser's letter drops the table as its cut does
             const chosen = range();
-            if (chosen && !chosen.collapsed && !inOneCell(chosen.commonAncestorContainer) && inCardTable(chosen)) {
+            if (chosen && !chosen.collapsed && byEngine(chosen, inOneCell(chosen.commonAncestorContainer))) {
                 editor.execCommand('delete');
             }
         }
     };
     const inOneCell = (node) => /^T[DH]$/.test((node.nodeType === 1 ? node : node.parentElement).closest('table, td, th')?.nodeName);
-    const inCardTable = ({ startContainer, endContainer }) => [...body.querySelectorAll('table')]
-        .some((table) => table.querySelector(CARD) && (table.contains(startContainer) || table.contains(endContainer)));
+    // Where the browser's own cut drops a card: right behind a line it empties, as it draws the block that stands
+    // there into that line; and in a table that holds one, in a table inside one of its cells too, as it takes the
+    // whole table once no cell has words (a letter typed in one cell does not: `kept`).
+    const byEngine = ({ startContainer, startOffset, endContainer, endOffset }, kept) => {
+        let next = startContainer.nodeType === 3 && startOffset ? null : endContainer.childNodes[endOffset];
+        next = next?.nodeType === 3 && BLANK.test(next.data) ? beside(next, 'nextSibling') : next;
+        while (next && !isCard(next) && tipOf(next)) {
+            next = tipOf(next);
+        }
+
+        return isCard(next) || (!kept && [...body.querySelectorAll('table')]
+            .some((table) => table.querySelector(CARD) && (table.contains(startContainer) || table.contains(endContainer))));
+    };
     // Text with a card in it is cut, copied or dragged out in its stored form: the browser's own copy leaves
-    // out what a card does not show, and that is the video's address. So is a cut that starts or ends in a table
-    // that holds a card, in a table inside one of its cells too: the browser's own cut drops the whole table once no
-    // cell has words, and the video with it.
+    // out what a card does not show. So is a cut that is the engine's.
     // Every other cut is the browser's: where whole lines stood it leaves the caret on an empty line, which the
     // engine's delete does not.
     const onCarry = (event) => {
@@ -580,7 +647,7 @@ export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
             return;
         }
         const box = partOf(chosen, body);
-        const held = event.type === 'dragstart' ? spared : !copy && inCardTable(chosen);
+        const held = event.type === 'dragstart' ? spared : !copy && byEngine(chosen);
         if (!held && !box.querySelector(CARD)) {
             return;
         }
@@ -596,7 +663,7 @@ export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
     };
     // The same cut when what was dragged is dropped: the browser takes it out of its old place, then puts it in.
     const onInput = (event) => {
-        if (event.inputType === 'deleteByDrag' && body.contains(event.target) && usable() && inCardTable(range())) {
+        if (event.inputType === 'deleteByDrag' && body.contains(event.target) && usable() && byEngine(range())) {
             take(event);
             editor.execCommand('delete');
         }
@@ -604,5 +671,13 @@ export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
     const heard = { click: onClick, mousedown: onDown, keydown: onKey, copy: onCarry, cut: onCarry, dragstart: onCarry, beforeinput: onInput };
     Object.entries(heard).forEach(([name, fn]) => wrap.addEventListener(name, fn, true));
 
-    return () => Object.entries(heard).forEach(([name, fn]) => wrap.removeEventListener(name, fn, true));
+    // Whatever the browser did, with a key or without, its cards are whole before the engine reads the text; so is the
+    // text after a command that broke off, as the engine's delete does where no words are chosen.
+    const watch = new MutationObserver(mend);
+    watch.observe(body, { childList: true, subtree: true });
+
+    return () => {
+        watch.disconnect();
+        Object.entries(heard).forEach(([name, fn]) => wrap.removeEventListener(name, fn, true));
+    };
 }
