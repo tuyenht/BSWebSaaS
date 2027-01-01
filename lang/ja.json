@@ -6216,6 +6216,8 @@
     "blocks.slot.product_before_action": "注文ボタンの上",
     "blocks.slot.product_after_action": "注文ボタンの下",
     "blocks.slot.product_tabs": "商品情報タブ",
+    "blocks.slot.header": "ヘッダー",
+    "blocks.slot.footer": "フッター",
     "blocks.view_list": "ブロック一覧",
     "blocks.view_places": "配置場所",
     "blocks.places.intro": "ウェブサイト全体の各場所に表示するブロックを選びます。カテゴリーは編集画面で独自のブロックを置けます。各行の数字は、独自の共通ブロックを置いているカテゴリー数です。",

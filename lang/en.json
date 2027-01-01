@@ -6216,6 +6216,8 @@
     "blocks.slot.product_before_action": "Above the order button",
     "blocks.slot.product_after_action": "Below the order button",
     "blocks.slot.product_tabs": "Product info tabs",
+    "blocks.slot.header": "Header",
+    "blocks.slot.footer": "Footer",
     "blocks.view_list": "Block list",
     "blocks.view_places": "Placements",
     "blocks.places.intro": "Choose the blocks shown in each place across the whole website. A category can place its own blocks where you edit the category; each line says how many categories place shared blocks of their own.",

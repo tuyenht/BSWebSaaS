@@ -11,6 +11,7 @@ use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Theme\Chrome\Rows\RowSources;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use Illuminate\Database\Eloquent\Model;
@@ -19,7 +20,8 @@ use LogicException;
 /**
  * The one writer of `block_usages`, where the website's shared blocks are placed: a page or post
  * body (per language), a category's own slot or the website's default slot (per slot and language),
- * a menu item's large panel (`meta.mega = {type: block, block: <ulid>}`, no language). Each sync
+ * a menu item's large panel (`meta.mega = {type: block, block: <ulid>}`, no language), the rows of the
+ * website's header or footer (slot `header` or `footer`, no language; through ChromeRowUsage). Each sync
  * rewrites the rows of the owners it is handed from what they hold now: the owners' rows go, then
  * one row per (block, place) comes back for every ulid that names one of this website's blocks
  * (one site-scoped lookup, BelongsToSite + RLS; a ulid of another website or one never issued is
@@ -64,20 +66,42 @@ final readonly class BlockUsageIndex
     }
 
     /**
-     * @param  Model  $setting  the website's `storefront.layout_blocks` settings row (a Tenancy model,
-     *                          which Cms may not name: module boundaries)
-     * @param  mixed  $slots  the website's default slot map (that row's value)
+     * @param  Model  $setting  the website's `storefront.layout_blocks`, `storefront.header` or
+     *                          `storefront.footer` settings row (a Tenancy model, which Cms may not
+     *                          name: module boundaries)
+     * @param  mixed  $value  that row's value: the website's default slot map, or the header or footer
      */
-    public function syncSiteSetting(Model $setting, mixed $slots): void
+    public function syncSiteSetting(Model $setting, mixed $value): void
     {
         $this->own($setting);
-        if ($setting->getTable() !== 'site_settings'
-            || $setting->getAttribute('group_name') !== LayoutSlots::SETTING_GROUP
-            || $setting->getAttribute('key') !== LayoutSlots::SETTING_KEY) {
-            throw new LogicException('Only the website\'s block slots setting places shared blocks.');
-        }
         $id = Cast::int($setting->getKey());
-        $this->write('site_setting_id', [$id], $this->slotPlaces($id, $slots));
+        if (self::isStorefrontSetting($setting, [LayoutSlots::SETTING_KEY])) {
+            $places = $this->slotPlaces($id, $value);
+        } else {
+            $part = self::chromeSetting($setting);
+            $places = [['owner' => $id, 'locale' => null, 'slot' => $part, 'ulids' => RowSources::of($part, $value)->blocks]];
+        }
+        $this->write('site_setting_id', [$id], $places);
+    }
+
+    /**
+     * Which of the two a settings row holds, `header` or `footer`; a LogicException when neither.
+     */
+    public static function chromeSetting(Model $setting): string
+    {
+        if (! self::isStorefrontSetting($setting, RowSources::SETTINGS)) {
+            throw new LogicException('Only the website\'s block slots, header and footer settings place shared blocks.');
+        }
+
+        return Cast::string($setting->getAttribute('key'));
+    }
+
+    /** @param  list<string>  $keys */
+    private static function isStorefrontSetting(Model $setting, array $keys): bool
+    {
+        return $setting->getTable() === 'site_settings'
+            && $setting->getAttribute('group_name') === LayoutSlots::SETTING_GROUP
+            && in_array($setting->getAttribute('key'), $keys, true);
     }
 
     /**
@@ -180,8 +204,12 @@ final readonly class BlockUsageIndex
         }
     }
 
-    /** An owner must be a row of the current website, read in its context. */
-    private function own(Model $owner): void
+    /**
+     * An owner must be a row of the current website, read in its context.
+     *
+     * @throws LogicException
+     */
+    public function own(Model $owner): void
     {
         if (! $this->site->hasId() || Cast::int($owner->getAttribute('site_id')) !== $this->site->id()) {
             throw new LogicException('A shared block can only be recorded for a place of the current website.');

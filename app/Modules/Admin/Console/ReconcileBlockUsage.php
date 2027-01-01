@@ -10,12 +10,16 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\BlockUsageIndex;
+use App\Modules\Cms\Support\ChromeRowUsage;
+use App\Modules\Forms\Models\FormSettingPlacement;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\Rows\RowSources;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -23,10 +27,11 @@ use Throwable;
 /**
  * Rebuild `block_usages` (where the website's shared blocks are placed) from what the places hold
  * now: every page or post whose body places a shared block in some language, the website's default
- * slots and each category with slots of its own, and every menu item whose large panel shows one,
+ * slots and each category with slots of its own, the rows of its header and footer (with the forms,
+ * pictures and files they show: ChromeRowUsage), and every menu item whose large panel shows one,
  * the Trash included (a place in the Trash keeps its rows until it is gone for good); and every
  * owner that has rows but places nothing any more loses them, as does a row whose owner the site's
- * own read does not find (another website's, a settings row that is not the block slots). Each save
+ * own read does not find (another website's, a settings row that holds no blocks). Each save
  * keeps the index (BlockUsageIndex), so this covers what never passed through a save (a seed, a hand
  * fix, a drift).
  * Idempotent: a second run writes the same rows.
@@ -51,7 +56,7 @@ final class ReconcileBlockUsage extends Command
     #[\Override]
     protected $description = 'Rebuild where the shared blocks are placed (block_usages) from the pages, slots and menus, per site (safe to re-run)';
 
-    public function handle(Tenancy $tenancy, BlockUsageIndex $index): int
+    public function handle(Tenancy $tenancy, BlockUsageIndex $index, ChromeRowUsage $chrome): int
     {
         $chunk = max(1, Cast::int($this->option('chunk'), 500));
         $only = $this->option('site');
@@ -71,7 +76,7 @@ final class ReconcileBlockUsage extends Command
         foreach ($siteIds as $siteId) {
             $sites++;
             try {
-                $owners += Cast::int($tenancy->enter($siteId, fn (): int => $this->site($index, $chunk)));
+                $owners += Cast::int($tenancy->enter($siteId, fn (): int => $this->site($index, $chrome, $chunk)));
             } catch (Throwable $e) {
                 $failed++;
                 Log::error('Shared block usage rebuild failed for a site', ['site_id' => $siteId, 'exception' => $e]);
@@ -94,7 +99,7 @@ final class ReconcileBlockUsage extends Command
      *
      * @param  int<1, max>  $chunk
      */
-    private function site(BlockUsageIndex $index, int $chunk): int
+    private function site(BlockUsageIndex $index, ChromeRowUsage $chrome, int $chunk): int
     {
         $count = 0;
 
@@ -124,16 +129,21 @@ final class ReconcileBlockUsage extends Command
             $this->dropUnread('taxonomy_id', $ids, $read->modelKeys());
         }
 
-        $settings = $this->owners('site_setting_id', SiteSetting::query()
-            ->where('group_name', LayoutSlots::SETTING_GROUP)->where('key', LayoutSlots::SETTING_KEY)->pluck('id')->all());
-        $read = SiteSetting::query()->whereIn('id', $settings)
-            ->where('group_name', LayoutSlots::SETTING_GROUP)->where('key', LayoutSlots::SETTING_KEY)
-            ->get(['id', 'site_id', 'group_name', 'key', 'value']);
+        $placing = fn (): Builder => SiteSetting::query()->where('group_name', LayoutSlots::SETTING_GROUP)
+            ->whereIn('key', [LayoutSlots::SETTING_KEY, ...RowSources::SETTINGS]);
+        $settings = $this->owners('site_setting_id', $placing()->pluck('id')->all());
+        $read = $placing()->whereIn('id', $settings)->get(['id', 'site_id', 'group_name', 'key', 'value']);
         foreach ($read as $setting) {
-            $index->syncSiteSetting($setting, $setting->value);
+            if ($setting->key === LayoutSlots::SETTING_KEY) {
+                $index->syncSiteSetting($setting, $setting->value);
+            } else {
+                $chrome->sync($setting);
+            }
             $count++;
         }
         $this->dropUnread('site_setting_id', $settings, $read->modelKeys());
+        // a row of a setting that is neither the header nor the footer
+        FormSettingPlacement::query()->whereNotIn('site_setting_id', $read->where('key', '!=', LayoutSlots::SETTING_KEY)->modelKeys())->delete();
 
         $items = $this->owners('menu_item_id', MenuItem::withTrashed()->where('meta->mega->type', 'block')->pluck('id')->all());
         foreach (array_chunk($items, $chunk) as $ids) {

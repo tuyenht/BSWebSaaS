@@ -446,6 +446,8 @@ it('drops the table and the forms key it aims at on the way down, safely twice, 
     $migration = require database_path('migrations/2082_01_01_000000_create_form_placements_table.php');
     /** @var Migration $formsKey */
     $formsKey = require database_path('migrations/2081_01_01_000200_add_site_id_id_unique_to_forms.php');
+    /** @var Migration $settingPlacements the newer table that aims at the same key */
+    $settingPlacements = require database_path('migrations/2207_01_01_000000_create_form_setting_placements_table.php');
     $admin = DB::connection('pgsql_admin');
     $exists = fn (): bool => $admin->selectOne("select to_regclass('public.form_placements') is not null as e")->e;
     $keyed = fn (): bool => $admin->selectOne("select count(*) = 1 as k from pg_constraint where conrelid = 'forms'::regclass and conname = 'forms_site_id_id_unique' and contype = 'u'")->k
@@ -457,6 +459,7 @@ it('drops the table and the forms key it aims at on the way down, safely twice, 
         $migration->down();
         $migration->down();
         $dropped = ! $exists();
+        $settingPlacements->down();
         $formsKey->down();
         $formsKey->down();
         $unkeyed = ! $keyed() && $admin->selectOne("select to_regclass('public.forms_site_id_id_unique') is null as n")->n;
@@ -472,6 +475,8 @@ it('drops the table and the forms key it aims at on the way down, safely twice, 
         if (! $exists()) {
             DB::transaction(fn () => $migration->up());
         }
+        $settingPlacements->down();
+        DB::transaction(fn () => $settingPlacements->up());
         DB::setDefaultConnection($original);
     }
 

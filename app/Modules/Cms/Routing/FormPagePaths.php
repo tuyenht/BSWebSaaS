@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Routing;
 
 use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormPlacement;
+use App\Modules\Forms\Models\FormSettingPlacement;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Database\Eloquent\Builder;
@@ -17,7 +19,8 @@ use Illuminate\Database\Query\JoinClause;
  * bodies, in one query for the whole list. Only a switched-on form, and only a page a visitor can open, counts — published, not a
  * post the website's plan hides, its translation in that language published, not in the Trash, with its route, in a language visitors
  * can open (public) — the same test as
- * EntryPageLinks; the locale prefix comes from PathBuilder. Every table is site-scoped (the
+ * EntryPageLinks. A form no such page shows but the website's header or footer does is seen on every page:
+ * the home page stands for them (`form_setting_placements`, one more read). The locale prefix comes from PathBuilder. Every table is site-scoped (the
  * placement's global scope, the joins on site_id, RLS behind them), so another site's page is never
  * named.
  */
@@ -71,6 +74,24 @@ final readonly class FormPagePaths
             $found[Cast::int($row['form_id'] ?? 0)] = $this->paths->publicUrl(Cast::string($row['path'] ?? ''), Cast::string($row['locale'] ?? ''));
         }
 
-        return $found;
+        return $found + $this->onEveryPage(array_values(array_diff($formIds, array_keys($found))), $preferredLocale);
+    }
+
+    /**
+     * The home page, for the switched-on forms of these that the website's header or footer shows.
+     *
+     * @param  list<int>  $formIds
+     * @return array<int, string>
+     */
+    private function onEveryPage(array $formIds, string $preferredLocale): array
+    {
+        if ($formIds === []) {
+            return [];
+        }
+        $shown = Form::query()->whereIn('id', $formIds)->where('status', 'active')
+            ->whereIn('id', FormSettingPlacement::query()->select('form_id'))->pluck('id')->all();
+        $locale = in_array($preferredLocale, $this->locales->public(), true) ? $preferredLocale : $this->locales->default();
+
+        return array_fill_keys(array_map(Cast::int(...), $shown), $this->paths->publicUrl('/', $locale));
     }
 }
