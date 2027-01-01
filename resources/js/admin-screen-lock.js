@@ -621,8 +621,7 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
                     window.location.reload();
                 }
             } else {
-                // only words: the browser may say "offline" on a machine that is connected, so the unlock was sent all the same
-                this.say(status === 0 && navigator.onLine === false ? 'offline' : 'failed');
+                this.say(status === 0 && window.bsNetOff?.() ? 'offline' : 'failed');
             }
         },
 

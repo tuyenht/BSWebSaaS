@@ -600,7 +600,7 @@ test('a ping that hangs gives up after the same wait, so «Xoá và thoát» is 
         const g = t.g;
         g.open = true;
         await g.extend();
-        assert.deepEqual(timers.asked, [EXIT_WAIT_MS]);
+        assert.deepEqual(timers.asked, [EXIT_WAIT_MS, 8000]); // the last one asks for the line
         assert.equal(g._busy, false);
         ended(g);
         g.secondary();
@@ -1033,8 +1033,56 @@ test('«Kiểm tra lại» takes the strip down once the server answers, though 
     assert.deepEqual([g.net, netOff()], ['ok', false]);
 });
 
-test('«Tiếp tục làm việc» without an answer puts the strip up at once, and it is asked after again', async () => {
-    const { g } = guard({ answers: { '/admin/session/ping': NO_LINE } });
+test('«Tiếp tục làm việc» without an answer: the strip when the line is lost, one more try when it is there', async () => {
+    let miss = 9;
+    const answers = { '/admin/session/ping': () => (miss-- > 0 ? NO_LINE() : answer({ status: 204 })) };
+    const lost = guard({ answers }).g;
+    lost.init();
+    lost.open = true;
+    line = NO_LINE;
+    await lost.extend();
+    await wait(SURE_MS + 100);
+    assert.deepEqual([lost.net, lost.open], ['off', true]);
+    line = () => answer();
+    miss = 0;
+    await lost.extend();
+    assert.deepEqual([lost.net, lost.open], ['ok', false], 'the answer itself takes the strip down');
+
+    const { g, log } = guard({ answers });
+    g.init();
+    g.open = true;
+    miss = 1;
     await g.extend();
-    assert.deepEqual([g.net, netOff(), g.open], ['off', true, true]);
+    await wait(20);
+    assert.deepEqual([g.net, g.open, log.fetch.length], ['none', false, 2]);
+    g.open = true;
+    miss = 9;
+    await g.extend();
+    await wait(20);
+    assert.deepEqual([g.open, log.fetch.length], [true, 4], 'no third try');
+});
+
+test('a failed «Xoá và thoát» shows the strip only when the line is lost', async () => {
+    store.clear();
+    store.setItem(KEPT, '{}');
+    const { g } = guard({ answers: { [STATE]: NO_LINE } });
+    g.init();
+    g.show();
+    ended(g);
+    g.secondary();
+    line = NO_LINE;
+    await g.wipe();
+    await wait(SURE_MS + 100);
+    assert.deepEqual([g.net, g.exitFailed], ['off', true]);
+    store.clear();
+});
+
+test('an answer heard while the browser\'s «offline» is being checked settles it', async () => {
+    const g = strip();
+    line = NO_LINE;
+    browserSays('offline');
+    await wait(20);
+    window.bsSessionTouch({ status: 200 });
+    await wait(SURE_MS + 100);
+    assert.equal(g.net, 'none');
 });

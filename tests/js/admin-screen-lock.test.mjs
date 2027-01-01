@@ -880,9 +880,12 @@ test('says what is wrong: empty, wrong, too often, offline, and what the server 
     assert.deepEqual(sent.at(-1).body, { member: 'm1', way: 'code', value: '123456' });
     assert.equal(box.message, 'code!');
     online = false;
+    const net = window.bsNetOff;
+    window.bsNetOff = () => true;
     answer = () => { throw new TypeError('no answer'); };
     await box.unlock();
     assert.equal(box.message, 'offline');
+    window.bsNetOff = net;
     answer = () => json({ result: 'wrong' });
     await box.unlock();
     assert.equal(box.message, 'code!', 'the browser says offline, the server answers: the unlock was sent');
@@ -892,7 +895,7 @@ test('says what is wrong: empty, wrong, too often, offline, and what the server 
     assert.equal(box.message, 'failed');
     answer = () => { throw new TypeError('no answer'); };
     await box.unlock();
-    assert.equal(box.message, 'failed', 'the browser says it is online');
+    assert.equal(box.message, 'failed', 'the line is there');
     answer = () => json({ result: 'throttled', seconds: 1 });
     await box.unlock();
     assert.equal(box.message, 'wait 1 s');

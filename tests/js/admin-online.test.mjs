@@ -2,6 +2,7 @@
 // single miss is not enough, and a lost line is asked after until it answers.
 // `node --test tests/js/admin-online.test.mjs`.
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { afterEach, mock, test } from 'node:test';
 import { JSDOM } from 'jsdom';
 
@@ -27,7 +28,7 @@ globalThis.fetch = async (url, init) => {
 const heard = [];
 ['bs-net-off', 'bs-net-on'].forEach((type) => window.addEventListener(type, () => heard.push(type)));
 
-const { AGAIN_MS, askNet, netLost, netOff, netReached, SURE_MS } = await import('../../resources/js/admin-online.js');
+const { AGAIN_MS, askNet, netOff, netReached, SURE_MS } = await import('../../resources/js/admin-online.js');
 const atStart = { asked: asked.length, off: netOff() };
 
 const settle = async () => {
@@ -46,6 +47,15 @@ function clock(t) {
         mock.timers.tick(ms);
         await settle();
     };
+}
+async function lose(after) {
+    up = false;
+    say('offline');
+    await settle();
+    await after(SURE_MS);
+    assert.equal(netOff(), true);
+    up = true;
+    asked = [];
 }
 afterEach(() => {
     up = true;
@@ -102,11 +112,12 @@ test('a lost line is asked after less and less often, and comes back by itself w
 });
 
 test('coming back to the page asks at once while the line is lost, and never otherwise', async (t) => {
-    clock(t);
+    const after = clock(t);
     say('visibilitychange', document);
     say('online');
+    say('livewire:navigated', document);
     assert.equal(asked.length, 0);
-    netLost();
+    await lose(after);
     hidden = true;
     say('visibilitychange', document);
     assert.equal(asked.length, 0);
@@ -114,6 +125,36 @@ test('coming back to the page asks at once while the line is lost, and never oth
     say('visibilitychange', document);
     await settle();
     assert.deepEqual([asked.length, netOff()], [1, false]);
+    await lose(after);
+    say('livewire:navigated', document);
+    await settle();
+    assert.equal(netOff(), false, 'another page opened by the menu came from the server');
+});
+
+test('asking by hand does not put off the question the wait asks by itself', async (t) => {
+    const after = clock(t);
+    await lose(after);
+    up = false;
+    await askNet();
+    await askNet();
+    up = true;
+    await after(AGAIN_MS[0]);
+    assert.equal(netOff(), false);
+});
+
+test('nothing else in the admin goes by the browser\'s word, and every view waits for the two events by their names', () => {
+    const root = new URL('../../', import.meta.url);
+    const files = [['resources/js/', /^(admin|media)-.*\.js$/], ['app/Modules/Admin/resources/views/', /\.blade\.php$/]]
+        .flatMap(([dir, of]) => readdirSync(new URL(dir, root), { recursive: true }).filter((f) => of.test(f)).map((f) => dir + f))
+        .filter((f) => f !== 'resources/js/admin-online.js');
+    assert.ok(files.length > 200);
+    for (const f of files) {
+        const text = readFileSync(new URL(f, root), 'utf8');
+        assert.doesNotMatch(text, /navigator\.onLine|x-on:o(n|ff)line\b|@o(n|ff)line\b|wire:offline/, f);
+        for (const [name] of text.matchAll(/bs-net-\w+/g)) {
+            assert.ok(['bs-net-on', 'bs-net-off'].includes(name), `${f}: ${name}`);
+        }
+    }
 });
 
 test('an answer heard elsewhere wins over a question still on its way', async (t) => {

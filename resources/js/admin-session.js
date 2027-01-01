@@ -42,7 +42,7 @@
 //    same «Xoá chữ và thoát» as the dialog when this device keeps unsaved text (expiredExit).
 
 import { clearAll as clearKept, hasAny as hasKept, keys as keptKeys, when as keptWhen } from './admin-kept-keys.js';
-import { askNet, netLost, netOff, netReached } from './admin-online.js';
+import { askNet, netOff, netReached } from './admin-online.js';
 
 const ACTIVITY_KEY = 'bs-admin-activity';
 // How long the exit waits for each answer before it counts as none (a request that hangs).
@@ -79,7 +79,7 @@ function keptAlive(status) {
 
 // Any answer proves the line: a strip still up goes.
 function heard(status) {
-    if (status > 0 && netOff()) {
+    if (status > 0) {
         netReached();
     }
 }
@@ -412,7 +412,8 @@ export function sessionGuard(cfg) {
 
         // At 0:00 the dialog has already said the session ended: "Đăng nhập lại" opens the sign-in
         // straight away (the server remembers this page to come back to), never a second notice.
-        async extend() {
+        // No answer: once more by itself when the line turns out to be there, else the strip says it is lost.
+        async extend(again = false) {
             if (this.ended || !cfg.ping) {
                 this.go(expiredUrl(cfg.expired, this.ended));
                 return;
@@ -431,6 +432,7 @@ export function sessionGuard(cfg) {
                     // a ping that hangs gives up like the exit's requests, so it never holds the exit back
                     signal: AbortSignal.timeout(EXIT_WAIT_MS),
                 });
+                netReached(); // an answer, a redirect not followed (status 0) too
                 // This page's form token is no longer the session's: the session ended, or it is another
                 // one (signed in again in another tab). Like a Livewire 419, the page that says so and
                 // signs in again, never this dialog's end, which would offer the exit over a live session.
@@ -451,8 +453,7 @@ export function sessionGuard(cfg) {
                     this.announce(cfg.words?.extended);
                 }
             } catch {
-                this.offline();
-                netLost(); // and asks again by itself: the strip goes once the server answers
+                askNet().then((there) => there && !again && this.open && !this.ended && this.extend(true));
             } finally {
                 this._busy = false;
             }

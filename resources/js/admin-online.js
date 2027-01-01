@@ -7,8 +7,8 @@
 //
 // Window events: `bs-net-off`, `bs-net-on`, each only when the answer changes. `window.bsNetOff()` for a Blade view.
 
-// What is asked for: this script's own file, which every page of the admin has just loaded. The web server hands it
-// out without the application, so asking never counts as use of the session. Any answer will do, "not found" too.
+// What is asked for: this script's own file, which the page has just loaded, without the cookies, so asking never
+// counts as use of the session. Any answer will do, "not found" too (a release may have replaced the file).
 const PROBE = import.meta.url;
 // a request that hangs counts as no answer
 const WAIT_MS = 8000;
@@ -19,7 +19,7 @@ export const AGAIN_MS = [5000, 10_000, 30_000];
 
 let off = false;
 let run = 0; // only the newest question's answer is used
-let tries = 0;
+let tries = 0; // the questions the wait itself asked since the line was lost
 let timer = null;
 
 export const netOff = () => off;
@@ -49,13 +49,13 @@ export function netReached() {
     put(false);
 }
 
-// A request the person is waiting for got no answer.
-export function netLost() {
-    run++;
+function netLost() {
     put(true);
     window.clearTimeout(timer);
-    timer = window.setTimeout(askNet, AGAIN_MS[Math.min(tries, AGAIN_MS.length - 1)]);
-    tries++;
+    timer = window.setTimeout(() => {
+        tries++;
+        askNet();
+    }, AGAIN_MS[Math.min(tries, AGAIN_MS.length - 1)]);
 }
 
 // Ask now. True: reached. False: lost. Null: a newer question, or an answer heard elsewhere, took its place.
@@ -90,6 +90,7 @@ window.addEventListener('offline', askNet);
 window.addEventListener('online', askIfLost);
 window.addEventListener('pageshow', askIfLost);
 document.addEventListener('visibilitychange', askIfLost);
+document.addEventListener('livewire:navigated', askIfLost); // the page just opened came from the server
 if (navigator.onLine === false) {
     askNet();
 }
