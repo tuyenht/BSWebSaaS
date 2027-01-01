@@ -9,9 +9,9 @@
 # The database does not change and PgBouncer is not started again. No PHP or npm package changes, no image, no file of the server or
 #   of Cloudflare, no name of the settings file (.env) is added or read anew (config/media.php and config/oauth.php get
 #   fixed values only). One queued mail is new, on the queue of the fault notices, which is there already (#2681): it tells the platform's
-#   operator that an AI provider comes near its daily ceiling or has reached it, where such a ceiling is entered and those notices are on. Two stored settings are new, each a row made only when somebody saves the choice: platform_settings
-#   security/sign_in_rules (#2673), read at a sign-in and where a password is set, and a website's storefront/terms_page (#2676), read
-#   with its other settings. The footer now also reads the older tracking/consent_policy_page where there is no cookie notice. Seven addresses are added: /admin/settings/header-footer, and six for choosing pictures in Google Drive, all under
+#   operator that an AI provider comes near its daily ceiling or has reached it, where such a ceiling is entered and those notices are on. Four stored settings are new, each a row made only when somebody saves the choice: platform_settings
+#   security/sign_in_rules (#2673), read at a sign-in and where a password is set, and picture_sources/google (#2656), the keys of the
+#   Google app; a website's idle_lock (#2649) and storefront/terms_page (#2676), read with its other settings. The footer now also reads the older tracking/consent_policy_page where there is no cookie notice. Seven addresses are added: /admin/settings/header-footer, and six for choosing pictures in Google Drive, all under
 #   /admin/media/sources: return (a page), and drive, status, files, import and forget (posts of a signed-in member).
 # Declared: schedule. Two daily commands are added, both for websites whose plan includes the section and that do not have it yet:
 #   - cms:open-legal-documents, 02:07 VN: the section «Văn bản» with its ready kinds. The command is older, its daily run is new;
@@ -47,7 +47,7 @@
 #   Nothing is saved on a settings screen in that time. A worker that had used another of these screens, and not the one that is saved, does not
 #   take the stored values yet (#2692, below): a page of «Tích hợp & Theo dõi» opened before the release then takes the stored code of the
 #   Cloudflare counter away, and more rarely one of «Bảo mật & Nâng cao» the website's choice of its privacy page. Step 8 compares the
-#   counter; a person looks at the privacy page.
+#   counter on the home page; a person looks at the counter's code of each website that uses it, and at the privacy page.
 #   At the reload itself pages wait for about two seconds, in some cases eight or more, and work that still needs more than about
 #   five seconds may be cut off (measured on a private copy of the server, before its own software was renewed on 28/12). Should
 #   the server not take that order, its container starts again and the website is away for a few seconds. Done again when step 7
@@ -103,8 +103,8 @@
 #     tries before a wait (3 to 10, 5 until changed), for every website and the console. A password in use is never asked to change;
 #   - the AI cost ledger names the channel and the stored key of a call where they are certain, and prices it by that channel (#2675).
 #     Rows already there do not change;
-#   - on «Điều phối AI», tab «Nhà cung cấp»: what each provider cost today beside its daily ceiling (#2681). That field is older; from this
-#     release on it counts: near the ceiling the operator gets a mail, and at the ceiling the AI of that provider stops until 7:00 VN
+#   - on «Điều phối AI», tab «Nhà cung cấp»: what each provider cost today beside its daily ceiling (#2681). The column is older and empty for
+#     every provider (looked at on 01/01); the field to enter it is new, and from this release on it counts: near the ceiling the operator gets a mail, and at the ceiling the AI of that provider stops until 7:00 VN
 #     (00:00 UTC). A provider without a ceiling is never stopped. A CEILING AT OR BELOW TODAY'S COST STOPS THE PROVIDER AT ONCE, and the
 #     screen says only «Đã lưu»: nobody enters a small one to try it.
 #
@@ -631,11 +631,11 @@ EOT
     # ---- what only a person can check
     echo "     !! Ai đang mở sẵn trang quản trị từ trước lúc nạp lại thì tải lại trang đó (lưu trước nếu đang viết dở). Chưa tải lại thì vài nút có thể không chạy, và tab đó không tự khóa khi website đã chọn số phút."
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
-    echo "       1. đăng nhập một lần bằng email và mật khẩu đúng, trong cửa sổ ẩn danh, qua cả bước mã xác nhận nếu có: vào được như mọi khi. Thành viên của một website đăng nhập ở trang quản trị của website đó; nhân sự nền tảng đăng nhập ở https://$REL_CONSOLE/login, không ở trang của website"
+    echo "       1. đăng nhập một lần bằng email và mật khẩu đúng, trong cửa sổ ẩn danh, qua cả bước mã xác nhận nếu có: vào được như mọi khi. Thành viên của một website đăng nhập ở trang quản trị của website đó; nhân sự nền tảng đăng nhập ở https://$REL_CONSOLE/login, không ở trang của website. Rồi bấm «Quên mật khẩu», mở liên kết trong thư: dưới ô mật khẩu mới ghi «Ít nhất 10 ký tự»; chỉ xem rồi đóng trang, mật khẩu cũ vẫn dùng (sửa ở bản này)"
     echo "       2. trong trang quản trị, mở lần lượt ba mục ở thanh bên rồi bấm Quay lại của trình duyệt: mỗi lần hiện đúng trang, không trắng, không phải tải lại. Rồi mở một bài nháp, sửa một chữ, lưu, tải lại trang: chữ mới còn đó; mở hộp «Chọn ảnh»: «Ảnh trong máy» vẫn dùng được như trước"
     echo "       3. trang chủ của từng website: địa chỉ, số điện thoại và email ĐẦU TIÊN ở thanh trên cùng đúng với «Thông tin chung» trong quản trị, trừ mục đã chọn «Tự nhập» (số điện thoại hay email thứ hai giữ chữ riêng của nó, đó không phải lỗi); năm ở cuối trang là năm nay. Website đã chọn trang Chính sách bảo mật thì chân trang có liên kết «Chính sách bảo mật», bấm vào mở đúng trang đó (mới ở bản này)"
     echo "       4. cũng trên website: trang có bản đồ chi nhánh, nút «Gọi điện» gọi đúng số của từng chi nhánh, chưa nhập số riêng thì là số của công ty; ô tìm kiếm, gõ vài chữ của tên một sản phẩm hoặc bài thì gợi ý hiện ra, bấm vào mở đúng trang (sửa ở bản này)"
-    echo "       5. bằng tài khoản Chủ website: menu Cài đặt không có mục «Đầu trang & chân trang». Cài đặt › «Bảo mật & Nâng cao»: «Tự khóa màn hình quản trị khi không dùng» đang ở «Tắt»; «Trang pháp lý», ô «Trang Chính sách bảo mật» đang đúng trang website đã chọn trước đây, chưa chọn bao giờ thì ghi «Chưa chọn» (mới ở bản này)"
+    echo "       5. bằng tài khoản Chủ website: menu Cài đặt không có mục «Đầu trang & chân trang». Cài đặt › «Bảo mật & Nâng cao»: «Tự khóa màn hình quản trị khi không dùng» đang ở «Tắt»; «Trang pháp lý», ô «Trang Chính sách bảo mật» đang đúng trang website đã chọn trước đây, chưa chọn bao giờ thì ghi «Chưa chọn» (mới ở bản này). Website có dùng bộ đếm lượt xem của Cloudflare: ở «Tích hợp & Theo dõi», mã của nó vẫn còn"
     echo "       6. quản trị nền tảng cao nhất vào website bằng phiên hỗ trợ: có mục «Đầu trang & chân trang», mở được, đúng nội dung đang có trên website. Chỉ xem, đừng lưu thử: website còn kiểu cũ thì lần lưu đầu tiên đổi kiểu hiển thị (mới ở bản này)"
     echo "       7. ở https://$REL_CONSOLE, bằng tài khoản quản trị nền tảng cao nhất, chỉ xem: màn «Bảo mật đăng nhập» có độ dài mật khẩu tối thiểu là 10, số lần sai là 5; màn «Điều phối AI», thẻ «Nhà cung cấp», cột «Chi hôm nay / trần» có số của từng nhà cung cấp. Đừng nhập thử một trần nhỏ: trần không cao hơn số đã chi hôm nay làm AI ngừng ngay (mới ở bản này)"
     echo "       8. sáng hôm sau: website mà gói có «Văn bản» hoặc «Thư viện tài liệu» thấy mục đó trong menu quản trị (mới ở bản này)"
