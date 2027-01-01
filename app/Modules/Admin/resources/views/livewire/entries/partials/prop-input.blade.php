@@ -111,7 +111,7 @@
             <textarea {{ $wireModel }}="{{ $model }}" rows="3" class="block max-h-[40vh] min-h-[calc(3lh+1rem+2px)] [field-sizing:content] w-full rounded border border-border-input bg-surface px-3 py-2 font-normal text-text transition-colors focus:border-primary-text"@if ($describedBy !== '') aria-describedby="{{ $describedBy }}"@endif></textarea>
             @break
         @case('int')
-            <input type="number" inputmode="numeric" {{ $wireModel }}="{{ $model }}" class="field block w-full rounded border border-border-input bg-surface px-3 font-normal text-text transition-colors focus:border-primary-text"@if (is_int($min ?? null)) min="{{ $min }}"@endif @if (is_int($max ?? null)) max="{{ $max }}"@endif @if ($describedBy !== '') aria-describedby="{{ $describedBy }}"@endif>
+            <input type="number" inputmode="numeric" {{ $wireModel }}="{{ $model }}"@if ($placeholder !== null) placeholder="{{ $placeholder }}"@endif class="field block w-full rounded border border-border-input bg-surface px-3 font-normal text-text transition-colors focus:border-primary-text"@if (is_int($min ?? null)) min="{{ $min }}"@endif @if (is_int($max ?? null)) max="{{ $max }}"@endif @if ($describedBy !== '') aria-describedby="{{ $describedBy }}"@endif>
             @break
         @case('enum')
             <select {{ $wireModel }}="{{ $model }}" class="field block w-full rounded border border-border-input bg-surface px-3 font-normal text-text transition-colors focus:border-primary-text"@if ($describedBy !== '') aria-describedby="{{ $describedBy }}"@endif>

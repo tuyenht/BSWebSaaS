@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Support;
 
+use App\Modules\Shared\Support\LeadForms;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Storefront\Http\Middleware\StorefrontSession;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -30,6 +31,8 @@ final readonly class SiteStatePage
 
     public function render(Request $request, SiteState $state): Response
     {
+        // the website answers no lead while it is not open (site.active), so its header and footer hold no form
+        LeadForms::close($request);
         [, $extra, $email] = $this->context($request);
 
         $action = match (true) {

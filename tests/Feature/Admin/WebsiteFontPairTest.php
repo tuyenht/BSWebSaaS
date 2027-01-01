@@ -376,6 +376,8 @@ it('gives the heading face to every heading-like title of the storefront stylesh
         'sf-factory__name' => 'the company line under a factory\'s heading',
         'sf-trl__name' => 'the platform\'s name inside a line of text',
         'partners__name' => 'stands in for a partner\'s logo',
+        'sf-hc__title' => 'the words on the list beside the slider, a menu: the body face, as menus do',
+        'sf-hc__name' => 'the row\'s own name at the top of its panel in that menu, a link when it has a page',
     ];
 
     $missed = [];

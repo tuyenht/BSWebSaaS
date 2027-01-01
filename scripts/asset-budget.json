@@ -28,6 +28,10 @@
       "js": 0,
       "css": 1694
     },
+    "resources/css/sf-hero-side.css": {
+      "js": 0,
+      "css": 1620
+    },
     "resources/css/sf-about.css": {
       "js": 0,
       "css": 1764
@@ -90,7 +94,7 @@
     },
     "resources/css/sf-rows.css": {
       "js": 0,
-      "css": 1848
+      "css": 3186
     },
     "resources/css/sf-floating.css": {
       "js": 0,
@@ -154,6 +158,10 @@
     },
     "resources/js/sf-slider.js": {
       "js": 3494,
+      "css": 0
+    },
+    "resources/js/sf-hero-side.js": {
+      "js": 991,
       "css": 0
     },
     "resources/js/sf-stats.js": {

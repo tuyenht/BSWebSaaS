@@ -58,6 +58,7 @@ final class RawAddresses
     /** Older versions a person may bring back: they keep the object, but are no place anyone sees now. */
     public const array HISTORY = [
         'entry_revisions' => ['snapshot'],
+        'site_chrome_versions' => ['header', 'footer'],
     ];
 
     /**
