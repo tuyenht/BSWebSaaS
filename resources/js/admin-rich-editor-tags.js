@@ -150,7 +150,9 @@ export function keepPostTags(root) {
         }
     }
     for (const el of root.querySelectorAll('iframe[src]')) {
-        if (!PLAYER.test(el.getAttribute('src'))) {
+        // as a browser reads it: no line breaks or blanks round it, and capitals count only after the host
+        const address = el.getAttribute('src').replace(/[\t\n\r]+/g, '').trim();
+        if (!PLAYER.test(address.replace(/^(?:https?:)?\/\/[^/]*/i, (host) => host.toLowerCase()))) {
             el.remove();
         }
     }

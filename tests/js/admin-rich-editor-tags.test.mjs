@@ -230,9 +230,10 @@ test('a frame that is no player of YouTube or Vimeo is left out, whatever way it
         assert.equal(kept(`<p>A</p><iframe src="${address}"></iframe>`), '<p>A</p>');
         assert.equal(pastedText(`<p>A</p><iframe src="${address}"></iframe>`, doc), '<p>A</p>');
     }
-    for (const address of [YT, 'https://www.youtube-nocookie.com/embed/videoseries?list=PLa', '//player.vimeo.com/video/123456789']) {
+    for (const address of [YT, 'https://www.youtube-nocookie.com/embed/videoseries?list=PLa', '//player.vimeo.com/video/123456789', ' HTTPS://Player.Vimeo.com/video/123456789 ']) {
         assert.equal(pastedText(`<iframe src="${address}"></iframe>`, doc), `<iframe src="${address}"></iframe>`);
     }
+    assert.equal(pastedText(`<iframe src="\n${YT}"></iframe>`, doc), `<iframe src="${YT}"></iframe>`);
 });
 
 test('what only the page’s own step reads has gone after it, and an address holds no line break', () => {
