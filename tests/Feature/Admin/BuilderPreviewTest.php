@@ -678,3 +678,25 @@ it('draws a post in a language it has no translation in yet from the posted titl
         ->not->toContain('Bài tiếng Việt</h1>')
         ->and(app(Tenancy::class)->enter(1, fn () => EntryTranslation::query()->where('locale', 'en')->count()))->toBe(0);
 });
+
+it('draws the page\'s unsaved «Khung trang», the stored one when none is sent, and writes nothing', function (): void {
+    bpFresh();
+    $user = bpMember();
+    $ulid = bpDraft(blocks: [['type' => 'about', 'props' => ['heading' => 'Một']], ['type' => 'about', 'props' => ['heading' => 'Hai']], ['type' => 'about', 'props' => ['heading' => 'Ba']]]);
+    $blocks = [['type' => 'about', 'props' => ['heading' => 'Một']], ['type' => 'about', 'props' => ['heading' => 'Hai']], ['type' => 'about', 'props' => ['heading' => 'Ba']]];
+    $frame = fn (array $parts): array => ['frame' => json_encode($parts)];
+
+    expect(bpPost($user, $ulid, $blocks)->assertOk()->getContent())->toContain('site-footer')->not->toContain('sf-ptoc');
+    expect(bpPost($user, $ulid, $blocks, $frame(['head' => 'none', 'foot' => 'none', 'toc' => true]))->assertOk()->getContent())
+        ->not->toContain('<footer class="site-footer"')->toContain('sf-ptoc');
+    // what is no frame draws the website's own
+    expect(bpPost($user, $ulid, $blocks, ['frame' => '{"head":["x"],"foot":1}'])->assertOk()->getContent())->toContain('<footer class="site-footer"');
+
+    app(Tenancy::class)->enter(1, function () use ($ulid): void {
+        $page = Entry::query()->where('ulid', $ulid)->firstOrFail();
+        expect($page->meta)->not->toHaveKey('frame');
+        $page->update(['meta' => ['frame' => ['foot' => 'none']]]);
+    });
+    expect(bpPost($user, $ulid, $blocks)->assertOk()->getContent())->not->toContain('<footer class="site-footer"');
+    expect(bpPost($user, $ulid, $blocks, $frame([]))->assertOk()->getContent())->toContain('<footer class="site-footer"');
+});

@@ -7,6 +7,7 @@ use App\Modules\Admin\Livewire\Concerns\EditsBlockList;
 use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
 use App\Modules\Admin\Livewire\Concerns\EditsJobCard;
 use App\Modules\Admin\Livewire\Concerns\EditsLegalDocument;
+use App\Modules\Admin\Livewire\Concerns\EditsPageFrame;
 use App\Modules\Admin\Livewire\Concerns\EditsPageOrder;
 use App\Modules\Admin\Livewire\Concerns\EditsPendingChange;
 use App\Modules\Admin\Livewire\Concerns\MovesPostToSection;
@@ -30,6 +31,7 @@ use App\Modules\Admin\Support\Entries\EntryAiTranslation;
 use App\Modules\Admin\Support\Entries\EntryLangStates;
 use App\Modules\Admin\Support\Entries\EntryRefusal;
 use App\Modules\Admin\Support\Entries\EntrySeoSource;
+use App\Modules\Admin\Support\Entries\PageFrameNames;
 use App\Modules\Admin\Support\Entries\PageKindNames;
 use App\Modules\Admin\Support\Entries\PageMoveWords;
 use App\Modules\Admin\Support\Entries\PageParentChoices;
@@ -126,6 +128,7 @@ use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SlideButtons;
+use App\Modules\Theme\Rendering\PageFrame;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
@@ -193,6 +196,7 @@ final class Editor extends Component
     use EditsButtonActions;
     use EditsJobCard;
     use EditsLegalDocument;
+    use EditsPageFrame;
     use EditsPageOrder;
     use EditsPendingChange;
     use MovesPostToSection;
@@ -226,7 +230,7 @@ final class Editor extends Component
      * The fields the save state and the leave dialog count against the saved entry. The block list
      * is counted apart (blocksChanged): the browser cannot write it the way the server does.
      */
-    public const array TRACKED = ['title', 'slug', 'excerpt', 'bodyHtml', 'seoTitle', 'seoDescription', 'focusKeyword', 'categoryIds', 'coverUlid', 'coverAlt', 'shareUlid', 'parentUlid', 'pageOrder', 'pageKind', 'scheduleAt', 'statusTo', 'templateKey', 'displayDate', 'tags', 'expiresAt', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'legalNumber', 'legalIssued', 'legalEffective', 'legalIssuer', 'legalValidity', 'legalFiles'];
+    public const array TRACKED = ['title', 'slug', 'excerpt', 'bodyHtml', 'seoTitle', 'seoDescription', 'focusKeyword', 'categoryIds', 'coverUlid', 'coverAlt', 'shareUlid', 'parentUlid', 'pageOrder', 'pageKind', 'pageFrame', 'scheduleAt', 'statusTo', 'templateKey', 'displayDate', 'tags', 'expiresAt', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'legalNumber', 'legalIssued', 'legalEffective', 'legalIssuer', 'legalValidity', 'legalFiles'];
 
     /** Which entry is being edited — server-resolved (mount/persist); never client-set. */
     #[Locked]
@@ -836,6 +840,7 @@ final class Editor extends Component
                 $this->presetParent($parent ?? request()->query('parent'));
                 $this->placePageOrder($this->parentUlid === null ? null : $this->findPage($this->parentUlid)?->id);
                 $this->loadPageKind(null);
+                $this->loadPageFrame(null);
                 // «Thêm trang pháp lý» of a list at its plan's number of pages (?kind=legal)
                 if (request()->query('kind') === PageKind::Legal->value && ! $this->sharedLocked()) {
                     $this->pageKind = PageKind::Legal->value;
@@ -938,6 +943,8 @@ final class Editor extends Component
             // the kind the pending change holds, else the website's
             $held = $change?->content['shared'] ?? [];
             $this->loadPageKind(array_key_exists('page_kind', $held) ? $held['page_kind'] : $entry->page_kind?->value);
+            // and the frame, in the meta the change holds
+            $this->loadPageFrame(array_key_exists('meta', $held) ? $held['meta'] : $entry->meta);
         }
         $this->loadSchedule($entry);
         $this->loadDates($entry);
@@ -2396,9 +2403,10 @@ final class Editor extends Component
      * blocks stay blocks. Returns the layout's version once put back, or null when refused (nothing
      * changes, the history stays). A refusal writes nothing into the form: the builder says why itself,
      * from the version it gets back (newer than the one it named: «Trang vừa thay đổi»; the same: the
-     * layout is not taken).
+     * layout is not taken). A page's step holds its «Khung trang» too ($frame, JSON), put back with the
+     * layout; a step without one leaves the frame as it is.
      */
-    public function restoreLayout(mixed $json, mixed $baseVersion): ?int
+    public function restoreLayout(mixed $json, mixed $baseVersion, mixed $frame = null): ?int
     {
         $this->authorizeEditing();
         $changedHere = $this->layoutPrintIn !== null && $this->layoutPrint() !== $this->layoutPrintIn;
@@ -2411,6 +2419,7 @@ final class Editor extends Component
         }
 
         $this->showUpgradeAgain();
+        $this->restoreFrame($frame);
         $wasProse = $this->prose;
         $wasBlank = $wasProse && EntryProseBody::isBlank($this->bodyHtml);
         $layout = $this->normalizeBlocks($stored);
@@ -3862,6 +3871,8 @@ final class Editor extends Component
             'pageKinds' => $this->type === 'page' && $this->pageKind !== ''
                 ? array_map(static fn (string $value): array => ['value' => $value, 'label' => PageKindNames::labelOfValue($value), 'tpl' => PageKindNames::templateOfValue($value)], $this->kindChoices())
                 : [],
+            'framePicker' => $this->framePicker(),
+            'frameCard' => $this->frameCard(),
             'userUlid' => $this->user()->ulid,
             'listUrl' => route('admin.entries.index', $this->sectionKey !== null ? ['section' => $this->sectionKey] : []),
             'note' => $this->saveNote(),
@@ -3993,7 +4004,7 @@ final class Editor extends Component
         $preset = $this->ulid === null ? $this->parentLoaded : null;
         $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'productQuery', 'productOpen', 'entryQuery', 'entryOpen', 'openBlock',
             'transitionNote', 'assignTo', 'showImagePicker', 'blockImagePickerPath', 'coverToast', 'coverUndo', 'stale', 'overwrite',
-            'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'kindHome', 'pageKind', 'pageKindLoaded', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
+            'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'kindHome', 'pageKind', 'pageKindLoaded', 'pageFrame', 'pageFrameLoaded', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
         $this->mount($this->ulid, $this->sectionKey, $this->locale, $preset);
     }
 
@@ -4092,6 +4103,7 @@ final class Editor extends Component
                 $this->pageKind = $kind->value;
             }
         }
+        $this->restoreFrame($kept['pageFrame'] ?? null);
         if ($this->type === 'post') {
             $this->restoreKeptJob($kept);
         }
@@ -4175,6 +4187,8 @@ final class Editor extends Component
             // after it, as a later field: a form opened before «Loại trang» holds a print without it (see save());
             // a plain page as none, whichever way it is stored
             'kind' => md5((string) PageKind::stored($kind)?->value),
+            // after it, as a later field: a form opened before «Khung trang» holds a print without it (see save())
+            'frame' => md5((string) json_encode(PageFrame::stored(PageFrame::ofMeta($meta)))),
         ];
     }
 
@@ -4234,13 +4248,14 @@ final class Editor extends Component
      */
     private function printAsRead(array $print, array $stored): array
     {
-        // a form opened before «Mẫu hiển thị», «Ngày đăng hiện trên bài», «Thông tin tuyển dụng», «Từ khóa muốn lên top», «Ảnh chia sẻ» and «Loại trang» could not change them: read as stored
-        $later = array_intersect_key($stored, ['template' => true, 'display_date' => true, 'job' => true, 'focus_keyword' => true, 'share' => true, 'kind' => true]);
+        // a form opened before «Mẫu hiển thị», «Ngày đăng hiện trên bài», «Thông tin tuyển dụng», «Từ khóa muốn lên top», «Ảnh chia sẻ», «Loại trang» and «Khung trang» could not change them: read as stored
+        $later = array_intersect_key($stored, ['template' => true, 'display_date' => true, 'job' => true, 'focus_keyword' => true, 'share' => true, 'kind' => true, 'frame' => true]);
         // a form opened before «Mô tả ảnh» existed read it as empty (and so did a question it asked then)
         $print += ['cover_alt' => md5('')] + $later;
-        // «Ảnh chia sẻ» is locked outside the default language: no save here writes it, so there is nothing to ask about
+        // «Ảnh chia sẻ», «Loại trang» and «Khung trang» are locked outside the default language: no save here
+        // writes them, so there is nothing to ask about
         if ($this->sharedLocked()) {
-            $print['share'] = $stored['share'];
+            $print = array_replace($print, array_intersect_key($stored, ['share' => true, 'kind' => true, 'frame' => true]));
         }
 
         // in the stored print's order, so a field read as stored above compares as the same print
@@ -4406,6 +4421,7 @@ final class Editor extends Component
             // a page's layout follows its kind: the kind is the row
             'template' => $this->type === 'page' ? null : [__('entries.rev.f_tpl'), $this->templateName($this->formTemplate($entry->template_override)), $this->templateName($entry->template_override)],
             'kind' => $this->type === 'page' ? [__('entries.ed.kind_label'), PageKindNames::labelOfValue($this->pageKind), PageKindNames::labelOfValue($this->kindShown($entry->page_kind))] : null,
+            'frame' => $this->pageFrame !== [] ? [__('entries.fr.title'), PageFrameNames::summary(PageFrame::read($this->pageFrame)), PageFrameNames::summary(PageFrame::ofMeta($entry->meta, $this->kindHome))] : null,
             'display_date' => [__('entries.ed.pd_label', ['doc' => $this->docNoun()]), $this->dayName($this->displayDate), $this->dayName(DisplayDate::of($entry->meta))],
             'job' => [__('entries.ed.job_card'), $this->jobSummary(), $this->jobSummaryOf($entry->meta)],
         ];
@@ -6272,6 +6288,7 @@ final class Editor extends Component
             $this->frameRights($entry);
         }
         $this->kindSaved();
+        $this->frameSaved();
         $this->saved = $this->tracked();
         $this->countLegalWaiting();
         // saved from the editor: a version AI made is no longer «AI vừa dịch — chưa kiểm»
@@ -6331,6 +6348,8 @@ final class Editor extends Component
             $entry->page_kind = $kind;
             $entry->template_override = PageKind::templateOf($kind);
         }
+        // «Khung trang»: every language's too, in the meta, every other key left as it is
+        $meta = $this->frameInto(Cast::arr($meta));
         // «Thông tin tuyển dụng»: this language's words, every language's boxes and deadline
         /** @var array<string, mixed> $meta */
         $meta = $this->jobMeta(Cast::arr($meta));
@@ -6475,6 +6494,7 @@ final class Editor extends Component
             EntryAiTranslation::forget($entry->ulid, $this->locale);
         }
         $this->kindSaved();
+        $this->frameSaved();
         $this->resetSave();
 
         return $entry;

@@ -650,6 +650,10 @@ it('writes the name of the address before it in the footer, «Trụ sở chính�
     // spaces and signs nobody sees, which a content pack can store, are no name
     app(Tenancy::class)->enter($siteId, fn () => SiteProfileTranslation::query()->where('locale', 'vi')->update(['address_label' => " \u{00A0}\u{200B}\u{FEFF} "]));
     expect($footer())->toContain('<span>Trụ sở chính: Số 1 Đường Thử, TP Hà Nội</span>');
+
+    // a sign too new to be known here is still one a visitor may see
+    app(Tenancy::class)->enter($siteId, fn () => SiteProfileTranslation::query()->where('locale', 'vi')->update(['address_label' => "\u{1FAEA}"]));
+    expect($footer())->toContain("<span>\u{1FAEA}: Số 1 Đường Thử, TP Hà Nội</span>");
 });
 
 it('picks setting texts in the page language, falling back to the default language', function (): void {

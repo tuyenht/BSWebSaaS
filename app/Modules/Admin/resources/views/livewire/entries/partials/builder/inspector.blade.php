@@ -2,12 +2,12 @@
      and its form — the same fields and «Trình bày» as the form under its row in the editor
      (builder/block-form, ids prefixed `pb-`, no «Lên» / «Xuống»: the rows move blocks), its fields in
      board 27's foldable groups (FieldGroups, the same groups in the phone drawer); a shared block
-     says what it is and opens in the block library. With nothing chosen: where the website's colours
+     says what it is and opens in the block library. With nothing chosen: «Khung trang» of a page, where the website's colours
      and type are set (for a member who may change them), «Trang này» and how to choose a block. Every
      block's form is drawn while the builder is open ($builderOpen: never for an editor that does not
      open it) and only the chosen one shown, so choosing needs no round trip. A drawer at 1023px and
      below. Takes $builder, $builderOpen, $blocks, $kinds, $schemas, $looks, $blockImageUrls,
-     $refs, $prose and $localeLabel. --}}
+     $refs, $prose, $frameCard, $sharedLock, $sharedWhy and $localeLabel. --}}
 @php
     $idp = 'pb-';
     $moves = false;
@@ -78,6 +78,9 @@
     @endif
 
     <div class="pb-sc p-[15px]" x-show="sel === null">
+        @if ($frameCard !== null)
+            @include('admin::livewire.entries.partials.builder.frame-card')
+        @endif
         @if ($builder['theme'])
             <section class="pb-card" aria-labelledby="pb-theme-h">
                 <h2 class="pb-card__h" id="pb-theme-h"><x-bs-admin::icon name="ri-palette" class="size-[calc(1rem+var(--user-text-boost)*0.5)] text-primary-text" />{{ __('entries.pb.theme_title') }}</h2>

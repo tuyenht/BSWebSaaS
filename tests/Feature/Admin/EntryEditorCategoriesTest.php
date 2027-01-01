@@ -717,7 +717,7 @@ it('holds the categories in order and the fields added later (cover words, look,
         $form = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid])
             ->assertSet('coverAlt', 'Thợ đứng máy')->assertSet('categoryIds', [$notices->id, $events->id]);
         $print = $form->get('storedPrint');
-        expect(array_slice(array_keys($print), -8))->toBe(['category', 'cover_alt', 'template', 'display_date', 'job', 'focus_keyword', 'share', 'kind'])
+        expect(array_slice(array_keys($print), -9))->toBe(['category', 'cover_alt', 'template', 'display_date', 'job', 'focus_keyword', 'share', 'kind', 'frame'])
             ->and($print['category'])->toBe($notices->id.','.$events->id);
         expect($form->viewData('changes'))->toBe(0);
 

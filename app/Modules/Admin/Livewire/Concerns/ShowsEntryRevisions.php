@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\Entries\EntryBodyLines;
+use App\Modules\Admin\Support\Entries\PageFrameNames;
 use App\Modules\Admin\Support\Entries\PageKindNames;
 use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\Locales;
@@ -28,6 +29,7 @@ use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Rendering\PageFrame;
 use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -426,6 +428,10 @@ trait ShowsEntryRevisions
             $entry->type !== 'page' ? ['entries.rev.f_tpl', $this->revisionTemplate($snap['template_override'] ?? null), $this->revisionTemplate($this->formTemplate($entry->template_override)), true] : null,
             $entry->type === 'page' && array_key_exists('page_kind', $snap) && $this->pageKind !== ''
                 ? ['entries.rev.f_kind', PageKindNames::labelOfValue($this->kindShown(is_string($snap['page_kind']) ? PageKind::tryFrom($snap['page_kind']) : null)), PageKindNames::labelOfValue($this->pageKind), true]
+                : null,
+            // «Khung trang», in the version's meta: none there is the website's own
+            $entry->type === 'page' && $this->pageFrame !== []
+                ? ['entries.fr.title', PageFrameNames::summary(PageFrame::ofMeta($snap['meta'] ?? null, $this->kindHome)), PageFrameNames::summary(PageFrame::read($this->pageFrame)), true]
                 : null,
             // a post's shown publish day (empty in a version: the real day), set in the website's default
             // language only: another language's version leaves it as it is (JobFacts::restored)

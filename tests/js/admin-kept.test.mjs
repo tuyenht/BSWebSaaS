@@ -117,3 +117,11 @@ test('the expired page\'s time (admin-kept-keys.js when) reads exactly as the ed
     }
     assert.equal(shared.when.toString(), kept.when.toString());
 });
+
+test('keeps a page\'s «Khung trang» only when this form changed it', () => {
+    const frame = { head: 'mini', foot: 'site', toc: false, side: 'none', side_from: 'group' };
+    const text = JSON.stringify(frame);
+    assert.equal('pageFrame' in kept.valuesOf({ pageFrame: frame, saved: { pageFrame: text } }), false);
+    assert.deepEqual(kept.valuesOf({ pageFrame: { ...frame, head: 'none' }, saved: { pageFrame: text } }).pageFrame, { ...frame, head: 'none' });
+    assert.equal('pageFrame' in kept.valuesOf({ pageFrame: [], saved: { pageFrame: '[]' } }), false);
+});
