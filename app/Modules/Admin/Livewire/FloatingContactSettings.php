@@ -878,6 +878,29 @@ final class FloatingContactSettings extends Component
         return $this->stored();
     }
 
+    /** @return array<string, list<string>> */
+    protected function storedFields(): array
+    {
+        return [
+            'enabled' => ['enabled'],
+            'theme' => ['theme', 'loadedTheme'],
+            'position' => ['position'],
+            'offset_x' => ['offsetX'],
+            'offset_y' => ['offsetY'],
+            'layout' => ['layout', 'loadedLayout'],
+            'dial' => ['dial'],
+            'bar_tone' => ['barTone'],
+            'track' => ['track'],
+            'buy' => ['buyOn', 'buyColor'],
+        ];
+    }
+
+    protected function loadStored(): void
+    {
+        $this->load(app(SettingsRepository::class)->get('storefront', 'floating_contact'));
+        $this->rememberSaved();
+    }
+
     protected function settingsSection(): string
     {
         return 'floating_contact';

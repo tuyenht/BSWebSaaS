@@ -1599,6 +1599,34 @@ final class AdvancedSettings extends Component
         ];
     }
 
+    /** @return array<string, list<string>> */
+    protected function storedFields(): array
+    {
+        $fields = [
+            'on' => ['maintenanceOn', 'savedOn'],
+            'reopen' => ['reopenDate', 'reopenTime', 'savedReopen'],
+            'addresses' => ['addresses', 'loadedAddresses'],
+            'code.on' => ['codeOn', 'codeRunning', 'codeAcknowledged'],
+            'ip.on' => ['ipOn', 'ipSavedOn'],
+            'legal.policy' => ['policyPage'],
+            'legal.terms' => ['termsPage'],
+            'idle.minutes' => ['idle', 'idleExempt'],
+            'authenticator.on' => ['authenticatorOn', 'authenticatorSavedOn'],
+            'support.on' => ['supportOn', 'supportSavedOn'],
+            'passkey.on' => ['passkeyOn', 'passkeySavedOn'],
+        ];
+        foreach (SiteEmbedCode::SLOTS as $slot) {
+            $fields['code.'.$slot] = ['code.'.$slot];
+        }
+
+        return $fields;
+    }
+
+    protected function loadStored(): void
+    {
+        $this->load();
+    }
+
     private function load(): void
     {
         $rows = self::rows()->get(['id', 'group_name', 'key', 'value', 'updated_at', 'updated_by']);
