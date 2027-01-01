@@ -14,6 +14,9 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\CategoryChange;
 use App\Modules\Cms\Routing\CategoryRelinker;
 use App\Modules\Cms\Routing\RouteSync;
+use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\LegalDocumentFiles;
+use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -29,6 +32,13 @@ use Illuminate\Support\Facades\DB;
  * The templates are set to exactly what the data says (null = the theme's default layout); the
  * description and Google title/description change per language like the names, and the picture
  * only when the data names one (TaxonomyData).
+ *
+ * A post being published or re-filed at that moment is in no list this could read, and may have taken its address from
+ * the old slug. So a new slug of a post category, where the address of a post holds a category, waits for these posts
+ * and keeps the next ones waiting until its transaction ends (LegalDocumentPublication::changeSections). Any other save
+ * waits for none: a slug that stays, a new one where no address holds a category, a product category. The locks are
+ * those of a move, in its order (MoveTaxonomy): the tree; the live posts of the branch, then their document files; the
+ * sections; the category's rows and the addresses. The posts to re-address are read after the wait.
  *
  * Who may manage categories (`taxonomies.manage`) is checked through TaxonomyPolicy for the person
  * signed in; a member limited to some
@@ -66,6 +76,13 @@ final readonly class UpdateTaxonomy
             $existing = $taxonomy->translations()->get()->keyBy('locale')->all();
             $translations = $this->translations($data, $existing, $this->siteLocales->enabled(), $taxonomy->id);
 
+            $branch = $this->givesNewSlug($existing, $translations) ? array_keys(TaxonomyTree::branchOf($taxonomy->id)) : [];
+            if ($branch !== [] && $taxonomy->vocabulary === CategoryScopes::POSTS
+                && $this->relinker->resyncs('entry_taxonomies', CategoryChange::Renamed)) {
+                LegalDocumentFiles::holdPublished($branch, everyPost: true);
+                LegalDocumentPublication::changeSections();
+            }
+
             $changed = $this->saveTranslations($taxonomy, $translations, $this->routes);
             $taxonomy->forceFill([
                 'list_template' => $listTemplate,
@@ -76,7 +93,7 @@ final readonly class UpdateTaxonomy
             try {
                 $routesMoved = $changed === []
                     ? 0
-                    : $this->relinker->relink(array_keys(TaxonomyTree::branchOf($taxonomy->id)), CategoryChange::Renamed);
+                    : $this->relinker->relink($branch, CategoryChange::Renamed);
             } catch (RouteConflictException) {
                 throw new TaxonomyChangeRejectedException('path_taken');
             }
@@ -89,6 +106,24 @@ final readonly class UpdateTaxonomy
 
             return $taxonomy;
         });
+    }
+
+    /**
+     * Whether the save gives the category another slug in some language, its first one there too: what
+     * saveTranslations() then reports as changed, asked before it writes.
+     *
+     * @param  array<string, TaxonomyTranslation>  $existing
+     * @param  array<string, array{name: string, slug: string, description?: string|null, seo_title?: string|null, seo_description?: string|null, card_label?: string|null}>  $translations
+     */
+    private function givesNewSlug(array $existing, array $translations): bool
+    {
+        foreach ($translations as $locale => $translation) {
+            if (($existing[$locale] ?? null)?->slug !== $translation['slug']) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

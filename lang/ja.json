@@ -873,6 +873,7 @@
     "import.batch_too_big": "一度に取り込めるのは最大 :max 件です。何回かに分けてください。",
     "import.host_invalid": "以前のウェブサイトのドメイン名が正しくありません。例：company.com",
     "import.trial_notice": "これは試しの実行です。ウェブサイトには何も保存されていません。",
+    "import.trial_conflict": "他のユーザーが同時にカテゴリーを変更しているため、この項目を試せませんでした。もう一度お試しください。",
     "import.address_invalid": "以前のページのアドレスが正しくありません。http:// または https:// で始まる完全なアドレスが必要です。",
     "import.address_unreadable": "この行のアドレスは読み取れないか、長すぎます。確認してください。",
     "import.already_here": "この項目は以前に取り込まれているため、スキップしました。",
