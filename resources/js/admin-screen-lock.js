@@ -538,11 +538,6 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
 
                 return;
             }
-            if (navigator.onLine === false) {
-                this.say('offline');
-
-                return;
-            }
             const at = covers;
             const given = Date.now();
             const before = lastUnlock();
@@ -626,7 +621,8 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
                     window.location.reload();
                 }
             } else {
-                this.say('failed');
+                // only words: the browser may say "offline" on a machine that is connected, so the unlock was sent all the same
+                this.say(status === 0 && navigator.onLine === false ? 'offline' : 'failed');
             }
         },
 

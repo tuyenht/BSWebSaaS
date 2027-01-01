@@ -880,8 +880,12 @@ test('says what is wrong: empty, wrong, too often, offline, and what the server 
     assert.deepEqual(sent.at(-1).body, { member: 'm1', way: 'code', value: '123456' });
     assert.equal(box.message, 'code!');
     online = false;
+    answer = () => { throw new TypeError('no answer'); };
     await box.unlock();
     assert.equal(box.message, 'offline');
+    answer = () => json({ result: 'wrong' });
+    await box.unlock();
+    assert.equal(box.message, 'code!', 'the browser says offline, the server answers: the unlock was sent');
     online = true;
     answer = () => new Response('<h1>fault</h1>', { status: 500 });
     await box.unlock();

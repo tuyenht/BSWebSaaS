@@ -1,0 +1,128 @@
+// Whether the server can be reached (resources/js/admin-online.js): the browser's word is checked with a request, a
+// single miss is not enough, and a lost line is asked after until it answers.
+// `node --test tests/js/admin-online.test.mjs`.
+import assert from 'node:assert/strict';
+import { afterEach, mock, test } from 'node:test';
+import { JSDOM } from 'jsdom';
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://a.test/admin', pretendToBeVisual: true });
+globalThis.window = dom.window;
+globalThis.document = dom.window.document;
+globalThis.CustomEvent = dom.window.CustomEvent;
+let hidden = false;
+Object.defineProperty(document, 'hidden', { get: () => hidden, configurable: true });
+Object.defineProperty(window.navigator, 'onLine', { get: () => false, configurable: true });
+Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
+
+let asked = [];
+let up = true;
+globalThis.fetch = async (url, init) => {
+    asked.push(init);
+    if (!up) {
+        throw new TypeError('Failed to fetch');
+    }
+
+    return { ok: false, status: 404 };
+};
+const heard = [];
+['bs-net-off', 'bs-net-on'].forEach((type) => window.addEventListener(type, () => heard.push(type)));
+
+const { AGAIN_MS, askNet, netLost, netOff, netReached, SURE_MS } = await import('../../resources/js/admin-online.js');
+const atStart = { asked: asked.length, off: netOff() };
+
+const settle = async () => {
+    for (let i = 0; i < 12; i++) {
+        await Promise.resolve();
+    }
+};
+const say = (type, on = window) => on.dispatchEvent(new window.Event(type));
+function clock(t) {
+    window.setTimeout = (...args) => setTimeout(...args);
+    window.clearTimeout = (id) => clearTimeout(id);
+    mock.timers.enable({ apis: ['setTimeout'] });
+    t.after(() => mock.timers.reset());
+
+    return async (ms) => {
+        mock.timers.tick(ms);
+        await settle();
+    };
+}
+afterEach(() => {
+    up = true;
+    hidden = false;
+    netReached();
+    asked = [];
+    heard.length = 0;
+});
+
+test('a page opened while the browser says offline asks the server, and believes its answer', async () => {
+    await settle();
+    assert.deepEqual(atStart, { asked: 1, off: false });
+    assert.equal(window.bsNetOff(), false);
+    assert.deepEqual(heard, []);
+});
+
+test('asking carries no cookie and no saved answer, and «not found» is an answer', async () => {
+    assert.equal(await askNet(), true);
+    const { method, credentials, cache } = asked[0];
+    assert.deepEqual({ method, credentials, cache }, { method: 'HEAD', credentials: 'omit', cache: 'no-store' });
+});
+
+test('one miss is not enough: a second question follows before anything is said', async (t) => {
+    const after = clock(t);
+    up = false;
+    say('offline');
+    await settle();
+    assert.deepEqual([asked.length, netOff()], [1, false]);
+    up = true;
+    await after(SURE_MS);
+    assert.deepEqual([asked.length, netOff(), heard], [2, false, []]);
+});
+
+test('a lost line is asked after less and less often, and comes back by itself without a word from the browser', async (t) => {
+    const after = clock(t);
+    up = false;
+    say('offline');
+    await settle();
+    await after(SURE_MS);
+    assert.deepEqual([netOff(), heard], [true, ['bs-net-off']]);
+    for (const ms of [...AGAIN_MS, AGAIN_MS.at(-1)]) {
+        const before = asked.length;
+        await after(ms - 1);
+        assert.equal(asked.length, before);
+        await after(1);
+        assert.equal(asked.length, before + 1);
+    }
+    up = true;
+    await after(AGAIN_MS.at(-1));
+    assert.deepEqual([netOff(), heard], [false, ['bs-net-off', 'bs-net-on']]);
+    const done = asked.length;
+    await after(120_000);
+    assert.equal(asked.length, done, 'nothing more is asked once the line is back');
+});
+
+test('coming back to the page asks at once while the line is lost, and never otherwise', async (t) => {
+    clock(t);
+    say('visibilitychange', document);
+    say('online');
+    assert.equal(asked.length, 0);
+    netLost();
+    hidden = true;
+    say('visibilitychange', document);
+    assert.equal(asked.length, 0);
+    hidden = false;
+    say('visibilitychange', document);
+    await settle();
+    assert.deepEqual([asked.length, netOff()], [1, false]);
+});
+
+test('an answer heard elsewhere wins over a question still on its way', async (t) => {
+    const after = clock(t);
+    up = false;
+    const question = askNet();
+    await settle();
+    netReached();
+    await after(SURE_MS);
+    assert.equal(await question, null);
+    assert.equal(netOff(), false);
+});

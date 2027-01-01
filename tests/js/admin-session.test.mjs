@@ -20,6 +20,7 @@ globalThis.localStorage = dom.window.localStorage;
 globalThis.sessionStorage = dom.window.sessionStorage;
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
 
+const { netOff, netReached, SURE_MS } = await import('../../resources/js/admin-online.js');
 const { sessionGuard, takeFormToken, takeWiped, WIPED_KEY, EXIT_WAIT_MS } = await import('../../resources/js/admin-session.js');
 
 const store = window.localStorage;
@@ -27,7 +28,11 @@ const KEPT = 'bs-entry-kept:m1:e1:vi';
 
 // Every guard a test made: its clock stops after the test (the end giving way starts it again).
 const made = [];
+// The line itself: an answer, or no network.
+let line = () => answer();
 afterEach(() => {
+    line = () => answer();
+    netReached();
     made.splice(0).forEach((g) => {
         window.clearInterval(g._timer);
         g.destroy?.();
@@ -59,6 +64,9 @@ function guard({ answers = {}, words = {} } = {}) {
     const log = { fetch: [], tokens: [], inits: [], submit: 0, went: [], replaced: [] };
     const server = { [STATE]: SIGNED_OUT, [LOGOUT]: SIGNED_OFF_REDIRECT, ...answers };
     window.fetch = globalThis.fetch = async (url, init) => {
+        if (init?.method === 'HEAD') { // whether the line is there (admin-online.js), no request of the dialog's own
+            return line();
+        }
         log.fetch.push({ url, method: init?.method });
         log.tokens.push(init?.headers?.['X-CSRF-TOKEN'] ?? null);
         log.inits.push(init);
@@ -169,7 +177,7 @@ test('«Xoá và thoát» over a session still signed in (renewed by a request t
     assert.equal(window.sessionStorage.getItem(WIPED_KEY), '1');
 });
 
-test('«Xoá và thoát» when the server cannot say (no network, a fault, a strange answer): nothing cleared, no sign-out, nowhere to go; the dialog stays on its step with the lost-connection line', async () => {
+test('«Xoá và thoát» when the server cannot say (no network, a fault, a strange answer): nothing cleared, no sign-out, nowhere to go; the dialog stays on its step', async () => {
     const failures = {
         network: () => {
             throw new TypeError('Failed to fetch');
@@ -194,7 +202,7 @@ test('«Xoá và thoát» when the server cannot say (no network, a fault, a str
         assert.deepEqual(log.went, [], name);
         assert.equal(window.sessionStorage.getItem(WIPED_KEY), null, name);
         assert.equal(g.open && g.ended && g.asking, true, name);
-        assert.equal(g.net, 'off', name);
+        assert.equal(g.net, 'none', `${name}: the line is there, so no strip says it is lost`);
     }
 });
 
@@ -212,7 +220,7 @@ test('«Xoá và thoát» whose sign-out does not go through stays, and trying a
         await g.wipe();
         assert.equal(store.getItem(KEPT), '{}');
         assert.deepEqual(log.went, []);
-        assert.equal(g.net, 'off');
+        assert.equal(g.net, 'none');
         assert.equal(g.asking, true);
         // the session ended meanwhile: the second try leaves with no sign-out request
         state = SIGNED_OUT;
@@ -278,7 +286,7 @@ test('«Xoá và thoát» whose question hangs gives up after EXIT_WAIT_MS: noth
         assert.equal(log.fetch.length, 1);
         await waiting;
         assert.equal(EXIT_WAIT_MS, 8000);
-        assert.deepEqual(timers.asked, [8000]);
+        assert.deepEqual(timers.asked, [8000, 8000]); // the last one asks for the line
         assert.ok(log.inits[0].signal instanceof AbortSignal);
         assert.deepEqual(log.fetch.map((f) => f.url), [STATE]);
         assert.equal(store.getItem(KEPT), '{}');
@@ -305,7 +313,7 @@ test('«Xoá và thoát» whose sign-out hangs gives up after EXIT_WAIT_MS: noth
         ended(g);
         g.secondary();
         await g.wipe();
-        assert.deepEqual(timers.asked, [8000, 8000]);
+        assert.deepEqual(timers.asked, [8000, 8000, 8000]); // the last one asks for the line
         assert.ok(log.inits[1].signal instanceof AbortSignal);
         assert.deepEqual(log.fetch.map((f) => f.url), [STATE, LOGOUT]);
         assert.equal(store.getItem(KEPT), '{}');
@@ -389,7 +397,7 @@ test('a sign-out answered by a redirect while the server still says signed in is
     assert.deepEqual(log.went, []);
     assert.equal(window.sessionStorage.getItem(WIPED_KEY), null);
     assert.equal(g.open && g.ended && g.asking, true);
-    assert.equal(g.net, 'off');
+    assert.equal(g.net, 'none');
     assert.equal(g.exitFailed, true);
     assert.deepEqual(said, []);
 });
@@ -975,4 +983,58 @@ test('the dialog takes the focus with the builder’s own call where there is on
     } finally {
         globalThis.bsTake = bsTake;
     }
+});
+
+// The strip, on a guard that listens as in the page (Alpine calls init()).
+function strip() {
+    const { g } = guard({ words: { back: 'back', still: 'still' } });
+    g.init();
+    return g;
+}
+const NO_LINE = () => {
+    throw new TypeError('Failed to fetch');
+};
+const browserSays = (type) => window.dispatchEvent(new window.Event(type));
+const wait = (ms) => new Promise((go) => setTimeout(go, ms));
+
+test('the browser says «offline» while the server answers: no strip, neither on the open page nor on the next one', async () => {
+    const g = strip();
+    browserSays('offline');
+    await wait(20);
+    assert.equal(g.net, 'none');
+    Object.defineProperty(window.navigator, 'onLine', { get: () => false, configurable: true });
+    try {
+        assert.equal(strip().net, 'none', 'a page opened with the browser still saying offline');
+    } finally {
+        delete window.navigator.onLine;
+    }
+});
+
+test('the line is lost: the strip, «Kiểm tra lại» says it still is, and the next answer of any request takes it down', async () => {
+    const g = strip();
+    line = NO_LINE;
+    browserSays('offline');
+    await wait(SURE_MS + 100);
+    assert.equal(g.net, 'off');
+    assert.equal(strip().net, 'off', 'the next page says so too');
+    await g.recheck();
+    assert.deepEqual([g.net, g.live], ['off', 'still']);
+    window.bsSessionTouch({ status: 500 });
+    assert.deepEqual([g.net, g.live], ['ok', 'back']);
+});
+
+test('«Kiểm tra lại» takes the strip down once the server answers, though the browser never says «online»', async () => {
+    const g = strip();
+    line = NO_LINE;
+    browserSays('offline');
+    await wait(SURE_MS + 100);
+    line = () => answer({ status: 404 });
+    await g.recheck();
+    assert.deepEqual([g.net, netOff()], ['ok', false]);
+});
+
+test('«Tiếp tục làm việc» without an answer puts the strip up at once, and it is asked after again', async () => {
+    const { g } = guard({ answers: { '/admin/session/ping': NO_LINE } });
+    await g.extend();
+    assert.deepEqual([g.net, netOff(), g.open], ['off', true, true]);
 });
