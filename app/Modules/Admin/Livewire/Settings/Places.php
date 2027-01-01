@@ -695,11 +695,14 @@ final class Places extends Component
             }
         }
         $this->places = $places;
+        $images = Cast::arr($this->loaded['images'] ?? null);
         foreach (array_keys($places) as $id) {
             if ($id !== $this->open && $this->untouched($id)) {
-                unset($this->places[$id], $this->images[$id], $this->loaded['places'][$id], $this->loaded['images'][$id]);
+                unset($this->places[$id], $this->images[$id], $given[$id], $images[$id]);
             }
         }
+        $this->loaded['places'] = $given;
+        $this->loaded['images'] = $images;
     }
 
     /** @param  array<string, mixed>  $row */

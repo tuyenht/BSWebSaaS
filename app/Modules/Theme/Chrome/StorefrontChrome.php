@@ -414,10 +414,10 @@ final class StorefrontChrome
             $items[$i] = $item;
         }
 
-        return $items;
+        return array_values($items);
     }
 
-    /** @phpstan-assert-if-true string $key */
+    /** @phpstan-assert-if-true =string $key */
     public static function isPlaceKey(mixed $key): bool
     {
         return is_string($key) && preg_match(self::BRANCH_KEY_PATTERN, $key) === 1 && ! in_array($key, self::RESERVED_PLACE_KEYS, true);
