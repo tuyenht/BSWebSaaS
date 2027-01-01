@@ -16,7 +16,7 @@
     <link rel="icon" href="/favicon.ico" sizes="any">
     @yield('head')
     @vite(['resources/css/app.css'])
-    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=26">
+    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=27">
     <style>
         html{font-size:14px}
         .auth-page [hidden]{display:none!important}
