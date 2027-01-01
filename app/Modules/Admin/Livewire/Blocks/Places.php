@@ -159,12 +159,12 @@ final class Places extends Component
                 }
                 $next = $this->merged($current, $picked);
                 if ($next === $current) {
-                    return null;
+                    return 'same';
                 }
-                if ($next === [] && $locale === app(SiteLocale::class)->default()) {
+                // no list of its own: another language then shows the main one's blocks again
+                if ($next === []) {
                     unset($value[$locale]);
                 } else {
-                    // an empty list too: without one the language would show the main one's blocks
                     $value[$locale] = ['blocks' => $next];
                 }
                 app(SetLayoutBlocks::class)->handle([$slot => $value === [] ? null : $value]);
@@ -190,7 +190,14 @@ final class Places extends Component
             return;
         }
         $this->closePick();
-        $this->toast(__('blocks.places.toast_saved', ['name' => __('blocks.slot.'.$slot), 'lang' => strtoupper($locale)]));
+        $words = ['name' => __('blocks.slot.'.$slot), 'lang' => strtoupper($locale)];
+        $default = app(SiteLocale::class)->default();
+        $follows = $locale !== $default && $this->listOf($this->stored()[$slot] ?? null, $locale) === null;
+        $this->toast(match (true) {
+            $refused === 'same' => __('blocks.places.toast_same', $words),
+            $follows => __('blocks.places.toast_follows', [...$words, 'main' => strtoupper($default)]),
+            default => __('blocks.places.toast_saved', $words),
+        });
     }
 
     public function closeToast(int $seq = 0): void

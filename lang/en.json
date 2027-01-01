@@ -6235,6 +6235,8 @@
     "blocks.places.option_draft": "Draft — visitors do not see it until published",
     "blocks.places.pick_note": "Blocks show in the order you choose them. Draft blocks are not shown to visitors yet.",
     "blocks.places.toast_saved": "Saved “:name” (:lang)",
+    "blocks.places.toast_same": "Nothing changed in :name (:lang).",
+    "blocks.places.toast_follows": ":name (:lang): now shows what the main language (:main) shows.",
     "blocks.places.err_slot": "This place or language can no longer be used. Reload the page and try again.",
     "blocks.places.err_stale": "The blocks here were just changed elsewhere — your choice was not saved. The list has been reloaded; open it again to choose.",
     "blocks.places.err_save": "Not saved. The website may be updating; try again in a moment.",

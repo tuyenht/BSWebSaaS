@@ -6235,6 +6235,8 @@
     "blocks.places.option_draft": "Nháp — khách chưa thấy cho tới khi xuất bản",
     "blocks.places.pick_note": "Khối hiện theo thứ tự chọn. Khối còn nháp chưa hiện với khách.",
     "blocks.places.toast_saved": "Đã lưu “:name” (:lang)",
+    "blocks.places.toast_same": "Không có gì thay đổi ở :name (:lang).",
+    "blocks.places.toast_follows": ":name (:lang): giờ hiện như ngôn ngữ chính (:main).",
     "blocks.places.err_slot": "Chỗ đặt hoặc ngôn ngữ này không còn dùng được. Tải lại trang rồi thử lại.",
     "blocks.places.err_stale": "Khối ở chỗ này vừa được đổi ở nơi khác — chưa lưu lựa chọn của bạn. Danh sách đã tải lại; mở lại để chọn.",
     "blocks.places.err_save": "Chưa lưu được. Có thể website đang được cập nhật; thử lại sau giây lát.",

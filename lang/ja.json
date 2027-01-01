@@ -6235,6 +6235,8 @@
     "blocks.places.option_draft": "下書き — 公開するまで訪問者には表示されません",
     "blocks.places.pick_note": "ブロックは選んだ順に表示されます。下書きのブロックは訪問者にはまだ表示されません。",
     "blocks.places.toast_saved": "「:name」(:lang) を保存しました",
+    "blocks.places.toast_same": ":name（:lang）に変更はありません。",
+    "blocks.places.toast_follows": ":name（:lang）：メイン言語（:main）と同じ表示になりました。",
     "blocks.places.err_slot": "この場所または言語は使えなくなりました。ページを再読み込みしてもう一度お試しください。",
     "blocks.places.err_stale": "この場所のブロックはほかの場所で変更されたばかりです — 選択は保存されていません。一覧を再読み込みしました。開き直して選んでください。",
     "blocks.places.err_save": "保存できませんでした。ウェブサイトの更新中の可能性があります。少ししてからもう一度お試しください。",

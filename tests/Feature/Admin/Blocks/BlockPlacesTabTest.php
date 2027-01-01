@@ -155,7 +155,8 @@ it('writes nothing when a language that follows the main one is saved as it was'
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         Livewire::actingAs($owner)->test(Places::class)->set('lang', 'en')
             ->assertSee(__('blocks.places.follows_main', ['lang' => 'VI']))
-            ->call('openPick', 'after_list')->assertSet('picked', [])->call('savePick')->assertSet('pickOpen', false);
+            ->call('openPick', 'after_list')->assertSet('picked', [])->call('savePick')->assertSet('pickOpen', false)
+            ->assertSet('toastMsg', __('blocks.places.toast_same', ['name' => __('blocks.slot.after_list'), 'lang' => 'EN']));
     });
     expect(placesStored())->toEqual($value);
 });
@@ -290,7 +291,7 @@ it('refuses a save over a list that changed since the dialog opened, and keeps t
         ->and(placesStored()['after_post']['en']['blocks'])->toEqual([placesRef($b)]);
 });
 
-it('shows nothing in a language whose blocks are all unticked, and says so', function (): void {
+it('follows the main language again once a language\'s blocks are all unticked, and says so', function (): void {
     placesEnglish();
     $owner = blockLibraryUser(1, 'owner');
     [$a, $b] = [placesBlock(1, 'a'), placesBlock(1, 'b')];
@@ -299,13 +300,12 @@ it('shows nothing in a language whose blocks are all unticked, and says so', fun
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         Livewire::actingAs($owner)->test(Places::class)->set('lang', 'en')
             ->call('openPick', 'after_post')->set('picked', [])->call('savePick')->assertSet('toastTone', 'success')
-            ->assertSee(__('blocks.places.left_empty', ['lang' => 'VI']))
-            ->assertDontSee(__('blocks.places.follows_main', ['lang' => 'VI']));
+            ->assertSet('toastMsg', __('blocks.places.toast_follows', ['name' => __('blocks.slot.after_post'), 'lang' => 'EN', 'main' => 'VI']))
+            ->assertSee(__('blocks.places.follows_main', ['lang' => 'VI']));
     });
-    expect(placesStored()['after_post'])->toEqual(['vi' => ['blocks' => [placesRef($a)]], 'en' => ['blocks' => []]]);
+    expect(placesStored()['after_post'])->toEqual(['vi' => ['blocks' => [placesRef($a)]]]);
     app(Tenancy::class)->enter(1, function () use ($a): void {
-        expect(app(LayoutSlotBlocks::class)->blocks('after_post', 'en'))->toBe([])
-            ->and(app(LayoutSlotBlocks::class)->blocks('after_post', 'vi'))->toEqual([placesRef($a)]);
+        expect(app(LayoutSlotBlocks::class)->blocks('after_post', 'en'))->toEqual([placesRef($a)]);
     });
 });
 
