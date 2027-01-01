@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Theme\Chrome\Rows\ChromeRows;
+use App\Modules\Theme\Chrome\Rows\RowOptions;
 use App\Modules\Theme\Chrome\Rows\RowsCheck;
 use App\Modules\Theme\Chrome\Rows\RowsFromToday;
 use App\Modules\Theme\Chrome\Rows\SiteFacts;
@@ -69,11 +70,17 @@ function todayCodes(array $rows): array
     return array_column($rows['changes'], 'code');
 }
 
-/** Whatever it was made from, it can be saved as it is and every change has a known code. */
+/** @return array<string, mixed> what was stored, by its place, of the changes of one code */
+function todayWas(array $rows, string $code): array
+{
+    return array_column(array_filter($rows['changes'], static fn (array $c): bool => $c['code'] === $code), 'was', 'at');
+}
+
+/** Whatever it was made from, its rows can be saved as they are and every change has a known code. */
 function todaySaveable(array $rows, string $default = 'vi'): void
 {
     expect(RowsCheck::header($rows['header'], $default))->toBe($rows['header'])
-        ->and(RowsCheck::footer($rows['footer'], $default))->toBe($rows['footer'])
+        ->and(RowsCheck::footer(array_diff_key($rows['footer'], ['columns_fallback' => true]), $default))->toBe(array_diff_key($rows['footer'], ['columns_fallback' => true]))
         ->and(RowsCheck::copyright(['copyright' => $rows['copyright'], 'credit' => $rows['credit']], $default, 2027))
         ->toBe(['copyright' => $rows['copyright'], 'credit' => $rows['credit']])
         ->and(array_diff(todayCodes($rows), array_keys(RowsFromToday::CHANGES)))->toBe([]);
@@ -94,24 +101,30 @@ it('writes the top bar item by item', function (array $item, array $expected, ar
         ->and(array_values(array_diff(todayCodes($rows), ['top_bar_colour', 'footer_menu_area'])))->toBe($changes);
 })->with([
     // follows the company
-    'the company phone' => [['kind' => 'phone', 'text' => '0911 222 333', 'value' => '0911222333'], ['phone'], []],
+    'the company phone' => [['kind' => 'phone', 'text' => '0911 222 333', 'value' => '0911222333'], ['phone'], ['top_bar_unused']],
     'the company email' => [['kind' => 'email', 'sync' => true], ['email'], []],
-    'the company address' => [['kind' => 'address', 'text' => 'Chỗ cũ'], ['address'], []],
+    'the company address' => [['kind' => 'address', 'text' => 'Chỗ cũ'], ['address'], ['top_bar_unused']],
+    'the words of the company itself' => [['kind' => 'phone', 'text' => '0900 000 001', 'value' => '0900000001'], ['phone'], []],
+    'a mailbox kept beside the company one' => [['kind' => 'email', 'sync' => true, 'value' => 'kho@example.com'], ['email'], ['top_bar_unused']],
+    'a number with a name kept beside the same one' => [['kind' => 'phone', 'sync' => true, 'value' => '0900 000 001 (anh Nam)'], ['phone'], ['top_bar_unused']],
+    'an address of a page kept with a phone number' => [['kind' => 'phone', 'sync' => true, 'url' => '/lien-he'], ['phone'], ['top_bar_unused']],
     'taken from a company that has none yet' => [['kind' => 'phone', 'sync' => true], ['phone'], [], ['company' => []]],
     // words of its own
     'a label before the number' => [['kind' => 'phone', 'text' => ['vi' => 'Gọi: 0911 222 333', 'en' => 'Call: 0911 222 333']], ['link(Gọi: 0900 000 001|Call: 0900 000 001)>tel'], ['top_bar_fixed']],
     'words without a number' => [['kind' => 'phone', 'text' => 'Gọi tư vấn', 'sync' => true], ['link(Gọi tư vấn)>tel'], []],
+    'words without a number, and a number it does not call' => [['kind' => 'phone', 'text' => 'Gọi tư vấn', 'value' => '0911222333'], ['link(Gọi tư vấn)>tel'], ['top_bar_unused']],
     'a number of its own' => [['kind' => 'phone', 'text' => 'Kho: 0911 222 333', 'value' => '0911 222 333', 'sync' => false], ['link(Kho: 0911 222 333)>tel 0911 222 333'], []],
     'a mailbox of its own' => [['kind' => 'email', 'text' => 'Viết cho kho', 'value' => 'kho@example.com', 'sync' => false], ['link(Viết cho kho)>mail kho@example.com'], []],
     'its own number while the company has none' => [['kind' => 'phone', 'text' => '0911 222 333', 'value' => '0911222333'], ['link(0911 222 333)>tel 0911222333'], ['top_bar_fixed'], ['company' => []]],
-    'a number only the old bar can dial' => [['kind' => 'phone', 'text' => 'Tổng đài 1022', 'value' => '1022', 'sync' => false], ['text(Tổng đài 1022)'], ['top_bar_no_call']],
-    'a number nobody can dial' => [['kind' => 'phone', 'text' => 'Hỏi bảo vệ', 'value' => 'x', 'sync' => false], ['text(Hỏi bảo vệ)'], []],
-    'an address of its own' => [['kind' => 'address', 'text' => ['vi' => 'Cổng sau', 'en' => 'Back gate'], 'sync' => false], ['text(Cổng sau|Back gate)'], []],
-    'a label before the address' => [['kind' => 'address', 'text' => 'Địa chỉ: chỗ cũ'], ['text(Địa chỉ: Số 1, Đường A|Địa chỉ: 1 A Street)'], ['top_bar_fixed']],
+    'a number only the old bar can dial' => [['kind' => 'phone', 'text' => 'Tổng đài 1022', 'value' => '1022', 'sync' => false], ['text(Tổng đài 1022)'], ['top_bar_no_call', 'top_bar_icon']],
+    'a number nobody can dial' => [['kind' => 'phone', 'text' => 'Hỏi bảo vệ', 'value' => 'x', 'sync' => false], ['text(Hỏi bảo vệ)'], ['top_bar_icon']],
+    'an address of its own' => [['kind' => 'address', 'text' => ['vi' => 'Cổng sau', 'en' => 'Back gate'], 'sync' => false], ['text(Cổng sau|Back gate)'], ['top_bar_icon']],
+    'a label before the address' => [['kind' => 'address', 'text' => 'Địa chỉ: chỗ cũ'], ['text(Địa chỉ: Số 1, Đường A|Địa chỉ: 1 A Street)'], ['top_bar_fixed', 'top_bar_icon']],
     // links
-    'a link to a page' => [['kind' => 'link', 'text' => 'Liên hệ', 'url' => '/lien-he'], ['link(Liên hệ)>page '.TODAY_PAGE], []],
-    'a link to an inside address that is no page' => [['kind' => 'link', 'text' => 'Sản phẩm', 'url' => '/sản-phẩm?a=1'], ['link(Sản phẩm)>url https://example.com/s%E1%BA%A3n-ph%E1%BA%A9m?a=1'], ['top_bar_address']],
-    'a link to another website' => [['kind' => 'link', 'text' => 'Tài liệu', 'url' => 'https://example.org/a'], ['link(Tài liệu)>url https://example.org/a'], []],
+    'a link to a page' => [['kind' => 'link', 'text' => 'Liên hệ', 'url' => '/lien-he'], ['link(Liên hệ)>page '.TODAY_PAGE], ['top_bar_icon']],
+    'a link to an inside address that is no page' => [['kind' => 'link', 'text' => 'Sản phẩm', 'url' => '/sản-phẩm?a=1'], ['link(Sản phẩm)>url https://example.com/s%E1%BA%A3n-ph%E1%BA%A9m?a=1'], ['top_bar_address', 'top_bar_icon']],
+    'an inside address of a website whose own ends in a slash' => [['kind' => 'link', 'text' => 'Sản phẩm', 'url' => '/san-pham'], ['link(Sản phẩm)>url https://example.com/san-pham'], ['top_bar_address', 'top_bar_icon'], ['address' => 'https://example.com/']],
+    'a link to another website' => [['kind' => 'link', 'text' => 'Tài liệu', 'url' => 'https://example.org/a'], ['link(Tài liệu)>url https://example.org/a'], ['top_bar_icon']],
     'an unsafe link' => [['kind' => 'link', 'text' => 'Xấu', 'url' => 'javascript:x'], [], ['top_bar_not_shown']],
     'an inside address of a website whose own is not known' => [['kind' => 'link', 'text' => 'Sản phẩm', 'url' => '/san-pham'], [], ['top_bar_left_out'], ['address' => '']],
     // screens
@@ -123,12 +136,32 @@ it('writes the top bar item by item', function (array $item, array $expected, ar
     'from md, and below it' => [['kind' => 'email', 'sync' => true, 'from' => 'md', 'phone_only_below' => 'md'], ['email'], []],
     // words no row can hold
     'words in the second language only' => [['kind' => 'address', 'text' => ['en' => 'Back gate'], 'sync' => false], [], ['top_bar_left_out']],
-    'words longer than a link may have' => [['kind' => 'phone', 'text' => str_repeat('dài ', 40), 'value' => '0911222333', 'sync' => false], [], ['top_bar_left_out']],
+    'words with marks and spaces nobody sees' => [['kind' => 'email', 'text' => ['vi' => "Viết\u{200F}  thư", 'en' => ' '], 'value' => 'kho@example.com', 'sync' => false], ['link(Viết thư)>mail kho@example.com'], ['words_tidied', 'words_tidied']],
+    'something that is no words' => [['kind' => 'email', 'sync' => true, 'text' => ['vi' => 5]], ['email'], ['not_words']],
+    'no text and no language' => [['kind' => 'email', 'sync' => true, 'text' => 7], ['email'], ['not_words']],
+    'words longer than a link may have' => [['kind' => 'phone', 'text' => trim(str_repeat('dài ', 40)), 'value' => '0911222333', 'sync' => false], [], ['top_bar_left_out']],
 ]);
 
 it('opens another website in the same tab, as the top bar does', function () {
     $rows = todayRows(todayBar(['kind' => 'link', 'text' => 'Tài liệu', 'url' => 'https://example.org/a']));
     expect($rows['header']['rows'][0]['cells'][0][0]['do']['blank'])->toBeFalse();
+});
+
+it('keeps the picture before a number and a mailbox, and names one that goes with what the item was', function () {
+    $link = ['kind' => 'link', 'text' => 'Liên hệ', 'url' => '/lien-he'];
+    $rows = todayRows(todayBar(
+        ['kind' => 'phone', 'text' => 'Kho', 'value' => '0911 222 333', 'sync' => false],
+        ['kind' => 'email', 'text' => 'Kho', 'value' => 'kho@example.com', 'sync' => false],
+        $link,
+    ));
+    expect(array_map(static fn (array $item): ?string => $item['ico'] ?? null, $rows['header']['rows'][0]['cells'][0]))->toBe(['phone', 'email', null])
+        ->and(todayWas($rows, 'top_bar_icon'))->toBe(['header.top_bar.items.2' => $link]);
+});
+
+it('takes the company information of the default language where a language has none', function () {
+    $rows = todayRows(todayBar(['kind' => 'address', 'text' => 'Địa chỉ: chỗ cũ']), ['about' => 'Mô tả.'], company: ['vi' => ['address' => 'Số 1', 'description' => 'Mô tả.']]);
+    expect(todayCells($rows['header']['rows'][0])[0])->toBe(['text(Địa chỉ: Số 1)'])
+        ->and(todayCells($rows['footer']['rows'][0])[0])->toBe(['logo', 'about', 'social']);
 });
 
 it('builds the four items shown today and names the ones after them', function () {
@@ -157,6 +190,7 @@ it('writes the rest of the header', function (array $header, array $with, array 
 
     todaySaveable($rows);
     expect(array_map(todayCells(...), $rows['header']['rows']))->toBe($expected['rows'])
+        ->and($rows['header']['phone_row']['bg'])->toBe('dark')
         ->and(todayCells($rows['header']['phone_row']))->toBe($expected['phone'])
         ->and(array_map(todayItem(...), $rows['header']['drawer']['items']))->toBe($expected['drawer'] ?? [])
         ->and(todayCodes($rows))->toBe($expected['changes'] ?? []);
@@ -196,12 +230,34 @@ it('writes the rest of the header', function (array $header, array $with, array 
     'no menu and no contact page' => [[], ['site' => todaySite(languages: ['vi'], contactPage: null), 'menus' => []], [
         'rows' => [[['logo'], [], ['search', 'phone']]], 'phone' => [['logo'], [], ['search', 'phone']], 'changes' => ['quote_button'],
     ]],
+    'no menu, no contact page and no number to call: no button today either' => [[], ['site' => todaySite(languages: ['vi'], contactPage: null), 'menus' => [], 'company' => []], [
+        'rows' => [[['logo'], [], ['search', 'phone']]], 'phone' => [['logo'], [], ['search', 'phone']],
+    ]],
+    'no menu and a button without words, which no row can hold' => [[], ['site' => todaySite(languages: ['vi']), 'menus' => [], 'company' => [], 'quote' => ['en' => 'Request a quote']], [
+        'rows' => [[['logo'], [], ['search', 'phone']]], 'phone' => [['logo'], [], ['search', 'phone']], 'changes' => ['quote_button'],
+    ]],
     'no menu: the text size stays in the top bar' => [['text_size' => true], ['site' => todaySite(languages: ['vi'], search: false, contactPage: null), 'menus' => [], 'company' => []], [
         'rows' => [[[], [], ['size@phone']], [['logo'], [], ['phone']]], 'phone' => [['logo'], [], ['phone']], 'changes' => ['top_bar_colour'],
     ]],
     'a hotline beside the phone' => [[], ['site' => todaySite(languages: ['vi']), 'company' => todayCompany(['hotline' => '1900 1234'])], [
         'rows' => [[['logo'], [], ['nav', 'search']]], 'phone' => [['burger'], ['logo'], ['search', 'phone']], 'drawer' => ['phone', 'social'], 'changes' => ['main_phone', 'main_phone'],
     ]],
+    'a hotline that is the phone' => [[], ['site' => todaySite(languages: ['vi']), 'company' => todayCompany(['hotline' => '0900.000.001'])], [
+        'rows' => [[['logo'], [], ['nav', 'search']]], 'phone' => [['burger'], ['logo'], ['search', 'phone']], 'drawer' => ['phone', 'social'],
+    ]],
+]);
+
+it('names the words of a quote button that goes', function () {
+    expect(todayWas(todayRows([], null, site: todaySite(contactPage: null), menus: []), 'quote_button'))->toBe(['header' => ['vi' => 'Liên hệ báo giá', 'en' => 'Request a quote']]);
+});
+
+it('names the number a hotline takes the place of, or that none stood there', function (array $company, mixed $was) {
+    $rows = todayRows([], null, site: todaySite(), company: $company);
+    expect(todayWas($rows, 'main_phone'))->toBe(['header' => $was, 'footer' => $was]);
+})->with([
+    'another number' => [todayCompany(['hotline' => '1900 1234']), '0900 000 001'],
+    'none' => [['vi' => ['hotline' => '1900 1234']], null],
+    'in the second language only' => [['vi' => ['phone' => '0900 000 001'], 'en' => ['phone' => '0900 000 002', 'hotline' => '1900 1234']], '0900 000 002'],
 ]);
 
 it('keeps the bar in its place as it was set, and as it is when nothing was', function (array $header, bool $stays) {
@@ -217,11 +273,12 @@ it('gives a website that saved nothing what it shows today', function (mixed $he
         // the plain header stays while the page scrolls, and is dark (.site-header)
         ->and($rows['header']['rows'][0]['sticky'])->toBeTrue()
         ->and($rows['header']['rows'][0]['bg'])->toBe('dark')
+        ->and($rows['header']['phone_row']['bg'])->toBe('dark')
         ->and(todayCells($rows['header']['phone_row']))->toBe([['burger'], ['logo'], []])
         ->and($rows['header']['drawer']['items'])->toBe([])
         ->and(array_map(todayCells(...), $rows['footer']['rows']))->toBe([[['logo', 'contact'], ['menu:g1']]])
         ->and($rows['footer']['rows'][0]['cells'][0][1]['show'])->toBe(['name', 'lic', 'address', 'phone', 'email', 'hours'])
-        ->and($rows['copyright'])->toBe([])->and($rows['credit'])->toBe([])
+        ->and($rows['copyright'])->toBe(['align' => 'c'])->and($rows['credit'])->toBe([])
         ->and(todayCodes($rows))->toBe(['header_phone_menu']);
 })->with([
     'nothing at all' => [null, null],
@@ -246,14 +303,16 @@ it('writes the footer', function (array $footer, array $with, array $expected, a
     expect($rows['footer']['rows'])->toHaveCount(2)
         ->and(array_column($rows['footer']['rows'], 'bg'))->toBe(['dark', 'dark'])
         ->and(array_map(todayCells(...), $rows['footer']['rows']))->toBe($expected)
-        ->and(array_values(array_diff(array_column($own, 'code'), ['footer_company_colour'])))->toBe($changes);
+        ->and(array_column($own, 'code'))->toBe([...$changes, 'footer_company_colour']);
 })->with(function () {
     $groups = static fn (int $n): array => ['site' => todaySite(menus: array_map(static fn (int $i): string => "g{$i}", range(1, $n)))];
-    $alike = ['about' => ['vi' => 'Xưởng cơ khí chính xác.', 'en' => ' A precision  workshop. ']];
+    $alike = ['about' => ['vi' => 'Xưởng cơ khí chính xác.', 'en' => 'A precision workshop.']];
     $places = static fn (int $n): array => ['factories' => array_map(static fn (int $i): array => ['key' => "p{$i}", 'title' => "Xưởng {$i}"], range(1, $n))];
 
     return [
         'the introduction is the short description' => [$alike, [], [[['logo', 'about', 'social']], [['contact']]], []],
+        'the same introduction, with spaces nobody sees' => [['about' => ['vi' => 'Xưởng cơ khí chính xác.', 'en' => ' A precision  workshop. ']], [], [[['logo', 'about', 'social']], [['contact']]], ['words_tidied']],
+        'an introduction that is no text' => [['about' => 7], ['company' => []], [[['logo', 'about', 'social']], [['contact']]], ['not_words']],
         'no introduction: the short description now shows' => [[], [], [[['logo', 'about', 'social']], [['contact']]], ['footer_about_added']],
         'no introduction and no short description' => [[], ['company' => []], [[['logo', 'about', 'social']], [['contact']]], []],
         'an introduction of its own' => [['about' => 'Lời riêng.'], [], [[['logo', 'text(Lời riêng.)', 'social']], [['contact']]], []],
@@ -263,6 +322,7 @@ it('writes the footer', function (array $footer, array $with, array $expected, a
         ],
         'an introduction without words in the default language' => [['about' => ['en' => 'Only here.']], [], [[['logo', 'social']], [['contact']]], ['footer_about_left_out']],
         'a tagline' => [$alike, ['company' => todayCompany(['tagline' => 'Chuẩn từng li'])], [[['logo', 'about', 'social']], [['contact']]], ['footer_tagline']],
+        'a tagline in the second language only' => [$alike, ['company' => [...todayCompany(), 'en' => [...todayCompany()['en'], 'tagline' => 'True to the line']]], [[['logo', 'about', 'social']], [['contact']]], ['footer_tagline']],
         'a menu of its own' => [$alike, $groups(2), [[['logo', 'about', 'social'], ['menu:g1'], ['menu:g2']], [['contact']]], []],
         'more than four groups' => [
             $alike, $groups(6),
@@ -273,8 +333,34 @@ it('writes the footer', function (array $footer, array $with, array $expected, a
         'nothing to stand in' => [[...$alike, 'columns_fallback' => 'primary'], ['menus' => []], [[['logo', 'about', 'social']], [['contact']]], []],
         'the seal of the ministry' => [$alike, ['site' => todaySite(tradeSeal: true)], [[['logo', 'about', 'social']], [['contact', 'bct']]], []],
         'places' => [[...$alike, ...$places(6)], [], [[['logo', 'about', 'social']], [['contact', 'branch']]], []],
+        'a place with a name in the second language only' => [[...$alike, 'factories' => [['title' => ['en' => 'Warehouse']]]], [], [[['logo', 'about', 'social']], [['contact', 'branch']]], []],
         'a seventh place' => [[...$alike, ...$places(7)], [], [[['logo', 'about', 'social']], [['contact', 'branch']]], ['footer_more_places']],
     ];
+});
+
+it('carries the mark the writer stores while the links of the main menu stand in, and only then', function (mixed $footer, array $with, bool $needed) {
+    $rows = todayRows(null, $footer, ...$with);
+
+    todaySaveable($rows);
+    expect($rows['footer']['columns_fallback'] ?? null)->toBe($needed ? 'primary' : null)
+        ->and(array_key_exists('columns_fallback', $rows['footer']))->toBe($needed)
+        // stored with the mark, and without the one that says it has no footer, the website has one that lists them
+        ->and(StorefrontChrome::footer([...$rows['footer'], 'copyright' => $rows['copyright']], 'vi', 'vi')['columns_fallback'])->toBe($needed ? 'primary' : null);
+})->with([
+    'no footer saved' => [null, [], true],
+    'only its places' => [['places_only' => true], [], true],
+    'a footer that lists them' => [['columns_fallback' => 'primary'], [], true],
+    'a footer that does not' => [['about' => 'Lời riêng.'], [], false],
+    'a footer menu of its own' => [['columns_fallback' => 'primary'], ['site' => todaySite(menus: ['g1'])], false],
+    'no footer saved, and a footer menu' => [null, ['site' => todaySite(menus: ['g1'])], false],
+    'no main menu' => [null, ['menus' => []], false],
+]);
+
+it('names every language of a tagline', function () {
+    $company = todayCompany();
+    $company['vi']['tagline'] = 'Chuẩn từng li';
+    $company['en']['tagline'] = 'True to the line';
+    expect(todayWas(todayRows(null, [], company: $company), 'footer_tagline'))->toBe(['footer' => ['vi' => 'Chuẩn từng li', 'en' => 'True to the line']]);
 });
 
 it('shows of the company what the footer shows today, and its places as cards', function () {
@@ -325,24 +411,129 @@ it('splits a long introduction at the ends of its sentences, in every language a
         ->and(todayCodes($rows))->not->toContain('footer_about_left_out');
 });
 
-it('leaves an introduction out whole, and says so, when it cannot be split without cutting', function (array|string $about) {
+it('splits an introduction in any script, at the ends of its sentences', function (string $sentence, int $times, int $pieces, string $space = ' ') {
+    $about = implode($space, array_fill(0, $times, $sentence));
     $rows = todayRows(null, ['about' => $about]);
-    $left = array_values(array_filter($rows['changes'], static fn (array $c): bool => $c['code'] === 'footer_about_left_out'));
+
+    todaySaveable($rows);
+    $texts = array_column(array_column($rows['footer']['rows'][0]['cells'][0], 'text'), 'vi');
+    expect(mb_strlen($about))->toBeGreaterThan(300)
+        ->and($texts)->toHaveCount($pieces)
+        // a line break is one space on the page
+        ->and(implode(str_replace("\n", ' ', $space), $texts))->toBe(str_replace("\n", ' ', $about))
+        ->and(array_filter($texts, static fn (string $text): bool => ! str_ends_with($text, $sentence)))->toBe([])
+        ->and(todayCodes($rows))->not->toContain('footer_about_left_out');
+})->with([
+    'Korean' => ['저희는 정밀 기계 가공 전문 업체입니다.', 20, 2],
+    'Arabic' => ['نحن ورشة دقيقة.', 25, 2],
+    'Arabic, asking' => ['هل تبحث عن ورشة؟', 25, 2],
+    'Hebrew' => ['אנחנו סדנה מדויקת.', 20, 2],
+    'Hindi' => ['हम एक कार्यशाला हैं।', 20, 2],
+    'Chinese, without spaces' => ['我们是精密机械加工厂！？', 30, 2, ''],
+    'Thai' => ['เราเป็นโรงงาน.', 30, 2],
+    'a name in capitals at the end' => ['Xưởng cơ khí chính xác ABC.', 16, 2],
+    'lines without a full stop' => ['Gia công chính xác theo bản vẽ', 15, 2, "\n"],
+]);
+
+it('splits between words where no sentence ends in time, and keeps every word', function (array $about, int $pieces) {
+    $rows = todayRows(null, ['about' => $about]);
+
+    todaySaveable($rows);
+    $texts = array_column($rows['footer']['rows'][0]['cells'][0], 'text');
+    expect($texts)->toHaveCount($pieces)->and(todayCodes($rows))->not->toContain('footer_about_left_out');
+    foreach ($about as $locale => $text) {
+        $glue = str_contains($text, ' ') ? ' ' : '';
+        expect(implode($glue, array_column($texts, $locale)))->toBe($text)
+            ->and(array_filter(array_column($texts, $locale), static fn (string $piece): bool => mb_strlen($piece) > 300))->toBe([]);
+    }
+})->with([
+    'one sentence past the limit' => [['vi' => trim(str_repeat('dài ', 90)).'.'], 2],
+    'a language with one sentence where another needs more' => [['vi' => implode(' ', array_fill(0, 3, trim(str_repeat('dài ', 40)).'.')), 'en' => 'Just one.'], 2],
+    'a script without spaces or marks' => [['vi' => 'Gia công. Lắp ráp.', 'ja' => str_repeat('精密機械加工', 60), 'th' => str_repeat('เราเป็นโรงงานผลิตชิ้นส่วน', 20)], 2],
+]);
+
+it('ends a text inside a sentence only where it has to, and never in the middle of a word', function () {
+    $long = trim(str_repeat('dài ', 90)).'.';
+    $about = ['vi' => "Câu đầu. {$long} Câu cuối.", 'ja' => str_repeat('精密機械', 40).'。'.str_repeat('加工', 90).'。'];
+    $texts = array_column(todayRows(null, ['about' => $about])['footer']['rows'][0]['cells'][0], 'text');
+    expect(array_column($texts, 'ja'))->toBe([str_repeat('精密機械', 40).'。', str_repeat('加工', 90).'。'])
+        ->and(implode(' ', array_column($texts, 'vi')))->toBe($about['vi'])
+        // three texts that end with their sentences, where two would have to cut one
+        ->and(array_column(todayRows(null, ['about' => implode(' ', array_fill(0, 3, trim(str_repeat('dài ', 40)).'.'))])['footer']['rows'][0]['cells'][0], 'text'))->toHaveCount(3)
+        // 300 characters would end in the middle of 加工
+        ->and(array_column(todayRows(null, ['about' => '当'.str_repeat('精密機械加工', 60)])['footer']['rows'][0]['cells'][0], 'text')[0]['vi'])->toEndWith('精密機械')
+        // «TP.» stands before a name: a text ends after it no sooner than after any other word
+        ->and(array_column(array_column(todayRows(null, ['about' => str_repeat('dài ', 60).'ở TP. '.trim(str_repeat('Xa ', 30))])['footer']['rows'][0]['cells'][0], 'text'), 'vi')[0])->not->toEndWith('TP.');
+});
+
+it('reads the lines of an introduction as it does today, and says that they are one', function () {
+    $about = "Dòng một\r\nDòng hai\n\nDòng ba";
+    $rows = todayRows(null, ['about' => $about]);
+    expect(todayCells($rows['footer']['rows'][0])[0])->toBe(['logo', 'text(Dòng một Dòng hai Dòng ba)', 'social'])
+        ->and(todayWas($rows, 'words_tidied'))->toBe(['footer.about' => $about]);
+});
+
+it('leaves out of an introduction only a language that is not shown, when the others fit without it', function () {
+    $vi = trim(str_repeat('dài ', 90)).'.';
+    $rows = todayRows(null, ['about' => ['vi' => $vi, 'de' => 'Kurz.']]);
+    expect(implode(' ', array_column(array_column($rows['footer']['rows'][0]['cells'][0], 'text'), 'vi')))->toBe($vi)
+        ->and(todayWas($rows, 'language_left_out'))->toBe(['footer.about.de' => 'Kurz.'])
+        ->and(todayCodes($rows))->not->toContain('footer_about_left_out');
+});
+
+it('leaves an introduction out whole, and says so, when no texts can hold it in every language', function (array|string $about) {
+    $rows = todayRows(null, ['about' => $about]);
 
     todaySaveable($rows);
     expect(todayCells($rows['footer']['rows'][0])[0])->toBe(['logo', 'social'])
-        ->and($left)->toBe([['code' => 'footer_about_left_out', 'at' => 'footer.about', 'was' => $about]]);
+        ->and(todayWas($rows, 'footer_about_left_out'))->toBe(['footer.about' => $about])
+        ->and(todayCodes($rows))->not->toContain('language_left_out');
 })->with([
-    'one sentence past the limit' => [trim(str_repeat('dài ', 90)).'.'],
     'more than the cell holds' => [implode(' ', array_fill(0, 7, trim(str_repeat('dài ', 60)).'.'))],
-    'a language with one sentence where another needs two' => [['vi' => implode(' ', array_fill(0, 3, trim(str_repeat('dài ', 40)).'.')), 'en' => 'Just one.']],
+    'one word past the limit' => [str_repeat('a', 301)],
+    'a language with one word where another needs two texts' => [['vi' => trim(str_repeat('dài ', 90)), 'en' => 'Workshop']],
 ]);
 
-it('keeps the last line as it is', function () {
+it('names the languages past the most a text may have, and keeps the default one', function () {
+    $about = [];
+    foreach (range(1, RowOptions::LANGUAGES) as $i) {
+        $about['x'.chr(96 + intdiv($i, 26) + 1).chr(97 + $i % 26)] = "Lời {$i}";
+    }
+    $about['vi'] = 'Lời riêng.';
+    $rows = todayRows(null, ['about' => $about]);
+
+    todaySaveable($rows);
+    $text = $rows['footer']['rows'][0]['cells'][0][1]['text'];
+    expect($text)->toHaveCount(RowOptions::LANGUAGES)->and($text['vi'])->toBe('Lời riêng.')
+        ->and(array_values(todayWas($rows, 'language_left_out')))->toBe(['Lời '.RowOptions::LANGUAGES]);
+});
+
+it('keeps the last line as it is, in the middle as it stands today', function () {
     $footer = ['copyright' => ['holder' => ['vi' => 'Xưởng A', 'en' => 'Workshop A'], 'start_year' => 2010], 'credit' => ['label' => 'Nhà làm web', 'url' => 'https://example.org']];
     $rows = todayRows(null, $footer);
-    expect(['copyright' => $rows['copyright'], 'credit' => $rows['credit']])->toBe($footer)->and(todayCodes($rows))->not->toContain('last_line');
+    expect(['copyright' => $rows['copyright'], 'credit' => $rows['credit']])->toBe([...$footer, 'copyright' => [...$footer['copyright'], 'align' => 'c']])
+        ->and(todayCodes($rows))->not->toContain('last_line')->not->toContain('words_tidied')
+        ->and(ChromeRows::footer([...$rows['footer'], 'copyright' => $rows['copyright']], 'vi', 'vi')->copyright->align)->toBe('c');
 });
+
+it('names everything stored with the last line that it does not hold to the letter', function (array $footer, array $gone, array $tidied = []) {
+    $rows = todayRows(null, $footer);
+
+    todaySaveable($rows);
+    expect(todayWas($rows, 'last_line'))->toBe($gone)->and(todayWas($rows, 'words_tidied'))->toBe($tidied)
+        ->and($rows['copyright']['align'])->toBe('c');
+})->with([
+    'nothing' => [['copyright' => ['holder' => null, 'start_year' => null], 'credit' => null], []],
+    'an address of the website itself, without a name' => [['credit' => ['url' => '/gioi-thieu']], ['footer.credit.url' => '/gioi-thieu']],
+    'no web address, and a name of spaces' => [['credit' => ['label' => '  ', 'url' => 'www.example.org']], ['footer.credit.url' => 'www.example.org'], ['footer.credit.label' => '  ']],
+    'marks and spaces nobody sees' => [['copyright' => ['holder' => "A\u{200F}B  C"]], [], ['footer.copyright.holder' => "A\u{200F}B  C"]],
+    'an empty language' => [['copyright' => ['holder' => ['vi' => 'A', 'en' => '']]], [], ['footer.copyright.holder.en' => '']],
+    'a look it does not have today' => [
+        ['copyright' => ['align' => 'l', 'bg' => 'hot', 'links' => 'g1']],
+        ['footer.copyright.align' => 'l', 'footer.copyright.bg' => 'hot', 'footer.copyright.links' => 'g1'],
+    ],
+    'no list at all' => [['copyright' => 'Xưởng A', 'credit' => 3], ['footer.copyright' => 'Xưởng A', 'footer.credit' => 3]],
+]);
 
 it('names what the last line can no longer hold, with what it was', function () {
     $long = str_repeat('a', 301);
