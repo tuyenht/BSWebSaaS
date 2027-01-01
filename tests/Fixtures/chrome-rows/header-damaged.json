@@ -244,6 +244,7 @@
                 "home": false,
                 "byCategory": false
             }
-        ]
+        ],
+        "copyright": null
     }
 }

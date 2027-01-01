@@ -1,12 +1,23 @@
 {
-    "about": "Three branches first, then four columns.",
+    "about": "Three branches first, then four columns; the last line centred on white, with policy links and who made the website.",
     "part": "footer",
     "locale": "en",
     "default": "vi",
     "saves": true,
     "stored": {
         "copyright": {
-            "start_year": 2019
+            "holder": {
+                "vi": "Tên đơn vị",
+                "en": "Company name"
+            },
+            "start_year": 2019,
+            "align": "c",
+            "bg": "light",
+            "links": "g2"
+        },
+        "credit": {
+            "label": "Example",
+            "url": "https://example.com"
         },
         "rows_version": 1,
         "rows": [
@@ -264,6 +275,15 @@
             }
         ],
         "phoneRow": null,
-        "drawer": []
+        "drawer": [],
+        "copyright": {
+            "holder": "Company name",
+            "startYear": 2019,
+            "creditLabel": "Example",
+            "creditUrl": "https://example.com",
+            "align": "c",
+            "bg": "light",
+            "links": "g2"
+        }
     }
 }

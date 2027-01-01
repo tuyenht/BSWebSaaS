@@ -11,6 +11,15 @@
     "drawn": {
         "rows": [],
         "phoneRow": null,
-        "drawer": []
+        "drawer": [],
+        "copyright": {
+            "holder": null,
+            "startYear": null,
+            "creditLabel": null,
+            "creditUrl": null,
+            "align": "l",
+            "bg": "dark",
+            "links": ""
+        }
     }
 }
