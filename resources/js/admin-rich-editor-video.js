@@ -2,11 +2,16 @@
 // player, and a press on the card opens its dialog (App\…\WithMediaLibraryPicker::openVideoEdit).
 //
 // The stored text keeps its own form, `<div class="video-embed"><iframe src="…"></iframe></div>`.
-// holdVideos() turns that into the card the writing area shows: all that stood in the box goes into the box's
-// own `data-bs-card`. The browser leaves out what is not shown whenever it draws a block anew, but a box keeps
-// its attributes; so what stands in the card itself is for the screen and the engine, and may go at any time.
-// releaseVideos() writes the box from that attribute again. Both work on the text, so what they do not touch
-// stays as it was, byte for byte.
+// holdVideos() turns that into the card the writing area shows. What stood in the box waits in the page's memory,
+// and the box holds its ticket, `data-bs-card`: a random name that means nothing anywhere else. The browser leaves
+// out what is not shown whenever it draws a block anew, but a box keeps its attributes; so what stands in the card
+// itself is for the screen and the engine, and may go at any time. releaseVideos() writes the box from its ticket
+// again; a card that leaves the page (cut, copied, dragged) leaves in the stored form.
+//
+// Both write on the text, so what they do not touch stays as it was, byte for byte. But whether a tag in a text is
+// one is for the browser to say: a box or a ticket counts only where the browser, reading the text, has that
+// element. What is written is read once more, and where it does not read as it should, the browser's own reading
+// is written out instead.
 //
 // Only a box that holds one video and nothing else becomes a card: a card is changed and removed whole, so
 // words or a second video in its box would go with it. Such a box stays the engine's, marked so that the
@@ -19,7 +24,7 @@
 // The white space of a tag as the browser knows it; a no-break space is none.
 const GAP = '[ \\t\\n\\f\\r]';
 const NAME = `[^ \\t\\n\\f\\r"'=<>/]+`;
-const VALUE = `(?:${GAP}*=${GAP}*(?:"[^"]*"|'[^']*'|[^ \\t\\n\\f\\r"'>]+))?`;
+const VALUE = `(?:${GAP}*=${GAP}*(?:"[^"]*"|'[^']*'|[^ \\t\\n\\f\\r"'<>]+))?`; // no run goes on past the next tag
 const ATTRS = `(?:${GAP}+${NAME}${VALUE})*${GAP}*`;
 const INSIDE = `${GAP}*<iframe(${ATTRS})>[^<]*</iframe>${GAP}*`;
 const BOX = new RegExp(`<div(${ATTRS})>(?:(${INSIDE})</div>)?`, 'gi');
@@ -29,6 +34,8 @@ const TAG = new RegExp(`<([a-z][\\w-]*)(${ATTRS})>((?:${GAP}|<br>)*)|</div>`, 'g
 const HELD_INSIDE = new RegExp(`<input data-bs-card-del=""${ATTRS}>|<jodit-media${ATTRS}>(?:<hr>)?|</jodit-media>`, 'gi');
 const MINE = /^(?:data-bs-card|data-bs-line|data-bs-mixed|contenteditable|tabindex|role|aria-label)$/i;
 const PLAYER = /^(?:https?:)?\/\/(?:www\.youtube(?:-nocookie)?\.com\/embed\/(?!videoseries|live_stream)([\w-]{5,20})|player\.vimeo\.com\/video\/\d{6,12})(?=[/?#]|$)/i;
+const HELD = /^data-bs-(?:card|card-del|line|mixed)$/i;
+const RAW = /^(?:IFRAME|NOEMBED|NOFRAMES|PLAINTEXT|SCRIPT|STYLE|XMP)$/; // what the browser reads as text, tags and all
 const VIDEO_CLASS = new RegExp(`(?:^|${GAP})video-embed(?:${GAP}|$)`, 'i');
 const CARD = '[data-bs-card]';
 
@@ -83,19 +90,40 @@ function oneVideo(inside) {
     return src && readsTheSame(inside, frame, src) ? src : null;
 }
 
-// What a card's `data-bs-card` holds, as { inside, src }; null when it is not one video, as in a box typed or
-// pasted with such an attribute of its own.
-function videoIn(held) {
-    let inside = '';
-    try {
-        // only the signs encodeURIComponent writes: they are the same in the text and in the card itself
-        inside = /[^\w.!~*'()%-]/.test(held) ? '' : decodeURIComponent(held);
-    } catch {
-        // not written here
-    }
-    const src = oneVideo(inside);
+// The videos of this page's cards: ticket → { inside, src }, and the same inside → its one ticket, so that a text
+// held twice is the same text. All the writing frames of a page share them, and none goes while the page lives.
+const videos = new Map();
+const tickets = new Map();
 
-    return src ? { inside, src } : null;
+function ticketOf(inside, src) {
+    if (!tickets.has(inside)) {
+        const ticket = [...globalThis.crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join('');
+        tickets.set(inside, ticket);
+        videos.set(ticket, { inside, src });
+    }
+
+    return tickets.get(inside);
+}
+
+// A text as the browser reads it, in a document that is not shown, loads nothing and runs nothing.
+function read(html) {
+    const { body } = new globalThis.DOMParser().parseFromString('<!doctype html>', 'text/html');
+    body.innerHTML = html;
+
+    return body;
+}
+
+// What a page that runs scripts reads as text, a document without scripts reads as tags.
+const shown = (el) => !el.closest('noscript');
+
+// The boxes of a text, by their number in the order of BOX, that are boxes to the browser too, and not words in a
+// comment, in an attribute or in a tag that holds plain text.
+function standing(html) {
+    let n = 0;
+    // (without quotes: then the number changes nothing in how the rest is read)
+    const body = read(html.replace(BOX, (all) => `<div data-bs-n=${n++}${all.slice('<div'.length)}`));
+
+    return new Set([...body.querySelectorAll('div[data-bs-n]')].filter(shown).map((el) => Number(el.getAttribute('data-bs-n'))));
 }
 
 /** The line of a card: the provider and, of the options in its address, the ones that are on. */
@@ -116,7 +144,7 @@ export function videoLine(src, className, words = {}) {
 // The card, as text, for a box with these attributes whose inside is one video with this address.
 function cardOf(div, inside, src, words) {
     const line = videoLine(src, valueOf(div, 'class'), words);
-    const card = ` data-bs-card="${encodeURIComponent(inside)}" contenteditable="false" tabindex="0" role="button" aria-label="${esc(`${words.edit || ''}: ${line}`)}" data-bs-line="${esc(line)}"`;
+    const card = ` data-bs-card="${ticketOf(inside, src)}" contenteditable="false" tabindex="0" role="button" aria-label="${esc(`${words.edit || ''}: ${line}`)}" data-bs-line="${esc(line)}"`;
     // a field, as the engine takes an empty span out; its word is no part of the text's words
     const del = `<input data-bs-card-del="" type="button" tabindex="-1" aria-hidden="true" value="${esc(words.remove || '')}" title="${esc(words.removeTitle || '')}">`;
 
@@ -128,12 +156,13 @@ function cardOf(div, inside, src, words) {
 /** Stored text → what the writing area holds. Text already held comes back with every card whole. */
 export function holdVideos(text, words = {}) {
     const html = releaseVideos(text);
-    if (typeof html !== 'string' || !/<iframe\b/i.test(html)) {
+    if (typeof html !== 'string' || !/<iframe\b/i.test(html) || !globalThis.DOMParser) {
         return html;
     }
-
-    return html.replace(BOX, (all, div, inside) => {
-        if (!VIDEO_CLASS.test(valueOf(div, 'class'))) {
+    const real = standing(html);
+    let n = 0;
+    const held = html.replace(BOX, (all, div, inside) => {
+        if (!real.has(n++) || !VIDEO_CLASS.test(valueOf(div, 'class'))) {
             return all;
         }
         if (inside === undefined) {
@@ -143,13 +172,26 @@ export function holdVideos(text, words = {}) {
 
         return src ? cardOf(div, inside, src, words) : all;
     });
+
+    return held === html || storedTree(read(held)).innerHTML === storedTree(read(html)).innerHTML ? held : html;
 }
 
-/** What the writing area holds → the text that is stored. Words that came into a card's box go after it. */
+/**
+ * What the writing area holds → the text that is stored. Words that came into a card's box go after it. A ticket
+ * that is not of this page, or stands where the browser has no such box, goes, and nothing is written for it.
+ */
 export function releaseVideos(html) {
-    if (typeof html !== 'string' || !html.includes('data-bs-')) {
+    if (typeof html !== 'string' || !/data-bs-(?:card|mixed)/i.test(html) || !globalThis.DOMParser) {
         return html;
     }
+    const text = storedText(html);
+    const tree = storedTree(read(html)).innerHTML;
+
+    return read(text).innerHTML === tree ? text : tree;
+}
+
+// The stored form, written on the text itself.
+function storedText(html) {
     const boxes = []; // for each box that is open: whether its end is written already
 
     return html.replace(HELD_INSIDE, '').replace(TAG, (tag, name, attrs, gap) => {
@@ -161,13 +203,53 @@ export function releaseVideos(html) {
         const own = held || names.includes('data-bs-mixed')
             ? attrs.replace(ATTR, (attr, key) => ((held ? MINE : /^data-bs-mixed$/i).test(key) ? '' : attr)) : attrs;
         const box = name.toLowerCase() === 'div';
-        const video = box && held && videoIn(valueOf(attrs, 'data-bs-card'));
+        const video = box && held && videos.get(valueOf(attrs, 'data-bs-card'));
         if (box) {
             boxes.push(!!video);
         }
 
         return video ? `<${name}${own}>${video.inside}</div>` : `<${name}${own}>${gap}`;
     });
+}
+
+// The stored form, made of the elements the browser has: what the text above has to read as.
+function storedTree(root, live = true) {
+    for (const part of root.querySelectorAll('input[data-bs-card-del=""], jodit-media')) {
+        if (part.firstChild?.nodeName === 'HR') {
+            part.firstChild.remove();
+        }
+        part.replaceWith(...part.childNodes);
+    }
+    root.normalize();
+    for (const el of root.querySelectorAll('[data-bs-card], [data-bs-mixed]')) {
+        const ticket = el.getAttribute('data-bs-card');
+        const mine = ticket === null ? /^data-bs-mixed$/ : MINE;
+        [...el.attributes].filter(({ name }) => mine.test(name)).forEach(({ name }) => el.removeAttribute(name));
+        const video = live && el.nodeName === 'DIV' && shown(el) && videos.get(ticket);
+        if (video) {
+            for (let first = el.firstChild; first?.nodeName === 'BR' || first?.nodeType === 3; first = el.firstChild) {
+                first.data = first.data?.replace(/^[ \t\n\f\r]+/, '');
+                if (first.data) {
+                    break;
+                }
+                first.remove();
+            }
+            const rest = [...el.childNodes];
+            el.innerHTML = video.inside;
+            el.after(...rest);
+        }
+    }
+    // a mark among words the browser reads as text: a space stays where it stood, so that nothing else moves together
+    const walker = root.ownerDocument.createTreeWalker(root, 4 | 128); // text and comments
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.data.includes('data-bs-') && (node.nodeType === 8 || RAW.test(node.parentNode.nodeName))) {
+            node.data = node.data.replace(TAG, (tag, name, attrs, gap) => (name
+                ? `<${name}${attrs.replace(ATTR, (attr, key) => (HELD.test(key) ? ' ' : attr))}>${gap}` : tag));
+        }
+    }
+    root.querySelectorAll('template').forEach(({ content }) => storedTree(content, false));
+
+    return root;
 }
 
 // What a pasted box and frame may keep: the engine's cleaning takes everything but the address, and the text
@@ -184,33 +266,52 @@ export function videoEvents(words) {
         afterGetValueFromEditor: (data) => {
             data.value = releaseVideos(data.value);
         },
-        // The cleaning of pasted text drops the box's class, and with it the video: each video waits outside,
-        // a mark that the cleaning leaves alone holds its place, and it goes back in as the card made of it here.
-        // Nothing cleans what is put in then, so that is a card or nothing.
+        // The cleaning of pasted text drops the box's class, and with it the video. So each box gets a mark that the
+        // cleaning leaves alone, and the card made of it here waits. Once the browser has made the elements that go
+        // in, each box that is one gives its place to its card; any other stays what the cleaning made of it.
         processPaste: (event, text) => {
-            if (typeof text !== 'string') {
+            pasted = [];
+            if (typeof text !== 'string' || !/<iframe\b|data-bs-/i.test(text) || !globalThis.DOMParser) {
                 return undefined;
             }
-            pasted = [];
-            const marked = releaseVideos(text).replace(BOX, (all, div, inside, frame) => {
+            const html = releaseVideos(text);
+            const real = standing(html);
+            let n = 0;
+            const marked = html.replace(BOX, (all, div, inside, frame) => {
                 const name = valueOf(div, 'class');
-                const kept = VIDEO_CLASS.test(name) && frame
+                const kept = real.has(n++) && VIDEO_CLASS.test(name) && frame
                     ? `<iframe${frame.replace(ATTR, (attr, key) => (PASTED.test(key) ? attr : '')).trimEnd()}></iframe>` : '';
                 const src = oneVideo(kept);
                 if (!src) {
                     return all;
                 }
                 const shape = /(?:^|\s)(video-embed--\d+x\d+)(?!\S)/i.exec(name)?.[1];
-                pasted.push(cardOf(` class="video-embed${shape ? ` ${shape}` : ''}"`, kept, src, words));
+                pasted.push({ src, card: cardOf(` class="video-embed${shape ? ` ${shape}` : ''}"`, kept, src, words) });
 
-                return `<div rel="bs-video-${pasted.length - 1}"></div>`;
+                return `<div rel=bs-video-${pasted.length - 1}${all.slice('<div'.length)}`;
             });
 
             return marked === text ? undefined : marked;
         },
-        beforePasteInsert: (html) => (typeof html === 'string' && html.includes('bs-video-')
-            ? html.replace(/<div rel="bs-video-(\d+)"><\/div>/g, (all, n) => pasted[n] || '')
-            : undefined),
+        beforeInsertNode: (node) => {
+            if (!pasted.length || !node.querySelectorAll) {
+                return;
+            }
+            for (const box of node.querySelectorAll('[rel^="bs-video-"]')) {
+                const video = pasted[box.getAttribute('rel').slice('bs-video-'.length)];
+                const frame = box.children.length === 1 && box.firstElementChild;
+                box.removeAttribute('rel');
+                if (video && box.nodeName === 'DIV' && frame?.nodeName === 'IFRAME' && frame.getAttribute('src') === video.src) {
+                    box.outerHTML = video.card;
+                }
+            }
+            const walker = node.ownerDocument.createTreeWalker(node, 4); // text
+            for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+                if (text.data.includes('<div rel="bs-video-')) {
+                    text.data = text.data.replace(/<div rel="bs-video-\d+"/g, '<div');
+                }
+            }
+        },
     };
 }
 
@@ -218,7 +319,7 @@ export const videoCards = (body) => [...body.querySelectorAll(CARD)];
 
 /** The player address and wrapper classes of a card, as the server reads them. */
 export function videoOf(card) {
-    return { src: videoIn(card.dataset.bsCard)?.src || '', className: card.className };
+    return { src: videos.get(card.dataset.bsCard)?.src || '', className: card.className };
 }
 
 // ── places in the text around a card ──

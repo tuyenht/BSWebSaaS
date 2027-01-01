@@ -1,13 +1,13 @@
 // The video card of the writing frame (resources/js/admin-rich-editor-video.js and its wiring in
 // admin-rich-editor.js), over the real Jodit: what is stored keeps its form, the player never loads in
 // the writing area, and «Lưu thay đổi» / «Xóa» act on the card that was pressed. What is chosen
-// and then cut, copied, pasted or typed over is in admin-rich-editor-video-carry.test.mjs: two files, as CI ends
-// one after 60 s. `node --test tests/js/admin-rich-editor-video.test.mjs`.
+// and then cut, copied, pasted or typed over is in admin-rich-editor-video-carry.test.mjs, where a ticket counts in
+// admin-rich-editor-video-ticket.test.mjs: three files, as CI ends one after 60 s. `node --test tests/js/admin-rich-editor-video.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    A, B, C, OTHER, PLAYLIST, SAID, TEXT, VIMEO, WORDS, YT, calls, caret, chooseText, click, clip, doc, drawn, embed, here,
-    inCard, key, listeners, mount, mountAt, place, press, proseAreas, toasts, undo, video, videosIn, wait, window,
+    A, B, C, OTHER, PLAYLIST, SAID, TEXT, VIMEO, WORDS, YT, calls, caret, chooseText, click, clip, doc, drawn, dropped, embed, here,
+    inCard, insideOf, key, listeners, mount, mountAt, place, press, proseAreas, ticketOf, toasts, undo, video, videosIn, wait, window,
 } from './admin-rich-editor-video-frame.mjs';
 
 const { holdVideos, releaseVideos, videoCards, videoLine, cardBeside } = video;
@@ -131,6 +131,8 @@ test('a box that names itself a card makes no frame but one video’s, and its m
         pack(`${B.slice('<div class="video-embed">'.length, -'</div>'.length)}<script>x()</script>`),
         pack('<img src=x onerror=x()>'),
         '%E0%A4%A', '', 'x',
+        // the video itself is no ticket, nor is a name that no video of this page has
+        pack(insideOf(B)), 'f'.repeat(32), ticketOf(B).toUpperCase() + 'X',
     ];
     for (const value of evil) {
         for (const box of [
@@ -149,30 +151,11 @@ test('a box that names itself a card makes no frame but one video’s, and its m
             }
         }
     }
-    // one real video in the mark is that video, as if its frame had been written
-    const box = `<div class="video-embed" data-bs-card="${pack(B.slice('<div class="video-embed">'.length, -'</div>'.length))}"></div>`;
+    // a ticket of this page is its video, as if the frame had been written
+    const box = `<div class="video-embed" data-bs-card="${ticketOf(B)}"></div>`;
     assert.equal(releaseVideos(box), B);
     assert.equal(holdVideos(box, WORDS), holdVideos(B, WORDS));
 });
-
-// What a drop does: the piece is put into the text with its attributes, past the engine's own cleaning.
-const dropped = async (at, piece) => {
-    const box = doc.createElement('div');
-    box.innerHTML = piece;
-    const [node] = box.childNodes;
-    let times = 0;
-    const own = node.replaceChildren;
-    node.replaceChildren = function (...parts) {
-        if (++times > 5) {
-            throw new Error('drawn again and again');
-        }
-        own.apply(this, parts);
-    };
-    at.body.append(node);
-    await drawn();
-
-    return times;
-};
 
 test('a piece dropped in with a mark of its own brings no frame that does more than play one video', async () => {
     const play = 'src="https://www.youtube.com/embed/AAAAAAAAAAA"';
@@ -198,7 +181,7 @@ test('a piece dropped in with a mark of its own brings no frame that does more t
         assert.equal(holdVideos(written, WORDS).replace(' data-bs-mixed=""', ''), written);
     }
     // what stands in the piece is moved as the browser let it in, and never read anew as text
-    const good = encodeURIComponent(`<iframe ${play}></iframe>`);
+    const good = ticketOf(`<div class="video-embed"><iframe ${play}></iframe></div>`);
     for (const tag of ['<div data-bs-card="">', `<div class="video-embed" data-bs-card="${good}">`]) {
         const at = mount('<p>Một</p>');
         await drawn();
@@ -221,11 +204,10 @@ test('a frame is taken as a video only when the browser reads it the same way', 
     const taken = (attrs) => {
         const frame = `<iframe ${attrs}></iframe>`;
         const box = `<div class="video-embed">${frame}</div>`;
-        const mark = `<div class="video-embed" data-bs-card="${encodeURIComponent(frame)}"></div>`;
-        const roads = [holdVideos(box, WORDS) !== box, releaseVideos(mark) === box];
-        assert.equal(roads[0], roads[1], attrs);
+        const held = holdVideos(box, WORDS);
+        assert.equal(releaseVideos(held), box, attrs);
 
-        return roads[0];
+        return held !== box;
     };
     assert.equal(taken(`src="${player}?rel=0" title="a"`), true);
     for (const attrs of [
@@ -237,25 +219,28 @@ test('a frame is taken as a video only when the browser reads it the same way', 
     const at = await mountAt('<p>Một¦</p>');
     clip(place(), 'paste', { 'text/html': `<div class="video-embed"><iframe src="${player}?rel=0&#38;list=PLabc"></iframe></div>` });
     assert.equal(videoCards(at.body).length, 0);
-    // with nothing to read it with, no frame is taken
+    // with nothing to read it with, no frame is taken and no ticket is looked up
     const { DOMParser } = globalThis;
+    const held = holdVideos(B, WORDS);
     globalThis.DOMParser = undefined;
     try {
         assert.equal(taken(`src="${player}"`), false);
+        assert.equal(releaseVideos(held), held);
     } finally {
         globalThis.DOMParser = DOMParser;
     }
 });
 
 test('the class and the mark of a box are its own, not words in another attribute', () => {
-    const [frame, packed] = [B.slice('<div class="video-embed">'.length, -'</div>'.length)].flatMap((text) => [text, encodeURIComponent(text)]);
+    const [frame, ticket] = [insideOf(B), ticketOf(B)];
     for (const attrs of [`title=' class="video-embed"'`, 'class="a\u00a0video-embed"', 'class="a" class="video-embed"']) {
         assert.equal(holdVideos(`<div ${attrs}>${frame}</div>`, WORDS), `<div ${attrs}>${frame}</div>`);
     }
-    const named = `<div title=' data-bs-card="${packed}"'>chữ</div>`;
+    const named = `<div title=' data-bs-card="${ticket}"'>chữ</div>`;
     assert.equal(releaseVideos(named), named);
-    // a mark is written in the signs of encodeURIComponent alone, so the text and the card give the same
-    assert.equal(releaseVideos(`<div class="video-embed" data-bs-card="${packed.replace('%3C', '&#37;3C')}">chữ</div>`), '<div class="video-embed">chữ</div>');
+    // a ticket is what the browser reads in the box, however the text writes it
+    const written = `&#${ticket.charCodeAt(0)};${ticket.slice(1)}`;
+    assert.equal(releaseVideos(`<div class="video-embed" data-bs-card="${written}">chữ</div>`), `${B}chữ`);
 });
 
 test('a pasted video goes back in as the card that was made of it, whatever its title says', async () => {
@@ -269,7 +254,7 @@ test('a pasted video goes back in as the card that was made of it, whatever its 
 test('a tag with a mark that does not read as one of ours loses the mark and keeps its words', async () => {
     const pieces = [
         `<div data-bs-card="" a'="">chữ</div>`, `<div class="video-embed" data-bs-card="" a'="">chữ</div>`, '<o:p data-bs-card="">chữ</o:p>',
-        `<div a'="" data-bs-card="${encodeURIComponent(B.slice('<div class="video-embed">'.length, -'</div>'.length))}">chữ</div>`,
+        `<div a'="" data-bs-card="${ticketOf(B)}">chữ</div>`,
     ];
     for (const piece of pieces) {
         const at = mount(`<p>Một</p>${A}`);

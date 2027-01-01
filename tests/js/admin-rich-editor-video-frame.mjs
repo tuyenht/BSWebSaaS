@@ -1,5 +1,5 @@
 // A page with one writing frame over the real Jodit, and what a writer does in it: the shared set-up of the tests of
-// the video card, admin-rich-editor-video.test.mjs and admin-rich-editor-video-carry.test.mjs.
+// the video card, admin-rich-editor-video.test.mjs, …-carry.test.mjs and …-ticket.test.mjs.
 import { registerHooks } from 'node:module';
 import { beforeEach } from 'node:test';
 import { JSDOM } from 'jsdom';
@@ -199,4 +199,27 @@ export const choose = (from, to) => {
     range.setEndAfter(to);
     window.getSelection().removeAllRanges();
     window.getSelection().addRange(range);
+};
+
+// what stands in the box of a stored video, and the ticket this page gives for it
+export const insideOf = (stored) => stored.slice(stored.indexOf('>') + 1, -'</div>'.length);
+export const ticketOf = (stored) => /data-bs-card="([^"]*)"/.exec(holdVideos(stored, WORDS))[1];
+
+// What a drop does: the piece is put into the text with its attributes, past the engine's own cleaning.
+export const dropped = async (at, piece) => {
+    const box = doc.createElement('div');
+    box.innerHTML = piece;
+    const [node] = box.childNodes;
+    let times = 0;
+    const own = node.replaceChildren;
+    node.replaceChildren = function (...parts) {
+        if (++times > 5) {
+            throw new Error('drawn again and again');
+        }
+        own.apply(this, parts);
+    };
+    at.body.append(node);
+    await drawn();
+
+    return times;
 };
