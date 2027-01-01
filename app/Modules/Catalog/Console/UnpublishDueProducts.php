@@ -12,6 +12,8 @@ use App\Modules\Tenancy\Context\DueSites;
 use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -19,11 +21,18 @@ use Throwable;
  * come, through UnpublishExpiredProduct. The same shape as entries:unpublish-due: only
  * the websites that have one (DueSites), per site through Tenancy::eachSite, every minute (the product page already answers 404 from that moment, ProductPage),
  * due rows found by a partial index on (site_id, expires_at). One product that fails is reported and
- * stays due; a lock conflict leaves that site for the next run; any other fault of a site is reported with
+ * stays due; a lock conflict, or a lock not free within LOCK_TIMEOUT, leaves that site for the next run, which the output and the log
+ * say with its id (only the conflict is reported as a fault); any other fault of a site is reported with
  * its id and ends the run with a failure code, after the sites that follow.
  */
 final class UnpublishDueProducts extends Command
 {
+    /**
+     * How long a batch waits for a lock before the run puts the website off. A long change of one website may hold
+     * one for minutes; the products of the websites after it come down on time all the same.
+     */
+    private const string LOCK_TIMEOUT = '3s';
+
     #[\Override]
     protected $signature = 'products:unpublish-due {--batch=200 : Due rows per batch}';
 
@@ -47,12 +56,18 @@ final class UnpublishDueProducts extends Command
         };
 
         // a lock conflict is momentary: told, and the site stays due for the next run
-        $putOff = static function (Throwable $e) use (&$deferred): bool {
-            if (! ConcurrencyError::is($e)) {
+        $putOff = function (Throwable $e, int $siteId) use (&$deferred): bool {
+            if (! self::isMomentary($e)) {
                 return false;
             }
 
-            report($e);
+            // a lock that was only not free in time is ordinary work of a colleague, not a fault
+            if (! ConcurrencyError::lockNotFree($e)) {
+                report($e);
+            }
+            // which website waits is told every time; the schedule keeps no output, so the log has it too
+            $this->line("Website {$siteId} is left for the next run after a lock conflict.");
+            Log::info('products:unpublish-due left a website for the next run after a lock conflict.', ['site_id' => $siteId]);
             $deferred++;
 
             return true;
@@ -92,6 +107,8 @@ final class UnpublishDueProducts extends Command
         $done = 0;
         $failed = 0;
 
+        DB::statement("set local lock_timeout = '".self::LOCK_TIMEOUT."'");   // until this batch's transaction ends
+
         $due = Product::query()
             ->select(['id', 'site_id'])
             ->where('status', 'published')
@@ -108,7 +125,7 @@ final class UnpublishDueProducts extends Command
                     $done++;
                 }
             } catch (Throwable $e) {
-                if (ConcurrencyError::is($e)) {
+                if (self::isMomentary($e)) {
                     throw $e;
                 }
 
@@ -118,5 +135,11 @@ final class UnpublishDueProducts extends Command
         }
 
         return [$done, $failed, (int) ($due->last()->id ?? $after), $due->count() === $size];
+    }
+
+    /** A lock conflict, or a lock that was not free within LOCK_TIMEOUT. */
+    private static function isMomentary(Throwable $e): bool
+    {
+        return ConcurrencyError::is($e) || ConcurrencyError::lockNotFree($e);
     }
 }

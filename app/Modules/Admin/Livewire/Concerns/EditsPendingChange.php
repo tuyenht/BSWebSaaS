@@ -43,6 +43,7 @@ use App\Modules\Workflow\Models\WorkflowTransition;
 use App\Modules\Workflow\Services\WorkflowEngine;
 use App\Modules\Workflow\Services\WorkflowTrail;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -477,6 +478,10 @@ trait EditsPendingChange
                 $this->addError('workflow', EntryRefusal::ofStep($this->user(), $entry, $refused));
 
                 return;
+            } catch (ModelNotFoundException) {
+                $this->staleRow();
+
+                return;
             } catch (Throwable $e) {
                 $this->addError('workflow', $this->conflict($e));
 
@@ -531,6 +536,14 @@ trait EditsPendingChange
             return;
         } catch (AuthorizationException) {
             $this->addError('workflow', Cast::string(__('entries.err_update_forbidden')));
+
+            return;
+        } catch (ModelNotFoundException) {
+            $this->staleRow();
+
+            return;
+        } catch (Throwable $e) {
+            $this->addError('workflow', $this->conflict($e));
 
             return;
         }
@@ -634,6 +647,10 @@ trait EditsPendingChange
             return false;
         } catch (EntryNotGovernedException) {
             $this->addError('workflow', Cast::string(__('admin.wfb.err_not_governed')));
+
+            return false;
+        } catch (ModelNotFoundException) {
+            $this->staleRow();
 
             return false;
         } catch (Throwable $e) {

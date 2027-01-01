@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Support;
 
+use App\Modules\Cms\Exceptions\CategoryMoveUnderWayException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\SectionChangedMeanwhileException;
 use App\Modules\Cms\Models\Entry;
@@ -15,7 +16,6 @@ use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
-use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -101,7 +101,7 @@ final readonly class LegalDocumentPublication
      * posts can hold it for long: who waits SECTIONS_WAIT for it is told to try again, instead of keeping a web
      * worker. A limit the transaction has already is kept, and the setting is as before afterwards.
      *
-     * @throws DeadlockException it was not free in time: nothing is wrong with the post, try again
+     * @throws CategoryMoveUnderWayException it was not free in time: nothing is wrong with the post, try again
      */
     public static function holdSections(): void
     {
@@ -115,9 +115,7 @@ final readonly class LegalDocumentPublication
                 [self::SECTIONS_WAIT, self::sectionsLock()],
             );
         } catch (QueryException $e) {
-            throw ConcurrencyError::lockNotFree($e)
-                ? new DeadlockException('A change of the categories was still under way: try again.', previous: $e)
-                : $e;
+            throw ConcurrencyError::lockNotFree($e) ? new CategoryMoveUnderWayException($e) : $e;
         }
     }
 

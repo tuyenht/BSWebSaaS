@@ -103,7 +103,7 @@ export function bsNewPlan() {
     };
 }
 
-const reachable = () => navigator.onLine && !document.hidden;
+const reachable = () => !window.bsNetOff?.() && !document.hidden; // admin-online.js
 
 if (typeof window !== 'undefined' && window.Alpine) {
     window.Alpine.data('bsNewPlan', bsNewPlan);

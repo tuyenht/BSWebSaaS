@@ -75,7 +75,7 @@ window.Livewire = { navigate: (url) => { visits.push(url); navigate(url); } };
 
 function offline() {
     globalThis.navigator.onLine = false;
-    window.dispatchEvent(new window.Event('offline'));
+    window.dispatchEvent(new window.Event('bs-net-off')); // admin-online.js
 }
 
 function online() {

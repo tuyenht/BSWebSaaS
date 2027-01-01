@@ -811,7 +811,7 @@ it('holds no row number, and asks only while the page is looked at', function ()
         }
     }
     expect(array_keys($page->get('quote')))->toBe(['plan', 'features', 'cycle', 'name', 'lines', 'net', 'vat', 'amount', 'rate'])
-        ->and($page->html())->toContain('document.hidden')->toContain('navigator.onLine');
+        ->and($page->html())->toContain('document.hidden')->toContain('bsNetOff');
 });
 
 it('keeps an amount and its unit on one line, brings the picked card into view and draws no empty box', function (): void {

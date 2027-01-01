@@ -5,10 +5,10 @@
           init() { this.timer = setInterval(() => this.ask(), Math.min({{ $every }}, 5000)) },
           destroy() { clearInterval(this.timer) },
           ask() {
-              if (this.busy || this.left < 1 || document.hidden || ! navigator.onLine || Date.now() - this.asked < {{ $every }} - 100) { return }
+              if (this.busy || this.left < 1 || document.hidden || window.bsNetOff?.() || Date.now() - this.asked < {{ $every }} - 100) { return }
               this.busy = true;
               this.left--;
               const done = () => { this.busy = false; this.asked = Date.now() };
               this.$wire.look().then(done, done);
           },
-      }" x-on:visibilitychange.document="ask()" x-on:online.window="ask()"></span>
+      }" x-on:visibilitychange.document="ask()" x-on:bs-net-on.window="ask()"></span>

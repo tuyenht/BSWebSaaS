@@ -34,6 +34,7 @@ use App\Modules\Workflow\Models\WorkflowState;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
@@ -815,6 +816,7 @@ trait EditsLegalDocument
      * @param  Closure(): ?Entry  $save
      *
      * @throws ValidationException
+     * @throws ModelNotFoundException the post went to the Trash or was deleted meanwhile
      */
     private function savingLegal(Closure $save, bool $quiet): ?Entry
     {
