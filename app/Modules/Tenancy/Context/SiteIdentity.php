@@ -200,6 +200,9 @@ final readonly class SiteIdentity
         foreach (self::LOCALIZED as $key => $column) {
             $values[$key] = $row[$column] ?? null;
         }
+        if (is_string($values['address_label'])) {
+            $values['address_label'] = mb_trim($values['address_label']);   // printed right before «: address»
+        }
 
         return $values;
     }
@@ -268,7 +271,7 @@ final readonly class SiteIdentity
     {
         $filled = [];
         foreach ($values as $key => $value) {
-            if ($value !== null && $value !== [] && ! (is_string($value) && preg_match('/[^\s\p{Z}\p{C}]/u', $value) !== 1)) {
+            if ($value !== null && $value !== [] && ! (is_string($value) && preg_match('/[^\s\p{Z}\p{Cc}\p{Cf}]/u', $value) !== 1)) {
                 $filled[(string) $key] = $value;
             }
         }
