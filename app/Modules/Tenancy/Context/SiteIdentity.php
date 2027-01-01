@@ -260,7 +260,7 @@ final readonly class SiteIdentity
     {
         $filled = [];
         foreach ($values as $key => $value) {
-            if ($value !== null && $value !== [] && ! (is_string($value) && preg_match('/[^\s\p{Z}\p{C}]/u', $value) !== 1)) {
+            if ($value !== null && $value !== [] && ! (is_string($value) && preg_match('/[^\s\p{Z}\p{Cc}\p{Cf}]/u', $value) !== 1)) {
                 $filled[(string) $key] = $value;
             }
         }

@@ -282,13 +282,22 @@ it('shows every branch, one under another beside other cells', function (): void
 });
 
 it('keeps a footer with two hundred places light enough to send with every page', function (): void {
-    $site = rfSite('hai-tram.platform.test', branches: 200);
+    $site = rfSite('hai-tram.platform.test');
+    // addresses as unlike one another as real ones, since equal texts weigh nothing once packed
+    $words = ['An', 'Bình', 'Châu', 'Dương', 'Giang', 'Hòa', 'Khánh', 'Lộc', 'Minh', 'Nghĩa', 'Phú', 'Quang', 'Sơn', 'Thạnh', 'Uyên', 'Vĩnh', 'Xuân', 'Yên', 'Đông', 'Tây'];
+    $name = static fn (int $n): string => $words[($n * 7 + 3) % 20].' '.$words[($n * 13 + intdiv($n, 20)) % 20].' '.$words[($n * 3 + intdiv($n, 7)) % 20];
+    rfSetting($site['id'], ['factories' => array_map(static function (int $n) use ($name): array {
+        $address = ($n * 37 % 499).' Đường '.$name($n + 211).', Phường '.$name($n + 503).', Tỉnh '.$name($n * 5);
+
+        return ['key' => 'noi-'.$n, 'title' => 'Chi nhánh '.$name($n), 'address' => $address, 'map_query' => $address, 'phone' => '09'.str_pad((string) ($n * 7919 % 10 ** 8), 8, '0', STR_PAD_LEFT)];
+    }, range(1, 200))]);
     rfSave($site['id'], [rfRow([[['t' => 'branch', 'pick' => 'allhq']]]), rfRow([[['t' => 'map', 'pick' => 'allhq']]])]);
     $footer = rfFooter($site['host']);
 
     expect(substr_count($footer, '<li class="sf-rw__place'))->toBe(201)
         ->and($footer)->toContain('Xem cả 201 nơi')
-        ->and(strlen((string) gzencode($footer, 6)))->toBeLessThan(20 * 1024);
+        ->and(substr_count($footer, 'class="sf-bmap__tab"'))->toBe(201)
+        ->and(strlen((string) gzencode($footer, 6)))->toBeLessThan(40 * 1024);
 });
 
 it('writes the name of the head office as plain text, on its own website and in its language', function (): void {
