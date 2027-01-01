@@ -476,6 +476,10 @@ it('calls a page with neither header nor footer a dead end only when no block of
     'a button without its text' => [['type' => 'hero', 'props' => ['heading' => 'H', 'cta_url' => '/x']], true],
     'a photo that links in a column' => [['type' => 'columns', 'props' => ['items' => [['kind' => 'image', 'col' => '1', 'image' => '/images/a.jpg', 'url' => '/x']]]], false],
     'a button turned into a text in a column' => [['type' => 'columns', 'props' => ['items' => [['kind' => 'text', 'col' => '1', 'text' => 'Chữ', 'label' => 'Xem', 'url' => '/x']]]], true],
+    'a card that links, without a title' => [['type' => 'features', 'props' => ['items' => [['text' => 'Chữ', 'url' => '/x']]]], false],
+    'a slide the page leaves out' => [['type' => 'hero_slider', 'props' => ['cat_from' => 'cats', 'slides' => [['cta_label' => 'Xem', 'cta_url' => '/x']]]], true],
+    'two plans with a button' => [['type' => 'pricing', 'props' => ['plans' => [['name' => 'A', 'cta_label' => 'Chọn', 'cta_url' => '/x'], ['name' => 'B']]]], false],
+    'a table of one named plan' => [['type' => 'pricing', 'props' => ['plans' => [['name' => 'A', 'cta_label' => 'Chọn', 'cta_url' => '/x'], ['name' => '']]]], true],
     'a card without a link' => [['type' => 'features', 'props' => ['heading' => 'F', 'items' => [['title' => 'X', 'url' => '']]]], true],
 ]);
 

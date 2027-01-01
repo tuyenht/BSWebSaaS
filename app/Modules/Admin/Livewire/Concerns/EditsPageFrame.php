@@ -382,10 +382,10 @@ trait EditsPageFrame
             return false;
         }
         $type = Cast::string($block['type'] ?? null);
-        $props = Cast::arr($block['props'] ?? null);
+        $props = self::drawn($type, Cast::arr($block['props'] ?? null));
         $own = match ($type) {
             'contact' => array_any(['phone', 'email', 'zalo', 'map_embed'], static fn (string $key): bool => SectionProps::text($props, $key) !== ''),
-            'hero_slider' => match (SectionProps::choice($props, 'cat_from', SectionProps::SLIDER_LISTS)) {
+            'hero_slider' => $props !== [] && match (SectionProps::choice($props, 'cat_from', SectionProps::SLIDER_LISTS)) {
                 'cats' => true,
                 'menu' => preg_match(SectionProps::ULID_PATTERN, SectionProps::text($props, 'cat_menu')) === 1,
                 default => false,
@@ -403,6 +403,32 @@ trait EditsPageFrame
 
         return self::drawsButton($props, $schema)
             || array_any(SchemaHtml::values($props, $schema), static fn (string $html): bool => preg_match('/<a\s[^>]*href=/i', $html) === 1);
+    }
+
+    /**
+     * The props without what the page leaves out: a slide with neither photo nor heading, and the whole slider when
+     * none is left; a plan without a name, and the whole table under two plans. A features card's link covers the
+     * card, so one without a title still counts as having something to press.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array<array-key, mixed>
+     */
+    private static function drawn(string $type, array $props): array
+    {
+        $kept = static fn (string $list, int $least, string ...$any): array => count($items = array_filter(
+            Cast::arr($props[$list] ?? null),
+            static fn (mixed $item): bool => is_array($item) && array_any($any, static fn (string $key): bool => SectionProps::text($item, $key) !== ''),
+        )) < $least ? [] : [...$props, $list => $items];
+
+        return match ($type) {
+            'hero_slider' => $kept('slides', 1, 'image_url', 'heading'),
+            'pricing' => $kept('plans', 2, 'name'),
+            'features' => [...$props, 'items' => array_map(
+                static fn (mixed $item): mixed => is_array($item) ? [...$item, 'title' => SectionProps::text($item, 'title', '-')] : $item,
+                Cast::arr($props['items'] ?? null),
+            )],
+            default => $props,
+        };
     }
 
     /**
