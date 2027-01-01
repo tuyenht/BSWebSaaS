@@ -41,6 +41,7 @@ use App\Modules\Tenancy\Models\ContentSectionCategory;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Rendering\LayoutSlots;
@@ -83,6 +84,9 @@ final class Planner
 
     /** The site-wide heading decoration. */
     public const string HEADING_ITEM = 'setting:theme.heading_decor';
+
+    /** The footer setting, whose «only the places were saved» mark is the website's own: no pack sets it and no plan compares it. */
+    public const string FOOTER_ITEM = 'setting:storefront.footer';
 
     public const array BRAND_IMAGES = ['logo', 'logo_dark', 'favicon', 'og_image'];
 
@@ -2518,6 +2522,9 @@ final class Planner
         if ($item->key === self::HEADING_ITEM && $live !== null) {
             $live = HeadingDecorInput::fields($live);
         }
+        if ($item->key === self::FOOTER_ITEM && $live !== null) {
+            unset($live[StorefrontChrome::PLACES_ONLY]);
+        }
 
         $current = $live === null ? null : self::settingState($live, $managed);
         $desired = [];
@@ -2645,7 +2652,7 @@ final class Planner
             /** @var array<string, mixed> $stored */
             return $managed === null ? $stored : array_intersect_key($stored, array_flip($managed));
         }
-        if ($item->key === 'setting:storefront.footer' && array_key_exists('factories', $desired)) {
+        if ($item->key === self::FOOTER_ITEM && array_key_exists('factories', $desired)) {
             $desired['factories'] = $this->branches($item->key, $desired['factories'], Cast::arr($live)['factories'] ?? null);
         }
         if ($item->key === 'setting:storefront.layout_blocks') {

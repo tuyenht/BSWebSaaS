@@ -12,7 +12,6 @@ use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteProfileTranslation;
 use App\Modules\Tenancy\Support\MorePhones;
 use DateTimeImmutable;
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Gate;
 
 /**
@@ -22,7 +21,7 @@ use Illuminate\Support\Facades\Gate;
  * rules, so the two never say different things.
  *
  * Refused as a whole (conflict) when somebody changed any of these values since the caller read them, so a save
- * never undoes another's. Runs in the caller's transaction when there is one: a screen that saves its own
+ * never undoes another's. Needs settings.manage, whatever screen calls it. Runs in the caller's transaction when there is one: a screen that saves its own
  * settings with these keeps both or neither.
  *
  * Refusals are SettingsChangeRejected, `field` the value's own name ("phone", "phone_label.en",
@@ -38,7 +37,6 @@ final class SetContactDetails
      * @param  array<string, mixed>  $changes  the changed fields of ContactDetails::read(); a text holds the changed languages only, more_phones the whole new list
      * @param  string  $seen  ContactDetails::fingerprint() of what the caller read
      *
-     * @throws AuthorizationException
      * @throws SettingsChangeRejected
      */
     public function handle(array $changes, string $seen): void
