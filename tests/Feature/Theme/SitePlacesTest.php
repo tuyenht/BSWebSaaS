@@ -78,7 +78,6 @@ it('changes the footer, the contact page’s map and the structured data with on
     foreach ([$siteId => 'Kho Bắc', $otherId => 'Kho Nam'] as $id => $store) {
         app(Tenancy::class)->enter($id, function () use ($store): void {
             SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'footer', 'value' => ['contact_title' => 'Liên hệ', 'factories' => [['key' => 'kho', 'title' => $store, 'address' => 'Số 9 Đường Kho', 'map_query' => $store]]]]);
-            StorefrontCards::page('/', 'Trang chủ', []);   // the page that carries the business in its structured data
             StorefrontCards::page('/lien-he-moi', 'Liên hệ', [['type' => 'form', 'props' => ['form_key' => 'contact', 'map_source' => 'branches']]]);
         });
     }
@@ -87,6 +86,7 @@ it('changes the footer, the contact page’s map and the structured data with on
         $profile->update(['address_line' => $street, 'ward' => null, 'province' => 'Tỉnh Mẫu']);
         SiteProfileTranslation::query()->where('site_profile_id', $profile->id)->update(['address_line' => null]);
     });
+    // the home page carries the business in its structured data
     $page = fn (string $host = 'mau', string $path = '/lien-he-moi'): string => $this->get("http://{$host}.platform.test{$path}")->assertOk()->getContent();
     $move('Số 7 Đường Hai', $otherId);
 
