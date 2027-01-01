@@ -358,7 +358,8 @@ it('tells a trial that ran out of time not to come again with the same items', f
     $said = (new ReflectionProperty(ImportDrafts::class, 'description'))->getDefaultValue();
 
     expect($next(true))->toContain('send only the items not reached')->toContain('parent page or first language')->not->toContain('send the same call')
-        ->and($said)->toContain('A trial keeps nothing: after one, send only the items not reached, each together with its parent page or first language.')
+        ->and($said)->toContain('A trial keeps nothing: after one whose time was up, send only the items not reached, each together with its parent page or first language.')
+        ->toContain('when it is null and items were not reached, do what their next says.')
         ->toContain('in a trial again with their parent page or first language');
 });
 
