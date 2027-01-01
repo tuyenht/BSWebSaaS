@@ -31,8 +31,8 @@ final readonly class SliderSideLists implements SideLists
     public function menu(string $ulid, string $locale): ?array
     {
         // The website's details the page's header has read already (PageChrome), for a row that calls or writes.
-        $brand = request()->attributes->get('sf_brand');
-        $rows = self::rows($this->menus->one($ulid, $locale, $this->locales->default(), is_array($brand) ? $brand : []));
+        $contact = Cast::arr(request()->attributes->get('sf_brand'));
+        $rows = self::rows($this->menus->one($ulid, $locale, $this->locales->default(), $contact));
 
         return $rows === [] ? null : ['rows' => $rows, 'all' => null];
     }
