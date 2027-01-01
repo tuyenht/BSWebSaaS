@@ -66,4 +66,7 @@ it('serves every extra measurement page', function (): void {
     foreach ([SeedMeasurementSite::ABOUT_PATH, SeedMeasurementSite::CONTENT_PATH, SeedMeasurementSite::COMMERCE_PATH, SeedMeasurementSite::POST_PATH, SeedMeasurementSite::NEWS_PATH] as $path) {
         $this->get('http://cwv.platform.test'.$path)->assertOk();
     }
+    // the slider with a list and two photos beside it, the list from the site's own menu
+    $this->get('http://cwv.platform.test'.SeedMeasurementSite::COMMERCE_PATH)->assertSee('class="sf-hs sf-container sf-hs--cats sf-hs--ads"', false)
+        ->assertSee('<a class="sf-hc__sublink"', false);
 });

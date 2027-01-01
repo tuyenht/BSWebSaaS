@@ -39,7 +39,7 @@ final readonly class SliderSideLists implements SideLists
 
     /**
      * @param  array<mixed>  $nodes
-     * @return list<array{label: string, url: string, blank: bool, cover: int|null, children: list<array{label: string, url: string, blank: bool}>}>
+     * @return list<array{label: string, url: string, blank: bool, device: string, cover: int|null, children: list<array{label: string, url: string, blank: bool, device: string}>}>
      */
     private static function rows(array $nodes): array
     {
@@ -56,7 +56,12 @@ final readonly class SliderSideLists implements SideLists
                 }
             }
             if (self::leads($node) || $children !== []) {
-                $rows[] = self::link($node) + ['cover' => is_int($node['cover'] ?? null) ? $node['cover'] : null, 'children' => $children];
+                $row = self::link($node);
+                $kinds = array_values(array_unique(array_column($children, 'device')));
+                if (! self::leads($node) && count($kinds) === 1 && $row['device'] === 'all') {
+                    $row['device'] = $kinds[0]; // a heading over nothing is no row: it shows where its links do
+                }
+                $rows[] = $row + ['cover' => is_int($node['cover'] ?? null) ? $node['cover'] : null, 'children' => $children];
             }
         }
 
@@ -71,7 +76,7 @@ final readonly class SliderSideLists implements SideLists
 
     /**
      * @param  array<mixed>  $node
-     * @return array{label: string, url: string, blank: bool}
+     * @return array{label: string, url: string, blank: bool, device: string}
      */
     private static function link(array $node): array
     {
@@ -79,6 +84,7 @@ final readonly class SliderSideLists implements SideLists
             'label' => Cast::string($node['label'] ?? ''),
             'url' => Cast::string($node['url'] ?? '#'),
             'blank' => data_get($node, 'attrs.target') === '_blank',
+            'device' => Cast::string($node['device'] ?? 'all'),
         ];
     }
 }

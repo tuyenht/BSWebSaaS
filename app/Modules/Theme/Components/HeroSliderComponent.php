@@ -50,12 +50,25 @@ final readonly class HeroSliderComponent implements Component
     }
 
     /**
-     * The list as the view draws it, or null for none: the rows, how many show at first, how many there are in
-     * all, the address of them all, and whether each row has a small picture. A category without a picture of its own shows a tinted
-     * square only when another one has a picture.
+     * Whether the block asks for something beside its photos, a list or advertising photos: it then keeps to the
+     * page's width instead of the whole screen's.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function hasColumns(array $props): bool
+    {
+        return self::wantsList($props) || (is_array($props['ads'] ?? null) && $props['ads'] !== []);
+    }
+
+    /**
+     * The list as the view draws it, or null for none: the rows, each with whether it waits behind «Xem tất cả»
+     * (`extra`) and which screens its panel has a row for (`panel`); the screens «Xem tất cả» is for (`more`, null:
+     * none), how many rows it speaks of (null when a phone and a computer have a different number), the address
+     * it goes to, and whether each row has a small picture. A category without a picture of its own shows a
+     * tinted square only when another one has a picture.
      *
      * @param  array<string, mixed>  $props
-     * @return array{from: string, rows: list<array{label: string, url: string, blank: bool, children: list<array{label: string, url: string, blank: bool}>, image: string|null}>, max: int, total: int, all: string|null, pictures: bool}|null
+     * @return array{from: string, rows: list<array{label: string, url: string, blank: bool, device: string, children: list<array{label: string, url: string, blank: bool, device: string}>, image: string|null, extra: bool, panel: string}>, more: string|null, total: int|null, all: string|null, pictures: bool}|null
      */
     private function side(array $props): ?array
     {
@@ -72,7 +85,7 @@ final readonly class HeroSliderComponent implements Component
             default => null,
         };
         if ($list === null || $list['rows'] === []) {
-            return BuilderPreview::on() ? ['from' => $from, 'rows' => [], 'max' => 0, 'total' => 0, 'all' => null, 'pictures' => false] : null;
+            return BuilderPreview::on() ? ['from' => $from, 'rows' => [], 'more' => null, 'total' => 0, 'all' => null, 'pictures' => false] : null;
         }
 
         $max = SectionProps::clampInt($props, 'cat_max', SectionProps::SLIDER_LIST_MIN, SectionProps::SLIDER_LIST_MAX, SectionProps::SLIDER_LIST_ROWS);
@@ -83,19 +96,66 @@ final readonly class HeroSliderComponent implements Component
             : [];
         $found = $covers === [] ? null : app(MediaLibraryUrls::class)->resolve($covers, 320);
 
+        $screens = self::screens($rows, $max);
+
         return [
             'from' => $from,
-            'rows' => array_map(static fn (array $row): array => [
+            'rows' => array_map(static fn (array $row, bool $extra): array => [
                 'label' => $row['label'],
                 'url' => $row['url'],
                 'blank' => $row['blank'],
+                'device' => $row['device'],
                 'children' => $row['children'],
                 'image' => $row['cover'] === null ? null : ($found['urls'][$row['cover']] ?? null),
-            ], $rows),
-            'max' => $max,
-            'total' => count($list['rows']),
+                'extra' => $extra,
+                'panel' => self::onlyFor(array_column($row['children'], 'device')),
+            ], $rows, $screens['extra']),
+            'more' => $list['all'] === null ? $screens['more'] : (count($list['rows']) > $max ? 'all' : null),
+            'total' => $list['all'] === null ? $screens['total'] : count($list['rows']),
             'all' => $list['all'],
             'pictures' => $found !== null && $found['urls'] !== [],
         ];
+    }
+
+    /**
+     * A phone and a computer each count the rows they show: one waits behind «Xem tất cả» when it is past $max on
+     * every screen it is for, and the button is only for the screens that have such a row.
+     *
+     * @param  list<array{device: string, ...}>  $rows
+     * @return array{extra: list<bool>, more: string|null, total: int|null}
+     */
+    private static function screens(array $rows, int $max): array
+    {
+        $count = ['desktop' => 0, 'phone' => 0];
+        $waits = [];
+        $extra = [];
+        foreach ($rows as $row) {
+            $on = isset($count[$row['device']]) ? [$row['device']] : array_keys($count);
+            $past = array_all($on, static fn (string $screen): bool => $count[$screen] >= $max);
+            foreach ($on as $screen) {
+                $count[$screen]++;
+                $waits[$screen] = ($waits[$screen] ?? false) || $past;
+            }
+            $extra[] = $past;
+        }
+        $with = array_keys(array_filter($waits));
+
+        return [
+            'extra' => $extra,
+            'more' => $with === [] ? null : (count($with) === 1 ? $with[0] : 'all'),
+            'total' => $count['desktop'] === $count['phone'] ? $count['phone'] : null,
+        ];
+    }
+
+    /**
+     * The one kind of screen all of these are for, else 'all'.
+     *
+     * @param  list<string>  $devices
+     */
+    private static function onlyFor(array $devices): string
+    {
+        $kinds = array_values(array_unique($devices));
+
+        return count($kinds) === 1 ? $kinds[0] : 'all';
     }
 }

@@ -9,17 +9,17 @@ let load = 0;
 const html = `<nav data-sf-side>
     <button type="button" data-sf-side-toggle aria-expanded="false">Danh mục</button>
     <ul>
-        <li class="sf-hc__row" data-sf-side-row id="a"><a class="sf-hc__link" href="#a">A</a><div class="sf-hc__sub"><a href="#a1" id="a1">A1</a></div></li>
-        <li class="sf-hc__row" data-sf-side-row id="b"><button type="button" class="sf-hc__link">B</button><div class="sf-hc__sub"><a href="#b1">B1</a></div></li>
+        <li class="sf-hc__row" data-sf-side-row id="a"><a class="sf-hc__link" href="#a">A</a><div class="sf-hc__sub"><ul><li><a href="#a1" id="a1">Under A</a></li></ul></div></li>
+        <li class="sf-hc__row" data-sf-side-row id="b"><button type="button" class="sf-hc__link">B</button><div class="sf-hc__sub"><ul><li><a href="#b1">Under B</a></li></ul></div></li>
         <li class="sf-hc__row sf-hc__row--more" id="c"><a class="sf-hc__link" href="#c">C</a></li>
         <li class="sf-hc__row"><button type="button" class="sf-hc__link" data-sf-side-all>Tất cả</button></li>
     </ul>
-</nav><p id="out">x</p>`;
+</nav><p id="out">x</p><button type="button" id="prev">Trước</button>`;
 
-async function start(wide) {
-    const dom = new JSDOM(`<!doctype html><body>${html}</body>`);
+async function start(wide, { hover = wide, more = '' } = {}) {
+    const dom = new JSDOM(`<!doctype html><body>${html}${more}</body>`);
     globalThis.window = dom.window;
-    dom.window.matchMedia = () => ({ matches: wide });
+    dom.window.matchMedia = (query) => ({ matches: query.includes('hover') ? hover : wide });
     globalThis.document = dom.window.document;
     await import(`../../resources/js/sf-hero-side.js?run=${++load}`);
     const $ = (q) => dom.window.document.querySelector(q);
@@ -69,6 +69,42 @@ test('a mouse click follows the link at once', async () => {
     assert.equal(fire($('#a .sf-hc__link'), 'click').defaultPrevented, false);
 });
 
+test('a heading opened with a click gives way to the row the mouse or the keyboard goes to', async () => {
+    const { $, fire } = await start(true);
+    const heading = $('#b .sf-hc__link');
+    for (const [type, row] of [['mouseenter', '#a'], ['mouseenter', '#c'], ['focusin', '#a']]) {
+        fire(heading, 'pointerdown', { pointerType: 'mouse' });
+        fire(heading, 'click');
+        fire($('#b'), type);
+        assert.equal($('#b').classList.contains('is-open'), true);
+        fire($(row), type);
+        assert.equal($('#b').classList.contains('is-open'), false);
+        assert.equal($('[data-sf-side]').classList.contains('has-open'), false);
+    }
+});
+
+test('a row says whether its panel is open, and which panel it is', async () => {
+    const { $, fire } = await start(true);
+    const link = $('#a .sf-hc__link');
+    assert.equal(link.getAttribute('aria-expanded'), 'false');
+    assert.equal(document.getElementById(link.getAttribute('aria-controls')), $('#a .sf-hc__sub'));
+    assert.notEqual(link.getAttribute('aria-controls'), $('#b .sf-hc__link').getAttribute('aria-controls'));
+    fire($('#a'), 'mouseenter');
+    assert.equal(link.getAttribute('aria-expanded'), 'true');
+    fire($('#a'), 'mouseleave');
+    assert.equal(link.getAttribute('aria-expanded'), 'false');
+    $('#a1').focus();
+    assert.equal(link.getAttribute('aria-expanded'), 'true');
+    fire($('#a1'), 'keydown', { key: 'Escape' });
+    assert.equal(link.getAttribute('aria-expanded'), 'false');
+});
+
+test('on a phone only a heading folds, so only it says so', async () => {
+    const { $ } = await start(false);
+    assert.equal($('#a .sf-hc__link').hasAttribute('aria-expanded'), false);
+    assert.equal($('#b .sf-hc__link').getAttribute('aria-expanded'), 'true');
+});
+
 test('Esc closes the panel and gives the focus back to its row', async () => {
     const { $, fire } = await start(true);
     $('#a1').focus();
@@ -83,4 +119,39 @@ test('the rest of a long menu opens in place, with the focus on its first row', 
     assert.equal($('[data-sf-side]').classList.contains('is-all'), true);
     assert.equal($('[data-sf-side-all]'), null);
     assert.equal(document.activeElement, $('#c .sf-hc__link'));
+});
+
+test('an open panel gives way when the focus leaves the list for the slider', async () => {
+    const { $, fire } = await start(true);
+    const heading = $('#b .sf-hc__link');
+    heading.focus();
+    fire(heading, 'keydown', { key: 'Enter' });
+    fire(heading, 'click');
+    $('#b .sf-hc__sub a').focus();
+    assert.equal($('#b').classList.contains('is-open'), true);
+    $('#prev').focus();
+    assert.equal($('#b').classList.contains('is-open'), false);
+    assert.equal($('[data-sf-side]').classList.contains('has-open'), false);
+});
+
+test('on a touch screen a panel closed with a second tap is told closed', async () => {
+    const { $, fire } = await start(true, { hover: false });
+    const heading = $('#b .sf-hc__link');
+    for (const state of ['true', 'false']) {
+        fire(heading, 'pointerdown', { pointerType: 'touch' });
+        fire($('#b'), 'mouseenter');
+        fire(heading, 'click');
+        assert.equal(heading.getAttribute('aria-expanded'), state);
+    }
+});
+
+test('rows of the other kind of screen count for nothing: no panel, no focus', async () => {
+    const { $, fire } = await start(true, { more: '<style>#a li, #c { display: none }</style>' });
+    const link = $('#a .sf-hc__link');
+    assert.equal(link.hasAttribute('aria-expanded'), false);
+    fire(link, 'pointerdown', { pointerType: 'touch' });
+    assert.equal(fire(link, 'click').defaultPrevented, false);
+    $('#c').insertAdjacentHTML('afterend', '<li class="sf-hc__row sf-hc__row--more" id="d"><a class="sf-hc__link" href="#d">D</a></li>');
+    fire($('[data-sf-side-all]'), 'click');
+    assert.equal(document.activeElement, $('#d .sf-hc__link'));
 });

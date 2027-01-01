@@ -69,10 +69,11 @@
     }
     $sfBeside = $sfSide !== null || $sfAds !== [];
     // the slides' own width on each screen (sf-hero-side.css), so the browser picks a photo of that size
+    $sfWide = ($props['width'] ?? null) === 'full'; // no widest size: the row goes on with the screen
     $sfSizes = match (true) {
-        $sfSide !== null && $sfAds !== [] => '(min-width: 1280px) 768px, (min-width: 1024px) calc(100vw - 512px), (min-width: 768px) calc(100vw - 276px), 100vw',
-        $sfSide !== null => '(min-width: 1280px) 964px, (min-width: 1024px) calc(100vw - 316px), (min-width: 768px) calc(100vw - 276px), 100vw',
-        $sfAds !== [] => '(min-width: 1280px) 1004px, (min-width: 1024px) calc(100vw - 276px), 100vw',
+        $sfSide !== null && $sfAds !== [] => ($sfWide ? '' : '(min-width: 1280px) 768px, ').'(min-width: 1024px) calc(100vw - 512px), (min-width: 768px) calc(100vw - 276px), 100vw',
+        $sfSide !== null => ($sfWide ? '' : '(min-width: 1280px) 964px, ').'(min-width: 1024px) calc(100vw - 316px), (min-width: 768px) calc(100vw - 276px), 100vw',
+        $sfAds !== [] => ($sfWide ? '' : '(min-width: 1280px) 1004px, ').'(min-width: 1024px) calc(100vw - 276px), 100vw',
         default => '100vw',
     };
 @endphp
@@ -142,24 +143,23 @@
 @foreach ($sfAds as $sfAd)
 @php
     $sfAdLink = $sfAd['image'] !== null ? $sfAd['link'] : null;
-    $sfAdTag = $sfAdLink !== null ? 'a' : 'div';
-    $sfAdOpens = match (true) {
-        $sfAdLink === null => '',
-        $sfAdLink['blank'] => ' target="_blank" rel="noopener"',
-        $sfAdLink['download'] => ' download=""',
-        default => '',
-    };
+    // a linked photo is never nameless: its own words, else the library's, else its number
+    $sfAdAlt = $sfAd['alt'] !== '' || $sfAdLink === null ? $sfAd['alt'] : ((string) (($alts ?? [])[$sfAd['raw']] ?? '') ?: __('storefront.ad_photo', ['n' => $loop->iteration]));
 @endphp
-    <{{ $sfAdTag }} class="sf-ha__item"@if ($sfAdLink !== null) href="{{ $sfAdLink['href'] }}"{!! $sfAdOpens !!}@endif>
+@if ($sfAdLink !== null)
+    <a class="sf-ha__item" href="{{ $sfAdLink['href'] }}"@if ($sfAdLink['blank']) target="_blank" rel="noopener"@elseif ($sfAdLink['download']) download=""@endif>
+@else
+    <div class="sf-ha__item">
+@endif
 @if ($sfAd['image'] !== null)
-        @include('theme::partials.sf-img', ['src' => $sfAd['image'], 'srcset' => count($sfAds) > 1 ? (($thumbs ?? [])[$sfAd['raw']] ?? null) : (($srcsets ?? [])[$sfAd['raw']] ?? null), 'sizes' => count($sfAds) > 1 ? '(min-width: 1024px) 220px, 50vw' : '(min-width: 1024px) 432px, 100vw', 'w' => 600, 'h' => 600, 'alt' => $sfAd['alt'] !== '' || $sfAdLink === null ? $sfAd['alt'] : __('storefront.ad_photo', ['n' => $loop->iteration]), 'class' => 'sf-ha__img'])
+        @include('theme::partials.sf-img', ['src' => $sfAd['image'], 'srcset' => count($sfAds) > 1 ? (($thumbs ?? [])[$sfAd['raw']] ?? null) : (($srcsets ?? [])[$sfAd['raw']] ?? null), 'sizes' => count($sfAds) > 1 ? '(min-width: 1024px) 220px, 50vw' : '(min-width: 1024px) 432px, 100vw', 'w' => 600, 'h' => 600, 'alt' => $sfAdAlt, 'class' => 'sf-ha__img'])
 @if ($sfAdLink !== null && $sfAdLink['blank'])
         <span class="sr-only"> {{ __('storefront.new_tab') }}</span>
 @endif
 @else
         <span class="sf-ha__empty">{{ __('storefront.ad_choose', ['n' => $loop->iteration]) }}</span>
 @endif
-    </{{ $sfAdTag }}>
+    </{{ $sfAdLink !== null ? 'a' : 'div' }}>
 @endforeach
 </div>
 @endif
