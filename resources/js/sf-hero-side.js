@@ -27,7 +27,13 @@ for (const list of document.querySelectorAll('[data-sf-side]')) {
     const open = (row) => {
         rows.forEach((other) => {
             other.classList.toggle('is-open', other === row);
-            other.classList.remove('is-shut');
+            // one panel at a time: the row under a resting mouse gives way to the one opened from the keyboard, and
+            // stays shut until the mouse leaves it
+            if (other !== over || other === row) {
+                other.classList.remove('is-shut');
+            } else if (row !== null) {
+                other.classList.add('is-shut');
+            }
         });
         list.classList.toggle('has-open', row !== null);
         tell();
