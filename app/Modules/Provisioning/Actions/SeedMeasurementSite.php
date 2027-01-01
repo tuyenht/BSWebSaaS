@@ -150,11 +150,11 @@ final readonly class SeedMeasurementSite
 
         $ids = array_map(static fn (Media $media): int => (int) $media->id, $photos);
         $shared = $this->seedSharedBlock($locale);
-        foreach (self::extraPages($ids, $shared) as $path => [$title, $blocks]) {
+        $menu = $this->seedMenu($locale, $services);
+        foreach (self::extraPages($ids, $shared, $menu->ulid) as $path => [$title, $blocks]) {
             $this->seedBlockPage($locale, $path, $title, $blocks);
         }
         $this->seedNewsSlots($locale);
-        $this->seedMenu($locale, $services);
     }
 
     /**
@@ -164,9 +164,10 @@ final readonly class SeedMeasurementSite
      *
      * @param  array<string, int>  $img  photo name => media id
      * @param  string  $sharedBlock  the ulid of the shared block the about page places (seedSharedBlock)
+     * @param  string  $menu  the ulid of the menu the commerce page's slider lists beside its photos (seedMenu)
      * @return array<string, array{0: string, 1: list<array<string, mixed>>}>
      */
-    public static function extraPages(array $img, string $sharedBlock = ''): array
+    public static function extraPages(array $img, string $sharedBlock = '', string $menu = ''): array
     {
         $photoNames = ['slide-1', 'slide-2', 'slide-3', 'product-1', 'product-2', 'product-3', 'news-1', 'news-2', 'news-3'];
         $pic = static fn (int $n): int => $img[$photoNames[$n % 9]];
@@ -259,6 +260,15 @@ final readonly class SeedMeasurementSite
         ];
 
         $commerce = [
+            // the slider with both columns beside it, at the top: the first photo shares its row with them
+            ['type' => 'hero_slider', 'props' => [
+                'slides' => [
+                    ['image_url' => $img['slide-1'], 'heading' => 'Đồ gá và khuôn mẫu theo bản vẽ', 'subheading' => 'Báo giá trong 24 giờ.', 'cta_label' => 'Nhận báo giá', 'cta_url' => '/lien-he'],
+                    ['image_url' => $img['slide-2'], 'heading' => 'Hàn và lắp ráp', 'subheading' => 'Dây chuyền hàn robot và hàn tay.'],
+                ],
+                'cat_from' => 'menu', 'cat_menu' => $menu, 'cat_title' => 'Danh mục',
+                'ads' => [['image_url' => $img['product-1'], 'alt' => 'Đồ gá kiểm bảng táp-lô', 'url' => self::PRODUCT_PATH], ['image_url' => $img['product-2'], 'alt' => 'Đồ gá hàn khung', 'url' => '/lien-he']],
+            ]],
             ['type' => 'product_grid', 'props' => ['heading' => 'Sản phẩm', 'limit' => 6, 'variant' => 'grid', 'layout' => 'grid']],
             ['type' => 'features', 'props' => ['heading' => 'Lợi ích', 'variant' => 'icon-head', 'items' => [
                 ['title' => 'Đúng dung sai', 'text' => 'Đo kiểm từng lô hàng.', 'icon' => 'eye'],
@@ -435,7 +445,7 @@ final readonly class SeedMeasurementSite
      * one; created and bound only when the area has none). Idempotent: each item is anchored on its
      * target, and an item staff moved to the trash stays there.
      */
-    private function seedMenu(string $locale, Taxonomy $services): void
+    private function seedMenu(string $locale, Taxonomy $services): Menu
     {
         $menuId = MenuAssignment::query()->where('region_key', 'primary')->where('locale', $locale)->value('menu_id');
         $menu = is_numeric($menuId) ? Menu::query()->find((int) $menuId) : null;
@@ -462,6 +472,8 @@ final readonly class SeedMeasurementSite
             );
             $child->translations()->firstOrCreate(['locale' => $locale], ['label' => $label]);
         }
+
+        return $menu;
     }
 
     /** @param array<string, Media> $photos */

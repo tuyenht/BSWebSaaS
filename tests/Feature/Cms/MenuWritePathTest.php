@@ -9,6 +9,7 @@ use App\Modules\Cms\Actions\Menus\SaveMenu;
 use App\Modules\Cms\Actions\Menus\SaveMenuItem;
 use App\Modules\Cms\Data\MenuItemData;
 use App\Modules\Cms\Exceptions\MenuChangeRejectedException;
+use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
@@ -19,6 +20,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\DB;
 
 /*
@@ -243,6 +245,41 @@ it('binds a menu to a region per language, and the website shows it', function (
             ->and(menuRefusal(fn () => app(AssignMenu::class)->handle($actor, 'primary', 'en', $menu)))->toBe('locale_invalid');
     });
 });
+
+it('keeps a menu a block of the website shows unless the deletion is confirmed', function (Closure $place, ?string $refusal): void {
+    menuManager();
+
+    inSiteOne(function () use ($place, $refusal): void {
+        $menu = newMenu();
+        newMenu('Menu khác');
+        $place(['blocks' => [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Một']], 'cat_from' => 'menu', 'cat_menu' => strtolower($menu->ulid)]]]]);
+
+        $refusal !== null
+            ? expect(menuRefusal(fn () => app(DeleteMenu::class)->handle(test()->editor, $menu)))->toBe($refusal)
+            : app(DeleteMenu::class)->handle(test()->editor, $menu);
+        expect(Menu::query()->whereKey($menu->id)->exists())->toBe($refusal !== null);
+        app(DeleteMenu::class)->handle(test()->editor, $menu, evenIfAssigned: true);
+    });
+})->with([
+    'a page' => [fn (array $body) => menuBlockEntry('page', $body), 'menu_in_use'],
+    'a post' => [fn (array $body) => menuBlockEntry('post', $body), 'menu_in_post'],
+    'a post in the Trash' => [fn (array $body) => menuBlockEntry('post', $body)->delete(), null],
+    'a page in the Trash' => [fn (array $body) => menuBlockEntry('page', $body)->delete(), null],
+    'a hidden block' => [fn (array $body) => menuBlockEntry('page', ['blocks' => [['disabled' => true] + $body['blocks'][0]]]), null],
+    'a slider that lists the categories' => [fn (array $body) => menuBlockEntry('page', ['blocks' => [array_replace_recursive($body['blocks'][0], ['props' => ['cat_from' => 'cats']])]]), null],
+    'a shared block' => [fn (array $body) => ContentBlock::query()->create(['key' => 'bang-anh', 'name' => 'Băng ảnh', 'region' => 'inline', 'status' => 'published'])->translations()->create(['locale' => 'vi', 'body' => $body]), 'menu_in_use'],
+    'the band of a category' => [fn (array $body) => Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0, 'meta' => ['layout_blocks' => ['after_list' => ['vi' => $body]]]]), 'menu_in_use'],
+    'the band of every list' => [fn (array $body) => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'layout_blocks', 'value' => ['after_list' => ['vi' => $body]]]), 'menu_in_use'],
+]);
+
+/** @param  array<string, mixed>  $body */
+function menuBlockEntry(string $type, array $body): Entry
+{
+    $entry = Entry::query()->create(['type' => $type, 'status' => 'published', 'published_at' => now()]);
+    $entry->translations()->create(['locale' => 'vi', 'title' => 'Trang chủ', 'slug' => 'mbe-'.$entry->id, 'status' => 'published', 'body' => $body]);
+
+    return $entry;
+}
 
 it('keeps a menu that is still shown unless the deletion is confirmed', function (): void {
     $actor = menuManager();

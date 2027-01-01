@@ -11,8 +11,9 @@ use Illuminate\Support\Carbon;
 
 /**
  * One place a reusable block is used: exactly one owner, a page or post body (entry_id), a
- * category's slot (taxonomy_id + slot), the website's default slot (site_setting_id + slot) or a
- * menu item's large panel (menu_item_id). `locale` is the owner's language, null for a menu item. A
+ * category's slot (taxonomy_id + slot), the website's default slot, header or footer (site_setting_id +
+ * slot; `header` and `footer` for those two) or a menu item's large panel (menu_item_id). `locale` is the
+ * owner's language, null for a menu item and for the header and footer. A
  * materialized index, rewritten in the same transaction as the owner it describes; the owner keys
  * cascade when the owner is deleted for good. Read by ContentBlockUsages ("Dùng ở N nơi"). RLS
  * isolates by site.

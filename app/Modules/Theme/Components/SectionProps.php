@@ -64,6 +64,22 @@ final class SectionProps
     /** The most of its first items a list block can skip. */
     public const int LIST_OFFSET_MAX = 20;
 
+    /** The list beside the home slider: where it comes from, its side, its small pictures, and how many rows. */
+    public const array SLIDER_LISTS = ['none', 'cats', 'menu'];
+
+    public const array SLIDER_LIST_SIDES = ['left', 'right'];
+
+    public const array SLIDER_LIST_ICONS = ['yes', 'no'];
+
+    public const int SLIDER_LIST_ROWS = 9;
+
+    public const int SLIDER_LIST_MIN = 3;
+
+    public const int SLIDER_LIST_MAX = 12;
+
+    /** The most advertising photos beside the home slider. */
+    public const int SLIDER_ADS_MAX = 2;
+
     /** A ulid as the screens print it (26 characters of Crockford base32), either case. */
     public const string ULID_PATTERN = '/^[0-9A-HJKMNP-TV-Z]{26}$/i';
 
