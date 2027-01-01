@@ -6236,7 +6236,7 @@
     "blocks.places.pick_note": "区块按选择的顺序显示。草稿区块访客还看不到。",
     "blocks.places.toast_saved": "已保存“:name”(:lang)",
     "blocks.places.toast_same": ":name（:lang）没有任何更改。",
-    "blocks.places.toast_follows": ":name（:lang）：现在与主要语言（:main）显示相同内容。",
+    "blocks.places.toast_follows": ":name（:lang）：现在与主语言（:main）显示相同内容。",
     "blocks.places.err_slot": "此位置或语言已无法使用。请重新加载页面后再试。",
     "blocks.places.err_stale": "此处的区块刚在其他地方被更改——您的选择未保存。列表已重新加载；请重新打开再选择。",
     "blocks.places.err_save": "未能保存。网站可能正在更新，请稍后再试。",

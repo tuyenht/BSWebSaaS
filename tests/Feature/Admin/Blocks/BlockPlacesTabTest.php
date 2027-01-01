@@ -140,7 +140,8 @@ it('places, changes and clears the shared blocks of one language and keeps the r
 
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         Livewire::actingAs($owner)->test(Places::class)
-            ->call('openPick', 'before_list')->set('picked', [])->call('savePick');
+            ->call('openPick', 'before_list')->set('picked', [])->call('savePick')
+            ->assertSet('toastMsg', __('blocks.places.toast_saved', ['name' => __('blocks.slot.before_list'), 'lang' => 'VI']));
     });
     expect(placesStored())->not->toHaveKey('before_list')->toHaveKey('after_post');
 });

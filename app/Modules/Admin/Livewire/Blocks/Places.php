@@ -30,9 +30,10 @@ use Livewire\Component;
  * of LayoutSlots::SLOTS, one language at a time, saved through SetLayoutBlocks. A save replaces only
  * the shared blocks of that language's list, in the order ticked: its other blocks, and the other
  * languages, stay; it is refused when the list changed since the dialog opened. A language with no list
- * of its own follows the main one (LayoutSlotBlocks); one whose list was emptied here keeps an empty
- * list, which shows nothing. Each row says which, and how many categories show shared blocks of their
- * own there (ContentBlockUsages::categoryOverrides).
+ * of its own follows the main one (LayoutSlotBlocks), and a list emptied here is removed, so the
+ * language follows again; an empty list that shows nothing can only come from elsewhere (a content
+ * pack). Each row says which, and how many categories show shared blocks of their own there
+ * (ContentBlockUsages::categoryOverrides).
  *
  * Gated on every request: the library's gate, then `settings.manage`, which the slots' writer asks.
  */
