@@ -214,7 +214,67 @@ it('gives back on the array store of one process the same way', function (): voi
         ->and(Cache::has('gb-gone'))->toBeFalse();
 });
 
+/** The counters on the database store, on the connection the requests use. */
+function lcrUseDatabase(): void
+{
+    config(['cache.limiter' => 'database']);
+    app()->forgetInstance(Limiter::class);
+    RateLimiter::clearResolvedInstance();
+    foreach (['gb-five', 'gb-two', 'gb-hour', 'gb-gone'] as $key) {
+        RateLimiter::clear($key);
+    }
+}
+
+it('gives back on the database store in one update, never below zero, never creating a counter', function (): void {
+    lcrUseDatabase();
+    $ends = fn (string $key): int => Cast::int(DB::table('cache')->where('key', 'like', '%'.$key)->value('expiration'));
+    RateLimiter::increment('gb-five', 3600, 5);
+    RateLimiter::increment('gb-two', 3600, 2);
+    $end = $ends('gb-two');
+    DB::enableQueryLog();
+
+    expect(LimiterGiveBack::apply('gb-five', 2))->toBe(3)
+        ->and(LimiterGiveBack::apply('gb-two', 3))->toBe(0);
+    $written = array_filter(array_column(DB::getQueryLog(), 'query'), fn (string $sql): bool => ! str_starts_with($sql, 'select'));
+    DB::disableQueryLog();
+
+    expect($written)->toHaveCount(2)->each->toStartWith('update')
+        ->and(Cast::int(RateLimiter::attempts('gb-five')))->toBe(3)
+        ->and($ends('gb-two'))->toBe($end)        // the hour keeps its end
+        // the next count goes on from what is left
+        ->and(RateLimiter::hit('gb-five', 3600))->toBe(4)
+        ->and(LimiterGiveBack::apply('gb-gone', 4))->toBe(0)
+        ->and(Cache::store('database')->has('gb-gone'))->toBeFalse();
+    lcrUseDatabase();
+});
+
+it('takes a count back once when the transaction it was counted in rolls back', function (string $limiter): void {
+    if ($limiter === 'database') {
+        lcrUseDatabase();
+    }
+    RateLimiter::increment('gb-five', 3600, 3); // three that stand
+    $count = function (): void {
+        RateLimiter::hit('gb-five', 3600);
+        LimiterGiveBack::onRollBack('gb-five', LimiterGiveBack::endsBy(3600));
+        throw new RuntimeException('broken');
+    };
+
+    expect(fn () => DB::transaction($count))->toThrow(RuntimeException::class, 'broken')
+        ->and(Cast::int(RateLimiter::attempts('gb-five')))->toBe(3);
+
+    // inside a request's transaction, which goes on
+    DB::transaction(function () use ($count): void {
+        rescue(fn () => DB::transaction($count), report: false);
+        expect(Cast::int(RateLimiter::attempts('gb-five')))->toBe(3)->and(DB::transactionLevel())->toBe(1);
+    });
+    expect(Cast::int(RateLimiter::attempts('gb-five')))->toBe(3)->and(DB::transactionLevel())->toBe(0);
+    RateLimiter::clear('gb-five');
+})->with(['database', 'array']);
+
 it('leaves a new hour\'s count alone when the hour that counted has ended', function (string $limiter): void {
+    if ($limiter === 'database') {
+        lcrUseDatabase();
+    }
     if ($limiter === 'redis') {
         $store = lcrRedisStore();
         lcrUseLimiterStore('hour-redis', fn () => $store);
@@ -230,4 +290,4 @@ it('leaves a new hour\'s count alone when the hour that counted has ended', func
     expect(LimiterGiveBack::apply('gb-hour', 2, $endsBy))->toBe(4)
         ->and(Cast::int(RateLimiter::attempts('gb-hour')))->toBe(4);
     RateLimiter::clear('gb-hour');
-})->with(['redis', 'array']);
+})->with(['redis', 'database', 'array']);

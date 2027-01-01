@@ -18,6 +18,7 @@ use App\Modules\Identity\Passwords\ResetLinks;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterTake;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteTime;
 use DateTimeInterface;
@@ -451,7 +452,11 @@ final class ResetPassword extends Component
 
             return;
         }
-        RateLimiter::hit($key, self::RESEND_EVERY_S);
+        if (! LimiterTake::one($key, 1, self::RESEND_EVERY_S)) {
+            $this->resendWait = self::waitMinutes($key, 1); // another press at the same moment took this wait's one send
+
+            return;
+        }
 
         $email = $this->email;
         app(Timebox::class)->call(static fn () => ForgotPassword::sendLink($email), ForgotPassword::REPLY_FLOOR_US);

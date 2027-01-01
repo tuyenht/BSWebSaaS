@@ -146,7 +146,9 @@ final readonly class AccessRequests
         if (! Cache::add($screenKey, 1, self::WINDOW)) {
             return 'sent';
         }
-        if (RateLimiter::hit($dayKey, self::WINDOW) > self::PER_DAY) {
+        $asked = RateLimiter::hit($dayKey, self::WINDOW);
+        $endsBy = LimiterGiveBack::endsBy(self::WINDOW);
+        if ($asked > self::PER_DAY) {
             self::giveBack($dayKey, $screenKey); // lost the race for the last request: its count goes back too
 
             return 'limited';
@@ -169,7 +171,8 @@ final readonly class AccessRequests
             return 'ready';
         }
         // the notices go with the request's transaction, so the mark that they were sent does too
-        DB::afterRollBack(static fn () => rescue(static fn () => self::giveBack($dayKey, $screenKey)));
+        DB::afterRollBack(static fn () => rescue(static fn () => Cache::forget($screenKey)));
+        LimiterGiveBack::onRollBack($dayKey, $endsBy);
 
         return 'sent';
     }

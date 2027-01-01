@@ -16,6 +16,7 @@ use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterTake;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Storefront\Support\BrandImages;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -214,12 +215,11 @@ final class SeoSettings extends Component
             return;
         }
         $key = self::recheckKey($siteId);
-        if (RateLimiter::tooManyAttempts($key, 1)) {
+        if (! LimiterTake::one($key, 1, self::RECHECK_WINDOW)) {
             $this->notify(Cast::string(__('admin.seoset.ai.wait', ['time' => self::recheckFrom($key)])), 'info');
 
             return;
         }
-        RateLimiter::hit($key, self::RECHECK_WINDOW);
 
         if ($this->aiHost($siteId) === null) {
             $this->notify(__('admin.seoset.ai.not_ready'), 'error');

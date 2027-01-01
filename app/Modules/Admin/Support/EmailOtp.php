@@ -9,6 +9,8 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ClientAddress;
+use App\Modules\Shared\Support\LimiterGiveBack;
+use App\Modules\Shared\Support\LimiterTake;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 
@@ -37,8 +39,13 @@ final class EmailOtp
     {
         [$idKey, $ipKey] = self::capKeys($user);
 
-        $accountCapped = RateLimiter::tooManyAttempts($idKey, self::MAX_SENDS_PER_HOUR);
-        if ($accountCapped || RateLimiter::tooManyAttempts($ipKey, self::MAX_SENDS_PER_HOUR_PER_IP)) {
+        $accountCapped = ! LimiterTake::one($idKey, self::MAX_SENDS_PER_HOUR, 3600);
+        $endsBy = LimiterGiveBack::endsBy(3600);
+        if ($accountCapped || ! LimiterTake::one($ipKey, self::MAX_SENDS_PER_HOUR_PER_IP, 3600)) {
+            if (! $accountCapped) {
+                // refused for the address: no code goes out, so the account keeps its place
+                LimiterGiveBack::apply($idKey, 1, $endsBy);
+            }
             Audit::record('auth.otp.throttled', [
                 'actor_id' => $user->getAuthIdentifier(),
                 'actor_label' => $user->email,
@@ -47,9 +54,6 @@ final class EmailOtp
 
             return false;
         }
-
-        RateLimiter::hit($idKey, 3600);
-        RateLimiter::hit($ipKey, 3600);
 
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
 

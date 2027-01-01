@@ -8,6 +8,7 @@ use App\Modules\Admin\Jobs\CheckEmailDns;
 use App\Modules\Admin\Livewire\EmailSettings;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterTake;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DnsLookup;
 use Carbon\CarbonImmutable;
@@ -59,15 +60,18 @@ final readonly class MailDnsCheck
      */
     public function start(int $siteId): ?int
     {
-        $key = self::pressKey($siteId);
-        if (RateLimiter::tooManyAttempts($key, self::PRESSES)) {
-            return max(1, RateLimiter::availableIn($key));
+        $wait = self::pressWait($siteId);
+        if ($wait > 0) {
+            return $wait;
         }
         $target = self::target(Cast::arr($this->settings->get('email')));
         if ($target === null) {
             return null;
         }
-        RateLimiter::hit($key, self::PRESS_SECONDS);
+        $key = self::pressKey($siteId);
+        if (! LimiterTake::one($key, self::PRESSES, self::PRESS_SECONDS)) {
+            return max(1, RateLimiter::availableIn($key));
+        }
 
         $token = (string) Str::ulid();
         $now = CarbonImmutable::now('UTC');

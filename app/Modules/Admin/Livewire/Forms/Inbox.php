@@ -30,6 +30,7 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterTake;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -516,8 +517,9 @@ final class Inbox extends Component
         }
         $user = $this->actingUser();
         $limit = 'lead-export:'.$user->id;
+        $full = static fn (): string => __('leads.export_limit', ['max' => self::EXPORTS_PER_HOUR, 'minutes' => (int) ceil(max(1, RateLimiter::availableIn($limit)) / 60)]);
         if (RateLimiter::tooManyAttempts($limit, self::EXPORTS_PER_HOUR)) {
-            $this->exportError = __('leads.export_limit', ['max' => self::EXPORTS_PER_HOUR, 'minutes' => (int) ceil(max(1, RateLimiter::availableIn($limit)) / 60)]);
+            $this->exportError = $full();
 
             return;
         }
@@ -534,7 +536,11 @@ final class Inbox extends Component
 
             return;
         }
-        RateLimiter::hit($limit, 3600);
+        if (! LimiterTake::one($limit, self::EXPORTS_PER_HOUR, 3600)) {
+            $this->exportError = $full(); // another press at the same moment took the hour's last one
+
+            return;
+        }
 
         [$forms, $hidden] = $this->knownForms();
         $count = $this->listQuery($forms, $hidden)->tabCounts()[$this->tab] ?? 0;
