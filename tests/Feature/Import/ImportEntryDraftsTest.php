@@ -662,7 +662,7 @@ describe('a fault', function (): void {
                     DB::select('select pg_terminate_backend(pg_backend_pid())');
                 }
             });
-        }, ['connection_lost', 'not_reached']],
+        }, ['connection_lost', 'connection_lost']],
     ]);
 
     it('does not take a page that speaks of a lost connection for one', function (): void {
@@ -1204,7 +1204,7 @@ describe('the code of an answer', function (): void {
 
         iedWhenWritten('Hỏng', fn () => DB::select('select 1/0'));
         iedWhenWritten('Mất', fn () => DB::select('select pg_terminate_backend(pg_backend_pid())'));
-        expect(iedCodes(iedImport([iedPage('h', 'Hỏng'), iedPage('m', 'Mất'), iedPage('s', 'Sau')], $writer)))->toBe(['fault', 'connection_lost', 'not_reached']);
+        expect(iedCodes(iedImport([iedPage('h', 'Hỏng'), iedPage('m', 'Mất'), iedPage('s', 'Sau')], $writer)))->toBe(['fault', 'connection_lost', 'connection_lost']);
 
         iedWhenWritten('Quyền', fn () => DB::connection('pgsql')->table('model_has_roles')->where('model_id', $writer->id)->where('site_id', 1)->delete());
         expect(iedCodes(iedImport([iedPage('q', 'Quyền'), iedPage('q2', 'Sau')], $writer)))->toBe([null, 'forbidden']);

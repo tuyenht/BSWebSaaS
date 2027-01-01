@@ -545,7 +545,7 @@ final readonly class ImportEntryDrafts
         }
 
         return $this->context->fault($e, self::about($siteId, $run, $position))
-            ? [self::failed($position, $item, new DraftRefusal(ImportProblem::ConnectionLost, (string) __('import.connection_lost'))), ImportProblem::NotReached]
+            ? [self::failed($position, $item, new DraftRefusal(ImportProblem::ConnectionLost, (string) __('import.connection_lost'))), ImportProblem::ConnectionLost]
             : null;
     }
 
