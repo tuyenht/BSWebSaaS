@@ -49,9 +49,11 @@ use Throwable;
  * failed (ReflowSitePermalinks::chunk's `$skip`): the other items of the chunk still move, and settle
  * keeps the failed one for the screen. The skip is stored, so a hand-over never starts it over.
  *
- * A chunk whose categories or items are being changed at that moment is left as it was, and the run hands over to one
- * that starts BUSY_PAUSE seconds later: no worker waits for an editor. Something held for BUSY_REPORT of these in a row is
- * reported once.
+ * No worker waits for an editor: every transaction of the run waits only briefly for what someone else holds
+ * (ReflowSitePermalinks::limitWaits). When a category, an item, an address or the place of the run is not free in
+ * time, that step is left as it was and the run hands over to one that starts BUSY_PAUSE seconds later. An address
+ * whose `skip` could not be stored fails once more in that run, which stores it then. Something held for BUSY_REPORT
+ * of these in a row is reported once.
  */
 final class ReflowPermalinks implements ShouldBeUniqueUntilProcessing, ShouldQueue
 {
@@ -64,7 +66,7 @@ final class ReflowPermalinks implements ShouldBeUniqueUntilProcessing, ShouldQue
     /** Seconds one run works before it hands over to a fresh run. */
     public const int RUN_SECONDS = 30;
 
-    /** Seconds before the next run tries a chunk again whose categories or items were being changed. */
+    /** Seconds before the next run tries a step again that met something held. */
     public const int BUSY_PAUSE = 5;
 
     /** After so many runs in a row that met a change under way (some twelve minutes) the log says so, once. */
@@ -113,13 +115,15 @@ final class ReflowPermalinks implements ShouldBeUniqueUntilProcessing, ShouldQue
         while (true) {
             $at = '';
             try {
-                $done = $tenancy->enter($this->siteId, function () use ($engine, $permalinks, $kinds, &$at): bool {
-                    return $this->step($engine, $permalinks, $kinds, $at);
-                });
-            } catch (PermalinkMoveFailedException $e) {
-                // the chunk rolled back whole: the next step, of this run or any later one, runs it again without that address
-                $tenancy->enter($this->siteId, fn () => $this->skip($engine, $permalinks, $e, $at));
-                $done = false;
+                try {
+                    $done = $tenancy->enter($this->siteId, function () use ($engine, $permalinks, $kinds, &$at): bool {
+                        return $this->step($engine, $permalinks, $kinds, $at);
+                    });
+                } catch (PermalinkMoveFailedException $e) {
+                    // the chunk rolled back whole: the next step, of this run or any later one, runs it again without that address
+                    $tenancy->enter($this->siteId, fn () => $this->skip($engine, $permalinks, $e, $at));
+                    $done = false;
+                }
             } catch (PermalinkChunkBusyException|QueryException $e) {
                 if (! ReflowSitePermalinks::busy($e)) {
                     throw $e;
@@ -154,6 +158,7 @@ final class ReflowPermalinks implements ShouldBeUniqueUntilProcessing, ShouldQue
      */
     private function step(ReflowSitePermalinks $engine, PermalinkConfig $permalinks, array $kinds, string &$at): bool
     {
+        ReflowSitePermalinks::limitWaits();
         ChangeSitePermalinks::lock($this->siteId);
         $permalinks->flush(); // read what the lock now guards
         $pending = $permalinks->pending();
@@ -222,6 +227,7 @@ final class ReflowPermalinks implements ShouldBeUniqueUntilProcessing, ShouldQue
      */
     private function skip(ReflowSitePermalinks $engine, PermalinkConfig $permalinks, PermalinkMoveFailedException $failed, string $at): void
     {
+        ReflowSitePermalinks::limitWaits();
         ChangeSitePermalinks::lock($this->siteId);
         $permalinks->flush();
         $run = $permalinks->run();
