@@ -364,6 +364,11 @@ final class EmailOtpChallenge extends Component
     public function render(): View
     {
         $user = $this->phase === 'code' ? PassedFirstStep::member() : null;
+        if ($this->phase === 'code' && $user === null) {
+            // the password step ran out while the page stood open: nothing here can pass any more, and
+            // there is no address left to name
+            $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
+        }
         $view = view('admin::livewire.email-otp-challenge', [...$this->stepTwoView($user), ...$this->capView($user)]);
         $view->title(__('auth.step2_title'));
 
