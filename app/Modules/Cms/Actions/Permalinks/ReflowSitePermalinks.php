@@ -282,8 +282,8 @@ final readonly class ReflowSitePermalinks
     }
 
     /**
-     * Whether a chunk's transaction ended because something was not free in time: said so by chunk(), or a wait of the
-     * caller's own under the same limit (the run's state, a table being changed). The caller runs the chunk again.
+     * Whether a transaction of the run ended because something was not free in time: said so by chunk(), or a wait of
+     * the caller's own under the same limit (the run's state, a table being changed). The caller runs the step again.
      */
     public static function busy(Throwable $e): bool
     {
