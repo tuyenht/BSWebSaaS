@@ -25,7 +25,7 @@
 @endif
     </div>
 @if ($sfMulti)
-    <div class="sf-bmap__tabs" data-sf-bmap-tabs data-label="{{ __('storefront.branch_pick_label') }}" hidden>
+    <div class="sf-bmap__tabs{{ count($places) > 4 ? ' sf-bmap__tabs--many' : '' }}" data-sf-bmap-tabs data-label="{{ __('storefront.branch_pick_label') }}" hidden>
 @foreach ($places as $sfPlace)
         <button type="button" class="sf-bmap__tab" data-sf-bmap-tab
                 data-embed="{{ $sfPlace['embed'] }}" data-dir="{{ $sfPlace['dir'] }}" data-open="{{ $sfPlace['open'] }}"

@@ -8261,6 +8261,7 @@
     "admin.places.err.lng_missing": "Enter the longitude too, or clear the latitude.",
     "admin.places.err.image_invalid": "This picture is no longer in the library. Choose another.",
     "admin.places.err.other": "This place holds data this screen cannot edit. Ask your website support to check it.",
+    "admin.places.err.save_first": "Many places have changes that are not saved yet. Save them first, then go on.",
     "admin.chrome.removed": "“:name” removed. Press Save to apply.",
     "admin.chrome.toast_saved": "Header and footer saved",
     "admin.chrome.toast_invalid": "Not saved yet. Places to fix: :count.",

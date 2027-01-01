@@ -80,7 +80,7 @@ it('accepts a coordinate below 1e-4 that has at most seven decimals, and refuses
 it('refuses a list it cannot store, naming the field', function (mixed $factories, string $refusal): void {
     expect(branchRefusal($factories))->toBe($refusal);
 })->with([
-    'a 13th item' => [array_map(fn (int $n): array => branchItem($n), range(1, 13)), 'branches_too_many factories'],
+    'a place more than two hundred' => [array_map(fn (int $n): array => branchItem($n), range(1, 201)), 'branches_too_many factories'],
     'not a list' => [['a' => branchItem(1)], 'branches_invalid factories'],
     'an item that is not an object' => [['Nhà máy 1'], 'branch_invalid factories.0'],
     'an unknown key' => [[branchItem(1, ['iframe' => '<iframe>'])], 'field_invalid factories.0.iframe'],
@@ -242,25 +242,33 @@ it('rebuilds the branch rows from the stored list with the usage reconcile comma
     expect($rows)->toBe([[$plant->id, $footerId]]);
 });
 
+it('gives every place a key of its own, the same at each reading, and never one that stands for several', function (): void {
+    $items = [['title' => 'Kho'], ['key' => 'hq', 'title' => 'HQ'], ['key' => 'kho', 'title' => 'Kho lớn'], ['title' => ['vi' => '', 'en' => 'All']], ['title' => '!!!'], 'rác', ['key' => 'kho', 'title' => 'Kho nhỏ']];
+    $keys = static fn (array $list): array => array_map(static fn (mixed $item): ?string => is_array($item) ? $item['key'] : null, StorefrontChrome::keyed($list));
+
+    expect($keys($items))->toBe(['kho-2', 'hq-2', 'kho', 'all-2', 'chi-nhanh', null, 'kho-nho'])->and($keys(StorefrontChrome::keyed($items)))->toBe($keys($items))
+        ->and(branchRefusal([branchItem(1, ['key' => 'all'])]))->toBe('key_invalid factories.0.key');
+});
+
 it('reads every branch field for a branch map, while the footer keeps its own shape', function (): void {
     $raw = ['factories' => [
         branchItem(1, ['area_m2' => 2000, 'name' => ['vi' => 'Lắp ráp'], 'address' => ['vi' => 'Đường 418'], 'full_name' => ['vi' => 'Nhà máy 1 – Xuân Sơn'],
             'locality' => ['vi' => 'Trung Giã'], 'map_query' => ' Cơ khí An Vinh ', 'lat' => 21.2983367, 'lng' => 105.8672342, 'approximate' => false, 'image_media_id' => 7]),
         branchItem(1, ['lat' => 95, 'lng' => 105, 'approximate' => true, 'image_media_id' => 's/library/x.webp', 'map_url' => 'javascript:alert(1)']),
         ['title' => ''],
-        ...array_map(fn (int $n): array => branchItem($n), range(3, 14)),
+        ...array_map(fn (int $n): array => branchItem($n), range(3, 210)),
     ]];
 
     $branches = StorefrontChrome::branches($raw, 'vi', 'vi');
 
-    expect($branches)->toHaveCount(12)
+    expect($branches)->toHaveCount(200)
         ->and($branches[0])->toBe([
             'key' => 'nha-may-1', 'title' => 'NHÀ MÁY 1', 'full_name' => 'Nhà máy 1 – Xuân Sơn', 'locality' => 'Trung Giã', 'area' => 2000,
             'name' => 'Lắp ráp', 'address' => 'Đường 418', 'phone' => null, 'map_url' => null, 'map_query' => 'Cơ khí An Vinh',
             'lat' => 21.2983367, 'lng' => 105.8672342, 'approximate' => false, 'image_media_id' => 7,
         ])
-        // a key already taken, an out-of-range pair and a picture that is not an id are not read
-        ->and($branches[1])->toMatchArray(['key' => null, 'lat' => null, 'lng' => null, 'approximate' => true, 'image_media_id' => null, 'map_url' => null])
+        // a key already taken becomes one of its own; an out-of-range pair and a picture that is not an id are not read
+        ->and($branches[1])->toMatchArray(['key' => 'nha-may-1-2', 'lat' => null, 'lng' => null, 'approximate' => true, 'image_media_id' => null, 'map_url' => null])
         ->and($branches[11]['key'])->toBe('nha-may-12')
         ->and(StorefrontChrome::branches(null, 'vi', 'vi'))->toBe([])
         ->and(StorefrontChrome::footer($raw, 'vi', 'vi')['factories'])->toHaveCount(StorefrontChrome::MAX_FACTORIES);

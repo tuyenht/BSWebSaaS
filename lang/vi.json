@@ -8261,6 +8261,7 @@
     "admin.places.err.lng_missing": "Nhập cả kinh độ, hoặc xoá vĩ độ.",
     "admin.places.err.image_invalid": "Ảnh này không còn trong thư viện — chọn ảnh khác.",
     "admin.places.err.other": "Nơi này có dữ liệu màn này không sửa được. Nhờ người hỗ trợ website kiểm tra.",
+    "admin.places.err.save_first": "Đã sửa nhiều nơi mà chưa lưu. Bấm «Lưu» trước rồi sửa tiếp.",
     "admin.chrome.removed": "Đã bỏ «:name» — bấm Lưu để áp dụng.",
     "admin.chrome.toast_saved": "Đã lưu đầu trang và chân trang",
     "admin.chrome.toast_invalid": "Chưa lưu được: còn :count chỗ cần sửa.",

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Settings;
 
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Shared\Support\Slugger;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 
 /**
@@ -101,13 +100,7 @@ final class PlaceDraft
                 $words = $words !== '' ? $words : trim(Cast::string($text));
             }
         }
-        $base = Slugger::make($words, $default, 36);
-        $base = preg_match(StorefrontChrome::BRANCH_KEY_PATTERN, $base) === 1 ? $base : 'chi-nhanh';
-        $key = $base;
-        for ($n = 2; in_array($key, $taken, true); $n++) {
-            $key = $base.'-'.$n;
-        }
 
-        return $key;
+        return StorefrontChrome::placeKey($words, $taken);
     }
 }
