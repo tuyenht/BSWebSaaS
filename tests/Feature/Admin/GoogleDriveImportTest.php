@@ -757,6 +757,22 @@ it('is busy for a website whose other long waits hold its most places, and bring
         ->and($slots->run(2, 8, fn (): bool => true))->toBeTrue();
 });
 
+it('counts a file for the website it is brought into', function (string $what): void {
+    gdiGoogle([[]]);
+    $member = gdiMember();
+    $code = gdiPick($member, 1);
+    $send = fn (): TestResponse => gdiPost($this, $member, $what, ['pick' => $code, 'index' => 0]);
+
+    $own = array_map(fn (): ?array => WaitingPlaces::take(1, 3600), range(1, WaitingPlaces::PER_SITE));
+    $send()->assertTooManyRequests()->assertJsonPath('reason', 'busy');
+    array_walk($own, WaitingPlaces::giveBack(...));
+
+    foreach (range(1, WaitingPlaces::PER_SITE) as $ignored) {
+        expect(WaitingPlaces::take(2, 3600))->toHaveCount(2);
+    }
+    $send()->assertOk();
+})->with(['import', 'files']);
+
 it('asks for a place only once a file is within the limits of its member and the platform', function (): void {
     $slots = app(ImportSlots::class);
     $asked = [];

@@ -455,6 +455,12 @@ it('asks for a place only once the reading is within its own limits', function (
         ->and($cache->asked)->toContain(OldWebsites::LOCK)->and($places())->toBe([])->and($seen)->toHaveCount(0);
 
     Cache::forget('mcp-old-rest:1');
+    $cache->asked = [];
+    RateLimiter::increment('mcp-old-host:cu.example', amount: OldWebsites::PER_OLD_HOST);   // the old website was asked enough
+    expect(mcpToolRefused(mcpOldCall($this->token, 'read_old_item'), 'busy'))->toMatch('/wait \d+ seconds/')
+        ->and($cache->asked)->toContain(OldWebsites::LOCK)->and($places())->toBe([])->and($seen)->toHaveCount(0);
+
+    RateLimiter::clear('mcp-old-host:cu.example');
     mcpAnswer(mcpOldCall($this->token, 'read_old_item'));
     expect($places())->not->toBe([]);
 });

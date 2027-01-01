@@ -49,6 +49,17 @@ it('lets one website hold all places but one, and another one still gets that', 
     expect(WaitingPlaces::take(1, 60))->toHaveCount(2)->and(WaitingPlaces::take(1, 60))->toBeNull();
 });
 
+it('keeps nothing of a website when the cache store fails between its lock and the platform\'s', function (): void {
+    $cache = Cache::getFacadeRoot();
+    Cache::partialMock()->shouldReceive('lock')->andReturnUsing(fn (string $name, int $seconds): Lock => str_starts_with($name, WaitingPlaces::KEY.'site:')
+        ? $cache->lock($name, $seconds)
+        : throw new RuntimeException('cache down'));
+    expect(fn () => WaitingPlaces::take(1, 60))->toThrow(RuntimeException::class, 'cache down');
+
+    Cache::swap($cache);
+    expect(Cache::lock(WaitingPlaces::KEY.'site:1:0', 1)->get())->toBeTrue();
+});
+
 it('gives the last lock back first', function (): void {
     $order = [];
     $lock = function (string $name) use (&$order): Lock {
