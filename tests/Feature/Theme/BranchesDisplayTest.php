@@ -244,7 +244,9 @@ it('keeps the map a form was given while the head office is the only place to sh
         SiteProfile::query()->firstOrFail()->update(['address_line' => 'Số 1 Đường Thử', 'province' => 'Tỉnh Mẫu']);
         StorefrontCards::page('/khoi', 'Các khối', [branchFormBlock(['map_embed' => $map])]);
         StorefrontCards::page('/khong-ban-do', 'Không bản đồ', [branchFormBlock()]);
+        StorefrontCards::page('/hai-bieu-mau', 'Hai biểu mẫu', [branchFormBlock(['map_embed' => $map]), branchFormBlock()]);
     });
+    expect($this->get('http://mau.platform.test/hai-bieu-mau')->assertOk()->getContent())->toContain('sf-branch-map.js');
 
     expect($this->get('http://mau.platform.test/khoi')->assertOk()->getContent())->toContain('data-src="'.$map.'"')->not->toContain('sf-branch-map')->not->toContain('sf-bmap')
         ->and($this->get('http://mau.platform.test/khong-ban-do')->assertOk()->getContent())->toContain('q='.rawurlencode('Số 1 Đường Thử, Tỉnh Mẫu'))->toContain('sf-branch-map.js');

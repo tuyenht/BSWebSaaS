@@ -92,10 +92,10 @@ final class SitePlaces
     /**
      * Whether a place of the list is the head office typed a second time, as a website did before the head office
      * had a place of its own: its address, with its area, is the whole address, or it is the street and every
-     * area written after it, in the address or beside it, is a part of the whole address. Whole words are compared,
-     * so «Phường 1» is not «Phường 10», and a house number as it is written, so 1/2 is not 12. The same street in
-     * another province is another place. Said to whoever edits the list; a page leaves neither out, since two
-     * places can share an address.
+     * area written after it, in the address or beside it, is one of the office's own, with or without the word for
+     * its kind («Cửa Nam», «Phường Cửa Nam»). Whole names are compared, so «Phường 1» is not «Phường 10», and a
+     * house number as it is written, so 1/2 is not 12. The same street in another province is another place. Said
+     * to whoever edits the list; a page leaves neither out, since two places can share an address.
      *
      * @param  string  $address  the place's address in the language of $business
      * @param  string  $locality  its area, '' when it gives none
@@ -112,11 +112,17 @@ final class SitePlaces
             return true;
         }
 
-        $street = self::words(Cast::string($business['address_line'] ?? null));
+        $line = Cast::string($business['address_line'] ?? null);
+        $street = self::words($line);
+        $areas = array_map(self::words(...), array_slice(explode(',', Cast::string($business['address'] ?? null)), count(explode(',', $line))));
         $parts = explode(',', $address);
         for ($i = 1; $street !== '' && $i <= count($parts); $i++) {
             if (self::words(implode(',', array_slice($parts, 0, $i))) === $street) {
-                return array_all([...array_slice($parts, $i), ...explode(',', $locality)], static fn (string $area): bool => str_contains(" {$whole} ", rtrim(' '.self::words($area)).' '));
+                return array_all([...array_slice($parts, $i), ...explode(',', $locality)], static function (string $area) use ($areas): bool {
+                    $area = self::words($area);
+
+                    return $area === '' || array_any($areas, static fn (string $own): bool => str_ends_with(" {$own}", " {$area}"));
+                });
             }
         }
 

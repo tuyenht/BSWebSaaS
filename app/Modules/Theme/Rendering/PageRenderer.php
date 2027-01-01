@@ -381,8 +381,8 @@ final readonly class PageRenderer
     private function hasBranchMap(array $body): bool
     {
         foreach (is_array($body['blocks'] ?? null) ? $body['blocks'] : [] as $block) {
-            if (is_array($block) && ($block['type'] ?? null) === 'form' && is_array($block['props'] ?? null) && ($block['props']['map_source'] ?? null) === 'branches') {
-                return app(BranchMap::class)->forForm(app()->getLocale(), $block['props']) !== [];
+            if (is_array($block) && ($block['type'] ?? null) === 'form' && is_array($block['props'] ?? null) && ($block['props']['map_source'] ?? null) === 'branches' && app(BranchMap::class)->forForm(app()->getLocale(), $block['props']) !== []) {
+                return true;
             }
         }
 
