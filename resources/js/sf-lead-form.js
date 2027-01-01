@@ -22,7 +22,9 @@ const reached = () => Promise.race([
 function settled(form) {
     const held = asking.get(form);
     asking.delete(form);
-    held?.by?.removeAttribute('aria-busy');
+    if (held?.mark) {
+        held.by.removeAttribute('aria-busy');
+    }
     return held;
 }
 
@@ -59,8 +61,12 @@ document.addEventListener('submit', (e) => {
         e.stopImmediatePropagation();
         const [form, by] = [e.target, e.submitter];
         if (!asking.has(form)) {
-            asking.set(form, { note, by });
-            by?.setAttribute('aria-busy', 'true');
+            // the anti-spam check may have marked the button for a wait of its own: that mark is not this script's
+            const mark = by && !by.hasAttribute('aria-busy');
+            asking.set(form, { note, by, mark });
+            if (mark) {
+                by.setAttribute('aria-busy', 'true');
+            }
             reached().then((yes) => {
                 const held = settled(form);
                 if (held && yes && form.requestSubmit) {

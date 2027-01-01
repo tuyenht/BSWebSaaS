@@ -208,6 +208,16 @@ test('the line that comes after the question leaves a visitor who is typing agai
     assert.equal(doc.getElementById('retry').hasAttribute('aria-busy'), false);
 });
 
+test('a mark the anti-spam check put on the button stays when the question is over', async () => {
+    const { doc, submit } = await start({ value: false });
+    doc.getElementById('send').setAttribute('aria-busy', 'true');
+
+    submit('send');
+    await settle();
+    assert.equal(doc.getElementById('lf-contact--offline').hidden, false);
+    assert.equal(doc.getElementById('send').getAttribute('aria-busy'), 'true');
+});
+
 test('a question that cannot even be asked shows the line, and the form is not locked', async () => {
     const { doc, sent, submit } = await start({ value: false }, () => {
         throw new Error('replaced by a script of the page');
@@ -303,6 +313,7 @@ test('a send the offline line holds does not say it is sending, and puts the ser
     const failed = doc.getElementById('lf-contact--failed');
     failed.hidden = false;
 
+    doc.getElementById('retry').focus(); // as a key press leaves it; a click in jsdom moves no focus
     submit('retry');
     await settle();
     assert.deepEqual(state(doc), idle);
