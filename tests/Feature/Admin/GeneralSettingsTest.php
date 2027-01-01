@@ -349,11 +349,11 @@ it('saves values that belong together as one, over what another member saved mea
             ->set('form.provinceId', $unit('provinces', 'Z2'))->set('form.wardId', $unit('wards', 'Z201'))
             ->set('form.opens', '13:00')->set('form.closes', '17:00')->call('save')->assertHasNoErrors();
         // only the ward and the closing time are changed here: their province, days and opening time go with them
-        $mine->set('form.wardId', $unit('wards', 'Z102'))->set('form.closes', '11:30')->call('save')->assertHasNoErrors();
+        $mine->set('form.wardId', $unit('wards', 'Z102'))->set('form.closes', '11:00')->call('save')->assertHasNoErrors();
     });
 
     expect(gsProfile())->province_id->toBe(gsUnit('provinces', 'Z1'))->ward_id->toBe(gsUnit('wards', 'Z102'))
-        ->business_hours->toBe(['days' => 'mon-fri', 'opens' => '07:00', 'closes' => '11:30']);
+        ->business_hours->toBe(['days' => 'mon-fri', 'opens' => '07:00', 'closes' => '11:00']);
 });
 
 it('refuses a ward of another province, checked on the server', function (): void {

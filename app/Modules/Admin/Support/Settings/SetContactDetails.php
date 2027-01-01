@@ -231,7 +231,7 @@ final class SetContactDetails
         if (mb_strlen($value) > MorePhones::MAX_LABEL) {
             throw new SettingsChangeRejected('label_long', $field);
         }
-        if (MorePhones::hasPhoneShape($value) && strlen((string) preg_replace('/\D/', '', $value)) >= 8) {
+        if (preg_match('/\p{L}/u', $value) !== 1 && strlen((string) preg_replace('/\D/', '', $value)) >= 8) {
             throw new SettingsChangeRejected('label_is_number', $field);
         }
 

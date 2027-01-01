@@ -147,7 +147,8 @@ it('keeps a hotline as «Thông tin chung» does: it is the number shown where t
     contactSave(['email' => 'moi@mau.test']);
     expect($numbers())->toBe(['phone' => '1900 1234', 'hotline' => '1900 1234']);
     // «Thông tin chung» saves its other values beside it, and refuses it only where it is newly typed
-    contactIn(fn () => Livewire::actingAs(contactAdmin())->test(GeneralSettings::class)->set('i18n.vi.tagline', 'Khẩu hiệu mới')->call('save')->assertHasNoErrors()->assertReturned(true)
+    $admin = contactAdmin();
+    contactIn(fn () => Livewire::actingAs($admin)->test(GeneralSettings::class)->set('i18n.vi.tagline', 'Khẩu hiệu mới')->call('save')->assertHasNoErrors()->assertReturned(true)
         ->set('form.phone', '1900 5678')->call('save')->assertHasErrors(['form.phone']));
     expect($numbers())->toBe(['phone' => '1900 1234', 'hotline' => '1900 1234']);
     contactSave(['phone' => '']);
@@ -219,6 +220,7 @@ it('refuses a value it cannot keep, naming its place, and writes nothing', funct
     'letters in a number' => [['more_phones' => [contactPhone('a', '0902 abc')]], 'number_invalid', 'more_phones.0.number'],
     'a number as the name of another' => [['more_phones' => [contactPhone('a', '0902 222 222', ['vi' => '0902.222.222'])]], 'label_is_number', 'more_phones.0.label.vi'],
     'two numbers where a name belongs' => [['phone_label' => ['vi' => '0901 234 567 - 0902 345 678']], 'label_is_number', 'phone_label.vi'],
+    'two numbers where a name belongs, parted by a stroke' => [['phone_label' => ['vi' => '0901234567 / 0902345678']], 'label_is_number', 'phone_label.vi'],
     'one key twice' => [['more_phones' => [contactPhone('a', '0902 222 222'), contactPhone('a', '0903 333 333')]], 'key_duplicate', 'more_phones.1.key'],
     'the word for the main number as a key' => [['more_phones' => [contactPhone('main', '0902 222 222')]], 'key_invalid', 'more_phones.0.key'],
     'more numbers than it keeps' => [['more_phones' => array_map(fn (int $i): array => contactPhone('k'.$i, '0902 222 222'), range(0, MorePhones::MAX))], 'phones_too_many', 'more_phones'],
