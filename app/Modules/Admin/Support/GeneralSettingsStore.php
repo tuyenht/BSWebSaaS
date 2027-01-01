@@ -36,6 +36,9 @@ use DateTimeImmutable;
  */
 final class GeneralSettingsStore
 {
+    /** The longest text a field takes: its column's length. */
+    public const int MAX = 255;
+
     /** The general.brand keys the profile now holds; a save removes them from the setting. */
     public const array BRAND_NAP_KEYS = ['name', 'legal_name', 'description', 'tagline', 'address', 'address_line', 'ward', 'district', 'province',
         'phone', 'hotline', 'email', 'tax_id', 'license', 'license_issued_at', 'social_links', 'representative', 'opening_hours'];
@@ -273,6 +276,22 @@ final class GeneralSettingsStore
         $enabled = $locales->enabled();
 
         return array_values(array_unique([$default, ...$enabled]));
+    }
+
+    /**
+     * A Vietnamese number: 0 or +84 first, spaces and dots allowed, and at least 8 digits in its
+     * national form (a leading 84 counts as the 0 it stands for: "+84 123 456" is too short).
+     */
+    public static function isPhone(string $value): bool
+    {
+        $national = (string) preg_replace('/\A84/', '0', (string) preg_replace('/\D/', '', $value));
+
+        return preg_match('/\A(0|\+84)[0-9\s.]{8,13}\z/', $value) === 1 && strlen($national) >= 8;
+    }
+
+    public static function isEmail(string $value): bool
+    {
+        return preg_match('/\A[^\s@]+@[^\s@]+\.[a-z]{2,}\z/i', $value) === 1 && filter_var($value, FILTER_VALIDATE_EMAIL) !== false;
     }
 
     /** The SiteIdentity key a form field shows from. */

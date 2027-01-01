@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $legal_name
  * @property string|null $tax_code
  * @property array<string, mixed> $meta
+ * @property list<array<string, mixed>> $more_phones read through MorePhones
  * @property int|null $logo_media_id
  * @property int|null $logo_dark_media_id the logo on a dark background; empty = the normal logo
  * @property int|null $favicon_media_id
@@ -57,6 +58,7 @@ class SiteProfile extends Model
             'meta' => 'array',
             'social_links' => 'array',
             'business_hours' => 'array',
+            'more_phones' => 'array',
             'license_issued_at' => 'immutable_date',
             'moit_registered' => 'boolean',
             'logo_media_id' => 'integer',

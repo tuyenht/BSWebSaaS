@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Tenancy\Context;
 
+use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Support\BusinessHours;
+use App\Modules\Tenancy\Support\MorePhones;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +33,9 @@ use Illuminate\Support\Facades\DB;
  * query for the four. An address general.brand may still hold for any of the four is left out: the
  * profile's id is the one source of a brand image.
  *
+ * `phone_label` is the name said before the main number; `more_phones` the numbers beside it, each with its key
+ * and its name in the page's language (MorePhones); `apps` the links to the business's own app, by store.
+ *
  * `license` is the business licence number, `license_text` the authority that issued it (per
  * language); `business_hours` is the checked BusinessHours shape; `date_format` is how the site
  * prints a day (SiteTime::DATE_FORMATS), riding the same query for the footer's licence date.
@@ -50,6 +55,7 @@ final readonly class SiteIdentity
         'description' => 't_description',
         'address_line' => 't_address_line',
         'address_label' => 't_address_label',
+        'phone_label' => 't_phone_label',
         'representative' => 't_representative',
         'opening_hours' => 't_opening_hours',
         'license_text' => 't_license',
@@ -86,10 +92,11 @@ final readonly class SiteIdentity
                 'p.brand_name', 'p.legal_name', 'p.tax_code', 'p.business_license_no', 'p.representative',
                 'p.email', 'p.phone', 'p.hotline', 'p.address_line', 'p.ward', 'p.province',
                 'p.social_links', 'p.license_issued_at', 'p.moit_registered', 'p.moit_url', 'p.business_hours',
+                'p.more_phones', 'p.app_store_url', 'p.google_play_url',
                 'p.logo_media_id', 'p.logo_dark_media_id', 'p.favicon_media_id', 'p.og_image_media_id',
                 't.locale as t_locale', 't.brand_name as t_brand_name', 't.legal_name as t_legal_name',
                 't.tagline as t_tagline', 't.short_description as t_description', 't.address_line as t_address_line',
-                't.address_label as t_address_label', 't.representative as t_representative', 't.opening_hours_text as t_opening_hours',
+                't.address_label as t_address_label', 't.phone_label as t_phone_label', 't.representative as t_representative', 't.opening_hours_text as t_opening_hours',
                 't.license_text as t_license',
             ])
             ->selectSub(fn (Builder $setting) => $this->brandSetting($setting)->where('s.site_id', $siteId), 'brand_setting')
@@ -131,6 +138,10 @@ final readonly class SiteIdentity
         }
 
         $identity['address'] ??= $this->address($identity);
+        $identity['more_phones'] = MorePhones::in($this->decode($first['more_phones'] ?? null), $locale, $default) ?: null;
+        $identity['apps'] = array_filter([
+            'app_store' => SafeLink::externalHttps($first['app_store_url'] ?? null), 'google_play' => SafeLink::externalHttps($first['google_play_url'] ?? null),
+        ]) ?: null;
         $identity['media_ids'] = $mediaIds === [] ? null : $mediaIds;
         $identity = array_filter($identity, fn (mixed $value): bool => $value !== null);
         if ($identity === []) {
