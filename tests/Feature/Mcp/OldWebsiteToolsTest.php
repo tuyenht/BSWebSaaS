@@ -15,6 +15,7 @@ use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Shared\Support\WaitingPlaces;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Cache\CacheManager;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
@@ -433,20 +434,25 @@ it('reads for no website whose other long waits hold its most, and for another o
 
 it('asks for a place only once the reading is within its own limits', function (): void {
     $seen = mcpOldFake([mcpOldEntry(7)]);
-    $asked = [];
-    $cache = Cache::getFacadeRoot();
-    Cache::partialMock()->shouldReceive('lock')->andReturnUsing(function (string $name, int $seconds) use ($cache, &$asked): Lock {
-        $asked[] = $name;
+    // the cache as it is, which also writes down the locks it is asked for
+    $cache = new class(app()) extends CacheManager
+    {
+        /** @var list<string> */
+        public array $asked = [];
 
-        return $cache->lock($name, $seconds);
-    });
-    $places = function () use (&$asked): array {
-        return array_values(array_filter($asked, fn (string $name): bool => str_starts_with($name, WaitingPlaces::KEY)));
+        public function lock(string $name, int $seconds = 0): Lock
+        {
+            $this->asked[] = $name;
+
+            return $this->store()->lock($name, $seconds);
+        }
     };
+    Cache::swap($cache);
+    $places = fn (): array => array_values(array_filter($cache->asked, fn (string $name): bool => str_starts_with($name, WaitingPlaces::KEY)));
 
-    Cache::put('mcp-old-rest:1', (float) now()->format('U.u') + 600, 600);   // the website here still rests
+    Cache::put('mcp-old-rest:1', now()->getTimestamp() + 600, 600);   // the website here still rests
     expect(mcpToolRefused(mcpOldCall($this->token, 'read_old_item'), 'busy'))->toMatch('/wait \d+ seconds/')
-        ->and($asked)->toContain(OldWebsites::LOCK)->and($places())->toBe([])->and($seen)->toHaveCount(0);
+        ->and($cache->asked)->toContain(OldWebsites::LOCK)->and($places())->toBe([])->and($seen)->toHaveCount(0);
 
     Cache::forget('mcp-old-rest:1');
     mcpAnswer(mcpOldCall($this->token, 'read_old_item'));
