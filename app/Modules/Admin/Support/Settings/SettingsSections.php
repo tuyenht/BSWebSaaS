@@ -36,7 +36,7 @@ final class SettingsSections
                 'province_id' => null, 'province' => null, 'ward_id' => null, 'ward' => null,
                 'social_links' => [], 'business_hours' => null,
             ],
-            'translations' => ['brand_name', 'legal_name', 'tagline', 'short_description', 'license_text', 'address_line', 'opening_hours_text'],
+            'translations' => ['brand_name', 'legal_name', 'tagline', 'short_description', 'license_text', 'address_line', 'address_label', 'opening_hours_text'],
             'brand_keys' => GeneralSettingsStore::BRAND_NAP_KEYS,
         ],
         'brand_images' => [
