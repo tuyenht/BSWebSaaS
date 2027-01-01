@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * Where the website's reusable blocks are used, read from the block_usages index within the current
  * site (BelongsToSite + RLS). A place is one owner (a page or post, a category's slot, the website's
- * default slot, a menu item's large panel): the languages of one place count once, and an owner
+ * default slot, its header, its footer, a menu item's large panel): the languages of one place count once, and an owner
  * waiting in the Trash (a page or a menu item) does not count until it is restored.
  *
  *  - countsFor(): "Dùng ở N nơi" for a whole list page in one grouped read on

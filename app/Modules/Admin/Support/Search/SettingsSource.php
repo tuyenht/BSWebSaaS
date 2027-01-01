@@ -11,7 +11,8 @@ use App\Modules\Tenancy\Entitlement\Entitlement;
 /**
  * The settings sections («Cài đặt») the member may open: SettingsMenu's own list (site-wide sections for
  * `settings.manage`, Tên miền for `domains.view`), on a site that carries the settings module (as the
- * main menu's «Cài đặt»). Matched on the section's name and its one-line description, as the board does.
+ * main menu's «Cài đặt»). Matched on the section's name, its one-line description and
+ * the words kept for it, as the board does.
  */
 final readonly class SettingsSource implements SearchSource
 {
@@ -47,7 +48,7 @@ final readonly class SettingsSource implements SearchSource
         $kind = self::label();
         $out = [];
         foreach (SettingsMenu::sections() as $section) {
-            if ($ctx->q->inLabel($section['label'], $section['desc'])) {
+            if ($ctx->q->inLabel($section['label'], $section['desc'], $section['words'])) {
                 $meta = $section['desc'] === '' ? $kind : $kind.' · '.$section['desc'];
                 $out[] = ['key' => $section['key'], 'hit' => new SearchHit($section['label'], route($section['route']), $meta)];
             }

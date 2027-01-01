@@ -14,6 +14,7 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\Rows\RowOptions;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Vite;
@@ -461,6 +462,24 @@ it('renders the rich footer: factories, dated licence with its issuer, copyright
 
     expect($plain)->not->toContain('sf-footer__credit')
         ->toContain("Bản quyền © {$year} thuộc về <strong>Xưởng Mẫu</strong>");
+});
+
+it('keeps the classic footer on the pages of a website that has only saved its places', function (): void {
+    $siteId = sfcSite();
+    sfcSetting($siteId, 'footer', ['factories' => sfcFooter()['factories'], StorefrontChrome::PLACES_ONLY => true]);
+    expect($this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent())->toContain('<footer class="site-footer"')->not->toContain('sf-footer');
+});
+
+it('takes the footer as never saved while its mark says so, rows or not', function (): void {
+    $siteId = sfcSite();
+    sfcSetting($siteId, 'footer', [
+        'factories' => sfcFooter()['factories'],
+        StorefrontChrome::PLACES_ONLY => true,
+        'rows_version' => RowOptions::VERSION,
+        'rows' => [],
+    ]);
+
+    expect($this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent())->toContain('<footer class="site-footer"')->not->toContain('sf-rw');
 });
 
 it('writes the legal line with the enterprise code and its issuer when the issue date is unknown', function (): void {
