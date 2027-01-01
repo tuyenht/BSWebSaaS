@@ -89,6 +89,17 @@ test('one miss is not enough: a second question follows before anything is said'
     assert.deepEqual([asked.length, netOff(), heard], [2, false, []]);
 });
 
+test('the browser\'s word during the check does not start it over', async (t) => {
+    const after = clock(t);
+    up = false;
+    const question = askNet();
+    await settle();
+    await after(SURE_MS - 1);
+    say('offline');
+    await after(1);
+    assert.deepEqual([await question, asked.length, netOff()], [false, 2, true]);
+});
+
 test('a lost line is asked after less and less often, and comes back by itself without a word from the browser', async (t) => {
     const after = clock(t);
     up = false;

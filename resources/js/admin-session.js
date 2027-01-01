@@ -422,7 +422,7 @@ export function sessionGuard(cfg) {
                 return;
             }
             this._busy = true;
-            const step = this._exitRun; // signing out, or going back a step, is the newer choice
+            const step = ++this._exitRun; // signing out, going back a step or a newer press is the newer choice
             try {
                 const response = await fetch(cfg.ping, {
                     method: 'POST',

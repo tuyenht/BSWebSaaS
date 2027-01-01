@@ -20,6 +20,7 @@ export const AGAIN_MS = [5000, 10_000, 30_000];
 let off = false;
 let run = 0; // only the newest question's answer is used
 let tries = 0; // the questions the wait itself asked since the line was lost
+let missed = false; // one miss so far: the second question settles it
 let timer = null;
 
 export const netOff = () => off;
@@ -45,11 +46,13 @@ async function answers() {
 export function netReached() {
     run++;
     tries = 0;
+    missed = false;
     window.clearTimeout(timer);
     put(false);
 }
 
 function netLost() {
+    missed = false;
     put(true);
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {
@@ -61,9 +64,11 @@ function netLost() {
 // Ask now. True: reached. False: lost. Null: a newer question, or an answer heard elsewhere, took its place.
 export async function askNet() {
     const mine = ++run;
+    missed = false;
     window.clearTimeout(timer);
     let yes = await answers();
     if (!yes && !off && mine === run) {
+        missed = true;
         await new Promise((go) => window.setTimeout(go, SURE_MS));
         yes = mine === run && await answers();
     }
@@ -86,7 +91,7 @@ const askIfLost = () => {
 };
 
 window.bsNetOff = netOff;
-window.addEventListener('offline', askNet);
+window.addEventListener('offline', () => missed || askNet()); // already being made sure of: no fresh start
 window.addEventListener('online', askIfLost);
 window.addEventListener('pageshow', askIfLost);
 document.addEventListener('visibilitychange', askIfLost);

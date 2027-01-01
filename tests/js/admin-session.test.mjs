@@ -1042,7 +1042,7 @@ test('«Tiếp tục làm việc» without an answer: the strip when the line is
     line = NO_LINE;
     await lost.extend();
     await wait(SURE_MS + 100);
-    assert.deepEqual([lost.net, lost.open], ['off', true]);
+    assert.deepEqual([lost.net, lost.open, miss], ['off', true, 8], 'not sent again while the line is lost');
     line = () => answer();
     miss = 0;
     await lost.extend();
@@ -1090,6 +1090,20 @@ test('a word from the browser while «Tiếp tục làm việc» is checked does
     waiting.forEach((go) => go());
     await wait(20);
     assert.deepEqual([log.fetch.length, g.open, g.net], [2, false, 'none']);
+});
+
+test('a second press the server refuses ends the first one\'s own try', async () => {
+    const replies = [NO_LINE, () => answer({ status: 503 })];
+    const { g, log } = guard({ answers: { '/admin/session/ping': () => (replies.shift() ?? (() => answer({ status: 204 })))() } });
+    g.init();
+    g.show();
+    let there;
+    line = () => new Promise((go) => { there = () => go(answer()); });
+    await g.extend();
+    await g.extend();
+    there();
+    await wait(20);
+    assert.deepEqual([log.fetch.length, g.open], [2, true]);
 });
 
 test('a failed «Xoá và thoát» shows the strip only when the line is lost', async () => {
