@@ -96,11 +96,11 @@ final readonly class RowsView
     {
         $dark = RowTones::for($row->bg, $this->roles)['dark'];
         // whether a cell has others beside it, and is the last of them, counts only the cells with something to show
-        $filled = array_keys(array_filter($row->cells, fn (array $cell): bool => $this->cell($cell, $row->bg, $dark, false, false) !== []));
+        $filled = array_keys(array_filter($row->cells, fn (array $cell): bool => $this->cell($row, $cell, $dark, false, false) !== []));
         $shared = count($filled) > 1;
         $cells = [];
         foreach ($row->cells as $place => $stored) {
-            $items = $this->cell($stored, $row->bg, $dark, $shared, $shared && $place === end($filled));
+            $items = $this->cell($row, $stored, $dark, $shared, $shared && $place === end($filled));
             if ($items !== []) {
                 $devs = array_unique(array_column($items, 'dev'));
                 $cells[] = ['dev' => count($devs) === 1 ? $devs[0] : 'all', 'strip' => array_filter($items, static fn (array $item): bool => $item['type'] !== ItemType::Image) === [], 'items' => $items];
@@ -112,10 +112,6 @@ final readonly class RowsView
 
         $desk = array_keys(array_filter($cells, static fn (array $cell): bool => $cell['dev'] !== 'phone'));
         $small = array_keys(array_filter($cells, static fn (array $cell): bool => $cell['dev'] !== 'desk'));
-        // a row kept for one kind of screen, whose items are all for the other, would be an empty band
-        if (($row->dev === 'desk' && $desk === []) || ($row->dev === 'phone' && $small === [])) {
-            return null;
-        }
         // the chosen widths are for the columns as they were set up: with one missing, the rest are equal
         $wide = count($desk) === count($row->cells) ? $row->columns : 'eq';
         $tabletWide = count($small) === count($row->cells) ? $row->columns : 'eq';
@@ -171,7 +167,7 @@ final readonly class RowsView
      * @param  bool  $end  it is the last of them: a list opened in it opens toward the left
      * @return list<array{type: ItemType, view: string, dev: string, data: array<string, mixed>}>
      */
-    private function cell(array $stored, string $bg, bool $dark, bool $narrow, bool $end): array
+    private function cell(ChromeRow $row, array $stored, bool $dark, bool $narrow, bool $end): array
     {
         $items = [];
         $title = null;   // where the last title stands, while nothing under it has been printed
@@ -180,7 +176,7 @@ final readonly class RowsView
             if ($item->type === ItemType::Title && $title !== null && $lost) {
                 unset($items[$title]);
             }
-            $data = $this->item($item, $bg, $dark, $narrow, $end);
+            $data = RowsNeeds::shown($row, $item) ? $this->item($item, $row->bg, $dark, $narrow, $end) : null;
             if ($data === null) {
                 $lost = true;
 
@@ -339,7 +335,7 @@ final readonly class RowsView
     {
         foreach ($rows->rows as $row) {
             foreach (array_merge(...$row->cells) as $item) {
-                if ($item->type === ItemType::Map && $this->map($item, $row->bg) !== null) {
+                if ($item->type === ItemType::Map && RowsNeeds::shown($row, $item) && $this->map($item, $row->bg) !== null) {
                     return true;
                 }
             }

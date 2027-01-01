@@ -560,29 +560,41 @@ it('answers on the footer’s own copy of a form: the second one, and one whose 
 it('draws no form on the page of a website that takes no lead, and a switched-off one in the admin’s preview', function (): void {
     $site = rfSite('tam-dung.platform.test');
     $form = rfForm($site['id']);
+    app(Tenancy::class)->enter($site['id'], function (): void {
+        $photo = StorefrontCards::media('nen', 1600, 900)->id;
+        $panel = ContentBlock::query()->create(['key' => 'bang-lon', 'name' => 'Bảng lớn', 'region' => 'menu', 'status' => 'published']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $panel->id, 'locale' => 'vi', 'body' => ['blocks' => [['type' => 'form', 'props' => ['form_key' => 'nhan-tin', 'bg' => 'image', 'bg_image' => $photo]]]]]);
+        $menu = Menu::query()->create(['name' => 'Chính', 'handle' => 'menu-chinh']);
+        $item = MenuItem::query()->create(['menu_id' => $menu->id, 'link_type' => 'url', 'url' => 'https://example.com/a', 'position' => 0, 'meta' => ['mega' => ['type' => 'block', 'block' => $panel->ulid]]]);
+        $item->translations()->create(['locale' => 'vi', 'label' => 'Mở bảng']);
+        MenuAssignment::query()->updateOrCreate(['region_key' => 'primary', 'locale' => 'vi'], ['menu_id' => $menu->id, 'same_as_region' => null]);
+    });
     $block = rfBlock($site['id'], 'co-mau', [['type' => 'richtext', 'props' => ['heading' => 'Chữ chung', 'paragraphs' => ['Một dòng.']]], ['type' => 'form', 'props' => ['form_key' => 'nhan-tin']]]);
     rfSave($site['id'], [rfRow([[['t' => 'form', 'pick' => $form]], [['t' => 'block', 'pick' => $block]], [['t' => 'text', 'text' => ['vi' => 'Chữ còn lại']]]])]);
 
     $preview = (string) $this->actingAs(User::query()->where('email', 'owner@'.$site['host'])->firstOrFail())
         ->get('http://'.$site['host'].'/admin/settings/advanced/preview')->assertOk()->getContent();
-    expect(substr_count($preview, 'lead-form__form'))->toBe(2)->and($preview)->not->toContain('action="/forms/');
+    expect(substr_count($preview, 'lead-form__form'))->toBe(3)->and($preview)->not->toContain('action="/forms/');
     auth()->logout();
     rfFresh();
 
     app(Tenancy::class)->enter($site['id'], fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'maintenance', 'value' => ['on' => true, 'messages' => [], 'reopens_at' => null]]));
-    expect($this->get('http://'.$site['host'].'/')->assertStatus(503)->getContent())->toContain('action="/forms/nhan-tin?_from=ft"');
+    expect($this->get('http://'.$site['host'].'/')->assertStatus(503)->getContent())->toContain('action="/forms/nhan-tin?_from=ft"')->toContain('action="/forms/nhan-tin"')->toContain('sf-s__bg');
 
     DB::connection('pgsql_admin')->table('sites')->where('id', $site['id'])->update(['status' => 'suspended']);
     rfFresh();
     $html = (string) $this->get('http://'.$site['host'].'/')->assertStatus(503)->getContent();
-    expect($html)->not->toContain('action="/forms/')->not->toContain('lead-form')->toContain('Chữ chung')->toContain('Chữ còn lại');
+    expect($html)->not->toContain('action="/forms/')->not->toContain('lead-form')->not->toContain('sf-s__bg')->toContain('Mở bảng')->toContain('Chữ chung')->toContain('Chữ còn lại');
 });
 
-it('prints no empty band for a row whose items are all for the other kind of screen', function (): void {
+it('prints no empty band for a row whose items are all for the other kind of screen, and asks for nothing for it', function (): void {
+    rfSources();
     $site = rfSite('bang-trong.platform.test');
     $row = fn (string $row, string $item): array => rfRow([[['t' => 'text', 'text' => ['vi' => 'Chữ '.$row.' '.$item], 'dev' => $item]]], ['dev' => $row]);
-    rfSave($site['id'], [$row('desk', 'phone'), $row('phone', 'desk'), $row('desk', 'desk'), $row('phone', 'phone')]);
+    rfSave($site['id'], [$row('desk', 'phone'), $row('phone', 'desk'), $row('desk', 'desk'), $row('phone', 'phone'),
+        rfRow([[['t' => 'title', 'text' => ['vi' => 'Đường đi']], ['t' => 'map', 'pick' => 'all', 'dev' => 'phone']]], ['dev' => 'desk'])]);
 
+    expect($this->get('http://'.$site['host'].'/lien-he-mau')->getContent())->not->toContain('sf-branch-map.js')->not->toContain('Đường đi');
     expect(rfFooter($site['host']))->toContain('Chữ desk desk')->toContain('Chữ phone phone')->not->toContain('Chữ desk phone')->not->toContain('Chữ phone desk');
 });
 
