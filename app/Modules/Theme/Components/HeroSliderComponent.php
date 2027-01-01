@@ -68,7 +68,7 @@ final readonly class HeroSliderComponent implements Component
      * tinted square only when another one has a picture.
      *
      * @param  array<string, mixed>  $props
-     * @return array{from: string, rows: list<array{label: string, url: string, blank: bool, device: string, children: list<array{label: string, url: string, blank: bool, device: string}>, image: string|null, extra: bool, panel: string}>, more: string|null, total: int|null, all: string|null, pictures: bool}|null
+     * @return array{from: string, rows: list<array{label: string, url: string, blank: bool, device: string, children: list<array{label: string, url: string, blank: bool, device: string}>, image: string|null, extra: string|null, panel: string}>, more: string|null, total: int|null, all: string|null, pictures: bool}|null
      */
     private function side(array $props): ?array
     {
@@ -100,7 +100,7 @@ final readonly class HeroSliderComponent implements Component
 
         return [
             'from' => $from,
-            'rows' => array_map(static fn (array $row, bool $extra): array => [
+            'rows' => array_map(static fn (array $row, ?string $extra): array => [
                 'label' => $row['label'],
                 'url' => $row['url'],
                 'blank' => $row['blank'],
@@ -118,11 +118,12 @@ final readonly class HeroSliderComponent implements Component
     }
 
     /**
-     * A phone and a computer each count the rows they show: one waits behind «Xem tất cả» when it is past $max on
-     * every screen it is for, and the button is only for the screens that have such a row.
+     * A phone and a computer each count the rows they show: a row past $max waits behind «Xem tất cả» on that kind
+     * of screen alone (`extra`: 'all' when it waits wherever it is shown), and the button is only for the screens
+     * that have such a row.
      *
      * @param  list<array{device: string, ...}>  $rows
-     * @return array{extra: list<bool>, more: string|null, total: int|null}
+     * @return array{extra: list<string|null>, more: string|null, total: int|null}
      */
     private static function screens(array $rows, int $max): array
     {
@@ -131,14 +132,14 @@ final readonly class HeroSliderComponent implements Component
         $extra = [];
         foreach ($rows as $row) {
             $on = isset($count[$row['device']]) ? [$row['device']] : array_keys($count);
-            $past = array_all($on, static fn (string $screen): bool => $count[$screen] >= $max);
+            $past = array_values(array_filter($on, static fn (string $screen): bool => $count[$screen] >= $max));
             foreach ($on as $screen) {
                 $count[$screen]++;
-                $waits[$screen] = ($waits[$screen] ?? false) || $past;
             }
-            $extra[] = $past;
+            $waits = [...$waits, ...$past];
+            $extra[] = $past === [] ? null : ($past === $on ? 'all' : $past[0]);
         }
-        $with = array_keys(array_filter($waits));
+        $with = array_values(array_unique($waits));
 
         return [
             'extra' => $extra,

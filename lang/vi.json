@@ -6324,7 +6324,7 @@
     "menus.check_source_gone": "“:label” trỏ tới :kind không còn — website đang tự ẩn mục này, khách không thấy.",
     "menus.check_category_untranslated": "“:label” trỏ tới chuyên mục chưa có bản :langs — website đang tự ẩn mục này ở bản đó cho tới khi chuyên mục được dịch.",
     "menus.check_too_deep": ":count mục nằm sâu quá mức “:area” dựng được (:depth cấp) — đưa các mục đó ra ngoài một cấp.",
-    "menus.check_no_area": "trình đơn chưa gắn vào đâu",
+    "menus.check_no_area": "trình đơn chưa gắn vào khu vực nào",
     "menus.check_menu_unplaced": "“:name” chưa gắn vào khu vực hay trang nào của website.",
     "menus.check_area_empty": "“:area” chưa có trình đơn — khách không thấy gì ở chỗ đó.",
     "menus.check_locale_unassigned": ":count ngôn ngữ chưa gán trình đơn (:langs) ở :area — website đang hiện trình đơn :main ở đó.",

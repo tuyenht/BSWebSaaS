@@ -58,8 +58,12 @@ final readonly class SliderSideLists implements SideLists
             if (self::leads($node) || $children !== []) {
                 $row = self::link($node);
                 $kinds = array_values(array_unique(array_column($children, 'device')));
-                if (! self::leads($node) && count($kinds) === 1 && $row['device'] === 'all') {
-                    $row['device'] = $kinds[0]; // a heading over nothing is no row: it shows where its links do
+                // a heading over nothing is no row: it shows where its links do, and nowhere when they never meet
+                if (! self::leads($node) && count($kinds) === 1 && $kinds[0] !== 'all') {
+                    if (! in_array($row['device'], ['all', $kinds[0]], true)) {
+                        continue;
+                    }
+                    $row['device'] = $kinds[0];
                 }
                 $rows[] = $row + ['cover' => is_int($node['cover'] ?? null) ? $node['cover'] : null, 'children' => $children];
             }

@@ -6324,7 +6324,7 @@
     "menus.check_source_gone": "“:label” links to a :kind that no longer exists — the website hides this item, visitors don't see it.",
     "menus.check_category_untranslated": "“:label” links to a category with no :langs version — the website hides this item there until the category is translated.",
     "menus.check_too_deep": ":count items sit deeper than “:area” can show (:depth levels) — move them up a level.",
-    "menus.check_no_area": "a menu not shown anywhere",
+    "menus.check_no_area": "a menu in no area",
     "menus.check_menu_unplaced": "“:name” is not placed in any area or page of the website.",
     "menus.check_area_empty": "“:area” has no menu — visitors see nothing there.",
     "menus.check_locale_unassigned": ":count languages have no menu (:langs) in :area — the website shows the :main menu there.",

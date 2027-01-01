@@ -11,6 +11,12 @@
     $sfCats = $side['from'] === 'cats';
     $sfListName = $title !== '' ? $title : __($sfCats ? 'storefront.side_cats' : 'storefront.side_menu');
     $sfOnly = static fn (string $screens): string => \App\Modules\Theme\Chrome\StorefrontChrome::menuItemClass(['device' => $screens]);
+    $sfMore = static fn (?string $screens): string => match ($screens) {
+        null => '',
+        'phone' => ' sf-hc__row--more sf-hc__row--more-mob',
+        'desktop' => ' sf-hc__row--more sf-hc__row--more-desk',
+        default => ' sf-hc__row--more',
+    };
 @endphp
 <nav class="sf-hc" data-sf-side aria-label="{{ $sfListName }}">
     <button type="button" class="sf-hc__toggle" aria-expanded="false" data-sf-side-toggle>@include('theme::partials.sf-icon', ['name' => 'menu', 'size' => 20])<span class="sf-hc__words">{{ $sfListName }}</span>@include('theme::partials.sf-icon', ['name' => 'chevron', 'size' => 18, 'iconClass' => 'sf-hc__caret'])</button>
@@ -23,7 +29,7 @@
     $sfRowHref = $sfRow['url'] === '#' ? null : \App\Modules\Shared\Support\SafeLink::plain($sfRow['url']);
     $sfRowTag = $sfRowHref !== null ? 'a' : 'button';
 @endphp
-        <li class="sf-hc__row{{ $sfRow['extra'] ? ' sf-hc__row--more' : '' }}{{ $sfOnly($sfRow['device']) }}"@if ($sfRow['children'] !== []) data-sf-side-row @endif>
+        <li class="sf-hc__row{{ $sfMore($sfRow['extra']) }}{{ $sfOnly($sfRow['device']) }}"@if ($sfRow['children'] !== []) data-sf-side-row @endif>
             <{{ $sfRowTag }} class="sf-hc__link"@if ($sfRowHref === null) type="button"@elseif ($sfRow['blank']) href="{{ $sfRowHref }}" target="_blank" rel="noopener"@else href="{{ $sfRowHref }}"@endif>
 @if ($side['pictures'])
                 <span class="sf-hc__pic">@if ($sfRow['image'] !== null)@include('theme::partials.sf-img', ['src' => $sfRow['image'], 'w' => 60, 'h' => 60, 'class' => 'sf-hc__img'])@else @include('theme::partials.sf-icon', ['name' => 'box', 'size' => 18]) @endif</span>

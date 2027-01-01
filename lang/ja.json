@@ -6324,7 +6324,7 @@
     "menus.check_source_gone": "「:label」は存在しない:kindにリンクしています — ウェブサイトはこの項目を非表示にしています。",
     "menus.check_category_untranslated": "「:label」は:langs版のないカテゴリーにリンクしています — 翻訳されるまで、その言語ではこの項目を非表示にします。",
     "menus.check_too_deep": ":count 個の項目が「:area」で表示できる深さ（:depth 階層）を超えています — 1 階層上に移してください。",
-    "menus.check_no_area": "どこにも表示されていないメニュー",
+    "menus.check_no_area": "どのエリアにも入っていないメニュー",
     "menus.check_menu_unplaced": "「:name」はサイトのどのエリアにもページにも配置されていません。",
     "menus.check_area_empty": "「:area」にメニューがありません — 訪問者にはそこに何も表示されません。",
     "menus.check_locale_unassigned": ":area で :count 言語（:langs）にメニューがありません — そこでは :main のメニューを表示しています。",

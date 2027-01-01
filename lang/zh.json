@@ -6324,7 +6324,7 @@
     "menus.check_source_gone": "“:label”指向已不存在的:kind — 网站已自动隐藏此项目，访客看不到。",
     "menus.check_category_untranslated": "“:label”指向没有:langs版本的分类 — 在分类翻译之前，网站会在该语言中隐藏此项目。",
     "menus.check_too_deep": ":count 个项目超出了“:area”可显示的层级（:depth 级）— 请将它们上移一级。",
-    "menus.check_no_area": "未显示在任何位置的菜单",
+    "menus.check_no_area": "未放入任何区域的菜单",
     "menus.check_menu_unplaced": "“:name”未放入网站的任何区域或页面。",
     "menus.check_area_empty": "“:area”还没有菜单 — 访客在那里什么也看不到。",
     "menus.check_locale_unassigned": ":area 中有 :count 种语言（:langs）未指定菜单 — 网站在那里显示:main菜单。",
