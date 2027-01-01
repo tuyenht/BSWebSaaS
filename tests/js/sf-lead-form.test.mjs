@@ -101,7 +101,7 @@ test('the browser says offline on a connected device: the send goes out by itsel
     assert.deepEqual(later, [], 'the anti-spam check waits for the answer too');
     await settle();
     assert.equal(asked.length, 1, 'a second press asks nothing more');
-    assert.deepEqual([asked[0].method, asked[0].credentials, asked[0].cache], ['HEAD', 'omit', 'no-store']);
+    assert.deepEqual([asked[0].method, asked[0].mode, asked[0].credentials, asked[0].cache], ['HEAD', 'no-cors', 'omit', 'no-store']);
     assert.match(asked[0].url, /sf-lead-form\.js/);
     assert.deepEqual(sent, ['lead-form__form']);
     assert.equal(by.at(-1), 'send', 'with the button that was pressed');
@@ -147,6 +147,98 @@ test('a question with no answer shows the line after three seconds, and the form
     assert.equal(doc.getElementById('lf-contact--offline').hidden, false);
     assert.deepEqual(sent, []);
     submit('again');
+    assert.deepEqual(sent, ['lead-form__form']);
+});
+
+// a question the test answers itself
+const later = () => {
+    const held = {};
+    held.line = () => new Promise((yes, no) => Object.assign(held, { yes, no }));
+    return held;
+};
+
+test('a later press that went out ends the question: its answer sends nothing more and shows no line', async () => {
+    for (const answer of ['yes', 'no']) {
+        const online = { value: false };
+        const question = later();
+        const { doc, sent, submit } = await start(online, question.line);
+
+        submit('send');
+        online.value = true;
+        submit('send');
+        assert.deepEqual(sent, ['lead-form__form']);
+        doc.defaultView.dispatchEvent(new doc.defaultView.Event('pageshow')); // Back from the thank-you page
+        online.value = false;
+        question[answer]();
+        await settle();
+        assert.deepEqual(sent, ['lead-form__form'], answer);
+        assert.equal(doc.getElementById('lf-contact--offline').hidden, true, answer);
+    }
+});
+
+test('a page left in the middle of the question sends nothing when it comes back, and its line says so', async () => {
+    const question = later();
+    const { doc, sent, submit } = await start({ value: false }, question.line);
+
+    submit('send');
+    doc.defaultView.dispatchEvent(new doc.defaultView.Event('pagehide'));
+    doc.defaultView.dispatchEvent(new doc.defaultView.Event('pageshow'));
+    question.yes();
+    await settle();
+    assert.deepEqual(sent, []);
+    assert.equal(doc.getElementById('lf-contact--offline').hidden, false);
+    assert.equal(doc.getElementById('send').hasAttribute('aria-busy'), false);
+    submit('again');
+    assert.deepEqual(sent, ['lead-form__form']);
+});
+
+test('the line that comes after the question leaves a visitor who is typing again where they are', async () => {
+    const question = later();
+    const { doc, submit } = await start({ value: false }, question.line);
+    const failed = doc.getElementById('lf-contact--failed');
+    failed.hidden = false;
+
+    submit('retry');
+    assert.equal(doc.getElementById('retry').getAttribute('aria-busy'), 'true');
+    doc.getElementById('name').focus();
+    question.no();
+    await settle();
+    assert.equal(doc.getElementById('lf-contact--offline').hidden, false);
+    assert.equal(doc.activeElement.id, 'name');
+    assert.equal(doc.getElementById('retry').hasAttribute('aria-busy'), false);
+});
+
+test('a question that cannot even be asked shows the line, and the form is not locked', async () => {
+    const { doc, sent, submit } = await start({ value: false }, () => {
+        throw new Error('replaced by a script of the page');
+    });
+
+    submit('send');
+    await settle();
+    assert.equal(doc.getElementById('lf-contact--offline').hidden, false);
+    submit('again');
+    assert.deepEqual(sent, ['lead-form__form']);
+});
+
+test('a browser that cannot send a form from a script shows the line', async () => {
+    const { doc, sent, submit } = await start({ value: false }, async () => ({ ok: true }));
+    doc.querySelector('.lead-form__form').requestSubmit = undefined;
+
+    submit('send');
+    await settle();
+    assert.equal(doc.getElementById('lf-contact--offline').hidden, false);
+    submit('again');
+    assert.deepEqual(sent, ['lead-form__form']);
+});
+
+test('the pressed button taken out of the form before the answer: the send still goes out', async () => {
+    const question = later();
+    const { doc, sent, submit } = await start({ value: false }, question.line);
+
+    submit('send');
+    doc.getElementById('send').remove();
+    question.yes();
+    await settle();
     assert.deepEqual(sent, ['lead-form__form']);
 });
 
