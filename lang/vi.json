@@ -873,6 +873,7 @@
     "import.batch_too_big": "Mỗi lần nhập tối đa :max mục. Hãy chia thành nhiều lần.",
     "import.host_invalid": "Tên miền của website cũ chưa đúng. Ví dụ: tencongty.vn.",
     "import.trial_notice": "Đây là bản chạy thử: chưa có gì được lưu vào website.",
+    "import.trial_conflict": "Có người khác đang thay đổi chuyên mục cùng lúc nên chưa thử được mục này. Vui lòng thử lại.",
     "import.address_invalid": "Địa chỉ của trang cũ chưa đúng: cần địa chỉ đầy đủ, bắt đầu bằng http:// hoặc https://.",
     "import.address_unreadable": "Địa chỉ ở dòng này không đọc được hoặc quá dài. Hãy kiểm tra lại.",
     "import.already_here": "Mục này đã được nhập trước đó, nên được bỏ qua.",

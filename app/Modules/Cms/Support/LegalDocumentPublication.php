@@ -50,25 +50,28 @@ use Illuminate\Support\Facades\DB;
  *
  * The section of a post must stay what the rule read until the write is done: a category that comes into a section
  * meanwhile would bring the post along unasked. So the rule is asked under a lock of the website's sections shared
- * by all who ask it (holdSections()), and two changes take the same lock alone (changeSections()): a category that
- * moves to another section, or whose move has addresses written again (MoveTaxonomy says when), and the load of a
- * content pack on a website that has the document library or the official documents, or gets one of them. Such a
- * change waits for the writes under way and then reads what they left, and a write that comes later waits for the
+ * by all who ask it (holdSections()), and these changes take the same lock alone (changeSections()): a category that
+ * moves to another section, or whose move has addresses written again (MoveTaxonomy says when); a category that gets a
+ * new slug where the addresses of posts hold it (UpdateTaxonomy); sub-categories lifted as their category is deleted or
+ * merged, where addresses are written again (DeleteTaxonomy); and the load of a content pack on a website that has the
+ * document library or the official documents, or gets one of them. Such a change waits for the writes under way and then reads what they left, and a write that comes later waits for the
  * change. The order of the locks: the posts, their files, this lock, the files again (those of a post that went live
- * while the change waited), the rows of the categories. A load of a content pack then still locks the posts it writes
+ * or was filed there while the change waited), the rows of the categories. A load of a content pack then still locks the posts it writes
  * itself: someone publishing one of those at that very moment may meet it, and one of the two is taken back whole
  * and tried again.
- * No other change takes the lock alone: not a category renamed, though its posts may get other addresses, not one
- * deleted or merged (the posts it moves are locked one by one; the categories that move up in its place bring theirs
- * along without the lock), not a load on a website with neither of the two sections.
+ * No other change takes the lock alone: not a category saved without a new slug, not one deleted or merged that has no
+ * sub-category to lift (the posts it moves are locked one by one), not a new slug on a website where no address of a
+ * post holds a category, not a lift on one where all of them are plain (both asked for the website as a whole, not for
+ * the section of the category), not a load on a website with neither of the two sections, though it may give a category
+ * a new slug.
  *
  * The section is read once the lock is held, from the database: what the request remembers may be older. When it
  * is, the request forgets it, and a post about to go live, to get a time to go live or to be re-filed while live is
  * refused (SectionChangedMeanwhileException): its address and its approval flow were taken from the section it is
  * no longer in. The next try judges the new one. A post about to go live is refused in the same way when its category
  * is in the same section still, but directly under another category than the one the request read, where the address
- * holds all of them (guardPlace()). When it was a category higher up that moved, nothing is refused: those above the
- * post's own are read when the address is written.
+ * holds all of them (guardPlace()). When it was a category higher up that moved, or one that got a new slug, nothing is
+ * refused: the slugs, and the categories above the post's own, are read when the address is written, after the wait.
  *
  * A post belongs to the section through its main category (SectionResolver). One with no main category
  * is a document when it carries a document's facts: its type is what is missing. So a document re-filed
@@ -120,9 +123,11 @@ final readonly class LegalDocumentPublication
     }
 
     /**
-     * For the two changes the class comment names: wait for every write that holds holdSections(), and keep the next
+     * For the changes the class comment names: wait for every write that holds holdSections(), and keep the next
      * ones waiting until the transaction ends. Taken after the posts and files the change locks, and before it writes
      * a category. From then on it locks no post of its own accord: a post's write holds its row while it waits here.
+     * (But for a lift, which locks a post that was filed under the category that goes meanwhile: DeleteTaxonomy says who
+     * is told to try again then.)
      * A change into the document library holds the files of the posts once more
      * (LegalDocumentFiles::holdPublishedFiles()).
      */
@@ -153,7 +158,8 @@ final readonly class LegalDocumentPublication
     /**
      * After judge(), under its lock: refuse a post whose main category was read before the wait and stands under
      * another one now, where the address holds every category above the post. One more read there, none elsewhere; a
-     * category not loaded yet is read when the address is written, and those above it always are.
+     * category not loaded yet is read when the address is written, and its slug and those above it always are: the
+     * roads that come here load the post's categories without their texts.
      *
      * @throws SectionChangedMeanwhileException for the place alone: the section is the one judged
      */

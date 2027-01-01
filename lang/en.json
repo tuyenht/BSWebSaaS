@@ -873,6 +873,7 @@
     "import.batch_too_big": "Import at most :max items at a time. Split them into several imports.",
     "import.host_invalid": "The old website's domain name is not right. For example: company.com.",
     "import.trial_notice": "This was a trial: nothing was saved to the website.",
+    "import.trial_conflict": "Someone else is changing the categories at the same moment, so this item could not be tried. Please try again.",
     "import.address_invalid": "The old page's address is not right: it must be a full address starting with http:// or https://.",
     "import.address_unreadable": "The address on this line cannot be read or is too long. Please check it.",
     "import.already_here": "This item was imported before, so it was skipped.",

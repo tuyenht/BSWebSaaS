@@ -105,7 +105,9 @@ final readonly class CategoryRelinker
         // an editor save keeps), so a save cannot slip in between the two readings of an item. A
         // delete that lifts sub-categories has already written those category rows: a save moving an
         // item to or from one of them at that moment is a deadlock Postgres breaks by rolling one
-        // side back (an error to retry, never a wrong total).
+        // side back (an error to retry, never a wrong total). Where the lift writes the addresses of posts
+        // again, a post's save waits for it before it writes a total (DeleteTaxonomy), so only a product's,
+        // or one of a post filed here since the posts were locked, can meet it.
         $before = [];
         $now = [];
         $publicBefore = [];
