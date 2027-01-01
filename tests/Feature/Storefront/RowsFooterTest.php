@@ -442,6 +442,30 @@ it('leaves the rows, their styles and their scripts out of a page without a foot
         ->toMatch('~<footer class="sf-page-end">.*href="/lien-he-mau".*</footer>~s');
 });
 
+it('keeps the script a large panel of the menu needs on a page without a footer', function (): void {
+    rfSources();
+    $site = rfSite('bang-lon.platform.test');
+    $gallery = app(Tenancy::class)->enter($site['id'], function () use ($site): array {
+        $gallery = ['type' => 'gallery', 'props' => ['images' => [['image' => StorefrontCards::media('anh-xuong')->id, 'caption' => 'Xưởng']]]];
+        SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'header'], ['value' => ['sticky' => false]]);
+        $panel = ContentBlock::query()->create(['key' => 'bang-anh', 'name' => 'Bảng ảnh', 'region' => 'menu', 'status' => 'published']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $panel->id, 'locale' => 'vi', 'body' => ['blocks' => [$gallery]]]);
+        $menu = Menu::query()->create(['name' => 'Chính', 'handle' => 'menu-chinh']);
+        $item = MenuItem::query()->create(['menu_id' => $menu->id, 'link_type' => 'url', 'url' => 'https://example.com/a', 'position' => 0, 'meta' => ['mega' => ['type' => 'block', 'block' => $panel->ulid]]]);
+        $item->translations()->create(['locale' => 'vi', 'label' => 'Mở bảng']);
+        MenuAssignment::query()->updateOrCreate(['region_key' => 'primary', 'locale' => 'vi'], ['menu_id' => $menu->id, 'same_as_region' => null]);
+        Entry::query()->where('ulid', $site['page'])->firstOrFail()->update(['meta' => ['frame' => ['foot' => 'none']]]);
+
+        return $gallery;
+    });
+    rfSave($site['id'], [rfRow([[['t' => 'block', 'pick' => rfBlock($site['id'], 'anh-chan', [$gallery])]], [['t' => 'map', 'pick' => 'hq']]])]);
+
+    $html = (string) $this->get('http://'.$site['host'].'/lien-he-mau')->assertOk()->getContent();
+    expect($html)->not->toContain('sf-rw')->not->toContain('resources/js/sf-branch-map.js')
+        ->and(substr_count($html, 'data-sf-zoom="gallery"'))->toBe(1)
+        ->and($html)->toContain('resources/js/sf-viewer.js')->toContain('<template id="sf-viewer">');
+});
+
 it('prints the published shared blocks of the website, in the colours of their row, with no second heading of the page', function (): void {
     rfSources();
     $site = rfSite('khoi.platform.test');
