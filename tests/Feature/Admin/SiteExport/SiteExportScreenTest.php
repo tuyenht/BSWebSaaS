@@ -453,7 +453,7 @@ function dxsScreen(User $user): array
         'marks' => count($dom->querySelectorAll('[data-file-got][x-cloak][x-show]')),
         'leftOut' => $words($dom->querySelector('[data-left-out]')),
         'note' => $words($dom->querySelector('[data-export-note]')),
-        'goKept' => [$dom->querySelector('#dx-go')?->getAttribute('x-on:focus'), $dom->querySelector('#dx-go')?->getAttribute('x-bind:data-kept')],
+        'goKept' => array_map(fn (string $name): ?string => $dom->querySelector('#dx-go')?->getAttribute($name), ['x-data', 'x-on:focus', 'x-bind:data-kept']),
         'goClass' => (string) $dom->querySelector('#dx-go')?->getAttribute('class'),
     ];
 }
@@ -600,7 +600,7 @@ it('lists the files of an export of several, each with its size, what it holds a
         // the row's button is not drawn here: it stays only while the keyboard's focus is on it, and then keeps its
         // place, so the press that takes the focus away never moves the list under the finger
         ->and($screen['goClass'])->toContain('not-data-kept:hidden', 'not-focus:invisible')->not->toContain('not-focus:hidden')
-        ->and($screen['goKept'])->toBe(["kept = \$el.matches(':focus-visible')", "kept ? 'true' : null"]);
+        ->and($screen['goKept'])->toBe(['{ busy: false, kept: false }', "kept = \$el.matches(':focus-visible')", "kept ? 'true' : null"]);
 
     // nothing of a press is kept: the page after a download is the page before it
     Storage::disk('exports')->buildTemporaryUrlsUsing(fn (): string => 'https://store.example.test/signed');
@@ -708,6 +708,9 @@ it('counts the presses on «Tải về» by themselves, thirty a minute', functi
         dxsDownload($user, $export, '?tep=1')->assertRedirect('https://store.example.test/signed');
     }
     dxsDownload($user, $export, '?tep=1')->assertStatus(429);
+
+    $this->travel(61)->seconds();
+    dxsDownload($user, $export, '?tep=1')->assertRedirect('https://store.example.test/signed');
 });
 
 it('lets a member press «Tải về» for each file of a long list', function (): void {
