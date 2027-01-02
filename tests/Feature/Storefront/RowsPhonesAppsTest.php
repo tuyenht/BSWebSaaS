@@ -465,12 +465,16 @@ it('counts for a row what it really shows of the numbers and the app', function 
 
     // two links of icon and name, the button, and the gaps between the three
     expect($app)->toBe(24 + 9 * 7.5 + 24 + 11 * 7.5 + 16 + 16 + 44)
-        ->and($look('plain'))->toBe(2 * (24 + 90.0) + 16 + 24 + 24 + 5 * 7.5)
+        ->and($look('plain'))->toBe(2 * (24 + 90.0) + 16 + 24 + 5 * 7.5)
         ->and($look('btn'))->toBe(2 * (34 + 90.0) + 16 + 34 + 24 + 5 * 7.5);
 
     // beside its number a name ends in «: »; above it, it does not
     $phones = [['label' => 'Kho', 'number' => '0901 000 001']];
     expect($look('plain'))->toBe(24 + 5 * 7.5 + 90.0)->and($look('two'))->toBe(24 + 90.0);
+
+    // above «+1 số» stands «Số khác», the longer of the two
+    $phones = array_fill(0, 3, ['label' => 'Kho', 'number' => '0901 000 001']);
+    expect($look('two'))->toBe(2 * (24 + 90.0) + 16 + 24 + 7 * 7.5);
 });
 
 it('keeps the phone menu’s main number out where a floating button calls it, and lists every number still', function (): void {
