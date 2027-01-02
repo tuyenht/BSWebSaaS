@@ -43,7 +43,7 @@ use Throwable;
  *  - A store that is down is another matter. Any try stops after SILENT pictures in a row without an answer. The
  *    last one stops too when it ends on SILENT_AT_END of them, those the file before ended on included.
  *  - An export of the library alone that holds none of its pictures is not offered, whatever became of them. An
- *    empty library is: its table says so. So an export that is offered may lack pictures, each named
+ *    empty library is: its read-me says so. So an export that is offered may lack pictures, each named
  *    and counted, but no file of it ends on SILENT_AT_END in a row the store was silent for.
  */
 final readonly class SiteExportLibrary

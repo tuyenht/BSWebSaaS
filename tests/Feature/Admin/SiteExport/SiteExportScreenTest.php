@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -452,6 +453,7 @@ function dxsScreen(User $user): array
         'marks' => count($dom->querySelectorAll('[data-file-got][x-cloak][x-show]')),
         'leftOut' => $words($dom->querySelector('[data-left-out]')),
         'note' => $words($dom->querySelector('[data-export-note]')),
+        'goKept' => [$dom->querySelector('#dx-go')?->getAttribute('x-on:focus'), $dom->querySelector('#dx-go')?->getAttribute('x-bind:data-kept')],
         'goClass' => (string) $dom->querySelector('#dx-go')?->getAttribute('class'),
     ];
 }
@@ -597,7 +599,8 @@ it('lists the files of an export of several, each with its size, what it holds a
         ->and($screen['marks'])->toBe(3)
         // the row's button is not drawn here: it stays only while the keyboard's focus is on it, and then keeps its
         // place, so the press that takes the focus away never moves the list under the finger
-        ->and($screen['goClass'])->toContain('not-data-kept:hidden', 'not-focus:invisible')->not->toContain('not-focus:hidden');
+        ->and($screen['goClass'])->toContain('not-data-kept:hidden', 'not-focus:invisible')->not->toContain('not-focus:hidden')
+        ->and($screen['goKept'])->toBe(["kept = \$el.matches(':focus-visible')", "kept ? 'true' : null"]);
 
     // nothing of a press is kept: the page after a download is the page before it
     Storage::disk('exports')->buildTemporaryUrlsUsing(fn (): string => 'https://store.example.test/signed');
@@ -689,6 +692,23 @@ it('says why a library export failed without naming a format it does not have', 
     DB::connection('pgsql_admin')->table('site_exports')->update(['error_code' => 'size']);
     expect(dxsRow(dxsMember(1, DXS_ALL))['says'])->toContain(SiteExportOutcome::sentence('size', $scope))->not->toContain('CSV');
 })->with(['media', 'site']);
+
+it('counts the presses on «Tải về» by themselves, thirty a minute', function (): void {
+    $user = dxsMember(1, DXS_ALL);
+    $export = dxsLibrary(2);
+    Storage::disk('exports')->buildTemporaryUrlsUsing(fn (): string => 'https://store.example.test/signed');
+    // the count every limit without a name of its own shares: used up, it takes nothing from the downloads
+    Route::middleware(['web', 'auth', 'throttle:30,1'])->get('/admin/_shared', fn (): string => 'ok');
+    foreach (range(1, 30) as $ignored) {
+        $this->actingAs($user)->get('http://a.test/admin/_shared')->assertOk();
+    }
+    $this->actingAs($user)->get('http://a.test/admin/_shared')->assertStatus(429);
+
+    foreach (range(1, 30) as $ignored) {
+        dxsDownload($user, $export, '?tep=1')->assertRedirect('https://store.example.test/signed');
+    }
+    dxsDownload($user, $export, '?tep=1')->assertStatus(429);
+});
 
 it('lets a member press «Tải về» for each file of a long list', function (): void {
     $user = dxsMember(1, DXS_ALL);
