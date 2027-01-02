@@ -158,6 +158,11 @@ it('draws the focus ring of a thing with its own fill in the ink of the row behi
     }
 });
 
+it('sets a name above its number where its cell stands: at the start, in the middle or at the end', function (): void {
+    expect((string) file_get_contents(resource_path('css/sf-rows.css')))
+        ->toMatch('~\.sf-rw__phones--two \.sf-rw__phone-text \{[^}]*align-items: var\(--rw-al, flex-start\);~');
+});
+
 it('writes the mark of a required field in the ink of its row, not in a red some rows are too close to', function (): void {
     expect((string) file_get_contents(resource_path('css/sf-rows.css')))->toContain(".sf-rw__set .lead-form:not(.lead-form--map) {\n    --lf-req: var(--sch-head);\n}");
 });

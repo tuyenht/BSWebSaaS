@@ -61,7 +61,9 @@ final readonly class RowsView
         private array $languages = [],
         private ?string $issuer = null,
     ) {
-        $this->codes = new ArrayObject;
+        /** @var ArrayObject<string, string> $codes */
+        $codes = new ArrayObject;
+        $this->codes = $codes;
     }
 
     /**

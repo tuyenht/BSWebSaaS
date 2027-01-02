@@ -465,7 +465,7 @@ it('counts for a row what it really shows of the numbers and the app', function 
 
     // two links of icon and name, the button, and the gaps between the three
     expect($app)->toBe(24 + 9 * 7.5 + 24 + 11 * 7.5 + 16 + 16 + 44)
-        ->and($look('plain'))->toBe(2 * (24 + 90.0) + 16 + 24 + 5 * 7.5)
+        ->and($look('plain'))->toBe(2 * (24 + 90.0) + 16 + 24 + 24 + 5 * 7.5)
         ->and($look('btn'))->toBe(2 * (34 + 90.0) + 16 + 34 + 24 + 5 * 7.5);
 
     // beside its number a name ends in «: »; above it, it does not

@@ -799,7 +799,7 @@ final readonly class RowsHeader
     {
         $words = static fn (mixed $text): float => self::CHAR * mb_strlen(Cast::string($text));
         $set = Arrangement::phones(count($phones), true, array_filter(array_column($phones, 'label')) !== [], $look);
-        // a number on a button has its padding and border round it, and «+n» the arrow of its list
+        // a number on a button has its padding and border round it; «+n» has the arrow of its list in every look
         $around = $set['look'] === 'btn' ? self::BUTTON : self::ICON;
         $width = 0.0;
         foreach (array_slice($phones, 0, $set['shown']) as $phone) {
@@ -811,7 +811,7 @@ final readonly class RowsHeader
         }
         $rest = count($phones) - $set['shown'];
 
-        return $rest > 0 ? $width + self::ITEM_GAP + $around + ($set['look'] === 'btn' ? self::ICON : 0) + $words(__('storefront.phones_more', ['count' => $rest])) : $width;
+        return $rest > 0 ? $width + self::ITEM_GAP + $around + self::ICON + $words(__('storefront.phones_more', ['count' => $rest])) : $width;
     }
 
     /** @param  array<string, mixed>  $data */
