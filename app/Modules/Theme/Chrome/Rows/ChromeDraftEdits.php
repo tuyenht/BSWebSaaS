@@ -101,6 +101,10 @@ final class ChromeDraftEdits
         if (($options['over'] ?? false) === true && $at !== array_key_last($rows)) {
             return new RowsProblem(RowsFault::Misplaced, "rows.{$at}.over");
         }
+        // a row for phones alone cannot stay at the top: one that does is not made one without a word
+        if (($options['dev'] ?? null) === 'phone' && ($rows[$at]['sticky'] ?? false) === true && ($options['sticky'] ?? true) !== false) {
+            return new RowsProblem(RowsFault::Misplaced, "rows.{$at}.sticky");
+        }
         foreach (array_keys($rows) as $i) {
             if (($options['sticky'] ?? false) === true) {
                 unset($rows[$i]['sticky']);   // one row stays at the top: the one chosen last
@@ -108,7 +112,7 @@ final class ChromeDraftEdits
         }
         $rows[$at] = [...$rows[$at], ...$options];
 
-        return self::sticking(self::settled($draft, $part, [...$value, 'rows' => $rows]), $part, $at, $options);
+        return self::sticking(self::settled($draft, $part, self::allSeen([...$value, 'rows' => $rows], $part, $row)), $part, $at, $options);
     }
 
     /**
@@ -307,7 +311,21 @@ final class ChromeDraftEdits
             return $items;
         });
 
-        return $found ? self::settled($draft, $part, $next) : new RowsProblem(RowsFault::Gone, "{$part}.{$row}.{$cell}");
+        return $found ? self::settled($draft, $part, self::allSeen($next, $part, $row)) : new RowsProblem(RowsFault::Gone, "{$part}.{$row}.{$cell}");
+    }
+
+    /**
+     * Every item of a changed row as seen() has it: what the row now shows on fewer screens may hide another one.
+     *
+     * @param  'header'|'footer'  $part
+     * @param  array<array-key, mixed>  $value
+     * @return array<array-key, mixed>
+     */
+    private static function allSeen(array $value, string $part, string $row): array
+    {
+        return self::eachCell($value, static fn (array $items, string $in): array => $in === $row
+            ? array_map(static fn (array $item): array => self::seen($value, $part, $row, $item), $items)
+            : $items);
     }
 
     /**
