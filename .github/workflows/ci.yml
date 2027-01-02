@@ -687,7 +687,7 @@ jobs:
           mkdir -p "public/cwv-media/${folder}w320"
           cp tests/Fixtures/cwv/*.webp "public/cwv-media/${folder}"
           cp tests/Fixtures/cwv/w320/*.webp "public/cwv-media/${folder}w320/"
-          php artisan site:seed-measurement --host="${CWV_CONSENT_HOST}" --consent-bar
+          php artisan site:seed-measurement --host="${CWV_CONSENT_HOST}" --consent-bar --rows
           folder=$(php artisan site:seed-measurement --host="${CWV_CONSENT_HOST}" --photo-folder)
           [[ "$folder" =~ ^[0-9a-hjkmnp-tv-z]{6}/$ ]] || { echo "unexpected photo folder: '${folder}'"; exit 1; }
           mkdir -p "public/cwv-media/${folder}w320"

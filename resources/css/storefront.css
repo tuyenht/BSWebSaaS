@@ -1516,6 +1516,7 @@ html:has(.sf-header--sticky) {
     color: #0f172a;
     font: inherit;
     font-size: 1.125rem;
+    text-overflow: ellipsis; /* the example in a narrow field ends with «…», never in the middle of a word without a sign */
 }
 
 .sf-sfield__in::placeholder {
