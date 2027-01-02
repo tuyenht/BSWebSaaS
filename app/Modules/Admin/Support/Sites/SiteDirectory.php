@@ -6,7 +6,6 @@ namespace App\Modules\Admin\Support\Sites;
 
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
-use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteType;
@@ -15,6 +14,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -624,7 +624,8 @@ final class SiteDirectory
      */
     private function groups(string $search): array
     {
-        $names = Domain::query()->toBase()->where('kind', 'custom')->where('is_redirect', false)
+        // the table, as OWN_NAME: states only, no hostname is looked up here (that is SiteResolver's)
+        $names = fn (QueryBuilder $w) => $w->from('domains')->where('kind', 'custom')->where('is_redirect', false)
             ->groupBy('site_id')->selectRaw('domains.site_id, '.self::DOMAIN_STATE_SQL.' as state');
         $rows = $this->filtered($search)
             ->toBase()
