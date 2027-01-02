@@ -1036,6 +1036,21 @@ it('keeps its pace when the pictures it took go to the Trash meanwhile', functio
     expect(selWork())->toBe(4)->and(selLast()->status)->toBe(SiteExport::READY);
 });
 
+it('does not take the pictures that were in the Trash before for a better pace', function (): void {
+    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 4]);   // one picture a file
+    foreach (range(1, 9) as $n) {
+        $old = selPicture("cu-{$n}.png");
+        app(Tenancy::class)->enter(1, fn () => $old->delete());
+    }
+    $this->travel(1)->minutes();
+    foreach (range(1, 5) as $n) {
+        selPicture("anh-{$n}.png");
+    }
+    selPress(selMember());
+
+    expect(selWork())->toBe(1)->and(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('too_many');
+});
+
 it('does not judge the pace by a file that its bytes filled', function (): void {
     selLimits($this->folder, ['pictureSeconds' => 0, 'pictureBytes' => 100_000, 'maxFiles' => 4]);
     foreach (range(1, 6) as $n) {

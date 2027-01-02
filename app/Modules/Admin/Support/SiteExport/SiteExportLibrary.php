@@ -13,6 +13,7 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
 use Aws\Exception\AwsException;
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Support\Facades\DB;
@@ -108,7 +109,7 @@ final readonly class SiteExportLibrary
         $counts['pictures_total'] = $part['last'] ? $handled : max($counts['pictures_total'], $handled);
         // only once a tenth of the files is made: one slow moment ends no export
         if (! $part['last'] && $file->ranOutOfTime() && $number * 10 >= $this->limits->maxFiles) {
-            $this->checkRest($siteId, $number, $export->next_media_id ?? 0, $part['next'] ?? 0, $through ?? 0);
+            $this->checkRest($export, $number, $export->next_media_id ?? 0, $part['next'] ?? 0, $through ?? 0);
         }
 
         $says = self::about($locale, $number, $part);
@@ -148,15 +149,16 @@ final readonly class SiteExportLibrary
 
     /**
      * Stop an export whose rest is too much for the files it has left, at the pace of those made. A picture that
-     * went to the Trash after it was taken still tells the pace.
+     * went to the Trash since the export was asked for still tells the pace; one that lay there before was never taken.
      *
      * @param  int  $from  the last picture before this file
      * @param  int  $to  the last picture of this file
      * @param  int  $through  the last picture of the export
      */
-    private function checkRest(int $siteId, int $number, int $from, int $to, int $through): void
+    private function checkRest(SiteExport $export, int $number, int $from, int $to, int $through): void
     {
-        $sums = $this->tenancy->enter($siteId, fn (): ?stdClass => Media::withTrashed()->where('site_id', $siteId)->where('id', '<=', $through)->toBase()
+        $sums = $this->tenancy->enter($export->site_id, fn (): ?stdClass => Media::withTrashed()->where('site_id', $export->site_id)->where('id', '<=', $through)
+            ->where(fn (Builder $there): Builder => $there->whereNull('deleted_at')->orWhere('deleted_at', '>=', $export->requested_at))->toBase()
             ->selectRaw('count(*) filter (where id <= ?) as done, sum(size) filter (where id <= ?) as done_bytes', [$to, $to])
             ->selectRaw('count(*) filter (where id > ? and id <= ?) as last, sum(size) filter (where id > ? and id <= ?) as last_bytes', [$from, $to, $from, $to])
             ->selectRaw('count(*) filter (where id > ? and deleted_at is null) as rest, sum(size) filter (where id > ? and deleted_at is null) as rest_bytes', [$to, $to])
