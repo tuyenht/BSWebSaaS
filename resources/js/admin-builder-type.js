@@ -561,7 +561,7 @@ export function typeParts({ mark }) {
             }
             await drawn();
             const panel = this.typePanel();
-            for (const find of [() => buttonOf(panel, i, path)?.querySelector('.btn-act__cur'), () => inputOf(panel, i, label)]) {
+            for (const find of [() => buttonOf(panel, i, path)?.querySelector('.btn-act__cur, .btn-act__go'), () => inputOf(panel, i, label)]) {
                 const found = still() ? find() : null;
                 if (!found) {
                     continue;
@@ -573,6 +573,10 @@ export function typeParts({ mark }) {
                 if (mark.shown(to)) {
                     to.scrollIntoView({ block: 'nearest' });
                     take(to, { preventScroll: true });
+                    // one with no link yet: what it can do is offered at once
+                    if (to.matches('[data-pb-unset]')) {
+                        to.click();
+                    }
 
                     return;
                 }

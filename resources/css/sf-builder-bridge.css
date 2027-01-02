@@ -100,6 +100,58 @@ html :is(.site-header, .sf-header--sticky) {
 }
 
 /*
+ | What leads somewhere, on the block chosen or under the mouse: a small chain at the corner of each link. A
+ | button with no link yet, drawn in this frame only, has a dashed edge and always says so.
+ */
+.pbx-link {
+    position: absolute;
+    display: none;
+    width: 22px;
+    height: 22px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: #2050a0;
+    color: #fff;
+    box-shadow: 0 1px 4px rgb(27 42 74 / 0.4);
+    white-space: nowrap;
+    pointer-events: none;
+    transform: translate(-50%, -50%) scale(var(--pbx-i, 1));
+
+    &::before {
+        content: "";
+        position: absolute;
+        inset: 3px;
+        background: currentColor;
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M18.36 15.54L16.95 14.12L18.36 12.71C20.32 10.75 20.32 7.59 18.36 5.64C16.41 3.68 13.25 3.68 11.29 5.64L9.88 7.05L8.46 5.64L9.88 4.22C12.61 1.49 17.04 1.49 19.78 4.22C22.51 6.96 22.51 11.39 19.78 14.12L18.36 15.54ZM15.54 18.36L14.12 19.78C11.39 22.51 6.96 22.51 4.22 19.78C1.49 17.04 1.49 12.61 4.22 9.88L5.64 8.46L7.05 9.88L5.64 11.29C3.68 13.25 3.68 16.41 5.64 18.36C7.59 20.32 10.75 20.32 12.71 18.36L14.12 16.95L15.54 18.36ZM14.83 7.76L16.24 9.17L9.17 16.24L7.76 14.83L14.83 7.76Z'/%3E%3C/svg%3E") center / contain no-repeat;
+    }
+
+    .pbx-pick:is(:hover, :focus-visible, [aria-pressed="true"]) > & {
+        display: block;
+    }
+}
+
+.pbx-link--none {
+    display: block;
+    width: auto;
+    height: auto;
+    padding: 1px 8px;
+    border-radius: 20px;
+    background: #8a4b00;
+    transform: translate(calc(-100% + 8px), calc(-100% + 4px)) scale(var(--pbx-i, 1)); /* above the button, whose words stay readable */
+    transform-origin: 100% 100%;
+
+    &::before {
+        content: none;
+    }
+}
+
+html [data-pb-i] a:is([href="#pb-nolink"], [href="#pb-badlink"]) {
+    outline: calc(2px * var(--pbx-i, 1)) dashed #8a4b00;
+    outline-offset: 2px;
+    opacity: 0.75;
+}
+
+/*
  | The floating figures (board 27 .pb3-sec-float) lie 40px over the block above: the name sits at their
  | bottom edge, and once chosen a dashed line marks the part that lies over.
  */

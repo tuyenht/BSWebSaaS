@@ -79,9 +79,13 @@ export function typing({ layer, send, press, at, field }) {
     const pickOf = (i) => layer.querySelector(`.pbx-pick[data-i="${i}"]`);
 
     // the one text node of `el` that can be typed in, or null: `el` holds it itself, or is the link or
-    // the question around it
+    // the question around it. What only decorates it (a button's arrow) is not its words
     const only = (el) => {
-        const nodes = words(el);
+        const nodes = words(el).filter((n) => {
+            const mark = n.parentElement.closest('[aria-hidden="true"]');
+
+            return !mark || mark === el || !el.contains(mark);
+        });
         const box = nodes[0]?.parentElement;
 
         return nodes.length === 1 && (box === el || el.matches('a, summary')) && !box.closest('button, select, textarea, svg') ? nodes[0] : null;
