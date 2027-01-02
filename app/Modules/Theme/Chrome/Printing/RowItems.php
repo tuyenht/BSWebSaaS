@@ -22,7 +22,7 @@ final class RowItems
      * The places: each with its address (else its province), the number that reaches it and a link to
      * it on a map (the site's own link, else its map search or position).
      *
-     * @param  list<array<string, mixed>>  $branches  StorefrontChrome::branches()
+     * @param  list<array<string, mixed>>  $branches  SitePlaces::of()
      * @return list<array{title: string, address: string|null, phone: string|null, tel: string|null, map: string|null}>
      */
     public static function places(array $branches, string $locale): array
