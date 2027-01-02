@@ -35,7 +35,7 @@ it('prints each place with its address, a number that dials and a link to the ma
     $html = rowPartial('places', ['rwPlaces' => rowPlaces(2)]);
 
     expect($html)->toContain('<p class="sf-rw__place-name">Chi nhánh 1</p><p>Số 1 Đường Thử</p>')
-        ->toContain('href="tel:0901234501">0901 234 501</a>')
+        ->toContain('href="tel:0901234501" dir="ltr">0901 234 501</a>')
         ->toContain('aria-label="Xem bản đồ Chi nhánh 2 (mở trang ngoài)"')
         ->toContain('style="--rw-t:2;--rw-d:2"')
         ->not->toContain('<details');
@@ -122,10 +122,10 @@ it('makes every phone number a link that dials it, the long list of a header ope
     expect($phones)->toHaveCount(4)
         ->and(substr_count($header, 'href="tel:'))->toBe(4)
         ->and($header)->toContain('sf-rw__phones--two')
-        ->toContain('<span class="sf-rw__label">Hotline</span> <span class="sf-rw__number">0901 234 502</span>')
+        ->toContain('<span class="sf-rw__label" aria-hidden="true">&nbsp;</span> <span class="sf-rw__number" dir="ltr">0901 234 502</span>')
         ->toContain('<span class="sf-rw__label">Số khác</span> <span class="sf-rw__number">+2 số</span>')
         ->and(rowPartial('phones', ['rwPhones' => $phones]))->toContain('sf-rw__phones--plain')->not->toContain('<details')
-        ->and(rowPartial('phones', ['rwPhones' => $phones, 'rwHeader' => true, 'rwLook' => 'btn']))->toContain('sf-rw__phones--btn')->toContain('<span>Kinh doanh:</span> <span class="sf-rw__number">0901 234 501</span>');
+        ->and(rowPartial('phones', ['rwPhones' => $phones, 'rwHeader' => true, 'rwLook' => 'btn']))->toContain('sf-rw__phones--btn')->toContain('<span>Kinh doanh:</span> <span class="sf-rw__number" dir="ltr">0901 234 501</span>');
 });
 
 it('shows languages as codes, names, flags or a list, each in its own language', function (): void {
@@ -156,6 +156,11 @@ it('draws the focus ring of a thing with its own fill in the ink of the row behi
     foreach (['.sf-rw .sf-rw__page:focus-visible', '.sf-rw__phones--btn .sf-rw__phone:focus-visible'] as $rule) {
         expect($css)->toContain($rule." {\n    outline-color: var(--rw-ink, currentColor);\n}");
     }
+});
+
+it('sets a name above its number where its cell stands: at the start, in the middle or at the end', function (): void {
+    expect((string) file_get_contents(resource_path('css/sf-rows.css')))
+        ->toMatch('~\.sf-rw__phones--two \.sf-rw__phone-text \{[^}]*align-items: var\(--rw-al, flex-start\);~');
 });
 
 it('writes the mark of a required field in the ink of its row, not in a red some rows are too close to', function (): void {

@@ -146,7 +146,7 @@ it('suggests at most five links next to the home and contact buttons, under the 
         ->and(substr_count($html, 'class="sf-404__btn'))->toBe(2)
         ->and($html)->toContain('Liên hệ Ánh Kim Hà</a>')
         ->toContain('<p class="sf-404__text">Trang bạn tìm có thể đã đổi địa chỉ hoặc không còn. Thử tìm trong website, hoặc xem các mục bên dưới.</p>')
-        ->toMatch('~<div class="sf-404__search">\s*<form class="sf-sform" role="search" action="/tim-kiem" method="get" data-suggest="/tim-kiem/goi-y" data-suggest-js="~')
+        ->toMatch('~<div class="sf-404__search">\s*<form class="sf-sform" role="search" aria-label="Tìm trong website" action="/tim-kiem" method="get" data-suggest="/tim-kiem/goi-y" data-suggest-js="~')
         ->and(strpos($html, 'class="sf-404__search"'))->toBeLessThan(strpos($html, 'sf-404__btn--home'));
 });
 

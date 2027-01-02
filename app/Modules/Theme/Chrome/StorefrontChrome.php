@@ -11,6 +11,7 @@ use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Shared\Support\Slugger;
 use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Tenancy\Support\BusinessHours;
+use App\Modules\Theme\Chrome\Printing\RowItems;
 use App\Modules\Theme\Chrome\Rows\RowOptions;
 use Illuminate\Container\Container;
 use Illuminate\Support\HtmlString;
@@ -206,8 +207,8 @@ final class StorefrontChrome
     private static function businessItem(array $item, string $kind, array $business): array
     {
         $value = match ($kind) {
-            // The number the footer shows.
-            'phone' => $business['hotline'] ?? $business['phone'] ?? null,
+            // The number the footer shows: the hotline, else the phone when the hotline cannot be dialled.
+            'phone' => RowItems::phones([['number' => $business['hotline'] ?? null], ['number' => $business['phone'] ?? null]])[0]['number'] ?? null,
             'email', 'address' => $business[$kind] ?? null,
             default => null,
         };
@@ -804,13 +805,18 @@ final class StorefrontChrome
      * at 1024px is 698px (1024 less a 15px scroll bar, the 2rem side padding, a 200px logo, the
      * 1rem gap and the menu's 1.5rem offset). With the site search on, its button at the end of the
      * menu row takes 69px of that room (698 → 629px).
+     * An item that only opens a large panel is not in the phone menu, where a laptop could not reach it:
+     * it is left out of the sum, so that it is never what folds the menu. The links beside it still can.
      *
      * @param  mixed  $menu  the resolved desktop menu (a list of menu nodes)
      * @param  bool  $search  whether the menu row also carries the search button
      */
     public static function menuNeedsXl(mixed $menu, bool $search = false): bool
     {
-        return self::menuWidth($menu) > self::MENU_ROOM_LG - ($search ? self::MENU_SEARCH : 0);
+        $listed = array_filter(is_array($menu) ? $menu : [], static fn (mixed $item): bool => ! is_array($item)
+            || ($item['url'] ?? '#') !== '#' || ! empty($item['children']));
+
+        return self::menuWidth($listed) > self::MENU_ROOM_LG - ($search ? self::MENU_SEARCH : 0);
     }
 
     /** How wide the desktop menu is on one line, in pixels, worked out from its words. */
@@ -819,13 +825,17 @@ final class StorefrontChrome
         $width = 0.0;
         $count = 0;
         foreach (is_array($menu) ? $menu : [] as $item) {
-            // a phone-only row is hidden on a laptop; a leaf that links nowhere is not drawn
-            if (! is_array($item) || ($item['device'] ?? 'all') === 'phone' || (($item['url'] ?? '#') === '#' && empty($item['children']))) {
+            if (! is_array($item) || ($item['device'] ?? 'all') === 'phone') {
+                continue;
+            }
+            // a list and a large panel both open from a chevron; a leaf that links nowhere and opens nothing is not drawn
+            $opens = ! empty($item['children']) || ! empty($item['panel']);
+            if (($item['url'] ?? '#') === '#' && ! $opens) {
                 continue;
             }
             $count++;
             $width += self::MENU_CHAR * mb_strlen(is_string($item['label'] ?? null) ? $item['label'] : '') + self::MENU_ITEM;
-            if (! empty($item['children'])) {
+            if ($opens) {
                 $width += ($item['url'] ?? '#') === '#' ? self::MENU_ICON : self::MENU_CHEVRON;
             }
             if (is_string($item['icon'] ?? null)) {
@@ -1055,6 +1065,24 @@ final class StorefrontChrome
     public static function textSizeBootHash(): string
     {
         return "'sha256-".base64_encode(hash('sha256', self::TEXT_SIZE_BOOT, true))."'";
+    }
+
+    /**
+     * The header of a page that shows it only once the visitor scrolls (theme::partials.header prints this inside
+     * the header's box, before the header): hides it (--on) before the first paint and shows it (--in) past 60% of
+     * the window, or past half of what a shorter page can scroll, and always at the page's end (a phone whose
+     * address bar has gone shows more of the page, which then scrolls less); it slides (--go) from the first
+     * scroll on, never as the page opens. A page that cannot scroll has the website's own header in its place: the scroll that
+     * header itself adds does not hide it again. Counted anew whenever the page or the window changes its height.
+     * It is the whole behaviour, so a browser that does not run it has the website's own header. Double
+     * quotes only, no backslash: tests/js/sf-late.test.mjs reads it from here.
+     */
+    public const string LATE_HEADER_BOOT = 'try{(function(h,d,c,f){c.add("sf-late--on");f=function(e){var m=d.scrollHeight-d.clientHeight,t=h.offsetHeight;document.readyState=="loading"||c.toggle("sf-late--on",m>(c.contains("sf-late--on")?1:t+1));c.toggle("sf-late--in",m>1&&(scrollY>Math.min(innerHeight*.6,m/2)||scrollY+innerHeight>=d.scrollHeight-1));e.type=="scroll"&&c.add("sf-late--go");t&&d.style.setProperty("--sf-late",t+"px")};addEventListener("scroll",f,{passive:true});addEventListener("resize",f);document.addEventListener("readystatechange",f);new ResizeObserver(f).observe(d)})(document.currentScript.parentNode,document.documentElement,document.currentScript.parentNode.classList)}catch(e){}';
+
+    /** The CSP source that allows LATE_HEADER_BOOT and nothing else. */
+    public static function lateHeaderBootHash(): string
+    {
+        return "'sha256-".base64_encode(hash('sha256', self::LATE_HEADER_BOOT, true))."'";
     }
 
     /**
