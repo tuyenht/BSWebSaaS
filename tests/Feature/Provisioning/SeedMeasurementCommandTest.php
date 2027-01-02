@@ -167,9 +167,7 @@ it('with --rows prints a header and a footer made of rows, and is the same when 
         ->toContain('tel:0900000000')->toContain('tel:0900000001')->toContain('tel:0900000002')
         ->toContain('lienhe@example.test')->toContain('Xưởng hai')->toContain('Cửa hàng');
 
-    app()->forgetScopedInstances();
     $this->artisan('site:seed-measurement', ['--host' => 'cwv-consent.platform.test', '--rows' => true])->assertSuccessful();
-    app()->forgetScopedInstances();
     expect(measurementCounts($siteId))->toBe($first)
         ->and((string) $this->get('http://cwv-consent.platform.test/')->assertOk()->getContent())->toBe($home);
 
