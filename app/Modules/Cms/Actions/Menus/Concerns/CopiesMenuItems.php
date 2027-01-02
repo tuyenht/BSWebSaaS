@@ -13,6 +13,8 @@ use Illuminate\Support\Collection;
  * gets a new ulid, its parent is the copy of its parent. Callers run inside a transaction.
  * With $markRoots, each label a root copy has gets " (bản sao)" in that label's language, so the
  * two rows can be told apart on the screen; an empty label keeps following the source's title.
+ * With $keepCodes, each copy keeps the group code of its original (MenuGroupCodes); a copy in the same
+ * menu must not.
  */
 trait CopiesMenuItems
 {
@@ -22,7 +24,7 @@ trait CopiesMenuItems
      * @param  array<int, int>  $rootPositions  original root id → the position of its copy
      * @return array<int, int> original id → copy id
      */
-    private function copyItems(int $menuId, Collection $items, array $rootParents, array $rootPositions, bool $markRoots = false): array
+    private function copyItems(int $menuId, Collection $items, array $rootParents, array $rootPositions, bool $markRoots = false, bool $keepCodes = false): array
     {
         /** @var array<int, MenuItem> $byId */
         $byId = [];
@@ -52,7 +54,7 @@ trait CopiesMenuItems
                 'routable_id' => $original->routable_id,
                 'url' => $original->url,
                 'dynamic_key' => $original->dynamic_key,
-                'meta' => $original->meta ?? [],
+                'meta' => $keepCodes ? ($original->meta ?? []) : array_diff_key($original->meta ?? [], ['code' => true]),
             ]);
             $copy->save();
             $copies[$id] = $copy->id;

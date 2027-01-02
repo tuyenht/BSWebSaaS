@@ -68,6 +68,8 @@ final readonly class SaveMenuItem
             if ($created) {
                 $this->ensureRoom($menu->id, 1);
             }
+            $codes = $this->settleCodes($menu->id);
+            $item?->refresh();   // the caller read it before the lock, maybe before its code was saved
             $item ??= $this->newItem($menu, $data->parent);
 
             $meta = $item->meta ?? [];
@@ -77,6 +79,10 @@ final readonly class SaveMenuItem
                 unset($meta['target']);
             }
             $item->forceFill([...$target, 'meta' => $meta])->save();
+            $this->codeNewGroups($menu->id, $codes);
+            if ($created) {
+                $item->refresh();
+            }
 
             foreach ($labels as $locale => $label) {
                 if ($label === '') {
