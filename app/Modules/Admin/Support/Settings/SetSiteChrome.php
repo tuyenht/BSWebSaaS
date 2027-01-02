@@ -328,9 +328,11 @@ final class SetSiteChrome
         if (($footer['columns_fallback'] ?? null) === 'primary') {
             // the main menu's links stand in as the one column of a footer that shows no group, in each language by itself
             $held = $names === [] ? $groups : $shown;
+            $main = $names === [] ? [] : app(AreaGroups::class)->of('primary', $public, $default);
             foreach ($public as $locale) {
                 if (($held[$locale] ?? []) === []) {
-                    $shown[$locale] = ['g1'];
+                    // it shows only where the main menu has links of its own; the pick is kept either way
+                    $shown[$locale] = ($main[$locale] ?? []) === [] ? [] : ['g1'];
                     $groups[$locale] = array_values(array_unique([...$groups[$locale] ?? [], 'g1']));
                 }
             }

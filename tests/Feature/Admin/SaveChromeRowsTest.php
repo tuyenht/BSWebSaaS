@@ -674,15 +674,27 @@ it('settles no codes outside a transaction', function (): void {
     expect(fn () => app(SettleAreaCodes::class)->handle('footer', ['vi'], 'vi'))->toThrow(LogicException::class);
 });
 
-it('takes the main menu for a footer menu whose groups are all hidden, in each language by itself', function (bool $defaultHasMenu): void {
+it('takes the main menu for a footer menu whose groups are all hidden, in each language by itself', function (bool $defaultHasMenu, bool $mainMenu): void {
     crIn(1, fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]));
     app(Languages::class)->forget();
-    $menus = [crMenu('footer', ['Products'], 'en'), ...$defaultHasMenu ? [crMenu('footer', ['Sản phẩm'])] : []];
+    $menus = [crMenu('footer', ['Products', 'Help'], 'en'), ...$defaultHasMenu ? [crMenu('footer', ['Sản phẩm', 'Hỗ trợ'])] : []];
     crIn(1, fn () => MenuItem::query()->whereIn('menu_id', $menus)->get()->each->update(['meta' => ['hidden' => true]]));
+    if ($mainMenu) {
+        crMenu('primary', ['Trang chủ']);
+        crMenu('primary', ['Home'], 'en');
+    }
     crPut('footer', ['rows_version' => 1, 'rows' => [], 'columns_fallback' => 'primary']);
     $this->actingAs(crAdmin());
+    $save = fn (string $pick) => crSave(['footer' => [...crFooter([['id' => 'h', 't' => 'menu', 'pick' => $pick]]), 'columns_fallback' => 'primary']]);
+    $warned = [['code' => 'group_missing', 'at' => 'footer.rows.0.cells.0.0', 'languages' => ['vi', 'en']]];
 
-    $saved = crSave(['footer' => [...crFooter([['id' => 'h', 't' => 'menu', 'pick' => 'g1']]), 'columns_fallback' => 'primary']]);
-
-    expect($saved->warnings)->toBe([]);
-})->with(['the default language has a menu' => [true], 'it has none' => [false]]);
+    expect($save('g1')->warnings)->toBe($mainMenu ? [] : $warned);
+    if ($defaultHasMenu) {
+        // a hidden group keeps its code: warned of, not refused
+        expect($save('g2')->warnings)->toBe($warned);
+    }
+})->with([
+    'the default language has a menu' => [true, true],
+    'it has none' => [false, true],
+    'there is no main menu to stand in' => [true, false],
+]);
