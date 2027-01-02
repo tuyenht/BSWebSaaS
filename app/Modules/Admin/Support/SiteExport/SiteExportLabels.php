@@ -24,6 +24,7 @@ use Closure;
  *  - A block keeps its type, `id`, `src` and `disabled` (HiddenBlocks: content hidden from visitors must not come
  *    back public). One whose type is not registered has no schema to say which values are ids, so its props are left
  *    out and it is marked `unread`.
+ *  - A number stays only where the schema has a number or that very choice: elsewhere it may be the id of a row.
  *  - A value the schema of a registered block does not describe, as older blocks hold them, is kept but for its
  *    numbers and storage keys: one of them may be the id of a row.
  *
@@ -35,7 +36,10 @@ final readonly class SiteExportLabels
 {
     private const string NAMED = 'data-media-id';
 
-    /** The attribute anywhere, whatever its value but a ulid. */
+    /** One tag of any kind, read as SiteExportContent::IMG reads a picture's. */
+    private const string TAG = '~<[a-z][^\s/>]*+(?:'.SiteExportContent::ATTRIBUTE.')*+[\s/]*+>?+~i';
+
+    /** The attribute in a tag, whatever its value but a ulid. */
     private const string LEFT = '~\bdata-media-id\s*+=\s*+(?!"[0-9A-HJKMNP-TV-Z]{26}")(?:"[^"]*+"|\'[^\']*+\'|[^\s>]*+)~i';
 
     /** `{website}/{collection}/{name}.{extension}`: the place of a file in the store. */
@@ -132,8 +136,8 @@ final readonly class SiteExportLabels
             return $ulid === null || $rest === null ? '' : substr($tag, 0, strlen('<img')).$rest;
         }, $html) ?? $html;
 
-        // on another tag, or in a text the pattern gives up on: no id may stay
-        return (string) preg_replace(self::LEFT, '', $out);
+        // on another tag: no id may stay. Words that only name the attribute are no tag, and stay
+        return preg_replace_callback(self::TAG, static fn (array $tag): string => (string) preg_replace(self::LEFT, '', $tag[0]), $out) ?? (string) preg_replace(self::LEFT, '', $out);
     }
 
     /**
@@ -175,6 +179,9 @@ final readonly class SiteExportLabels
         }
         if ($type === 'html') {
             return is_string($value) ? self::html($value, $name) : null;
+        }
+        if (is_int($value) || is_float($value)) {
+            return $type === 'int' || in_array($value, is_array($spec['options'] ?? null) ? $spec['options'] : [], true) ? $value : null;
         }
         if (! is_array($value)) {
             return $value;

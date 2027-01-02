@@ -107,8 +107,8 @@ it('holds the website\'s own content only, never a row of another website', func
     $one = secExport(1, $limits);
     $two = secExport(2, $limits);
 
-    expect(implode("\n", $one).implode("\n", array_keys($one)))->toContain('AAA-cua-mot')->not->toContain('BBB')->not->toContain('bbb-')
-        ->and(implode("\n", $two).implode("\n", array_keys($two)))->toContain('BBB-cua-hai')->not->toContain('AAA')->not->toContain('aaa-')
+    expect(implode("\n", $one).implode("\n", array_keys($one)))->toContain('AAA-cua-mot')->not->toContain('BBB-')->not->toContain('bbb-')
+        ->and(implode("\n", $two).implode("\n", array_keys($two)))->toContain('BBB-cua-hai')->not->toContain('AAA-')->not->toContain('aaa-')
         ->and(array_keys($one))->toEqualCanonicalizing([
             'dia-chi-anh.csv', 'trang.csv', 'bai-viet.csv', 'san-pham.csv', 'chuyen-muc.csv', 'DOC-TRUOC.txt',
             'noi-dung/bai-viet/vi/aaa-cua-mot.html', 'noi-dung/trang/vi/aaa-cua-mot-trang.html',

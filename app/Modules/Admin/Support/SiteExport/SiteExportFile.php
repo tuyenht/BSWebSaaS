@@ -153,15 +153,16 @@ final class SiteExportFile
      * Copy a picture from the store to the disk, a piece at a time; keep() then gives it its place.
      *
      * @param  resource  $from
-     * @return int|false|null its bytes; null when there is no room for it; false when it takes too long
+     * @return array{bytes: int, sha256: string}|false|null null when there is no room for it; false when it takes too long
      */
-    public function receive($from): int|false|null
+    public function receive($from): array|false|null
     {
         $out = @fopen($this->folder.'/'.self::INCOMING, 'wb');
         if ($out === false) {
             throw new SiteExportStopped(SiteExportStopped::STORAGE, 'A picture of the export cannot be written.');
         }
         $bytes = 0;
+        $hash = hash_init('sha256');
         try {
             // an empty piece ends it too: a stream cut off gives nothing more and may never say it ended
             while (! in_array($piece = @fread($from, self::CHUNK_BYTES), [false, ''], true)) {
@@ -175,12 +176,13 @@ final class SiteExportFile
                 if (@fwrite($out, $piece) !== strlen($piece)) {
                     throw new SiteExportStopped(SiteExportStopped::STORAGE, 'A picture of the export cannot be written.');
                 }
+                hash_update($hash, $piece);
             }
         } finally {
             fclose($out);
         }
 
-        return $bytes;
+        return ['bytes' => $bytes, 'sha256' => hash_final($hash)];
     }
 
     /** The picture received last, of $bytes, goes into the archive as $name. */

@@ -128,7 +128,7 @@ final readonly class SiteExportLibrary
             }
         }
 
-        $this->data->finish($siteId, $export->scope, $number, $file, $named);
+        $this->data->finish($siteId, $export->scope, $number, $part['last'], $part['unread'], $file, $named);
 
         $says = self::about($locale, $number, $part);
         $title = $whole ? 'readme_site_title' : 'readme_library_title';
@@ -207,9 +207,9 @@ final readonly class SiteExportLibrary
                     $last = false;
                     break 2;
                 }
-                [$state, $bytes] = $this->take($disk, $media, $file);
+                [$state, $bytes, $sha256] = $this->take($disk, $media, $file);
                 if ($state === self::UNREAD && ! $file->isLate()) {
-                    [$state, $bytes] = $this->take($disk, $media, $file);
+                    [$state, $bytes, $sha256] = $this->take($disk, $media, $file);
                 }
                 if ($more && in_array($state, [self::TOO_BIG, self::LATE], true)) {
                     // a file of its own may still have the room or the time, and the next one begins as that
@@ -221,7 +221,7 @@ final readonly class SiteExportLibrary
                 if ($state === self::PACKED) {
                     $name = self::path($media, $locale, isset($twins[Cast::int($media->id)]));
                     $file->keep($name, $bytes);
-                    $this->data->packed($media, $name, $bytes, $file, $named);
+                    $this->data->packed($media, $name, $bytes, $sha256, $file, $named);
                     $packed++;
                 } else {
                     $unread++;
@@ -284,14 +284,14 @@ final readonly class SiteExportLibrary
     /**
      * Bring one picture to the disk.
      *
-     * @return array{string, int} its state, and its bytes (as the library has them when it was not read)
+     * @return array{string, int, string} its state, its bytes (as the library has them when it was not read) and the sha256 of what was read
      */
     private function take(Filesystem $disk, stdClass $media, SiteExportFile $file): array
     {
         $key = Cast::string($media->storage_key);
         $known = Cast::int($media->size);
         if (! $file->hasRoomFor($known)) {
-            return [self::TOO_BIG, $known];
+            return [self::TOO_BIG, $known, ''];
         }
         $stream = null;
         try {
@@ -301,19 +301,20 @@ final readonly class SiteExportLibrary
                     $file->isLate() => self::LATE,
                     $disk->exists($key) => self::UNREAD,
                     default => self::MISSING,
-                }, $known];
+                }, $known, ''];
             }
-            $bytes = $file->receive($stream);
-            if (! is_int($bytes)) {
-                return [$bytes === null ? self::TOO_BIG : self::LATE, $known];
+            $read = $file->receive($stream);
+            if (! is_array($read)) {
+                return [$read === null ? self::TOO_BIG : self::LATE, $known, ''];
             }
+            ['bytes' => $bytes, 'sha256' => $sha256] = $read;
 
             // the library may remember an older size; only the store knows whether this is the whole of it
-            return $bytes === $known || $bytes === $disk->size($key) ? [self::PACKED, $bytes] : [self::UNREAD, $known];
+            return $bytes === $known || $bytes === $disk->size($key) ? [self::PACKED, $bytes, $sha256] : [self::UNREAD, $known, ''];
         } catch (SiteExportStopped $e) {
             throw $e;
         } catch (Throwable) {
-            return [self::UNREAD, $known];
+            return [self::UNREAD, $known, ''];
         } finally {
             if (is_resource($stream)) {
                 fclose($stream);

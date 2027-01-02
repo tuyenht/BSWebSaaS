@@ -35,10 +35,14 @@ use stdClass;
  *
  *  - Every row is named by its public ulid, in bodies too (SiteExportLabels). A ulid is a label inside the file: a
  *    category that has none yet (`cms:fill-ulids`) is written without one, and nothing can name it.
- *  - Categories come after their parent. Pages come in the order of their rows, so a parent may stand after its
- *    child: a reader makes the pages first and sets their parents after.
+ *  - Categories come after their parent. All else comes in no order a reader may rely on (`position` says where an
+ *    item stands), a page's parent after it too: a reader makes the pages first and sets their parents after.
  *  - The Trash stays out, but a file of the library that something names is described from there too, marked so.
- *  - `media` describes each file once: when it is packed, or else at the end, when something here named it.
+ *  - `media` describes each file once: when it is packed, or else at the end, when something here named it. What
+ *    is said of a packed file's bytes was measured on them; of another one the library's word is given, or none
+ *    when it never read the file itself (size 0: EnsureMediaFromKey).
+ *  - The manifest says whether more files of the export follow (`last`), and how many pictures of the library this
+ *    one should hold and does not (`not_taken`), so that a reader can tell when something is missing.
  *  - Nothing internal leaves: no database id, no person but the author's display name, no state of the work on an
  *    item, and of the open `meta` columns only the keys named here. What is added must keep to that.
  *  - A change that an older reader would misread takes a new FORMAT.
@@ -254,11 +258,11 @@ final readonly class SiteExportData
         return $unread;
     }
 
-    /** Describe a file of the library that has just been packed as $path, of $bytes. */
-    public function packed(stdClass $media, string $path, int $bytes, SiteExportFile $file, SiteExportNamed $named): void
+    /** Describe a file of the library that has just been packed as $path, of $bytes that give $sha256. */
+    public function packed(stdClass $media, string $path, int $bytes, string $sha256, SiteExportFile $file, SiteExportNamed $named): void
     {
         $file->promise(-$named->described(Cast::int($media->id)));
-        $file->record(self::MEDIA, $this->line($media, $path, $bytes));
+        $file->record(self::MEDIA, $this->line($media, $path, $bytes, $sha256));
     }
 
     /**
@@ -266,8 +270,10 @@ final readonly class SiteExportData
      *
      * @param  string  $scope  what the whole export holds (SiteExport::SCOPES)
      * @param  int  $part  which file of it this is, from 1
+     * @param  bool  $last  whether no other file follows
+     * @param  int  $notTaken  the pictures this file should hold and does not
      */
-    public function finish(int $siteId, string $scope, int $part, SiteExportFile $file, SiteExportNamed $named): void
+    public function finish(int $siteId, string $scope, int $part, bool $last, int $notTaken, SiteExportFile $file, SiteExportNamed $named): void
     {
         foreach (array_chunk($named->files(), self::LINES) as $ids) {
             $file->check();
@@ -276,7 +282,7 @@ final readonly class SiteExportData
                 $file->promise(-$named->described($id));
             }
             foreach ($rows as $media) {
-                $file->record(self::MEDIA, $this->line($media, null, Cast::int($media->size)));
+                $file->record(self::MEDIA, $this->unpacked($media));
             }
         }
         foreach (array_chunk($named->menus(), self::LINES) as $ulids) {
@@ -288,7 +294,7 @@ final readonly class SiteExportData
 
         [$default, $locales] = $this->tenancy->enter($siteId, fn (): array => [$this->locales->default(), $this->locales->enabled()]);
         $manifest = json_encode([
-            'format' => self::FORMAT, 'kind' => self::KIND, 'export' => $file->ulid, 'scope' => $scope, 'part' => $part,
+            'format' => self::FORMAT, 'kind' => self::KIND, 'export' => $file->ulid, 'scope' => $scope, 'part' => $part, 'last' => $last, 'not_taken' => $notTaken,
             'made_at' => self::moment(now()->toIso8601String()), 'default_locale' => $default, 'locales' => $locales, 'files' => $file->sealed(),
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $file->besideLists(self::folder($part).'/'.self::MANIFEST, $manifest);
@@ -317,7 +323,7 @@ final readonly class SiteExportData
         $found = [];
         foreach ($query->toBase()->get() as $media) {
             $id = Cast::int($media->id);
-            $named->file($id, strlen($this->line($media, null, Cast::int($media->size))));
+            $named->file($id, strlen($this->unpacked($media)));
             $found[$id] = Cast::string($media->ulid);
         }
 
@@ -330,11 +336,19 @@ final readonly class SiteExportData
         return Media::withTrashed()->where('site_id', $siteId)->select(['id', 'ulid', 'hash', 'collection', 'original_filename', 'mime', 'size', 'alt', 'title', 'storage_key', 'deleted_at']);
     }
 
-    /** One file of the library; $path: its name in this ZIP, null when it is not packed here. */
-    private function line(stdClass $media, ?string $path, int $bytes): string
+    /** One file of the library that is not packed here, as the library knows it. */
+    private function unpacked(stdClass $media): string
+    {
+        $bytes = Cast::int($media->size);
+
+        return $bytes > 0 ? $this->line($media, null, $bytes, Cast::string($media->hash)) : $this->line($media, null, null, null);
+    }
+
+    /** One file of the library; $path: its name in this ZIP. */
+    private function line(stdClass $media, ?string $path, ?int $bytes, ?string $sha256): string
     {
         return SiteExportFile::line([
-            'ulid' => Cast::string($media->ulid), 'sha256' => Cast::string($media->hash), 'collection' => Cast::string($media->collection), 'name' => Cast::stringOrNull($media->original_filename),
+            'ulid' => Cast::string($media->ulid), 'sha256' => $sha256, 'collection' => Cast::string($media->collection), 'name' => Cast::stringOrNull($media->original_filename),
             'mime' => Cast::string($media->mime), 'bytes' => $bytes, 'alt' => (object) self::words(self::decoded($media->alt)), 'title' => (object) self::words(self::decoded($media->title)),
             'address' => $this->urls->fileUrl(Cast::string($media->storage_key)), 'trashed' => $media->deleted_at !== null, 'path' => $path,
         ]);

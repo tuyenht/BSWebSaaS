@@ -88,7 +88,7 @@ final class SiteExportContent
         $named = new SiteExportNamed;
         ['counts' => $counts, 'unread' => $unread] = $this->gather($siteId, $format, $locale, $file, $named);
         if ($format === SiteExport::ARCHIVE) {
-            $this->data->finish($siteId, SiteExport::CONTENT, 1, $file, $named);
+            $this->data->finish($siteId, SiteExport::CONTENT, 1, true, 0, $file, $named);
         }
         $lines = $this->about($siteId, $locale, $format === SiteExport::ARCHIVE, $counts, $unread, [self::word('readme_pictures', $locale)]);
         $file->text(self::word('readme_name', $locale).'.txt', self::readme($lines));

@@ -474,8 +474,8 @@ it('holds nothing internal in any value of any line', function (): void {
     $post = sedEntry(['author_id' => $author, 'assigned_to' => $worker, 'scheduled_by' => $worker, 'workflow_state' => 'BI-MAT-buoc', 'view_count' => 8_123_457, 'cover_media_id' => $media->id,
         'meta' => [...$open, 'display_date' => 'BI-MAT-ngay', 'badge' => ['vi' => ['BI-MAT-lop']], 'facts' => [['text' => ['vi' => 'Chữ'], 'tone' => 'BI-MAT-sac', 'note' => 'BI-MAT-o']]]],
         ['vi' => ['og_image_id' => $media->id, 'body' => ['note' => 'BI-MAT-than', ...sedBody([
-            ['type' => 'richtext_html', 'note' => 'BI-MAT-khoi', 'props' => ['html' => $html, 'photo_cu' => $media->id, 'so_cu' => (string) $media->id, 'cho_cu' => $media->storage_key, 'sau' => ['trong' => ['id' => $media->id, 'html' => $html]]]],
-            ['type' => 'hero', 'props' => ['image_url' => (string) $media->id, 'cta_url_do' => ['k' => 'file', 'media' => $media->ulid, 'file' => $media->storage_key, 'id' => $media->id]]],
+            ['type' => 'richtext_html', 'note' => 'BI-MAT-khoi', 'props' => ['html' => $html, 'photo_cu' => $media->id, 'so_cu' => (string) $media->id, 'cho_cu' => $media->storage_key, 'heading' => $media->id, 'sau' => ['trong' => ['id' => $media->id, 'html' => $html]]]],
+            ['type' => 'hero', 'props' => ['image_url' => (string) $media->id, 'heading' => $media->id, 'cta_url' => (float) $media->id, 'bg' => $media->id, 'cta_url_do' => ['k' => 'file', 'media' => $media->ulid, 'file' => $media->storage_key, 'id' => $media->id]]],
             ['type' => 'khong_ai_biet', 'props' => ['anh' => $media->id, 'html' => $html]],
         ])]]]);
     sedEntry(['type' => 'page', 'parent_id' => $post->id, 'deleted_at' => now()], ['vi' => ['title' => 'BI-MAT-thung-rac']]);
@@ -544,7 +544,7 @@ it('says in the manifest what each list holds, and seals it', function (): void 
     $check = app(SiteExportSignature::class);
 
     expect(array_diff_key($manifest, ['files' => 1, 'export' => 1, 'made_at' => 1]))->toBe([
-        'format' => 1, 'kind' => SiteExportData::KIND, 'scope' => 'content', 'part' => 1, 'default_locale' => 'vi', 'locales' => ['vi', 'en'],
+        'format' => 1, 'kind' => SiteExportData::KIND, 'scope' => 'content', 'part' => 1, 'last' => true, 'not_taken' => 0, 'default_locale' => 'vi', 'locales' => ['vi', 'en'],
     ])
         ->and($manifest['export'])->toMatch('/\A[0-9A-HJKMNP-TV-Z]{26}\z/')->and($manifest['made_at'])->toMatch('/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\z/')
         ->and(array_keys($manifest['files']))->toEqualCanonicalizing(['media.ndjson', 'categories.ndjson', 'blocks.ndjson', 'products.ndjson', 'entries.ndjson', 'menus.ndjson']);
@@ -682,16 +682,55 @@ it('lists in each file of a library exactly the pictures packed there, by their 
         $manifest = json_decode($zip[$folder.'/manifest.json'], true);
         expect(array_column($lines, 'path'))->toBe($pictures)
             ->and(array_values(array_filter(array_keys($zip), fn (string $name): bool => str_starts_with($name, 'data'))))->toBe([$folder.'/media.ndjson', $folder.'/manifest.json', $folder.'/signature.txt'])
-            ->and([$manifest['export'], $manifest['scope'], $manifest['part'], $manifest['files']['media.ndjson']['lines']])->toBe([$export->ulid, 'media', $part, count($lines)])
+            ->and([$manifest['export'], $manifest['scope'], $manifest['part'], $manifest['last'], $manifest['not_taken'], $manifest['files']['media.ndjson']['lines']])->toBe([$export->ulid, 'media', $part, $part === 2, 0, count($lines)])
             ->and(app(SiteExportSignature::class)->check($zip[$folder.'/manifest.json'], $zip[$folder.'/signature.txt']))->toBeTrue()
             ->and($zip[$part === 1 ? 'DOC-TRUOC.txt' : 'DOC-TRUOC-2.txt'])->toContain("Thư mục {$folder} dùng");
         foreach ($lines as $line) {
-            expect(strlen($zip[$line['path']]))->toBe($line['bytes']);
+            expect([strlen($zip[$line['path']]), hash('sha256', $zip[$line['path']])])->toBe([$line['bytes'], $line['sha256']]);   // sedMedia() stores another hash
         }
         $listed[] = array_column($lines, 'ulid');
     }
 
     expect(array_map(count(...), $listed))->toBe([2, 1])->and(array_merge(...$listed))->toEqualCanonicalizing([$one->ulid, $two->ulid, $three->ulid]);
+});
+
+it('says of a picture only what was read of it, when the library never read it itself', function (): void {
+    sedLimits($this->folder, ['pictureBytes' => 40_000]);
+    // as EnsureMediaFromKey leaves them: the hash of the place, and no size
+    $pictures = [sedMedia('mot.png', ['size' => 0], 1, 50_000), sedMedia('hai.png', ['size' => 0], 1, 50_000)];
+    sedEntry(['cover_media_id' => $pictures[0]->id], ['vi' => ['og_image_id' => $pictures[1]->id]]);
+
+    $first = sedPart(sedRun(sedPress(SiteExport::SITE)));
+    $lines = array_column(sedLines($first, 'media'), null, 'ulid');
+
+    expect($lines)->toHaveCount(2)
+        ->and([$lines[$pictures[0]->ulid]['bytes'], $lines[$pictures[0]->ulid]['sha256']])->toBe([50_000, hash('sha256', $first[$lines[$pictures[0]->ulid]['path']])])
+        ->and(array_intersect_key($lines[$pictures[1]->ulid], ['bytes' => 1, 'sha256' => 1, 'path' => 1]))->toBe(['sha256' => null, 'bytes' => null, 'path' => null])
+        ->and(json_decode($first['data/manifest.json'], true)['last'])->toBeFalse();
+});
+
+it('says in the manifest how many pictures this file should hold and does not', function (): void {
+    $pictures = array_map(sedMedia(...), ['mot.png', 'hai.png', 'ba.png']);
+    Storage::disk(MediaKey::disk())->delete([$pictures[0]->storage_key, $pictures[2]->storage_key]);
+
+    $zip = sedPart(sedRun(sedPress(SiteExport::MEDIA)));
+    $manifest = json_decode($zip['data/manifest.json'], true);
+
+    expect([$manifest['last'], $manifest['not_taken']])->toBe([true, 2])->and(array_column(sedLines($zip, 'media'), 'ulid'))->toBe([$pictures[1]->ulid]);
+});
+
+it('keeps a number where the block has a number, and leaves words about a tag alone', function (): void {
+    $photo = sedMedia('anh.png');
+    $words = '<p title="a > b">Viết data-media-id="5" trong thẻ, hoặc &lt;img data-media-id=7&gt;</p>';
+    sedEntry(['type' => 'page'], ['vi' => ['body' => sedBody([
+        ['type' => 'hero_slider', 'props' => ['overlay' => 45, 'cat_menu' => 45]],
+        ['type' => 'richtext_html', 'props' => ['html' => $words.'<figure title="a > b" data-media-id='.$photo->id.' class="w">x</figure><b data-media-id="'.$photo->id.'"']],
+    ])]]);
+
+    expect(sedBlocks(sedExport()))->toBe(sedSorted([
+        ['type' => 'hero_slider', 'props' => ['overlay' => 45, 'cat_menu' => null]],
+        ['type' => 'richtext_html', 'props' => ['html' => $words.'<figure title="a > b"  class="w">x</figure><b ']],
+    ]));
 });
 
 it('describes in the first file of a whole website what its texts name beside what it holds, each once', function (): void {
