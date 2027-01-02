@@ -185,7 +185,7 @@ it('points the open-positions link at the nearest category above that lists jobs
 });
 
 it('lists only the layouts that fit a role and a kind of category', function (): void {
-    expect(TemplateCatalog::names(TemplateCatalog::ROLE_LIST, TemplateCatalog::KIND_POST))->toBe(['category', 'grid-capability', 'grid-job', 'grid-large', 'grid-news', 'grid-product', 'grid-project', 'list-photo'])
+    expect(TemplateCatalog::names(TemplateCatalog::ROLE_LIST, TemplateCatalog::KIND_POST))->toBe(['category', 'grid-capability', 'grid-job', 'grid-large', 'grid-news', 'grid-product', 'grid-project', 'list-photo', 'list-price'])
         ->and(TemplateCatalog::names(TemplateCatalog::ROLE_LIST, TemplateCatalog::KIND_PRODUCT))->toBe(['category', 'grid-product', 'list-price'])
         ->and(TemplateCatalog::names(TemplateCatalog::ROLE_POST, TemplateCatalog::KIND_POST))->toBe(['capability', 'job', 'post', 'project'])
         ->and(TemplateCatalog::names(TemplateCatalog::ROLE_PAGE))->toBe(['page', 'page-toc'])

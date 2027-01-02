@@ -7,6 +7,8 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Rendering\BlockStyles;
+use App\Modules\Theme\Rendering\LayoutSlots;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use Carbon\CarbonImmutable;
 use Tests\Fixtures\StorefrontCards;
@@ -25,7 +27,8 @@ beforeEach(function (): void {
 /**
  * A website whose news category and catalog have the given list layouts: $posts news posts (the
  * first without a photo) and three products: reduced with stock and specifications, plain, and one
- * with no price.
+ * with no price. The catalog's own category is a post category with a product category below it, as the
+ * platform sets a website up; all three products are filed under both.
  */
 function lookSite(?string $news = 'list-photo', ?string $catalog = 'list-price', int $posts = 5, string $name = 'Xưởng Mẫu', string $host = 'mau.platform.test'): int
 {
@@ -39,9 +42,10 @@ function lookSite(?string $news = 'list-photo', ?string $catalog = 'list-price',
             StorefrontCards::post($category, "{$name} bài {$n}", "bai-{$n}", $at($n), excerpt: "Tóm tắt {$n}.", cover: $n === 5 ? null : $photo);
         }
 
-        $shop = StorefrontCards::category('Sản phẩm', 'san-pham', null, $catalog, vocabulary: 'product_cat');
-        StorefrontCards::catalog($shop);
-        $table = '<table><tbody><tr><td>Vật liệu</td><td>SKD11</td></tr><tr><td>Kích thước</td><td>Ø40 × 120</td></tr><tr><td>Xuất xứ</td><td>Thử nghiệm</td></tr></tbody></table>';
+        $root = StorefrontCards::category('Sản phẩm', 'san-pham', null, $catalog);
+        StorefrontCards::catalog($root);
+        $shop = StorefrontCards::category('Trục và bạc', 'truc-bac', $root, $catalog, vocabulary: 'product_cat');
+        $table = '<table><tbody><tr><td>Vật liệu:</td><td>SKD11</td></tr><tr><td>Kích thước</td><td>Ø40 × 120</td></tr><tr><td>Xuất xứ</td><td>Thử nghiệm</td></tr></tbody></table>';
         $sale = StorefrontCards::product("{$name} trục", 'truc', $shop, $photo, $at(3), 'Mô tả trục.');
         $sale->update(['sku' => 'TR-01', 'price' => 3900000, 'sale_price' => 3480000, 'stock' => 4]);
         $sale->translations()->firstOrFail()->update(['description' => $table]);
@@ -105,11 +109,18 @@ it('draws the news list the category chose', function (string $layout, string $l
         ->and(substr_count($main, ' sf-nopic"'))->toBe(1)
         ->and(substr_count($main, 'fetchpriority="high"'))->toBe(1)
         ->and(substr_count($main, 'loading="lazy"'))->toBe(3)
-        ->and($html)->toContain('sf-catlist');
+        ->and(BlockStyles::needed($html))->toContain('resources/css/sf-catlist.css');
 })->with([
     'rows with a small photo' => ['list-photo', 'photo', '4x3'],
     'two columns of large photos' => ['grid-large', 'large', '8x5'],
 ]);
+
+it('leaves the styles of these lists off a page that has none of them', function (): void {
+    lookSite('grid-news', 'grid-product');
+
+    expect(BlockStyles::needed(lookGet('/tin-tuc')))->not->toContain('resources/css/sf-catlist.css')
+        ->and(BlockStyles::needed(lookGet('/san-pham')))->not->toContain('resources/css/sf-catlist.css');
+});
 
 it('says a news category with no posts is empty, as the news list does', function (string $layout): void {
     lookSite($layout, posts: 0);
@@ -117,9 +128,9 @@ it('says a news category with no posts is empty, as the news list does', functio
     expect(lookMain(lookGet('/tin-tuc')))->toContain('sf-empty-state')->not->toContain('sf-catlist');
 })->with(['list-photo', 'grid-large']);
 
-it('shows code, text, two specification rows, prices and stock of each product', function (): void {
+it('shows code, text, two specification rows, prices and stock of each product', function (string $path): void {
     lookSite();
-    $main = lookMain(lookGet('/san-pham'));
+    $main = lookMain(lookGet($path));
 
     expect($main)->toContain('<ul class="sf-catlist sf-catlist--price">')
         ->toContain('<p class="sf-catlist__meta">Mã TR-01</p>')
@@ -132,7 +143,7 @@ it('shows code, text, two specification rows, prices and stock of each product',
         ->and(substr_count($main, '<dl '))->toBe(1)
         ->and(substr_count($main, '<p class="sf-catlist__meta">'))->toBe(1)
         ->and(substr_count($main, 'Giá theo yêu cầu'))->toBe(1);
-});
+})->with(['the catalog itself' => '/san-pham', 'a product category' => '/truc-bac']);
 
 it('prints no price anywhere on a website that hides prices', function (string $mode, array $display): void {
     $site = lookSite();
@@ -151,6 +162,42 @@ it('prints no price anywhere on a website that hides prices', function (string $
 })->with([
     'a presenting website' => ['brochure', ['reference_price' => false]],
 ]);
+
+it('shows a presenting website\'s reference prices, with no stock', function (): void {
+    $site = lookSite();
+    lookSettings($site, 'brochure', ['reference_price' => true]);
+
+    expect(lookMain(lookGet('/san-pham')))->toContain('185.000')->not->toContain('sf-catlist__stock');
+});
+
+it('leaves a specification row that names an amount out while the website hides prices', function (): void {
+    $site = lookSite();
+    app(Tenancy::class)->enter($site, fn () => Product::query()->where('sku', 'TR-01')->firstOrFail()->translations()->firstOrFail()
+        ->update(['description' => '<table><tbody><tr><td>Đơn giá</td><td>777.000 đ</td></tr><tr><td>Độ dày</td><td>12 đến 14 mm</td></tr></tbody></table>']));
+
+    expect(lookMain(lookGet('/san-pham')))->toContain('777.000');
+    lookSettings($site, 'brochure', ['reference_price' => false]);
+    expect(lookMain(lookGet('/san-pham')))->not->toContain('777.000')->toContain('<div><dt>Độ dày</dt><dd>12 đến 14 mm</dd></div>');
+});
+
+it('leaves the price sentence out where the product page prints the website\'s own text in its place', function (array $block, bool $says): void {
+    $site = lookSite();
+    app(Tenancy::class)->enter($site, fn () => SiteSetting::query()->updateOrCreate(['group_name' => LayoutSlots::SETTING_GROUP, 'key' => LayoutSlots::SETTING_KEY], ['value' => [
+        'product_before_action' => ['vi' => ['blocks' => [$block + ['type' => 'richtext_html', 'props' => ['html' => '<p>Chế tạo theo bản vẽ.</p>']]]]],
+    ]]));
+
+    expect(str_contains(lookMain(lookGet('/san-pham')), 'Giá theo yêu cầu'))->toBe($says)
+        ->and(str_contains(lookMain(lookGet('/khop')), 'Giá theo yêu cầu'))->toBe($says);
+})->with(['a shown text' => [[], false], 'a hidden one' => [['disabled' => true], true]]);
+
+it('says what these lists show when read as markdown, each photo by its title', function (): void {
+    lookSite();
+    $news = lookGet('/tin-tuc?format=markdown');
+    $shop = lookGet('/san-pham?format=markdown');
+
+    expect($news)->toContain('![Xưởng Mẫu bài 4](')->not->toContain('![](')
+        ->and($shop)->toContain('![Xưởng Mẫu trục](')->toContain('TR-01')->toContain('SKD11')->toContain('3.480.000')->toContain('3.900.000')->not->toContain('![](');
+});
 
 it('says nothing about the price of a product where the website offers no way to ask', function (): void {
     $site = lookSite();
@@ -174,14 +221,16 @@ it('says there are no products in an empty product category', function (): void 
 });
 
 it('falls back to the plain list for a layout of another kind', function (): void {
-    lookSite('list-price', 'list-photo');
+    lookSite('hero', 'list-photo');
 
     expect(lookMain(lookGet('/tin-tuc')))->toContain('category__list')->not->toContain('sf-catlist')
-        ->and(lookMain(lookGet('/san-pham')))->toContain('category__list')->not->toContain('sf-catlist');
+        ->and(lookMain(lookGet('/truc-bac')))->toContain('category__list')->not->toContain('sf-catlist');
 });
 
 it('offers each kind its layouts in the order of the picker', function (): void {
     expect(TemplateCatalog::offeredLists(TemplateCatalog::KIND_POST))->toBe(['grid-news', 'list-photo', 'grid-large', 'grid-project', 'grid-job', 'grid-capability', 'grid-product', 'category'])
+        // the catalog's own category is a post category: it may hold the price list, though a post section is not offered it
+        ->and(TemplateCatalog::fits('list-price', TemplateCatalog::ROLE_LIST, TemplateCatalog::KIND_POST))->toBeTrue()
         ->and(TemplateCatalog::offeredLists(TemplateCatalog::KIND_PRODUCT))->toBe(['grid-product', 'list-price', 'category']);
 });
 
@@ -197,7 +246,7 @@ it('reads the same number of times for few rows and for many', function (string 
         $site = lookSite(posts: $rows);
         app(Tenancy::class)->enter($site, function () use ($rows): void {
             $photo = StorefrontCards::media('them', 960, 720);
-            $shop = Taxonomy::query()->findOrFail(TaxonomyTranslation::query()->where('slug', 'san-pham')->value('taxonomy_id'));
+            $shop = Taxonomy::query()->findOrFail(TaxonomyTranslation::query()->where('slug', 'truc-bac')->value('taxonomy_id'));
             for ($n = 4; $n <= $rows; $n++) {
                 StorefrontCards::product("Món {$n}", "mon-{$n}", $shop, $photo)->update(['price' => 1000 * $n]);
             }

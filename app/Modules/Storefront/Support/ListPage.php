@@ -18,6 +18,7 @@ use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Components\HiddenBlocks;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -291,10 +292,12 @@ final readonly class ListPage
      * name as the label. `offer` (the price and stock the site shows, CatalogMode::offer) is there only
      * when there is something to show; a caller that prints neither passes $offers false and need not
      * read those columns. $detailed adds the product's code (`sku`) and the first rows of the
-     * specification table in its description (`specs`, ProductSpecs).
+     * specification table in its description (`specs`, ProductSpecs; a row naming an amount of money is left
+     * out on a website that shows no prices) and `ask`: no block of the website stands in place of the
+     * "price on request" sentence on the product's own page (product.blade.php).
      *
      * @param  iterable<Product>  $products
-     * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string, offer?: array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string}, sku?: string, specs?: list<array{name: string, value: string}>}>
+     * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string, offer?: array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string}, sku?: string, specs?: list<array{name: string, value: string}>, ask?: bool}>
      */
     public function productCards(iterable $products, string $locale, bool $offers = true, bool $detailed = false): array
     {
@@ -322,15 +325,32 @@ final readonly class ListPage
                 ...($offer !== null ? ['offer' => $offer] : []),
                 ...($detailed ? [
                     'sku' => trim((string) $product->sku),
-                    'specs' => array_map(
-                        static fn (array $row): array => ['name' => $row['name'], 'value' => $row['value']],
-                        array_slice(ProductSpecs::properties((string) $translation->description), 0, self::ROW_SPECS),
-                    ),
+                    'specs' => $this->rowSpecs((string) $translation->description),
+                    'ask' => HiddenBlocks::visible(app(SlotContext::class)->blocks(['product_before_action'], $locale, $category)['product_before_action'] ?? []) === [],
                 ] : []),
             ];
         }
 
         return $cards;
+    }
+
+    /** @return list<array{name: string, value: string}> */
+    private function rowSpecs(string $description): array
+    {
+        $priced = app(CatalogMode::class)->showsPrice();
+        $rows = [];
+        foreach (ProductSpecs::properties($description) as $row) {
+            if (! $priced && preg_match('/\d\s*(?:₫|đ|vnđ|vnd|đồng|usd)(?![\p{L}\p{N}])|\$\s*\d/iu', $row['value']) === 1) {
+                continue;
+            }
+            // the row prints its own colon
+            $rows[] = ['name' => rtrim($row['name'], ": \u{00A0}"), 'value' => $row['value']];
+            if (count($rows) === self::ROW_SPECS) {
+                break;
+            }
+        }
+
+        return $rows;
     }
 
     /**

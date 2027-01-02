@@ -3,7 +3,8 @@
     `look`: photo (rows with a small photo), large (two columns, large photos) or price (product rows with a
     price column). `items` are the list's cards; `firstPhoto` is the index of the card whose photo is high
     priority. Price and stock come only from the card's `offer` (CatalogMode::offer) through sf-offer.
-    `askPrice`: the website offers a way to ask, so a product with no price says its price is on request.
+    `askPrice`: the website offers a way to ask, so a product with no price says its price is on request,
+    unless a block of the website stands in place of that sentence on the product's page (`ask` of the card).
     The title link is the card's one link and is stretched over the whole card.
 --}}
 @php
@@ -25,7 +26,7 @@
     $sfCode = (string) ($card['sku'] ?? '');
     $sfSpecs = $card['specs'] ?? [];
     $sfOffer = is_array($card['offer'] ?? null) ? $card['offer'] : null;
-    $sfAsk = ($askPrice ?? false) && ($sfOffer['price'] ?? '') === '';
+    $sfAsk = ($askPrice ?? false) && ($card['ask'] ?? true) && ($sfOffer['price'] ?? '') === '';
 @endphp
     <li class="sf-catlist__item">
         <div class="sf-catlist__photo sf-card__frame sf-card__frame--{{ $sfFrame }}{{ $sfNoPhoto ? ' sf-nopic' : '' }}">

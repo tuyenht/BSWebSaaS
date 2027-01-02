@@ -62,7 +62,7 @@ final class TemplateCatalog
         'grid-product' => ['role' => self::ROLE_LIST, 'kinds' => [self::KIND_POST, self::KIND_PRODUCT], 'cards' => 'product', 'set' => null],
         'list-photo' => ['role' => self::ROLE_LIST, 'kinds' => [self::KIND_POST], 'cards' => 'news', 'set' => null],
         'grid-large' => ['role' => self::ROLE_LIST, 'kinds' => [self::KIND_POST], 'cards' => 'news', 'set' => null],
-        'list-price' => ['role' => self::ROLE_LIST, 'kinds' => [self::KIND_PRODUCT], 'cards' => 'product', 'set' => null, 'detailed' => true],
+        'list-price' => ['role' => self::ROLE_LIST, 'kinds' => [self::KIND_POST, self::KIND_PRODUCT], 'cards' => 'product', 'set' => null, 'detailed' => true],
         'post' => ['role' => self::ROLE_POST, 'kinds' => [self::KIND_POST], 'cards' => null, 'set' => null],
         'project' => ['role' => self::ROLE_POST, 'kinds' => [self::KIND_POST], 'cards' => null, 'set' => null],
         'capability' => ['role' => self::ROLE_POST, 'kinds' => [self::KIND_POST], 'cards' => null, 'set' => null],
@@ -144,13 +144,15 @@ final class TemplateCatalog
     }
 
     /**
-     * The list layouts of a kind as the category picker offers them: names() in the picker's order.
+     * The list layouts of a kind as the category picker offers them: names() in the picker's order. A
+     * post category may hold a detailed product list (the catalog's own category is one: its list is
+     * the products), but the picker of a post section does not offer it.
      *
      * @return list<string>
      */
     public static function offeredLists(string $kind): array
     {
-        $names = self::names(self::ROLE_LIST, $kind);
+        $names = array_values(array_filter(self::names(self::ROLE_LIST, $kind), fn (string $name): bool => $kind === self::KIND_PRODUCT || ! self::detailed($name)));
 
         return [...array_values(array_intersect(self::LIST_ORDER, $names)), ...array_values(array_diff($names, self::LIST_ORDER))];
     }
