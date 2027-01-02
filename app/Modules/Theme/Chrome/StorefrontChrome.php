@@ -11,6 +11,7 @@ use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Shared\Support\Slugger;
 use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Tenancy\Support\BusinessHours;
+use App\Modules\Theme\Chrome\Printing\RowItems;
 use App\Modules\Theme\Chrome\Rows\RowOptions;
 use Illuminate\Container\Container;
 use Illuminate\Support\HtmlString;
@@ -206,8 +207,8 @@ final class StorefrontChrome
     private static function businessItem(array $item, string $kind, array $business): array
     {
         $value = match ($kind) {
-            // The number the footer shows.
-            'phone' => $business['hotline'] ?? $business['phone'] ?? null,
+            // The number the footer shows: the hotline, else the phone when the hotline cannot be dialled.
+            'phone' => RowItems::phones([['number' => $business['hotline'] ?? null], ['number' => $business['phone'] ?? null]])[0]['number'] ?? null,
             'email', 'address' => $business[$kind] ?? null,
             default => null,
         };
@@ -804,13 +805,18 @@ final class StorefrontChrome
      * at 1024px is 698px (1024 less a 15px scroll bar, the 2rem side padding, a 200px logo, the
      * 1rem gap and the menu's 1.5rem offset). With the site search on, its button at the end of the
      * menu row takes 69px of that room (698 → 629px).
+     * An item that only opens a large panel is not in the phone menu, where a laptop could not reach it:
+     * it is left out of the sum, so that it is never what folds the menu. The links beside it still can.
      *
      * @param  mixed  $menu  the resolved desktop menu (a list of menu nodes)
      * @param  bool  $search  whether the menu row also carries the search button
      */
     public static function menuNeedsXl(mixed $menu, bool $search = false): bool
     {
-        return self::menuWidth($menu) > self::MENU_ROOM_LG - ($search ? self::MENU_SEARCH : 0);
+        $listed = array_filter(is_array($menu) ? $menu : [], static fn (mixed $item): bool => ! is_array($item)
+            || ($item['url'] ?? '#') !== '#' || ! empty($item['children']));
+
+        return self::menuWidth($listed) > self::MENU_ROOM_LG - ($search ? self::MENU_SEARCH : 0);
     }
 
     /** How wide the desktop menu is on one line, in pixels, worked out from its words. */
@@ -819,13 +825,17 @@ final class StorefrontChrome
         $width = 0.0;
         $count = 0;
         foreach (is_array($menu) ? $menu : [] as $item) {
-            // a phone-only row is hidden on a laptop; a leaf that links nowhere is not drawn
-            if (! is_array($item) || ($item['device'] ?? 'all') === 'phone' || (($item['url'] ?? '#') === '#' && empty($item['children']))) {
+            if (! is_array($item) || ($item['device'] ?? 'all') === 'phone') {
+                continue;
+            }
+            // a list and a large panel both open from a chevron; a leaf that links nowhere and opens nothing is not drawn
+            $opens = ! empty($item['children']) || ! empty($item['panel']);
+            if (($item['url'] ?? '#') === '#' && ! $opens) {
                 continue;
             }
             $count++;
             $width += self::MENU_CHAR * mb_strlen(is_string($item['label'] ?? null) ? $item['label'] : '') + self::MENU_ITEM;
-            if (! empty($item['children'])) {
+            if ($opens) {
                 $width += ($item['url'] ?? '#') === '#' ? self::MENU_ICON : self::MENU_CHEVRON;
             }
             if (is_string($item['icon'] ?? null)) {
