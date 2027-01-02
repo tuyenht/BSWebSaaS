@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\SiteExport;
 
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
+use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
@@ -37,17 +38,11 @@ final readonly class SiteExportLabels
 {
     private const string NAMED = 'data-media-id';
 
-    /** One tag of any kind, an end tag too, read as SiteExportContent::IMG reads a picture's. */
-    private const string TAG = '~<(/?[a-z][^\s/>]*+)(?:'.SiteExportContent::ATTRIBUTE.')*+[\s/]*+>?+~i';
-
     /**
-     * What may hold a `<` that opens no tag, so that TAG may see tags where a browser sees none, and miss others.
-     * The sanitizer leaves none of it (the frame of a video is empty): only a text stored before it can hold some.
+     * One tag as RichTextSanitizer prints it (RichHtml::looksSanitized). Where every `<` of a text opens one of these,
+     * a browser sees the same tags.
      */
-    private const string ODD = '~<(?:[!?]|(?:script|style|textarea|title|xmp|noembed|noframes|noscript|plaintext)\b|iframe\b[^>]*+>(?!</iframe))~i';
-
-    /** The attribute anywhere, whatever its value but a ulid. */
-    private const string LEFT = '~\bdata-media-id\s*+=\s*+(?!"[0-9A-HJKMNP-TV-Z]{26}")(?:"[^"]*+"|\'[^\']*+\'|[^\s>]*+)~i';
+    private const string TAG = '~<(/?[a-z][a-z0-9]*+)((?: [a-z][a-z-]*+="[^"<>]*+")*+)( /)?+>~';
 
     /** `{website}/{collection}/{name}.{extension}`: the place of a file in the store. */
     private const string KEY = '~\A[^\s/:]+(?:/[^\s/:]+)+\.[a-z0-9]{2,5}\z~i';
@@ -112,39 +107,44 @@ final readonly class SiteExportLabels
     }
 
     /**
-     * Formatted text with $name's ulid for each picture it names by id.
+     * Formatted text with each picture tag naming its file by ulid. A text that mentions the attribute and has not
+     * the shape the sanitizer prints is from before it: it is cleaned first, as a save of it would.
      *
      * @param  Closure(int): (string|null)  $name
+     * @param  bool  $product  whether it is the description of a product, which keeps pictures by address
      */
-    public static function html(string $html, Closure $name): string
+    public static function html(string $html, Closure $name, bool $product = false): string
     {
         if (stripos($html, self::NAMED) === false) {
             return $html;
         }
-        $out = preg_replace_callback(self::TAG, static function (array $match) use ($name): string {
-            [$tag, $opens] = $match;
-            if (stripos($tag, self::NAMED) === false) {
-                return $tag;
+        $clean = static fn (): string => $product ? app(RichTextSanitizer::class)->full($html) : app(RichTextSanitizer::class)->cms($html);
+
+        // words alone when even that cannot be read: no id may leave
+        return self::tags($html, $name) ?? self::tags($clean(), $name) ?? strip_tags($html);
+    }
+
+    /**
+     * @param  Closure(int): (string|null)  $name
+     * @return string|null null when $html has a `<` that opens no TAG
+     */
+    private static function tags(string $html, Closure $name): ?string
+    {
+        $out = preg_replace_callback(self::TAG, static function (array $tag) use ($name): string {
+            if (preg_match('~ '.self::NAMED.'="([^"]*+)"~', $tag[2], $named) !== 1) {
+                return $tag[0];
             }
-            $ulid = strcasecmp($opens, 'img') === 0 ? false : '';   // false: a picture not named by id so far
-            $rest = preg_replace_callback('~\G'.SiteExportContent::ATTRIBUTE.'~', static function (array $attribute) use ($name, &$ulid): string {
-                if (strcasecmp($attribute[1], self::NAMED) !== 0) {
-                    return $attribute[0];
-                }
-                if ($ulid !== false) {
-                    return '';   // the first one counts, as in a browser, and on another tag none does
-                }
-                $id = MediaRefs::id(trim($attribute[2] ?? ''));
-                $ulid = $id === null ? null : $name($id);
+            $id = MediaRefs::id(trim($named[1]));
+            $ulid = $tag[1] !== 'img' || $id === null ? null : $name($id);
+            if ($tag[1] === 'img' && $ulid === null) {
+                return '';
+            }
+            $rest = (string) preg_replace('~ '.self::NAMED.'="[^"]*+"~', '', $tag[2]);
 
-                return ' '.self::NAMED.'="'.$ulid.'"';
-            }, substr($tag, strlen('<'.$opens)));
+            return '<'.$tag[1].($ulid === null ? '' : ' '.self::NAMED.'="'.$ulid.'"').$rest.($tag[3] ?? '').'>';
+        }, $html, -1, $tags);
 
-            return $ulid === null || $rest === null ? '' : '<'.$opens.$rest;
-        }, $html);
-
-        // no id may stay, even where words that only name the attribute go with it
-        return $out === null || preg_match(self::ODD, $out) === 1 ? (string) preg_replace(self::LEFT, '', $out ?? $html) : $out;
+        return $tags === substr_count($html, '<') ? $out : null;
     }
 
     /**

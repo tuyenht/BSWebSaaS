@@ -58,13 +58,13 @@ final class SiteExportContent
     private const int CHUNK_BYTES = 2_097_152;
 
     /** One attribute as a browser reads it: its name, then its value, quoted or not. */
-    public const string ATTRIBUTE = '[\s/]*+([^\s/>][^\s/>=]*+)(?:\s*+=\s*+(?|"([^"]*+)"|\'([^\']*+)\'|([^\s>"\'][^\s>]*+)))?+';
+    private const string ATTRIBUTE = '[\s/]*+([^\s/>][^\s/>=]*+)(?:\s*+=\s*+(?|"([^"]*+)"|\'([^\']*+)\'|([^\s>"\'][^\s>]*+)))?+';
 
     /**
      * One picture tag, a `>` inside a quoted value included. One that never ends is found too, without its
      * `>`: a pattern that failed there would read the rest of the text again for each.
      */
-    public const string IMG = '~<img(?=[\s/>])(?:'.self::ATTRIBUTE.')*+[\s/]*+>?+~i';
+    private const string IMG = '~<img(?=[\s/>])(?:'.self::ATTRIBUTE.')*+[\s/]*+>?+~i';
 
     /** A text stored before texts were cleaned may hold a script, which must not run in a file opened from disk. */
     private const string POLICY = "default-src 'none'; img-src http: https: data:; media-src http: https:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";

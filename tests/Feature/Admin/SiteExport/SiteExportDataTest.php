@@ -342,7 +342,7 @@ it('names every file in a text by its ulid, and keeps all else as it is stored',
         ['id' => 'bk3', 'type' => 'gallery', 'props' => ['images' => array_map(fn (mixed $image): array => ['image' => $image, 'caption' => 'C'], [
             $photo->id, $trashed->id, $missing, $other->id, 'https://anh.example/cu.png', 'http://anh.example/cu.png', 'aaaaaa/library/anh.png', (string) $photo->id,
         ])]],
-        ['id' => 'bk4', 'type' => 'richtext_html', 'props' => ['html' => '<p>1</p><img alt="a > b" data-media-id="'.$inText->id.'" class="w"><IMG data-media-id=\''.$inText->id.'\'/><p>2</p><img data-media-id="'.$missing.'" alt="mất"><img data-media-id="'.$other->id.'"><img src="https://anh.example/x.png"><p>3</p>']],
+        ['id' => 'bk4', 'type' => 'richtext_html', 'props' => ['html' => '<p>1</p><img alt="a &gt; b" data-media-id="'.$inText->id.'" data-size="full" /><p>2</p><img data-media-id="'.$missing.'" alt="mất" /><img data-media-id="'.$other->id.'" alt="" /><img src="https://anh.example/x.png"><p>3</p>']],
         ['id' => 'bk5', 'type' => 'khong_ai_biet', 'src' => 'mau-2', 'disabled' => true, 'props' => ['image' => $photo->id, 'text' => 'Chữ của khối lạ']],
     ])]]);
 
@@ -354,7 +354,7 @@ it('names every file in a text by its ulid, and keeps all else as it is stored',
         ['type' => 'gallery', 'id' => 'bk3', 'props' => ['images' => array_map(fn (?string $image): array => ['image' => $image, 'caption' => 'C'], [
             $photo->ulid, $trashed->ulid, null, null, 'https://anh.example/cu.png', null, null, null,
         ])]],
-        ['type' => 'richtext_html', 'id' => 'bk4', 'props' => ['html' => '<p>1</p><img alt="a > b" data-media-id="'.$inText->ulid.'" class="w"><IMG data-media-id="'.$inText->ulid.'"/><p>2</p><img src="https://anh.example/x.png"><p>3</p>']],
+        ['type' => 'richtext_html', 'id' => 'bk4', 'props' => ['html' => '<p>1</p><img data-media-id="'.$inText->ulid.'" alt="a &gt; b" data-size="full" /><p>2</p><img src="https://anh.example/x.png"><p>3</p>']],
         ['type' => 'khong_ai_biet', 'id' => 'bk5', 'src' => 'mau-2', 'disabled' => true, 'unread' => true],
     ]))
         ->and($zip['data/entries.ndjson'])->not->toContain('Chữ của khối lạ')
@@ -467,9 +467,10 @@ it('holds nothing internal in any value of any line', function (): void {
     }
     [$author, $worker] = [$people['author']->id, $people['worker']->id];
     $media = sedMedia('anh.png', ['created_by' => $worker, 'title' => ['vi' => 'x'], 'meta' => ['previous_keys' => ['BI-MAT-khoa-cu'], 'exif' => ['gps' => 'BI-MAT-vi-tri']]]);
-    $html = '<p>Chữ</p><img data-media-id="'.$media->id.'"><figure DATA-MEDIA-ID="'.$media->id.'">x</figure><img data-media-id='.sedId().'><p DATA-media-id='.$media->id.'>x</p data-media-id="'.$media->id.'">';
+    $old = '<p>Chữ</p><img data-media-id="'.$media->id.'"><figure DATA-MEDIA-ID="'.$media->id.'">x</figure><img data-media-id='.sedId().'><p DATA-media-id='.$media->id.'>x</p data-media-id="'.$media->id.'">';
+    $html = '<p>Chữ</p><img data-media-id="'.$media->id.'" alt="" /><p data-media-id="'.$media->id.'">x</p><img data-media-id="'.sedId().'" alt="" />';
     $open = ['BI-MAT-khoa-la' => 'BI-MAT-gia-tri', 'seed_source' => 'BI-MAT-nguon', 'layout_blocks' => ['after_list' => ['vi' => ['note' => 'BI-MAT-ghi', 'blocks' => [
-        ['type' => 'about', 'note' => 'BI-MAT-khoi', 'props' => ['image_url' => $media->id, 'html' => $html]],
+        ['type' => 'about', 'note' => 'BI-MAT-khoi', 'props' => ['image_url' => $media->id, 'html' => $old]],
     ]]]]];
     $term = sedTerm('Mục', ['meta' => $open, 'cover_media_id' => $media->id, 'items_count' => 8_123_456]);
     $post = sedEntry(['author_id' => $author, 'assigned_to' => $worker, 'scheduled_by' => $worker, 'workflow_state' => 'BI-MAT-buoc', 'view_count' => 8_123_457, 'cover_media_id' => $media->id,
@@ -748,28 +749,28 @@ it('takes a file\'s number out of every tag, and leaves words that only name the
 
     expect(SiteExportLabels::html(strtr($stored, ['{id}' => (string) $photo]), $name))->toBe(strtr($written, ['{ulid}' => $ulid]));
 })->with([
-    'words between tags' => ['<p title="a > b">Viết data-media-id="5" trong thẻ</p>', '<p title="a > b">Viết data-media-id="5" trong thẻ</p>'],
+    'words between tags' => ['<p>Viết data-media-id="5" trong thẻ</p>', '<p>Viết data-media-id="5" trong thẻ</p>'],
     'words in the description of a picture' => ['<img data-media-id="{id}" alt="Thuộc tính data-media-id=5" data-size="full" />', '<img data-media-id="{ulid}" alt="Thuộc tính data-media-id=5" data-size="full" />'],
-    'words in the title of a link' => ['<a title="data-media-id=5" href="/x">y</a>', '<a title="data-media-id=5" href="/x">y</a>'],
-    'words beside a video' => ['<iframe src="https://player.vimeo.com/video/1"></iframe><p>data-media-id=5</p>', '<iframe src="https://player.vimeo.com/video/1"></iframe><p>data-media-id=5</p>'],
-    'after a frame that holds half a tag' => ['<iframe><p title="</iframe><b class=">" data-media-id={id}>x</b>', '<iframe><p title="</iframe><b class=">" >x</b>'],
-    'on another tag' => ['<figure title="a > b" data-media-id={id} class="w">x</figure>', '<figure title="a > b" class="w">x</figure>'],
+    'words beside a video' => ['<iframe src="https://player.vimeo.com/video/1">Video</iframe><p>data-media-id=5</p>', '<iframe src="https://player.vimeo.com/video/1">Video</iframe><p>data-media-id=5</p>'],
+    'a picture that is gone' => ['<p>a</p><img data-media-id="5" alt="" /><p>b</p>', '<p>a</p><p>b</p>'],
+    'a picture not named by a number' => ['<p>a</p><img data-media-id="x5" alt="" />', '<p>a</p>'],
+    'named twice' => ['<img data-media-id="{id}" alt="" data-media-id="5" />', '<img data-media-id="{ulid}" alt="" />'],
+    'on another tag' => ['<figure data-media-id="{id}"><p>x</p></figure>', '<figure><p>x</p></figure>'],
+    // from before the sanitizer
+    'capitals and other quotes' => ["<p>x</p><IMG alt='a > b' DATA-MEDIA-ID={id}>", '<p>x</p><img data-media-id="{ulid}" alt="a &gt; b" />'],
     'on an end tag' => ['<p>x</p data-media-id="{id}">', '<p>x</p>'],
-    'on a tag that never ends' => ['<p>x</p><b data-media-id="{id}"', '<p>x</p><b'],
-    'after a comment that holds half a tag' => ['<!-- <p title=" --><b class=">" data-media-id={id}>x</b>', '<!-- <p title=" --><b class=">" >x</b>'],
-    'after a field that holds half a tag' => ['<textarea><p title="</textarea><b class=">" data-media-id={id}>x</b>', '<textarea><p title="</textarea><b class=">" >x</b>'],
-    'in a comment' => ['<!-- data-media-id="{id}" -->x', '<!--  -->x'],
+    'without a space between' => ['<p data-media-id="{id}"class="w">x</p>', '<p>x</p>'],
+    'on a tag that never ends' => ['<p>x</p><b data-media-id="{id}"', '<p>x</p><b></b>'],
+    'after a comment that holds half a tag' => ['<!-- <p title=" --><b class=">" data-media-id={id}>x</b>', '<b>x</b>'],
+    'after a frame that holds half a tag' => ['<iframe><p title="</iframe><b class=">" data-media-id=5>x</b>', '<iframe><p>" data-media-id=5&gt;x</p></iframe>'],   // words, as the website draws them
+    'after an end tag that is none' => ['</ <p title="><b class=">" data-media-id=5>x</b>', ' <p>" data-media-id=5&gt;x</p>'],
+    'in a comment' => ['<!-- data-media-id="{id}" --><p>x</p>', '<p>x</p>'],
 ]);
 
-it('lets no file\'s number out of a text that is more than the pattern can read', function (): void {
-    $limit = ini_set('pcre.backtrack_limit', '1000');
-    try {
-        $html = SiteExportLabels::html(str_repeat('<p title="', 20_000).'><b data-media-id="7700001">x</b>', fn (int $id): ?string => null);
-    } finally {
-        ini_set('pcre.backtrack_limit', (string) $limit);
-    }
+it('keeps the pictures an old description of a product names by their address', function (): void {
+    $html = '<p>data-media-id<img data-media-id=7 alt=a><img src="https://anh.example/x.png" alt="b"></p>';
 
-    expect($html)->toEndWith('><b >x</b>');
+    expect(SiteExportLabels::html($html, fn (int $id): ?string => null, product: true))->toContain('src="https://anh.example/x.png"')->not->toContain('data-media-id=');
 });
 
 it('describes in the first file of a whole website what its texts name beside what it holds, each once', function (): void {
