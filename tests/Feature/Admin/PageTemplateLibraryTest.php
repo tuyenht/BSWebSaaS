@@ -17,9 +17,12 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Services\SiteCounters;
+use App\Modules\Theme\Rendering\PageFrame;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 
 /*
@@ -97,8 +100,8 @@ it('keeps the library files white-label: the brand only as :brand, every picture
 it('reads every template and block preset of the library, each with blocks', function (): void {
     $library = app(PageTemplateLibrary::class);
 
-    expect($library->templates())->toHaveCount(55)
-        ->and($library->presets())->toHaveCount(30);
+    expect($library->templates())->toHaveCount(64)
+        ->and($library->presets())->toHaveCount(42);
     foreach ($library->templates() as $card) {
         expect($card['key'])->toStartWith('template:')
             ->and($library->template($card['key'])['blocks'] ?? [])->not->toBe([]);
@@ -108,6 +111,52 @@ it('reads every template and block preset of the library, each with blocks', fun
             ->and($library->preset($card['key'])['blocks'] ?? [])->not->toBe([]);
     }
     expect($library->template('template:not-there'))->toBeNull();
+});
+
+it('names the items picked most often once each, in order, and a frame every part of which a page may have', function (): void {
+    config()->set('storefront.page_frame', ['head' => PageFrame::HEADS, 'foot' => PageFrame::FOOTS]);
+    $library = app(PageTemplateLibrary::class);
+    foreach ([$library->templates(), $library->presets()] as $cards) {
+        $hot = array_values(array_filter(array_column($cards, 'hot')));
+        sort($hot);
+        expect($hot)->toBe(range(1, count($hot)))->and(count($hot))->toBeGreaterThan(8);
+    }
+
+    $raw = json_decode((string) file_get_contents(base_path('database/page-templates/templates.json')), true)['items'];
+    $framed = array_column(array_filter($raw, fn (array $item): bool => isset($item['frame'])), 'frame', 'key');
+    $cards = array_column($library->templates(), 'frame', 'key');
+    expect(count($framed))->toBeGreaterThan(5);
+    foreach ($framed as $key => $frame) {
+        // what the file says and nothing else: a part read as something other would be a value a page cannot have
+        expect(PageFrame::stored($cards[$key]))->toBe($frame, $key)
+            ->and(PageFrame::presetOf($cards[$key]))->not->toBe(PageFrame::CUSTOM, $key);
+    }
+    expect(array_filter(array_diff_key($cards, $framed)))->toBe([])
+        ->and(array_filter(array_column($library->presets(), 'frame')))->toBe([]);
+});
+
+it('has the section every button of a template goes to on its own page', function (): void {
+    $missing = [];
+    foreach (json_decode((string) file_get_contents(database_path('page-templates/templates.json')), true)['items'] as $item) {
+        foreach ($item['body'] as $blocks) {
+            $anchors = array_filter(array_map(static fn (array $block): ?string => $block['props']['anchor_id'] ?? null, $blocks));
+            array_walk_recursive($blocks, function (mixed $value) use ($item, $anchors, &$missing): void {
+                if (is_string($value) && preg_match('/^#([\w-]+)$/', $value, $to) === 1 && ! in_array($to[1], $anchors, true)) {
+                    $missing[] = $item['key'].' '.$value;
+                }
+            });
+        }
+    }
+
+    expect($missing)->toBe([]);
+});
+
+it('draws every item with an icon the admin has', function (): void {
+    $library = app(PageTemplateLibrary::class);
+    $none = Blade::render('<x-bs-admin::icon name="no-such-icon" />');
+    foreach ([...$library->templates(), ...$library->presets()] as $card) {
+        expect(Blade::render('<x-bs-admin::icon :name="$name" />', ['name' => Str::beforeLast($card['icon'], '-line')]))->not->toBe($none, $card['key'].': '.$card['icon']);
+    }
 });
 
 it('asks only for forms a new website has, so no form block is left empty', function (): void {
@@ -128,7 +177,7 @@ it('asks only for forms a new website has, so no form block is left empty', func
         ->and(array_diff_key($keys, [$has => true]))->toBe([]);
 });
 
-it('passes ValidPageJson for all 55 templates and 30 presets once their pictures are library pictures', function (): void {
+it('passes ValidPageJson for every template and block preset once their pictures are library pictures', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = ptlMember();
         $library = app(PageTemplateLibrary::class);
@@ -148,7 +197,7 @@ it('passes ValidPageJson for all 55 templates and 30 presets once their pictures
         }
 
         expect($failures)->toBe([])
-            ->and(count($cards))->toBe(85);
+            ->and(count($cards))->toBe(106);
     });
 });
 
@@ -159,7 +208,7 @@ it('puts the best name first in the search, without Vietnamese marks', function 
         ->and($library->search('Nhà hàng')[0]['keys'][0])->toBe(ptlKey('Nhà hàng / quán cà phê'))
         ->and($library->search('nha khoa')[0]['keys'][0])->toBe(ptlKey('Nha khoa'))
         ->and($library->search('khong co nganh nay xyz'))->toBe([])
-        ->and(array_sum(array_map(fn (array $g): int => count($g['keys']), $library->search(''))))->toBe(55);
+        ->and(array_sum(array_map(fn (array $g): int => count($g['keys']), $library->search(''))))->toBe(64);
 });
 
 it('ranks by the whole search in the name, then words starting a word, then words inside, then the order', function (): void {
@@ -186,12 +235,25 @@ it('ranks by the whole search in the name, then words starting a word, then word
     ]);
 });
 
-it('names the platform brand in place of :brand (white-label)', function (): void {
+it('names the platform brand in place of :brand, and the library itself names no company on a page (white-label)', function (): void {
     config(['admin.brand.name' => 'Thương Hiệu Thử']);
     $library = app(PageTemplateLibrary::class);
-    $all = json_encode(array_map(fn (array $card): mixed => $library->template($card['key']), $library->templates()), JSON_UNESCAPED_UNICODE);
+    $all = json_encode([
+        array_map(fn (array $card): mixed => $library->template($card['key']), $library->templates()),
+        array_map(fn (array $card): mixed => $library->preset($card['key']), $library->presets()),
+    ], JSON_UNESCAPED_UNICODE);
+    // a member's page speaks of «chúng tôi» or has a slot to fill in, never of the platform
+    expect($all)->not->toContain(':brand')->not->toContain('Thương Hiệu Thử');
 
-    expect($all)->not->toContain(':brand')->toContain('Thương Hiệu Thử');
+    $dir = sys_get_temp_dir().'/ptl-'.bin2hex(random_bytes(6));
+    mkdir($dir);
+    file_put_contents($dir.'/templates.json', json_encode(['items' => [['key' => 'template:t', 'group' => 'G', 'label' => 'T', 'icon' => 'ri-file-line',
+        'body' => ['vi' => [['type' => 'cta', 'props' => ['heading' => 'Hợp tác cùng :brand', 'items' => [['text' => ':brand']]]]]]]]], JSON_UNESCAPED_UNICODE));
+    $blocks = (new PageTemplateLibrary($dir))->template('template:t')['blocks'] ?? [];
+    array_map(unlink(...), glob($dir.'/*') ?: []);
+    rmdir($dir);
+
+    expect($blocks[0]['props'] ?? null)->toBe(['heading' => 'Hợp tác cùng Thương Hiệu Thử', 'items' => [['text' => 'Thương Hiệu Thử']]]);
 });
 
 it('inserts a template at the end of the page with «Thêm vào cuối trang», its pictures from the library', function (): void {
@@ -480,8 +542,7 @@ it('draws the card in the builder rail and the dialog with every template while 
             ->assertSeeHtml('data-bs-lazy="bsTplPick"')
             ->assertSeeHtml('data-tpl="'.ptlKey('Nha khoa').'"')
             ->assertSee(__('entries.tpl.sub_append'))
-            // the search order is bound as an object: a string style binding would replace x-show's display:none
-            ->assertSeeHtml('x-bind:style="{ order: v.order[')
-            ->assertDontSeeHtml("x-bind:style=\"'order:");
+            // the cards are moved into the order shown by the browser: Livewire leaves the list alone
+            ->assertSeeHtml('wire:ignore x-effect="place($el, v.sections)"');
     });
 });

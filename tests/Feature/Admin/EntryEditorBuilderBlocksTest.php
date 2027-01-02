@@ -430,7 +430,7 @@ it('draws every ready-made block of «Chọn khối để chèn» with an icon o
     $standIn = Blade::render('<x-bs-admin::icon name="khong-co" />');
     $presets = app(PageTemplateLibrary::class)->presets();
 
-    expect($presets)->toHaveCount(30);
+    expect($presets)->toHaveCount(42);
     foreach ($presets as $preset) {
         expect(Blade::render('<x-bs-admin::icon :name="$n" />', ['n' => Str::beforeLast($preset['icon'], '-line')]))->not->toBe($standIn, $preset['key']);
     }
