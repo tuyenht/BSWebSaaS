@@ -1470,7 +1470,9 @@ it('opens a pane on the library page for every source that can be pressed there'
         foreach (['device' => '[data-picker-uploader]', 'camera' => '[data-picker-camera]'] as $source => $pane) {
             $opened = HTMLDocument::createFromString($page->call('openPickerSource', $source)->html(), LIBXML_NOERROR);
             expect($opened->querySelector('[data-upload-folder] '.$pane))->not->toBeNull($source)
-                ->and($opened->querySelector('[data-mp-big]'))->toBeNull($source);
+                ->and($opened->querySelector('[data-mp-big]'))->toBeNull($source)
+                // a kept island (wire:ignore) gives way to another one only when each has a key of its own
+                ->and($opened->querySelector($pane)?->getAttribute('wire:key'))->toBe('mp-'.$source);
             $back = HTMLDocument::createFromString($page->call('backToPickerSources')->html(), LIBXML_NOERROR);
             expect($back->querySelector($pane))->toBeNull($source)
                 ->and($back->querySelector('[data-mp-big="camera"]'))->not->toBeNull($source);

@@ -38,7 +38,7 @@
 </div>
 
 {{-- wire:ignore: the island builds progress rows inside [data-progress]; Livewire must not morph them. --}}
-<div class="p-6" wire:ignore
+<div class="p-6" wire:ignore wire:key="mp-device"
      x-data="pickerUploader"
      data-picker-uploader
      data-disk="{{ config('media.disk') }}"

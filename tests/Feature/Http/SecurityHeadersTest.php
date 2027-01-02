@@ -253,6 +253,7 @@ it('opens the camera to the pages of a website\'s admin only, never to an addres
     'a page whose name starts like the admin' => ['http://a.test/administrator', '()'],
     'the storefront' => ['http://a.test/', '()'],
     'the console' => ['http://platform.bswebsaas.test/login', '()'],
+    'the sign-up host under the admin\'s prefix' => ['https://signup.test/admin', '()'],
     'the console under the admin\'s prefix' => ['http://platform.bswebsaas.test/admin/login', '()'],
 ]);
 

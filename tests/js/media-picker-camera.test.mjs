@@ -269,6 +269,35 @@ test('a camera held by another app has its own words; «Thử lại» opens it o
     other.cam.destroy();
 });
 
+test('the camera is off while the locked screen covers the page and comes back with it', async () => {
+    const { d, press, state, cam } = setup();
+    const cover = async (on) => { document.documentElement.toggleAttribute('data-bs-covered', on); await tick(); };
+    await tick();
+    assert.equal(d.live(), 1);
+    await cover(true);
+    assert.equal(d.live(), 0);
+    await cover(false);
+    assert.equal(d.live(), 1);
+    assert.equal(d.tracks.length, 2);
+
+    press('shoot'); // a photo waiting to be used: nothing to turn off, and nothing to open afterwards
+    await cover(true);
+    await cover(false);
+    assert.equal(state(), 'shot');
+    assert.equal(d.live(), 0);
+
+    await cover(true);
+    press('retake'); // asked for under the cover: waits for the page
+    await tick();
+    assert.equal(d.live(), 0);
+    await cover(false);
+    assert.equal(d.live(), 1);
+    cam.destroy();
+    await cover(true);
+    await cover(false);
+    assert.equal(d.live(), 0);
+});
+
 // ── the island in app.js ──────────────────────────────────────────────────────
 
 /** The island as Alpine runs it inside the picker: `shut` comes from the picker root and is watched. */

@@ -9,7 +9,8 @@
 //
 // The camera is never left on: it goes off as soon as a photo is taken («Chụp lại» opens it again) and
 // destroy() stops every track; the island calls that when the picker closes, when the pane is left and
-// before a wire:navigate. Each start() is numbered, so a stream that arrives after a newer start (or
+// before a wire:navigate. It is also off while the locked screen covers the page, and comes back with it.
+// Each start() is numbered, so a stream that arrives after a newer start (or
 // after destroy) is stopped at once instead of kept.
 //
 // The pane leaves when a photo is used (the upload list lives in the device pane), so the «Ảnh đã chụp»
@@ -17,6 +18,7 @@
 
 const MAX_SHOTS = 8;
 const shots = [];
+const LOCKED = 'data-bs-covered'; // on <html> while the locked screen covers the tab (admin-screen-lock.js)
 const BUSY = new Set(['NotReadableError', 'TrackStartError']); // held by another app, or not ready
 
 function stamp(d) {
@@ -69,6 +71,7 @@ export function createPickerCamera(el, handOff) {
     let request = 0; // numbers each start(); only the newest may keep its stream
     let file = null; // the photo just taken, not used yet
     let fileUrl = null;
+    let locked = false; // the viewfinder was open when the locked screen came up
 
     function show(state) {
         const focused = panes.some((p) => p.dataset.camState !== state && p.contains(document.activeElement));
@@ -104,6 +107,10 @@ export function createPickerCamera(el, handOff) {
         const stale = () => gone || mine !== request;
         stop(); // «Đổi camera» stays off until this camera is on: a second press cannot open a second stream
         show('live');
+        locked = document.documentElement.hasAttribute(LOCKED);
+        if (locked) {
+            return; // opens once the page shows again
+        }
         if (!navigator.mediaDevices?.getUserMedia) {
             show('denied'); // not a secure page: the browser gives it no camera at all
 
@@ -215,11 +222,19 @@ export function createPickerCamera(el, handOff) {
         row.insertBefore(img, addBtn);
     }
     shotsEl.hidden = shots.length === 0;
+    const lock = new window.MutationObserver(() => {
+        const covered = document.documentElement.hasAttribute(LOCKED);
+        if (covered ? !live.closest('[data-cam-state]').hidden && !locked : locked) {
+            start();
+        }
+    });
+    lock.observe(document.documentElement, { attributes: true, attributeFilter: [LOCKED] });
     start();
 
     return {
         destroy() {
             gone = true;
+            lock.disconnect();
             request++;
             stop();
             dropPhoto();

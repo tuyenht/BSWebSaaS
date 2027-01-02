@@ -15,7 +15,9 @@
     <span class="text-body font-semibold text-text-strong">{{ __('media.picker_source_camera') }}</span>
 </div>
 
-<div class="p-6" wire:ignore x-data="pickerCamera" data-picker-camera>
+{{-- Its own wire:key, as each pane's island has: two kept islands without one are taken for the same box, and the
+     uploader a photo is handed to would never replace this pane. --}}
+<div class="p-6" wire:ignore wire:key="mp-camera" x-data="pickerCamera" data-picker-camera>
     <div data-cam-state="live" class="mp-cam-state">
         <div class="mp-cam-vf">
             <div class="mp-cam-grid"></div>

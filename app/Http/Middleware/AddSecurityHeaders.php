@@ -70,7 +70,7 @@ final readonly class AddSecurityHeaders
             $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
         }
         // The camera is for a website's admin alone («Chụp ảnh» in the library and the picture picker), and
-        // for its own pages only: never for a page it frames, the storefront or the console.
+        // for its own pages only: never for another site's page it frames, the storefront, the console or the sign-up host.
         $camera = $this->isSiteAdmin($request) ? '(self)' : '()';
         $response->headers->set('Permissions-Policy', 'geolocation=(), microphone=(), camera='.$camera);
 
@@ -164,7 +164,7 @@ final readonly class AddSecurityHeaders
     /** A website's admin, its sign-in included: the browser takes the policy from the first page it loads, and the screens that follow come without another. */
     private function isSiteAdmin(Request $request): bool
     {
-        return ! $this->isConsole($request) && $this->isUnderAdminPrefix($request);
+        return ! $this->isConsole($request) && ! SignupHost::matches($request) && $this->isUnderAdminPrefix($request);
     }
 
     private function isConsole(Request $request): bool
