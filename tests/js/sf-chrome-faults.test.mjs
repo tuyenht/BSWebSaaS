@@ -31,7 +31,7 @@ test('the words of the menu\'s dark lists take the lighter colour a website is g
 });
 
 test('words of the menu that lead nowhere take no hover, no press and no hand', () => {
-    const fills = rules.filter((rule) => /\.(site-nav__link|sf-nav__sublink).*:(hover|active)/.test(rule.selector));
+    const fills = rules.filter((rule) => /\.(site-nav__link|sf-nav__sublink).*:(hover|active)/.test(rule.selector) && !/\[aria-current="page"\]:/.test(rule.selector)); // the page one is on is a link
     assert.ok(fills.length >= 5);
     for (const { selector } of fills) {
         assert.match(selector, /:where\(a, button\)/, selector);
