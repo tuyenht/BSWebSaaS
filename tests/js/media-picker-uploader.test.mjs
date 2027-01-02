@@ -38,7 +38,7 @@ test('files handed to the open uploader get one row each', () => {
 });
 
 test('the button that chooses files opens the window once, and takes the focus when the list empties', () => {
-    document.body.innerHTML = '<div id="p"><div data-drop><p>x</p><button type="button">Chọn tệp</button></div><input data-input><div data-up-head><span data-up-summary></span><button data-up-clear></button></div><div data-progress></div></div>';
+    document.body.innerHTML = '<div id="p"><div data-drop><p>x</p><button type="button" disabled>Chọn tệp</button></div><input data-input><div data-up-head><span data-up-summary></span><button data-up-clear></button></div><div data-progress></div></div>';
     const el = document.getElementById('p');
     Object.assign(el.dataset, {
         disk: 'r2', presignUrl: '/presign', registerUrl: '/register', uploadUrl: '/upload', maxBytes: '1', allowed: 'image/jpeg',

@@ -241,6 +241,31 @@ test('a file Google stays silent about is asked about again by «Thử lại», 
     assert.deepEqual([sent('files').length, asked()], [3, [[0, 0], [0, 1], [0, 1], [0, 2]]]);
 });
 
+test('a large picture Google described to nobody can be tried again when its import says it is too large', async () => {
+    const silent = { name: null, size: null, error: 'fetch_failed' };
+    ready(silent);
+    answers.files.push(lost, files(large));
+    answers.import = [reply(422, { reason: 'too_large', message: 'quá 10 MB' })];
+    answers.picture = [cut(jpeg(5 * MB)), cut(jpeg(5 * MB)), cut(jpeg(5 * MB))];
+    await go();
+    await run();
+    assert.deepEqual([rows()[0][1], !!q('.mp-upx.rt')], ['Chưa thêm được', true]);
+    q('.mp-upx.rt').click();
+    await run(12);
+    assert.deepEqual([rows()[0][1], sent('import').length, wentUp()], ['Xong', 1, SENT]);
+});
+
+test('a file too heavy to make smaller is not offered again once Google has described it', async () => {
+    for (const said of [{ size: 60 * MB }, { size: 60 * MB, error: 'too_large' }]) {
+        ready({ name: null, size: null, error: 'fetch_failed' });
+        answers.files.push(files(said));
+        answers.import = [reply(422, { reason: 'too_large', message: 'quá 10 MB' })];
+        await go();
+        await run();
+        assert.deepEqual([rows()[0][1], !!q('.mp-upx.rt')], ['Chưa thêm được', false]);
+    }
+});
+
 test('a locked screen holds the second question about a file until it is open', async () => {
     ready({ name: null, size: null, error: 'fetch_failed' });
     answers.files.push(() => { document.documentElement.setAttribute('data-bs-covered', ''); return reply(423, {}); }, files(large));

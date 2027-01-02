@@ -1147,12 +1147,10 @@ it('waits for a place with a part as with a file, and holds it only while it wor
     $part()->assertOk();
 });
 
-it('lets a full pick of the heaviest pictures through its count', function (): void {
+it('gives ten parts a second, so that heavy pictures on a quick line are not held up', function (): void {
     gdiGoogle([['sides' => [4000, 3000]]]);
     $member = gdiMember();
     $code = gdiPick($member, 1);
     gdiPost($this, $member, 'files', ['pick' => $code])->assertOk();
-    foreach (range(1, 20 * 7) as $ignored) {
-        gdiPost($this, $member, 'picture', ['pick' => $code, 'index' => 0, 'part' => 1])->assertUnprocessable();
-    }
+    gdiPost($this, $member, 'picture', ['pick' => $code, 'index' => 0, 'part' => 1])->assertUnprocessable()->assertHeader('X-RateLimit-Limit', 600);
 });

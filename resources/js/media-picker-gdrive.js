@@ -415,7 +415,7 @@ export function createPickerGdrive(el, win) {
             settle(row, 'done');
         } else if (answer.kind === 'ok' && status === 422 && data.reason !== 'pick_expired') {
             const known = fill(msgs[data.reason] ?? msgs.unexpected, { size: size(data.size ?? row.size ?? 0) });
-            settle(row, 'err', msgs[data.reason] && data.reason !== 'too_large' ? known : data.message || known, AGAIN.includes(data.reason));
+            settle(row, 'err', msgs[data.reason] && data.reason !== 'too_large' ? known : data.message || known, AGAIN.includes(data.reason) || (row.ask && data.reason === 'too_large')); // not known yet: it may be one to make smaller
         } else if (answer.kind === 'network' || answer.kind === 'server') {
             settle(row, 'err', data.message || msgs.unexpected, true);
         } else {
@@ -452,6 +452,8 @@ export function createPickerGdrive(el, win) {
             Object.assign(row, { ask: false, name: f.name || row.name, size: f.size });
             row.job = jobOf(f, row);
             draw(row);
+        } else if (f && f.error !== 'fetch_failed') {
+            row.ask = false;
         }
 
         return undefined; // what is wrong with the file, or with the pick, its import says

@@ -70,6 +70,8 @@ export function createPickerUploader(el) {
     // ── Dropzone wiring ──────────────────────────────────────────────────────
     const openDialog = () => inputEl?.click();
     dropEl?.addEventListener('click', openDialog);
+    const browseEl = dropEl?.querySelector('button');
+    if (browseEl) browseEl.disabled = false; // drawn shut: a press before this code is in would be lost
     inputEl?.addEventListener('change', () => {
         if (inputEl.files?.length) {
             addFiles(inputEl.files);
@@ -129,7 +131,7 @@ export function createPickerUploader(el) {
         locale: document.documentElement.lang || 'vi',
         icon: (name) => icons[name]?.content.firstElementChild?.cloneNode(true) ?? null,
         // where a keyboard user goes when the list has nothing left to focus: the button that chooses files
-        fallbackFocus: () => dropEl?.querySelector('button') ?? null,
+        fallbackFocus: () => browseEl ?? null,
         onRetry(id) {
             const file = kept.get(id);
             if (!file) return;
