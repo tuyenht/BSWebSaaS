@@ -174,7 +174,7 @@ const MEASURE = async (opened) => {
                 range.setEnd(node, m.index + m[0].length);
                 const rects = [...range.getClientRects()].filter((r) => r.width > 0);
                 // in a panel or a card of a set width a word longer than its whole line must break too; only the icon before the words of a fact takes room from that line
-                const held = el.closest('.sf-drawer__panel, .sf-rw__drawer, .sf-bmap__card');
+                const held = el.closest('.sf-drawer__blk, .sf-drawer__panel, .sf-bmap__card');
                 const fact = held && el.closest('.sf-rw__fact');
                 const icon = fact?.querySelector(':scope > .sf-icon');
                 const lead = icon ? box(icon).width + (parseFloat(getComputedStyle(fact).columnGap) || 0) : 0;

@@ -323,6 +323,12 @@
         max-width: 100%;
     }
 
+    /* A button at the right end stays there, its list under it. */
+    .sf-rw__pop--end > .sf-rw__icon,
+    .sf-rw__pop--end > .sf-rw__icon + .sf-rw__panel {
+        margin-inline-start: auto;
+    }
+
     .sf-rw__pop .sf-rw__panel {
         position: static;
         width: auto;
