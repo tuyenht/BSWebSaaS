@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Storefront\Support\TermsPageLink;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\DB;
@@ -108,4 +109,18 @@ it('gives the home page a small footer when it asks for one', function (): void 
     $html = pfdGet('mot.platform.test', '/')['html'];
 
     expect($html)->toContain('sf-rw__mini')->toContain('data-menu-toggle')->not->toContain('sf-rw--mini');
+});
+
+it('writes the small footer in the language of the page', function (): void {
+    $site = pfdSite('mot.platform.test', 'Xưởng Mẫu', '0901 234 567', 'brand');
+    pfdFrame($site, ['head' => 'mini', 'foot' => 'mini']);
+    app(Tenancy::class)->enter($site, function (): void {
+        SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+        $page = SiteRoute::query()->where('path', '/rieng')->firstOrFail()->entry;
+        $page->translations()->create(['locale' => 'en', 'title' => 'Own page', 'slug' => 'own', 'status' => 'published', 'body' => ['blocks' => []]]);
+        SiteRoute::query()->create(['locale' => 'en', 'path' => '/own', 'entry_id' => $page->id]);
+    });
+
+    expect(pfdGet('mot.platform.test', '/en/own')['html'])->toContain('sf-rw--mini')->toContain('sf-rw__mini')->toContain('>Terms of use<')
+        ->and(pfdGet('mot.platform.test')['html'])->toContain('>Điều khoản sử dụng<');
 });
