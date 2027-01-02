@@ -1,7 +1,7 @@
 @php
     use App\Modules\Admin\Theme\AdminChromeResolver;
 
-    // Design board «Khung quản trị», section «Giao diện mặc định cho thành viên»: a note, then two folding groups of
+    // Design board «Khung quản trị», section «Giao diện thành viên»: a note, then two folding groups of
     // settings, each drawn as picture cards; the first card keeps the platform's default and names it (X),
     // so the owner sees what the default resolves to. Only the values the panel can draw today are offered.
     $groups = [
