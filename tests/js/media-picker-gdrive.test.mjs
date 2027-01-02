@@ -91,15 +91,19 @@ const state = () => [...el.querySelectorAll('[data-gd-state]')].filter((p) => !p
 const noteText = () => (q('[data-gd-note]').hidden ? null : q('[data-gd-note-text]').textContent);
 const rows = () => [...el.querySelectorAll('.mp-up')].map((r) => [r.querySelector('.mp-upnm').textContent, r.querySelector('.mp-ups').textContent]);
 const sent = (name) => calls.filter((c) => c.name === name);
-// Reading a Blob takes real time, more on a busy machine: nothing is judged while one is being read.
-let reading = 0;
-const read = Blob.prototype.arrayBuffer;
-Blob.prototype.arrayBuffer = function () {
-    reading++;
+// Reading a Blob and hashing take real time, more on a busy machine: nothing is judged while one is under way.
+let underWay = 0;
+const counted = (on, name) => {
+    const real = on[name];
+    on[name] = function (...args) {
+        underWay++;
 
-    return read.call(this).finally(() => { reading--; });
+        return real.apply(this, args).finally(() => { underWay--; });
+    };
 };
-const flush = async () => { for (let i = 0; i < 20; i = reading ? 0 : i + 1) await new Promise((r) => setImmediate(r)); };
+counted(Blob.prototype, 'arrayBuffer');
+counted(Object.getPrototypeOf(crypto.subtle), 'digest');
+const flush = async () => { for (let i = 0; i < 20; i = underWay ? 0 : i + 1) await new Promise((r) => setImmediate(r)); };
 const pass = async (ms) => { mock.timers.tick(ms); await flush(); mock.timers.tick(0); await flush(); };
 const run = async (times = 6) => { for (let i = 0; i < times; i++) await pass(0); };
 
