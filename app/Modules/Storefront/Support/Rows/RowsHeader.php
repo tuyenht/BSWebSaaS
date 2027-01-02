@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Chrome\Printing\Arrangement;
 use App\Modules\Theme\Chrome\Printing\RowItems;
 use App\Modules\Theme\Chrome\Printing\RowTones;
+use App\Modules\Theme\Chrome\Rows\ChromeDraft;
 use App\Modules\Theme\Chrome\Rows\ChromeItem;
 use App\Modules\Theme\Chrome\Rows\ChromeNotice;
 use App\Modules\Theme\Chrome\Rows\ChromeRow;
@@ -25,9 +26,9 @@ use App\Modules\Theme\Chrome\StorefrontChrome;
  * Whatever was saved, a visitor keeps what a header without rows gives: a button that opens the phone menu,
  * a logo on a phone, a way to call and the text size. What is missing is added as it is printed.
  *
- * @phpstan-type HeaderItem array{view: string, dev: string, bar: bool, data: array<string, mixed>}
- * @phpstan-type HeaderCell array{at: string, items: list<HeaderItem>}
- * @phpstan-type HeaderRow array{style: string, height: string, dev: string, main: bool, sticky: bool, bar: bool, middle: string, cells: list<HeaderCell>}
+ * @phpstan-type HeaderItem array{view: string, dev: string, bar: bool, data: array<string, mixed>, mark?: string}
+ * @phpstan-type HeaderCell array{at: string, items: list<HeaderItem>, mark?: string}
+ * @phpstan-type HeaderRow array{style: string, height: string, dev: string, main: bool, sticky: bool, bar: bool, middle: string, cells: list<HeaderCell>, mark?: string}
  * @phpstan-type HeaderGroup array{label: string, url: string, active: bool, value: string|null}
  * @phpstan-type HeaderLook array{row: HeaderRow, phone: HeaderRow|null}
  */
@@ -85,6 +86,7 @@ final readonly class RowsHeader
      * @param  bool  $barCalls  the bar at the foot of a phone carries the call
      * @param  bool  $textSize  the website offers the text size on phones
      * @param  bool  $atHome  the page is the home page
+     * @param  bool  $marked  each row, cell and item names its place (RowMark): the admin's preview of a draft, never a visitor's page
      */
     public function __construct(
         private RowsView $view,
@@ -99,6 +101,7 @@ final readonly class RowsHeader
         private bool $barCalls = false,
         private bool $textSize = false,
         private bool $atHome = false,
+        private bool $marked = false,
     ) {}
 
     /**
@@ -108,11 +111,11 @@ final readonly class RowsHeader
      * the phone menu lists the languages the way it does on a website without rows. `size`: the text size is offered
      * somewhere, so a page opens in the one the visitor chose.
      *
-     * @return array{notice: array{style: string, text: string, to: array<string, mixed>|null}|null, rows: list<HeaderRow>, phone: HeaderRow|null, drawer: list<HeaderItem>, drawerLanguages: bool, wide: bool, narrow: bool, over: HeaderLook|null, sticky: bool, opens: bool, panel: bool, size: bool}
+     * @return array{notice: array{style: string, text: string, to: array<string, mixed>|null, mark?: string}|null, rows: list<HeaderRow>, phone: HeaderRow|null, drawer: list<HeaderItem>, drawerLanguages: bool, wide: bool, narrow: bool, over: HeaderLook|null, sticky: bool, opens: bool, panel: bool, size: bool}
      */
     public function print(ChromeRows $rows, ?ChromeNotice $notice): array
     {
-        $drawer = array_values(array_filter(array_map(fn (ChromeItem $item): ?array => $this->item($item, 'drawer', 'light', false, false, $rows), $rows->drawer)));
+        $drawer = array_values(array_filter(array_map(fn (ChromeItem $item): ?array => $this->markedItem($item, ChromeDraft::DRAWER, 0, $this->item($item, 'drawer', 'light', false, false, $rows)), $rows->drawer)));
         $opens = $this->hasMenu || $drawer !== [];
         $phoneRow = $this->phoneRow($rows, $opens);
         $desktop = $this->desktop($rows);
@@ -155,7 +158,7 @@ final readonly class RowsHeader
         $views = array_column([...array_merge(...array_column(array_merge(...array_column($all, 'cells')), 'items')), ...$drawer], 'view');
 
         return [
-            'notice' => $notice === null ? null : ['style' => RowTones::style($notice->bg, $this->roles), 'text' => $notice->text, 'to' => $this->opens($notice)],
+            'notice' => $notice === null ? null : ['style' => RowTones::style($notice->bg, $this->roles), 'text' => $notice->text, 'to' => $this->opens($notice), ...RowMark::of($this->marked, RowMark::NOTICE)],
             'rows' => $printed,
             'phone' => $phone,
             'drawer' => $drawer,
@@ -168,6 +171,15 @@ final readonly class RowsHeader
             'panel' => $this->search !== null && in_array('theme::partials.sf-search-button', $views, true),
             'size' => array_intersect($views, ['theme::partials.rows.items.size', 'theme::partials.drawer-size']) !== [],
         ];
+    }
+
+    /**
+     * @param  HeaderItem|null  $printed
+     * @return HeaderItem|null
+     */
+    private function markedItem(ChromeItem $item, string $row, int $cell, ?array $printed): ?array
+    {
+        return $printed === null ? null : [...$printed, ...RowMark::of($this->marked, $row, $cell, $item->id)];
     }
 
     /** The same row in the colours it has over a picture. */
@@ -290,7 +302,7 @@ final readonly class RowsHeader
                 if (! RowsNeeds::shown($row, $item) || ($item->type === ItemType::Burger && ! $opens)) {
                     continue;
                 }
-                $one = $this->item($item, $place, $row->bg, $dark, $index === 2, $rows);
+                $one = $this->markedItem($item, $row->id, $index, $this->item($item, $place, $row->bg, $dark, $index === 2, $rows));
                 if ($one === null) {
                     continue;
                 }
@@ -304,7 +316,7 @@ final readonly class RowsHeader
                 $items[] = [...$one, 'dev' => $main || $place === 'phone' ? 'all' : $item->dev];
             }
             if ($items !== []) {
-                $cells[] = ['at' => self::SIDES[$index] ?? 'r', 'items' => $items];
+                $cells[] = ['at' => self::SIDES[$index] ?? 'r', 'items' => $items, ...RowMark::of($this->marked, $row->id, $index)];
             }
         }
         if ($cells === []) {
@@ -335,7 +347,7 @@ final readonly class RowsHeader
             $data['rwMenu'] = self::menus($cut['lg'], $cut['xl'] ?? $cut['lg']) ?? $data['rwMenu'];
             $items = $cells[$at]['items'];
             array_splice($items, $place, 1, [[...$items[$place], 'data' => $data]]);
-            array_splice($cells, $at, 1, [['at' => $cells[$at]['at'], 'items' => $items]]);
+            array_splice($cells, $at, 1, [[...$cells[$at], 'items' => $items]]);
         }
         foreach (self::ROOM as $screen => $room) {
             $fits[$screen] = $fits[$screen] && ($nav !== null || array_sum($widths) + $gaps <= $room);
@@ -365,6 +377,7 @@ final readonly class RowsHeader
                 default => '',
             },
             'cells' => $cells,
+            ...RowMark::of($this->marked, $row->id),
         ], $fits['lg'] ? 'lg' : ($fits['xl'] || $nav === null ? 'xl' : null), $leads];
     }
 
