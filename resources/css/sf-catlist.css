@@ -246,6 +246,10 @@
         grid-template-columns: minmax(0, 1fr);
     }
 
+    .sf-catlist__photo {
+        max-width: 8rem;
+    }
+
     .sf-catlist--price .sf-catlist__item:has(.sf-catlist__offer) {
         grid-template-rows: none;
     }

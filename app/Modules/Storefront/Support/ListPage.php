@@ -350,7 +350,8 @@ final readonly class ListPage
 
     /**
      * The products on whose own page a block of the website stands in place of the "price on request"
-     * sentence (product.blade.php), as product id → true. A shared block that shows nothing is none. The
+     * sentence (product.blade.php), as product id → true. A shared block that is gone or a draft is
+     * none; a block that is there but draws nothing still counts, so its row leaves the sentence out. The
      * shared blocks of every row are read together, so the rows add one read at most.
      *
      * @param  iterable<Product>  $products
@@ -368,6 +369,7 @@ final readonly class ListPage
                 $lists[$key] = $blocks;
             }
         }
+        /** @param list<array<array-key, mixed>> $blocks */
         $shown = static fn (array $blocks): bool => app(ReusableBlockExpander::class)->expand([], [$slot => $blocks], $locale)['slots'] !== [];
         if (count($lists) > 1) {
             $shown(array_merge(...array_values($lists)));

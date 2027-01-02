@@ -2,6 +2,8 @@
 
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\CatalogMode;
+use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -177,6 +179,9 @@ it('prints a specification name whole, without the colon its author typed', func
     app(Tenancy::class)->enter($site, fn () => Product::query()->where('sku', 'TR-01')->firstOrFail()->translations()->firstOrFail()
         ->update(['description' => "<table><tbody><tr><td>{$name}</td><td>C3604 đồng thau</td></tr></tbody></table>"]));
 
+    // hidden prices leave the rows as they are: «đồng» is also copper
+    lookSettings($site, 'brochure', ['reference_price' => false]);
+
     expect(lookMain(lookGet('/san-pham')))->toContain("<div><dt>{$shown}</dt><dd>C3604 đồng thau</dd></div>");
 })->with([['Bánh đà', 'Bánh đà'], ['Bánh đà :', 'Bánh đà'], ['ゴム', 'ゴム'], ['材質：', '材質']]);
 
@@ -190,25 +195,70 @@ it('leaves the price sentence out where the product page prints the website\'s o
         ->and(str_contains(lookMain(lookGet('/khop')), 'Giá theo yêu cầu'))->toBe($says);
 })->with(['a shown text' => [[], false], 'a hidden one' => [['disabled' => true], true]]);
 
-it('follows each product\'s own page where its category has words of its own, or a shared block has nothing to show', function (string $where): void {
-    $site = lookSite();
-    app(Tenancy::class)->enter($site, function () use ($where): void {
+/**
+ * The words in place of the price sentence, per place (site, first category, second category): none, the
+ * category's "none", own words, a shared block, or one that is gone. The first category holds «khop», the
+ * second «chot», both with no price.
+ *
+ * @param  array<string, string|null>  $places
+ */
+function lookPriceWords(array $places): void
+{
+    app(Tenancy::class)->enter(lookSite(), function () use ($places): void {
         $words = [['type' => 'richtext_html', 'props' => ['html' => '<p>Chế tạo theo bản vẽ.</p>']]];
-        $gone = [['type' => BlockReference::TYPE, 'props' => ['block' => strtolower((string) Str::ulid())]]];
-        SiteSetting::query()->updateOrCreate(['group_name' => LayoutSlots::SETTING_GROUP, 'key' => LayoutSlots::SETTING_KEY], ['value' => [
-            'product_before_action' => ['vi' => ['blocks' => $where === 'shared' ? $gone : $words]],
-        ]]);
-        $own = ['none' => LayoutSlots::NONE, 'own' => ['vi' => ['blocks' => $words]]][$where] ?? null;
-        if ($own !== null) {
-            $shop = Taxonomy::query()->findOrFail(TaxonomyTranslation::query()->where('slug', 'truc-bac')->value('taxonomy_id'));
-            $shop->update(['meta' => [LayoutSlots::META_KEY => ['product_before_action' => $own]]]);
+        $ref = fn (string $ulid): array => ['vi' => ['blocks' => [['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => $ulid]]]]];
+        $shared = function () use ($words): string {
+            $block = ContentBlock::query()->create(['key' => 'gia-'.Str::random(6), 'name' => 'Khối giá', 'region' => 'inline', 'status' => 'published']);
+            ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => $words]]);
+
+            return $block->ulid;
+        };
+        $value = fn (?string $what): array|string|null => match ($what) {
+            'none' => LayoutSlots::NONE,
+            'words' => ['vi' => ['blocks' => $words]],
+            'shared' => $ref($shared()),
+            'gone' => $ref((string) Str::ulid()),
+            default => null,
+        };
+        $of = fn (string $slug): Taxonomy => Taxonomy::query()->findOrFail(TaxonomyTranslation::query()->where('slug', $slug)->value('taxonomy_id'));
+        StorefrontCards::product('Chốt định vị', 'chot', StorefrontCards::category('Chốt', 'nhom-chot', $of('san-pham'), 'list-price', 2, vocabulary: 'product_cat'));
+        foreach (['first' => 'truc-bac', 'second' => 'nhom-chot'] as $place => $slug) {
+            if (($own = $value($places[$place] ?? null)) !== null) {
+                $of($slug)->update(['meta' => [LayoutSlots::META_KEY => ['product_before_action' => $own]]]);
+            }
+        }
+        if (($site = $value($places['site'] ?? null)) !== null) {
+            SiteSetting::query()->updateOrCreate(['group_name' => LayoutSlots::SETTING_GROUP, 'key' => LayoutSlots::SETTING_KEY], ['value' => ['product_before_action' => $site]]);
         }
     });
-    $says = $where !== 'own';
+}
 
-    expect(str_contains(lookMain(lookGet('/khop')), 'Giá theo yêu cầu'))->toBe($says)
-        ->and(str_contains(lookMain(lookGet('/san-pham')), 'Giá theo yêu cầu'))->toBe($says);
-})->with(['none', 'own', 'shared']);
+it('says the price is on request on a row exactly where that product\'s own page does', function (array $places, bool $first, bool $second): void {
+    lookPriceWords($places);
+    $says = fn (string $path): bool => str_contains(lookMain(lookGet($path)), 'Giá theo yêu cầu');
+
+    expect([$says('/khop'), $says('/chot')])->toBe([$first, $second])
+        ->and([$says('/truc-bac'), $says('/nhom-chot')])->toBe([$first, $second])
+        ->and(substr_count(lookMain(lookGet('/san-pham')), 'Giá theo yêu cầu'))->toBe((int) $first + (int) $second);
+})->with([
+    'one category has words of its own' => [['first' => 'words'], false, true],
+    'one category hides the website\'s words' => [['site' => 'words', 'first' => 'none'], true, false],
+    'a shared block' => [['site' => 'shared'], false, false],
+    'a shared block that is gone' => [['site' => 'gone'], true, true],
+    'a shared block in one category, a gone one in the other' => [['first' => 'shared', 'second' => 'gone'], false, true],
+]);
+
+it('reads the shared blocks of every category on the list together', function (): void {
+    $count = function (array $places): int {
+        StorefrontCards::reset();
+        lookPriceWords($places);
+        lookGet('/san-pham');
+
+        return countQueries(fn () => lookGet('/san-pham'));
+    };
+
+    expect($count(['first' => 'shared', 'second' => 'shared']))->toBe($count(['first' => 'shared']));
+});
 
 it('says what these lists show when read as markdown, each photo by its title', function (): void {
     lookSite();
