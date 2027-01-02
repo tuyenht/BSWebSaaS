@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Support;
 
+use App\Modules\Billing\Actions\SuspendSite;
 use App\Modules\Shared\Contracts\SitePlanHolder;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Support\SitesMadeToBePaid;
 use Illuminate\Support\Facades\DB;
 use stdClass;
@@ -66,7 +68,7 @@ final class PaidSitePlans implements SitePlanHolder
         return Cast::int(DB::scalar(
             'select count(*) from "sites" s where s.tenant_id = ? and s.deleted_at is null'
             .($exceptSiteId === null ? '' : ' and s.id <> ?')
-            .($openOnly ? " and s.status <> 'paused'" : '')
+            .($openOnly ? " and s.status <> 'paused' and not ".self::judgedOnOpening() : '')
             .' and not '.self::held('s', $openOnly ? self::OUTSIDE_TRIAL_GUARD : self::OUTSIDE_LIMIT),
             $exceptSiteId === null ? [$customerId] : [$customerId, $exceptSiteId],
         ));
@@ -88,6 +90,23 @@ final class PaidSitePlans implements SitePlanHolder
         $in = implode(', ', array_map(static fn (string $status): string => "'".$status."'", array_intersect($statuses, self::LIVE)));
 
         return "exists (select 1 from subscriptions x where x.site_id = {$site}.id and x.kind = 'plan' and x.status in ({$in}))";
+    }
+
+    /**
+     * Whether staff opening the website of the `sites` row named s ask the trial's rules first
+     * (TrialSiteGuard::judgeSuspended()), as SQL: it is suspended, on the free plan with no plan of its own paid
+     * for, and a plan of its own ended while it was suspended, or the suspension is not on record. Until it opens
+     * it takes no place among the customer's open trials, as a paused one takes none: two such websites would
+     * otherwise each keep the other closed.
+     *
+     * A plan counts as ended meanwhile from a minute before the suspension: what ended it and what suspended it
+     * are two transactions, each writing the moment it began, and one may have waited for the other.
+     */
+    public static function judgedOnOpening(): string
+    {
+        return "(s.status = 'suspended' and ".TrialRules::ON_FREE_PLAN.' and not '.self::held('s', self::PAID)
+            ." and exists (select 1 from subscriptions x where x.site_id = s.id and x.kind = 'plan' and x.status in ('cancelled', 'expired')"
+            ." and x.updated_at >= coalesce((select max(a.created_at) from audit_logs a where a.site_id = s.id and a.action = '".SuspendSite::SUSPENDED."') - interval '1 minute', '-infinity')))";
     }
 
     /**

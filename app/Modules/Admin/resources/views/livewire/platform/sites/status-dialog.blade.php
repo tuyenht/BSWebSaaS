@@ -43,7 +43,7 @@
                     {{ __($many ? 'admin.psites.st_suspend_body_n' : 'admin.psites.st_suspend_body') }}
                 @else
                     {{ __($onlyPaused ? 'admin.psites.reopen_body' : 'admin.psites.st_resume_body') }}
-                    @if ($paused){{ __('admin.psites.st_resume_body_paused') }}@endif
+                    @if ($byTrial){{ __('admin.psites.st_resume_body_trial') }}@endif
                 @endif
             </p>
             @if ($failure !== '')

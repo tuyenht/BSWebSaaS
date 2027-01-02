@@ -27,14 +27,17 @@ use Throwable;
  *
  * A website whose plan ended while it was suspended is back on the free plan, and nobody judged it then: opening
  * it, by open() or by undoing its suspension, asks TrialSiteGuard first. Refused, it stays suspended and nothing
- * is written. The customer's row is locked before the website's, as ResumeIdleSite does.
+ * is written. Allowed, it opens as a free trial, which may use the customer's trial up: open() answers Opened and
+ * names no record, so nothing offers to undo it. The customer's row is locked before the website's, as
+ * ResumeIdleSite does.
  *
  * open() also starts the website's idle days anew (sites.last_admin_seen_at = now, as ResumeIdleSite does): no
  * member can open the admin of a suspended website, so a free trial suspended for long would otherwise be
  * paused as idle the same night (PauseIdleTrialSites). PauseReason::visitBefore() takes that moment for no visit.
  *
- * Every change answers the ulid of its audit row, which undo() takes to reverse that change and no other; null
- * when nothing was changed, the refusal when the trial's rules kept it suspended. What fails after the commit is reported, and the change still counts as made.
+ * Every other change answers the ulid of its audit row, which undo() takes to reverse that change and no other;
+ * null when nothing was changed, the refusal when the trial's rules kept it suspended. What fails after the commit
+ * is reported, and the change still counts as made.
  */
 final readonly class SuspendSite
 {
@@ -56,20 +59,23 @@ final readonly class SuspendSite
     }
 
     /**
-     * Opens a suspended website again; the ulid of the record, null when it is not suspended, OverLimit, TrialUsed or
-     * Unchecked when it stays suspended by the trial's rules.
+     * Opens a suspended website again; the ulid of the record, null when it is not suspended, Opened when it opened
+     * by the trial's rules, OverLimit, TrialUsed or Unchecked when they keep it suspended.
      */
     public function open(int $siteId, User $staff, string $reason): string|ResumeOutcome|null
     {
         $meta = ['reason' => self::reason($reason)];
-        $refused = null;
-        $record = $this->change(function () use ($siteId, $staff, $meta, &$refused): ?string {
-            $refused = $this->refused($siteId);
+        $trial = null;
+        $record = $this->change(function () use ($siteId, $staff, $meta, &$trial): ?string {
+            $trial = $this->guard->judgeSuspended($siteId);
 
-            return $refused === null ? $this->toOpen($siteId, $staff, $meta, idleDaysAnew: true) : null;
+            return ResumeOutcome::refusedBy($trial) === null ? $this->toOpen($siteId, $staff, $meta, idleDaysAnew: true) : null;
         });
+        if ($record === null) {
+            return ResumeOutcome::refusedBy($trial);
+        }
 
-        return $record ?? $refused;
+        return $trial === null ? $record : ResumeOutcome::Opened;
     }
 
     /**
@@ -88,7 +94,7 @@ final readonly class SuspendSite
             if ($newest === null || $newest->ulid !== $record) {
                 return null;
             }
-            $refused = $newest->action === self::SUSPENDED ? $this->refused($siteId) : null;
+            $refused = $newest->action === self::SUSPENDED ? ResumeOutcome::refusedBy($this->guard->judgeSuspended($siteId)) : null;
             if ($refused !== null) {
                 return null;
             }
@@ -119,12 +125,6 @@ final readonly class SuspendSite
         $reason = $newest?->action === self::SUSPENDED ? Cast::string($newest->meta['reason'] ?? '') : '';
 
         return $reason === '' ? null : $reason;
-    }
-
-    /** What the trial's rules keep website $siteId suspended for, inside the caller's transaction; null when it may open. */
-    private function refused(int $siteId): ?ResumeOutcome
-    {
-        return ResumeOutcome::refusedBy($this->guard->judgeSuspended($siteId, self::newest($siteId, [self::SUSPENDED])?->created_at));
     }
 
     /** @param  array<string, mixed>  $meta */
@@ -180,7 +180,7 @@ final readonly class SuspendSite
     {
         return AuditLog::query()->where('site_id', $siteId)->whereIn('action', $actions)
             ->orderByDesc('created_at')->orderByDesc('id')
-            ->first(['ulid', 'action', 'meta', 'created_at']);
+            ->first(['ulid', 'action', 'meta']);
     }
 
     /** The reason as it goes on record: trimmed, in words, as long as the one a paused website is opened with. */

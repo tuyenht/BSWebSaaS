@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Sites\SitePermissions;
 use App\Modules\Billing\Actions\ResumeIdleSite;
 use App\Modules\Billing\Actions\SuspendSite;
 use App\Modules\Billing\Support\ResumeOutcome;
+use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
@@ -31,7 +32,8 @@ use Throwable;
  *    still in the status the dialog opened on is changed; the others are counted in the message.
  *  - Among websites to open, one paused as a free trial opens by the trial's rules (ResumeIdleSite), which may
  *    keep it paused. Alone it has its own dialog (ReopenDialog), which says why beforehand. A suspended one whose
- *    paid plan ended meanwhile is held to the same rules (SuspendSite), which may keep it suspended.
+ *    paid plan ended meanwhile is held to the same rules (SuspendSite), which may keep it suspended. The dialog
+ *    says so beforehand when one of its websites is such a one ($byTrial).
  *  - Those that failed stay in the dialog with the reason, for another try. At the end the message offers
  *    «Hoàn tác»: exactly the changes made here, each only while nothing changed the website since. None is
  *    offered once a trial was opened, which may have used the trial up.
@@ -56,6 +58,10 @@ class StatusDialog extends Component
     #[Locked]
     public array $sites = [];
 
+    /** Whether one of $sites, to open again, opens only by the trial's rules: paused, or its plan ended while suspended. */
+    #[Locked]
+    public bool $byTrial = false;
+
     /** The website's name when the dialog was opened for one alone; '' for several. */
     #[Locked]
     public string $name = '';
@@ -68,7 +74,7 @@ class StatusDialog extends Component
     #[Locked]
     public array $done = [];
 
-    /** How many paused trials were opened. */
+    /** How many websites were opened by the trial's rules. */
     #[Locked]
     public int $trials = 0;
 
@@ -153,6 +159,7 @@ class StatusDialog extends Component
 
             return;
         }
+        $this->byTrial = $this->opensByTrial();
         $this->isOpen = true;
     }
 
@@ -187,6 +194,7 @@ class StatusDialog extends Component
         }
 
         $this->sites = $failed;
+        $this->byTrial = $this->opensByTrial();
         $this->failure = 'failed';
         // the button that was pressed lost the focus while it worked: what went wrong takes it
         $this->js("document.getElementById('wn-status-fail')?.focus()");
@@ -275,6 +283,8 @@ class StatusDialog extends Component
         $record = $this->mode === self::SUSPEND ? $action->suspend($id, $staff, $this->reason) : $action->open($id, $staff, $this->reason);
         if ($record === null) {
             $this->changed++;
+        } elseif ($record === ResumeOutcome::Opened) {
+            $this->trials++;
         } elseif ($record instanceof ResumeOutcome) {
             $this->kept++;
             $this->blocked = $record === ResumeOutcome::Unchecked ? 'unchecked' : 'refused';
@@ -309,6 +319,17 @@ class StatusDialog extends Component
             ResumeOutcome::AlreadyOpen, ResumeOutcome::NotPaused => $this->changed++,
             default => $this->kept++,
         };
+    }
+
+    /** $byTrial of the websites in $sites. */
+    private function opensByTrial(): bool
+    {
+        if ($this->mode !== self::RESUME) {
+            return false;
+        }
+
+        return in_array('paused', array_column($this->sites, 'status'), true)
+            || app(TrialSiteGuard::class)->judgesAny(array_values(array_map(Cast::int(...), Site::query()->whereIn('ulid', array_column($this->sites, 'ulid'))->pluck('id')->all())));
     }
 
     /** A live website's number, named by its ulid; null when it is gone. */

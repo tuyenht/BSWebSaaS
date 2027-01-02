@@ -13,7 +13,6 @@ use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Support\SitesMadeToBePaid;
 use Closure;
-use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use LogicException;
@@ -37,8 +36,8 @@ use stdClass;
  *     plan (TrialRules::ON_FREE_PLAN) and pays for no plan of its own (PaidSitePlans::PAID; a first plan
  *     waiting for its payment pays for nothing, so a paused website holding one is judged too); anything
  *     else is not judged (null): a paid plan, a website staff suspended, until they open it again;
- *  3. the limit: the customer's other websites still open and not paid up (SiteLimit, less the paused
- *     ones, in one query; one waiting for a payment or past due takes a place) must leave room under
+ *  3. the limit: the customer's other websites still open and not paid up (SiteLimit, less the paused ones
+ *     and the suspended ones that are judged themselves before they open, in one query; one waiting for a payment or past due takes a place) must leave room under
  *     `sites.max` (over_limit otherwise);
  *  4. the claim of the owner's email (TrialClaims), recorded in the same transaction: a verified claim made
  *     for a website of this customer lets it go on (held: the limit above holds its websites); any other
@@ -61,7 +60,8 @@ use stdClass;
  * so no lock is taken after the customer's.
  * Such a website is refused (claimed) while another website of the customer is open on the free plan, also later: once
  * it was paid for and is back on the free plan, and, paid for or not, whenever its owner signs in to it paused; one
- * staff suspended counts as open there, as it does for the limit, since they may open it at any time; the
+ * staff suspended counts as open there, as it does for the limit, since they may open it at any time, unless its
+ * plan ended meanwhile, so that it is judged itself before it opens (PaidSitePlans::judgedOnOpening()); the
  * limit is asked first then, as its answer names what is in the way. Every other website that falls back or is
  * signed in to is judged by the limit and the claim alone.
  *
@@ -195,26 +195,34 @@ final readonly class TrialSiteGuard
     }
 
     /**
-     * Judges website $siteId that staff are about to open again after a suspension begun at $suspendedAt (null:
-     * not on record). fallBack() judges no suspended website, so one whose plan ended meanwhile is judged here,
+     * Judges website $siteId that staff are about to open again after a suspension. fallBack() judges no
+     * suspended website, so one whose plan ended meanwhile (PaidSitePlans::judgedOnOpening()) is judged here,
      * before it opens; every other one opens as it was (null). The customer's row is locked first, whatever the
-     * answer. A plan counts as ended meanwhile from an hour before the suspension: its moment is the start of a
-     * transaction that may have waited for it, and a website judged once more gets the same answer.
+     * answer.
      *
      * @return array{trial: string, claim: string|null}|null null: no trial to judge
      */
-    public function judgeSuspended(int $siteId, ?DateTimeInterface $suspendedAt): ?array
+    public function judgeSuspended(int $siteId): ?array
     {
         if ($this->lockCustomer($siteId) === null) {
             return null;
         }
-        $ended = DB::scalar(
-            "select exists (select 1 from subscriptions x where x.site_id = ? and x.kind = 'plan' and x.status in ('cancelled', 'expired')"
-            .($suspendedAt === null ? '' : " and x.updated_at >= ?::timestamptz - interval '1 hour'").')',
-            $suspendedAt === null ? [$siteId] : [$siteId, $suspendedAt->format('Y-m-d H:i:s.uP')],
-        );
 
-        return $ended === true ? $this->judge($siteId, 'suspended') : null;
+        return $this->judgesAny([$siteId]) ? $this->judge($siteId, 'suspended') : null;
+    }
+
+    /**
+     * Whether opening any of the websites $siteIds after a suspension asks the trial's rules first (judgeSuspended()).
+     * Read only, in one query: for a page that says so beforehand.
+     *
+     * @param  list<int>  $siteIds
+     */
+    public function judgesAny(array $siteIds): bool
+    {
+        return $siteIds !== [] && (bool) DB::scalar(
+            'select exists (select 1 from sites s where s.id in ('.implode(', ', array_fill(0, count($siteIds), '?')).') and s.deleted_at is null and '.PaidSitePlans::judgedOnOpening().')',
+            $siteIds,
+        );
     }
 
     /**
@@ -242,18 +250,19 @@ final readonly class TrialSiteGuard
     /**
      * Whether the customer has no room under `sites.max` for website $siteId to be open: the one rule for
      * where a website lands (fallBack()) and whether it may be a trial (judge()). Its other websites still
-     * open and not paid up take the places; a paused one takes none.
+     * open and not paid up take the places; a paused one takes none, nor one suspended that is judged itself
+     * before it opens (PaidSitePlans::judgedOnOpening()).
      */
     private function pastLimit(int $customerId, int $siteId): bool
     {
         return $this->limit->counted($customerId, $siteId, openOnly: true) >= $this->limit->max($customerId);
     }
 
-    /** Whether the customer has another website, not in the trash ($openOnly: open, or suspended by staff), that is on the free plan and not paid up. */
+    /** Whether the customer has another website, not in the trash ($openOnly: open, or suspended by staff and opening without a judgement), that is on the free plan and not paid up. */
     private function hasOtherTrial(int $customerId, ?int $exceptSiteId, bool $openOnly = false): bool
     {
         return (bool) DB::scalar(
-            'select exists (select 1 from sites s where s.tenant_id = ? and s.deleted_at is null'.($exceptSiteId === null ? '' : ' and s.id <> ?').($openOnly ? " and s.status in ('active', 'suspended')" : '')
+            'select exists (select 1 from sites s where s.tenant_id = ? and s.deleted_at is null'.($exceptSiteId === null ? '' : ' and s.id <> ?').($openOnly ? " and s.status in ('active', 'suspended') and not ".PaidSitePlans::judgedOnOpening() : '')
             .' and '.TrialRules::ON_FREE_PLAN.' and not '.PaidSitePlans::held('s', PaidSitePlans::OUTSIDE_TRIAL_GUARD).')',
             $exceptSiteId === null ? [$customerId] : [$customerId, $exceptSiteId],
         );

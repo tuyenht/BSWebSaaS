@@ -8,7 +8,7 @@ use LogicException;
 
 /**
  * How an attempt to open a paused website again ended (ResumeIdleSite::attempt()). Opening a suspended one is
- * refused by the same three answers (SuspendSite::open()).
+ * refused by the same three answers, and Opened says that it opened by the trial's rules (SuspendSite::open()).
  */
 enum ResumeOutcome
 {
