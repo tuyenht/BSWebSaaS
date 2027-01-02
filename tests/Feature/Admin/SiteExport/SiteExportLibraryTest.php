@@ -595,6 +595,23 @@ it('offers the content though the one picture of the library is silent, and no l
     }
 })->with([[SiteExport::SITE, SiteExport::READY], [SiteExport::MEDIA, SiteExport::FAILED]]);
 
+it('offers no library without a picture either when a slow one fills the first file and the store lost the rest', function (): void {
+    selLimits($this->folder, ['lateSeconds' => 1, 'pictureSeconds' => 1]);
+    selPicture('cham-1.png');
+    selPicture('mat-1.png', stored: false);
+    selStore(function (string $key, FilesystemAdapter $real) {
+        if (str_contains($key, 'cham')) {
+            usleep(1_050_000);
+        }
+
+        return str_contains($key, 'mat') ? null : $real->readStream($key);
+    }, false);
+    selPress(selMember());
+    selWork();
+
+    expect(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('reading')->and(Storage::disk('exports')->allFiles())->toBe([]);
+});
+
 it('tells the real store how long a picture may take, and leaves one that took longer to the next file', function (): void {
     selLimits($this->folder, ['lateSeconds' => 1]);
     selPicture('mot-1.png', 5);
