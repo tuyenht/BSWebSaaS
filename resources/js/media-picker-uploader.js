@@ -43,6 +43,10 @@ export function createPickerUploader(el) {
         shrinkOff[shrinking() ? 'add' : 'delete'](host);
         showSwitch();
     });
+    if (switchEl) {
+        switchEl.disabled = false; // drawn shut: a press before this code is in would be lost
+        switchEl.removeAttribute('aria-disabled');
+    }
     showSwitch();
 
     // A picture that is to be made smaller has no limit here: what stays over the server's is refused

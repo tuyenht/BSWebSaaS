@@ -341,7 +341,7 @@ globalThis.XMLHttpRequest = window.XMLHttpRequest = class extends window.EventTa
 };
 
 function picker(disk = 'r2', around = '') {
-    document.body.innerHTML = `<div id="p"><div data-drop></div><div data-rz-hint="on"></div><div data-rz-hint="off" hidden></div><input data-input><button data-rz role="switch" aria-checked="true"></button><div data-up-head><span data-up-summary></span><button data-up-clear></button></div><div data-progress></div></div>`;
+    document.body.innerHTML = `<div id="p"><div data-drop></div><div data-rz-hint="on"></div><div data-rz-hint="off" hidden></div><input data-input><button data-rz role="switch" aria-checked="true" disabled aria-disabled="true"></button><div data-up-head><span data-up-summary></span><button data-up-clear></button></div><div data-progress></div></div>`;
     const el = document.getElementById('p');
     if (around) {
         const dialog = document.createElement('div');
@@ -719,6 +719,20 @@ test('a picture that follows goes to the folder open when it was picked', async 
         calls.held['/register'][1]();
         await until(() => net.registered.length === 4);
         assert.equal(net.registered[3].folder, null);
+
+        await until(() => p.row().dataset.st === 'done');
+        panel.dataset.uploadFolder = ''; // the library with no folder open
+        calls.on['/register'] = true;
+        toggle(p);
+        p.drop(a);
+        await until(() => calls.held['/register'].length === 3);
+        toggle(p);
+        p.drop(a);
+        panel.dataset.uploadFolder = 'hai';
+        calls.on['/register'] = false;
+        calls.held['/register'][2]();
+        await until(() => net.registered.length === 6);
+        assert.equal(net.registered[5].folder || null, null);
     } finally {
         calls.restore();
         p.up.destroy();
