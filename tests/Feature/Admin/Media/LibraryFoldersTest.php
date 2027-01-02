@@ -795,6 +795,8 @@ it('takes dropped files to the device pane, and offers the drop cover only while
     app(Tenancy::class)->enter(1, function () use ($admin, $viewer): void {
         $page = Livewire::actingAs($admin)->test(Library::class)->call('setFolder', 'cong-trinh')
             ->assertSeeHtml('data-drop-ok="true"')
+            // the shared hand-over, which lets the files go when the upload does not open (tests/js/media-picker-camera.test.mjs)
+            ->assertSee("window.bsOpenPickerFiles(this.\$wire, e.dataTransfer?.files, () => this.\$wire.openUpload('device'))", false)
             ->assertSeeHtml('data-drop-cover')
             ->assertSeeHtml(e(__('media.lib.drop_to_folder', ['name' => 'Công trình'])));
         $page->call('openUpload', 'device')

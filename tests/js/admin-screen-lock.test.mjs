@@ -1057,7 +1057,7 @@ test('a refusal of a locked session does not count as activity', () => {
     let seen = 0;
     const count = () => (seen += 1);
     document.addEventListener('bs-session-activity', count);
-    const guard = sessionGuard({ ping: '/ping', lifetime: 600, words: {} });
+    const guard = Object.assign(sessionGuard({ ping: '/ping', lifetime: 600, words: {} }), { $watch() {} });
     guard.init();
     seen = 0;
     window.bsSessionTouch({ status: 423 });

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Signup\Http\Middleware\GuardSignupHost;
 use App\Modules\Storefront\Support\PageCsp;
 use App\Modules\Tenancy\Context\ResolvedHost;
@@ -69,7 +70,13 @@ final readonly class AddSecurityHeaders
         if ($response->headers->get('Referrer-Policy') !== 'no-referrer') {
             $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
         }
-        $response->headers->set('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+        // The camera is for a website's admin alone («Chụp ảnh» in the library and the picture picker), for a
+        // person signed in there, and for its own pages only: never for another site's page it frames, its
+        // preview of a storefront page, its sign-in, the storefront, the console or the sign-up host.
+        // A second layer: a file the web server sends itself carries no policy and not every browser reads the
+        // header, so what decides is the permission each member gives in their own browser.
+        $camera = $this->isSiteAdmin($request) ? '(self)' : '()';
+        $response->headers->set('Permissions-Policy', 'geolocation=(), microphone=(), camera='.$camera);
 
         // ── Content-Security-Policy: storefront plane only ───────────────────
         // A page that printed the website's extra embed code (only for a visitor with no session, on
@@ -155,14 +162,35 @@ final readonly class AddSecurityHeaders
      */
     private function isStorefrontPlane(Request $request): bool
     {
-        $rawHost = config('tenancy.platform_host');
-        if ($request->getHost() === (is_string($rawHost) ? $rawHost : '')) {
-            return false;
-        }
+        return ! $this->isConsole($request) && ! $this->isUnderAdminPrefix($request);
+    }
 
+    /**
+     * A screen of a website's admin, drawn for a signed-in person. The browser takes the policy from the
+     * page it loads, and the screens opened from there come without another; every way through the sign-in
+     * loads a page anew, so the sign-in itself needs none. Reads who the request already found signed in: no query.
+     */
+    private function isSiteAdmin(Request $request): bool
+    {
+        return Auth::guard()->hasUser()
+            && ! $this->isConsole($request)
+            && ! SignupHost::matches($request)
+            && $this->isUnderAdminPrefix($request)
+            && ! PreviewMode::on();
+    }
+
+    private function isConsole(Request $request): bool
+    {
+        $rawHost = config('tenancy.platform_host');
+
+        return $request->getHost() === (is_string($rawHost) ? $rawHost : '');
+    }
+
+    private function isUnderAdminPrefix(Request $request): bool
+    {
         $rawPrefix = config('admin.prefix', 'admin');
         $adminPrefix = trim(is_string($rawPrefix) ? $rawPrefix : 'admin', '/');
 
-        return ! $request->is($adminPrefix, $adminPrefix.'/*');
+        return $request->is($adminPrefix, $adminPrefix.'/*');
     }
 }

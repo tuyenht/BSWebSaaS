@@ -7,12 +7,22 @@ import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 
 // app.js pulls every admin part in; here only the camera module is real, the others are nothing
+const loaded = new SharedArrayBuffer(1); // read by the loader, which runs beside the tests: 1 = the panes' code is not served
+const notServed = new Uint8Array(loaded);
 register(
     'data:text/javascript,' +
-        encodeURIComponent(`export async function resolve(spec, ctx, next) {
+        encodeURIComponent(`let notServed;
+        export function initialize(loaded) { notServed = new Uint8Array(loaded); }
+        export async function resolve(spec, ctx, next) {
+            if (ctx.parentURL?.endsWith('/resources/js/app.js') && spec === './media-picker-camera.js' && notServed[0]) throw new Error('not served');
+            if (ctx.parentURL?.endsWith('/resources/js/app.js') && spec === './media-picker-uploader.js') {
+                if (notServed[0]) throw new Error('not served');
+                return { url: 'data:text/javascript,export const createPickerUploader = (el) => globalThis.uploader(el);', shortCircuit: true };
+            }
             return ctx.parentURL?.endsWith('/resources/js/app.js') && spec !== './media-picker-camera.js'
                 ? { url: 'data:text/javascript,', shortCircuit: true } : next(spec, ctx);
         }`),
+    { data: loaded },
 );
 
 const blade = readFileSync(new URL('../../app/Modules/Admin/resources/views/partials/media-picker-camera-pane.blade.php', import.meta.url), 'utf8')
@@ -269,16 +279,100 @@ test('a camera held by another app has its own words; «Thử lại» opens it o
     other.cam.destroy();
 });
 
+test('the keyboard is on the shutter after the locked screen, unless it already has a place', async () => {
+    const { at, cam } = setup();
+    const cover = async (on) => { document.documentElement.toggleAttribute('data-bs-covered', on); await tick(); };
+    await tick();
+    const other = document.body.appendChild(document.createElement('input'));
+    at('switch').focus();
+    await cover(true);
+    other.focus(); // the locked screen takes it, and cannot give it back to a button that is off
+    other.blur();
+    await cover(false);
+    assert.ok(document.activeElement === at('shoot'));
+
+    await cover(true);
+    other.focus();
+    await cover(false);
+    assert.ok(document.activeElement === other);
+    cam.destroy();
+});
+
+test('the camera is off while the locked screen covers the page and comes back with it', async () => {
+    const { d, press, state, cam } = setup();
+    const cover = async (on) => { document.documentElement.toggleAttribute('data-bs-covered', on); await tick(); };
+    await tick();
+    assert.equal(d.live(), 1);
+    await cover(true);
+    assert.equal(d.live(), 0);
+    await cover(false);
+    assert.equal(d.live(), 1);
+    assert.equal(d.tracks.length, 2);
+
+    press('shoot'); // a photo waiting to be used: nothing to turn off, and nothing to open afterwards
+    await cover(true);
+    await cover(false);
+    assert.equal(state(), 'shot');
+    assert.equal(d.live(), 0);
+
+    await cover(true);
+    press('retake'); // asked for under the cover: waits for the page
+    await tick();
+    assert.equal(d.live(), 0);
+    await cover(false);
+    assert.equal(d.live(), 1);
+    cam.destroy();
+    const asked = d.tracks.length;
+    await cover(true);
+    await cover(false);
+    assert.equal(d.live(), 0);
+    assert.equal(d.tracks.length, asked); // not even asked for again
+});
+
+test('the camera is off in a tab nobody looks at and behind the «session ended» dialog, and comes back after', async () => {
+    const { d, state, cam } = setup();
+    const ended = async (on) => { document.documentElement.toggleAttribute('data-bs-session-ended', on); await tick(); };
+    const hidden = async (on) => {
+        Object.defineProperty(document, 'hidden', { value: on, configurable: true });
+        document.dispatchEvent(new window.Event('visibilitychange'));
+        await tick();
+    };
+    await tick();
+    for (const away of [hidden, ended]) {
+        assert.equal(d.live(), 1);
+        await away(true);
+        assert.equal(d.live(), 0);
+        await away(false);
+        assert.equal(d.live(), 1);
+        assert.equal(state(), 'live');
+    }
+
+    await hidden(true); // both at once: the camera waits for the last of them
+    await ended(true);
+    await hidden(false);
+    assert.equal(d.live(), 0);
+    await ended(false);
+    assert.equal(d.live(), 1);
+
+    cam.destroy();
+    const asked = d.tracks.length;
+    await hidden(true);
+    await hidden(false);
+    assert.equal(d.live(), 0);
+    assert.equal(d.tracks.length, asked); // not even asked for again
+});
+
 // ── the island in app.js ──────────────────────────────────────────────────────
 
 /** The island as Alpine runs it inside the picker: `shut` comes from the picker root and is watched. */
 function island(openPickerSource = async () => {}) {
     const p = pane();
+    p.el.parentElement.setAttribute('data-picker-root', '');
     const watchers = [];
     let shut = false;
     const self = parts.pickerCamera();
     self.$el = p.el;
-    self.$wire = { openPickerSource };
+    self.$wire = { openPickerSource, $el: document.body };
     self.$watch = (key, fn) => { assert.equal(key, 'shut'); watchers.push(fn); };
     Object.defineProperty(self, 'shut', { get: () => shut, set: (v) => { shut = v; watchers.forEach((fn) => fn(v)); } });
 
@@ -294,6 +388,21 @@ test('closing the picker turns the camera off', async () => {
     self.shut = true;
     assert.equal(d.live(), 0);
     self.destroy();
+});
+
+test('the library page has no picker around the pane: the camera opens there, and goes off when the pane leaves', async () => {
+    const d = device();
+    const p = pane();
+    document.body.removeAttribute('data-picker-root');
+    const self = parts.pickerCamera();
+    self.$el = p.el;
+    self.$watch = (key) => assert.fail(`nothing on this page has «${key}» to watch`);
+    await self.init();
+    await tick();
+    assert.equal(p.state(), 'live');
+    assert.equal(d.live(), 1);
+    self.destroy();
+    assert.equal(d.live(), 0);
 });
 
 test('leaving the page turns the camera off', async () => {
@@ -321,44 +430,275 @@ test('a picker closed, or a page left, while the camera module is loading never 
     }
 });
 
-test('«Dùng ảnh này» adds the photo to files still waiting; when the uploader does not open only that photo leaves', async () => {
+// ── files handed to the uploader ──────────────────────────────────────────────
+const jpg = (name) => new File(['x'], name, { type: 'image/jpeg' });
+
+/**
+ * A page with its picker, as the server draws it. `took`: what each uploader was given, by its name. `call` waits for
+ * `answers[i](draw)`: the i-th request is answered, its pane drawn by `draw`, and what waits for it has run.
+ */
+function page() {
+    const took = [];
+    const answers = [];
+    globalThis.uploader = (el) => {
+        el.made = true;
+
+        return { addFiles: (files) => { if (files.length) took.push([el.id, ...files.map((f) => f.name)]); }, destroy() {} };
+    };
+    const shut = new WeakSet(); // pickers closed: hidden at once, taken off the page by a later answer
+    const rootOf = (el) => el.closest('[data-picker-root]');
+    window.Alpine.$data = (el) => ({ shut: shut.has(rootOf(el)) });
+    document.body.replaceChildren();
+    const el = document.body.appendChild(document.createElement('div'));
+    const call = () => new Promise((res, rej) => {
+        answers.push(Object.assign(async (draw = () => {}) => { draw(); res(); await tick(); }, { refuse: async () => { rej(new Error('offline')); await tick(); } }));
+    });
+    const wire = { $el: el, openPickerSource: call };
+    /** A picker open on its source screen, in place of the one before. */
+    const picker = () => {
+        el.innerHTML = '<div data-picker-root><p></p></div>';
+        const root = el.firstChild;
+        const quick = Object.assign(parts.pickerQuickUpload(), { $wire: wire, $el: root.firstChild });
+
+        const hand = (files) => quick.onDrop({ dataTransfer: { files } });
+
+        return { root, hand, drop: (...files) => hand(files), close: () => shut.add(root) };
+    };
+    /** The uploader's pane comes onto the page; `loaded`: its code is in. */
+    const draw = (id, into = el) => {
+        into.innerHTML = `<div id="${id}" data-picker-uploader data-unloaded="Tải lại trang"><button>Chọn tệp</button></div>`;
+        const pane = Object.assign(parts.pickerUploader(), { $el: into.firstChild });
+        Object.defineProperty(pane, 'shut', { get: () => shut.has(rootOf(pane.$el)) });
+
+        return { pane, loaded: pane.init() };
+    };
+
+    return { el, wire, took, answers, call, picker, draw, drop: (...files) => window.bsOpenPickerFiles(wire, files, call) };
+}
+
+test('«Dùng ảnh này» gives the photo to the uploader drawn in its picker; without one the photo stays to be used again', async () => {
     device();
-    let open;
-    const asked = [];
-    const { self, press, state } = island((source) => { asked.push(source); return new Promise((res, rej) => { open = { res, rej }; }); });
+    const at = page();
+    const { self, press, state, el } = island(at.call);
+    self.$wire.$el = document.createElement('div'); // the uploader counts where the photo was taken: in this picker
     await self.init();
     await tick();
-    const other = new File(['x'], 'khac.jpg', { type: 'image/jpeg' });
-    window.__pendingPickerFiles = [other];
     press('shoot');
     press('use');
-    assert.deepEqual(asked, ['device']);
-    assert.equal(window.__pendingPickerFiles.length, 2);
-    assert.equal(window.__pendingPickerFiles[0], other);
-    open.rej(new Error('offline'));
-    await tick();
-    assert.deepEqual(window.__pendingPickerFiles, [other]);
+    await at.answers[0].refuse();
     assert.equal(state(), 'shot');
-
-    window.__pendingPickerFiles = null;
     press('use');
-    open.rej(new Error('offline'));
-    await tick();
-    assert.equal(window.__pendingPickerFiles, null);
+    await at.answers[1](); // the storage is full: no uploader is drawn
+    assert.equal(state(), 'shot');
+    press('use');
+    const root = el.parentElement;
+    let drawn;
+    await at.answers[2](() => { drawn = at.draw('tai-len', root); });
+    await drawn.loaded;
+    assert.equal(at.took.length, 1);
+    assert.match(at.took[0].join(), /^tai-len,[^,]+\.jpg$/);
     self.destroy();
+    document.body.removeAttribute('data-picker-root');
 });
 
-test('a drop whose uploader does not open takes back only its own files', async () => {
-    const other = new File(['x'], 'khac.jpg', { type: 'image/jpeg' });
-    const dropped = new File(['y'], 'tha.jpg', { type: 'image/jpeg' });
-    const self = parts.pickerQuickUpload();
-    let fail;
-    self.$wire = { openPickerSource: () => new Promise((_, rej) => { fail = rej; }) };
-    self.onDrop({ dataTransfer: { files: [dropped] } });
-    assert.deepEqual(window.__pendingPickerFiles, [dropped]);
-    window.bsStagePickerFiles([other], 'image/', true);
-    fail(new Error('offline'));
-    await tick();
-    assert.deepEqual(window.__pendingPickerFiles, [other]);
-    window.__pendingPickerFiles = null;
+test('files dropped on the source screen or on the page go to the uploader their call draws, each file once', async () => {
+    const at = page();
+    const p = at.picker();
+    const list = [jpg('a.jpg'), jpg('b.jpg')];
+    p.hand(list);
+    list.length = 0; // the drop's own list is emptied once the event is over
+    let one;
+    await at.answers[0](() => { one = at.draw('one', p.root); });
+    await one.loaded;
+    assert.deepEqual(at.took, [['one', 'a.jpg', 'b.jpg']]);
+
+    const text = new File(['y'], 'ghi.txt', { type: 'text/plain' });
+    const dropped = Object.assign(Object.create(window.FileList.prototype, { length: { value: 2, writable: true } }), { 0: jpg('c.jpg'), 1: text });
+    const opens = window.bsOpenPickerFiles(at.wire, dropped, at.call, 'image/');
+    dropped.length = 0;
+    let two;
+    await at.answers[1](() => { two = at.draw('two'); });
+    await two.loaded;
+    assert.deepEqual([await opens, at.took.slice(1)], [true, [['two', 'c.jpg']]]);
+    assert.equal(await window.bsOpenPickerFiles(at.wire, [text], at.call, 'image/'), false); // no picture: nothing opens
+    assert.equal(at.answers.length, 2);
+});
+
+test('a second drop joins the call on its way; one of another picker, of the page, or after the answer has its own', async () => {
+    const at = page();
+    const both = [at.drop(jpg('a.jpg')), at.drop(jpg('b.jpg'))];
+    assert.equal(at.answers.length, 1); // a second call would draw the uploader anew
+    let one;
+    await at.answers[0](() => { one = at.draw('one'); });
+    await one.loaded;
+    assert.deepEqual([await Promise.all(both), at.took.flat().filter((n) => n !== 'one')], [[true, true], ['a.jpg', 'b.jpg']]);
+
+    at.drop(jpg('c.jpg'));
+    assert.equal(at.answers.length, 2);
+    at.picker().drop(jpg('d.jpg'));
+    assert.equal(at.answers.length, 3);
+    at.picker().drop(jpg('e.jpg'));
+    assert.equal(at.answers.length, 4);
+    at.drop(jpg('f.jpg'));
+    assert.equal(at.answers.length, 5);
+    const root = at.el.firstChild;
+    await at.answers[1](); // an older answer does not end the newest call
+    at.drop(jpg('g.jpg'));
+    assert.equal(at.answers.length, 5);
+    assert.equal(root.isConnected, true);
+    document.dispatchEvent(new window.Event('livewire:navigating'));
+    at.drop(jpg('h.jpg'));
+    assert.equal(at.answers.length, 6); // the next page asks for itself
+    await at.answers[5]();
+    // the library page: the panel's own source screen has no picker around it, and is still not the page's call
+    at.drop(jpg('i.jpg'));
+    const quick = Object.assign(parts.pickerQuickUpload(), { $wire: at.wire, $el: at.el });
+    quick.stage([jpg('k.jpg')]);
+    assert.equal(at.answers.length, 8);
+});
+
+test('files given to an uploader that is open already go up in it', async () => {
+    const at = page();
+    at.drop(jpg('a.jpg'));
+    const one = at.draw('one'); // drawn by another answer meanwhile
+    await one.loaded;
+    await at.answers[0]();
+    assert.deepEqual(at.took, [['one', 'a.jpg']]);
+});
+
+test('a picker that was closed or left takes its files with it: the next uploader sends only its own', async () => {
+    const ways = {
+        'closed before the answer, which comes with the next picker’s': async (at, p) => {
+            p.close();
+            const opens = at.drop(jpg('b.jpg'));
+            let two;
+            at.answers[0](() => { two = at.draw('two', at.picker().root); });
+            await at.answers[1]();
+            await two.loaded;
+
+            return opens;
+        },
+        'closed before the answer': async (at, p) => {
+            p.close();
+            const opens = at.drop(jpg('b.jpg'));
+            const one = at.draw('one', p.root);
+            await at.answers[0]();
+            await one.loaded;
+            let two;
+            await at.answers[1](() => { two = at.draw('two', at.picker().root); });
+            await two.loaded;
+
+            return opens;
+        },
+        'closed while the uploader’s code loads': async (at, p) => {
+            const one = at.draw('one', p.root);
+            at.answers[0]();
+            await Promise.resolve();
+            p.close();
+            const opens = at.drop(jpg('b.jpg'));
+            let two;
+            at.answers[1](() => { two = at.draw('two', at.picker().root); });
+            await Promise.all([one.loaded, two.loaded]);
+            await tick();
+
+            return opens;
+        },
+        'closed while the code loads, which is in before the next picker': async (at, p) => {
+            const one = at.draw('one', p.root);
+            at.answers[0]();
+            await Promise.resolve();
+            p.close();
+            await one.loaded;
+            const opens = at.drop(jpg('b.jpg'));
+            let two;
+            await at.answers[1](() => { two = at.draw('two', at.picker().root); });
+            await two.loaded;
+
+            return opens;
+        },
+        'back to the sources while the code loads': async (at, p) => {
+            const one = at.draw('one', p.root);
+            at.answers[0]();
+            await Promise.resolve();
+            p.root.innerHTML = '<p></p>';
+            one.pane.destroy();
+            p.drop(jpg('b.jpg'));
+            let two;
+            at.answers[1](() => { two = at.draw('two', p.root); });
+            await Promise.all([one.loaded, two.loaded]);
+            await tick();
+
+            return true;
+        },
+        'the code does not load': async (at, p) => {
+            notServed[0] = 1;
+            const one = at.draw('one', p.root);
+            at.answers[0]();
+            await assert.rejects(one.loaded);
+            notServed[0] = 0;
+            assert.equal(one.pane.$el.innerHTML, '<p class="m-0 text-body text-text" role="alert">Tải lại trang</p>');
+            p.close();
+            const opens = at.drop(jpg('b.jpg'));
+            let two;
+            await at.answers[1](() => { two = at.draw('two', at.picker().root); });
+            await two.loaded;
+
+            return opens;
+        },
+    };
+    for (const [way, go] of Object.entries(ways)) {
+        const at = page();
+        const p = at.picker();
+        p.drop(jpg('a.jpg'));
+        assert.equal(await go(at, p), true, way);
+        assert.deepEqual(at.took, [['two', 'b.jpg']], way);
+        assert.ok(!document.getElementById('one')?.made, way);
+    }
+});
+
+test('no uploader for the page’s files: nothing is sent, now or by the next one', async () => {
+    const at = page();
+    const ends = [() => at.answers.at(-1)(), () => at.answers.at(-1).refuse(), () => { at.el.remove(); return at.answers.at(-1)(() => at.draw('late')); }];
+    for (const end of ends) {
+        const opens = at.drop(jpg('a.jpg'));
+        await end();
+        assert.equal(await opens, false);
+    }
+    // the cover may not be changed: the picker closed before is still on the page
+    document.body.append(at.el);
+    const p = at.picker();
+    at.draw('old', p.root);
+    p.close();
+    const opens = at.drop(jpg('a.jpg'));
+    await at.answers.at(-1)();
+    assert.equal(await opens, false);
+    const next = at.draw('next', at.picker().root);
+    await next.loaded;
+    assert.deepEqual(at.took, []);
+});
+
+test('the files of one picker never reach the picker of another part of the page', async () => {
+    const at = page();
+    const other = document.body.insertBefore(document.createElement('div'), at.el);
+    const theirs = at.draw('theirs', other);
+    await theirs.loaded;
+    const p = at.picker();
+    p.drop(jpg('a.jpg'));
+    const opens = at.drop(jpg('b.jpg'));
+    await at.answers[0]();
+    await at.answers[1]();
+    assert.deepEqual([await opens, at.took], [false, []]);
+});
+
+test('a camera whose code does not load says so in place of its buttons', async () => {
+    const d = device();
+    const { self, el } = island();
+    el.dataset.unloaded = 'Tải lại trang';
+    notServed[0] = 1;
+    await assert.rejects(self.init());
+    notServed[0] = 0;
+    assert.equal(el.innerHTML, '<p class="m-0 text-body text-text" role="alert">Tải lại trang</p>');
+    assert.equal(d.tracks.length, 0);
+    self.destroy();
+    document.body.removeAttribute('data-picker-root');
 });

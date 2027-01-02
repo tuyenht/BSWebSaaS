@@ -283,6 +283,10 @@ export function sessionGuard(cfg) {
         init() {
             signedIn = Boolean(cfg.ping);
             this.lastAt = markActivity();
+            // for what must not go on behind the «session ended» dialog (the picker's camera)
+            const mark = (on) => document.documentElement.toggleAttribute('data-bs-session-ended', on);
+            this.$watch('ended', mark);
+            this._off.push(() => mark(false));
 
             const onActivity = (event) => this.seen(event.detail?.at ?? Date.now());
             const onStorage = (event) => {

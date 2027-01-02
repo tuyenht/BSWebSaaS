@@ -54,10 +54,8 @@ it('offers the drop on the empty box to a member who may add files, and opens th
 
         expect($html)->toContain('Kéo thả ảnh vào đây hoặc bấm để chọn')
             ->toContain('x-on:drop.prevent=')
-            ->toContain('$wire.dropCover()')
-            ->toContain("if (window.bsStagePickerFiles(\$event.dataTransfer?.files, 'image/'))")
-            // a refusal or a failed call lets the kept files go
-            ->toContain('$wire.dropCover().then((ok) => ok || (window.__pendingPickerFiles = null), () => (window.__pendingPickerFiles = null))');
+            // pictures only; an upload that does not open lets the kept files go (tests/js/media-picker-camera.test.mjs)
+            ->toContain("window.bsOpenPickerFiles(\$wire, \$event.dataTransfer?.files, () => \$wire.dropCover(), 'image/')");
 
         $c->call('dropCover')
             ->assertReturned(true)
