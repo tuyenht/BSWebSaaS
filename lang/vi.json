@@ -12658,7 +12658,7 @@
     "admin.psites.st_resume_none": "Không mở lại website nào.",
     "admin.psites.st_resume_not_suspended": "“:name” không còn tạm ngưng nữa.",
     "admin.psites.st_left_changed": "Giữ nguyên :n website vì trạng thái đã khác trước.",
-    "admin.psites.st_left_trial": "Còn :n website vẫn chưa mở vì chưa có gói trả phí và chưa mở được bằng lượt dùng thử. Bấm «Mở lại» ở từng website để xem lý do.",
+    "admin.psites.st_left_trial": "Còn :n website vẫn đang tạm ngưng vì chưa có gói trả phí và chưa mở được bằng lượt dùng thử.",
     "admin.psites.st_left_paused": "Còn :n website vẫn chưa mở vì chưa có gói trả phí và chưa mở được bằng lượt dùng thử, đang ở trạng thái tạm dừng. Bấm «Mở lại» ở từng website để xem lý do.",
     "admin.psites.st_left_paused_names": "Chưa mở vì chưa có gói trả phí và chưa mở được bằng lượt dùng thử, đang ở trạng thái tạm dừng: :names.",
     "admin.psites.st_resume_refused": "“:name” đã hết tạm ngưng nhưng chưa mở lại được: website không có gói trả phí, mà luật dùng thử chưa cho mở. Website chuyển sang tạm dừng và tự mở lại khi có gói trả phí. Bấm «Mở lại» để xem lý do.",

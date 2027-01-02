@@ -12658,7 +12658,7 @@
     "admin.psites.st_resume_none": "再開したウェブサイトはありません。",
     "admin.psites.st_resume_not_suspended": "「:name」はもう一時停止中ではありません。",
     "admin.psites.st_left_changed": "状態が変わっていたため、:n件はそのままです。",
-    "admin.psites.st_left_trial": "有料プランがなく、試用でも開けなかったため、:n件はまだ再開されていません。各ウェブサイトの「再開」を押すと理由がわかります。",
+    "admin.psites.st_left_trial": "有料プランがなく、試用でも開けなかったため、:n件は一時停止中のままです。",
     "admin.psites.st_left_paused": "有料プランがなく、試用でも開けなかったため、:n件はまだ再開されておらず、現在は休止中です。各ウェブサイトの「再開」を押すと理由がわかります。",
     "admin.psites.st_left_paused_names": "有料プランがなく、試用でも開けなかったため再開されておらず、現在は休止中のウェブサイト：:names。",
     "admin.psites.st_resume_refused": "「:name」の一時停止は解除されましたが、再開できませんでした。有料プランがなく、試用のルールでも開けないためです。現在は休止中で、有料プランになると自動で再開します。理由は「再開」を押すと確認できます。",

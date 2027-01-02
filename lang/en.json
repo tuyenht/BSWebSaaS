@@ -12658,7 +12658,7 @@
     "admin.psites.st_resume_none": "No website was reopened.",
     "admin.psites.st_resume_not_suspended": "“:name” is no longer suspended.",
     "admin.psites.st_left_changed": "Left as they were because their status had changed: :n.",
-    "admin.psites.st_left_trial": "Still not open because there is no paid plan and the free trial could not open them: :n. Press “Reopen” on each website to see why.",
+    "admin.psites.st_left_trial": "Still suspended because there is no paid plan and the free trial could not open them: :n.",
     "admin.psites.st_left_paused": "Still not open because there is no paid plan and the free trial could not open them, and paused now: :n. Press “Reopen” on each website to see why.",
     "admin.psites.st_left_paused_names": "Not open because there is no paid plan and the free trial could not open them, and paused now: :names.",
     "admin.psites.st_resume_refused": "“:name” is no longer suspended, but it could not be reopened: it has no paid plan, and the free trial rules do not let it open. It is paused now, and reopens by itself once it has a paid plan. Press “Reopen” to see why.",

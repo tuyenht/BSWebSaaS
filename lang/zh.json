@@ -12658,7 +12658,7 @@
     "admin.psites.st_resume_none": "没有重新开放任何网站。",
     "admin.psites.st_resume_not_suspended": "“:name”已不再处于暂停状态。",
     "admin.psites.st_left_changed": "有 :n 个网站因状态已变化而保持原状。",
-    "admin.psites.st_left_trial": "有 :n 个网站因没有付费套餐且未能通过试用开放而仍未开放。在各网站点击“重新开放”可查看原因。",
+    "admin.psites.st_left_trial": "有 :n 个网站因没有付费套餐且未能通过试用开放，仍处于暂停状态。",
     "admin.psites.st_left_paused": "有 :n 个网站因没有付费套餐且未能通过试用开放而仍未开放，现处于休眠状态。在各网站点击“重新开放”可查看原因。",
     "admin.psites.st_left_paused_names": "因没有付费套餐且未能通过试用开放而仍未开放，现处于休眠状态的网站：:names。",
     "admin.psites.st_resume_refused": "“:name”已解除暂停，但未能重新开放：此网站没有付费套餐，而试用规则不允许开放。网站已转为休眠，有付费套餐后会自动重新开放。点击“重新开放”可查看原因。",
