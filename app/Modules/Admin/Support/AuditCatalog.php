@@ -74,6 +74,7 @@ final class AuditCatalog
             'tenancy.site.feature_overridden', 'provisioning.site.feature_overridden',
             'tenancy.site.feature_override_cleared', 'provisioning.site.feature_override_cleared',
             'provisioning.site.locale_changed', 'provisioning.site.ai_unpaused', 'billing.site.paused_idle', 'billing.site.paused_unpaid', 'billing.site.resumed', 'billing.site.reopened_paid',
+            'billing.site.suspended', 'billing.site.unsuspended',
             'billing.ai_topup.taken', 'billing.ai_topup.closed',
         ],
         'new_site' => ['provisioning.site.provisioned', 'provisioning.site.limit_overridden', 'provisioning.site.look_copied', 'provisioning.site.owner_invite_failed'],

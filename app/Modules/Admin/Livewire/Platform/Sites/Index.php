@@ -18,6 +18,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -78,6 +79,15 @@ final class Index extends Component
 
     public int $per = 20;
 
+    /**
+     * The ticked websites: of the page shown only, so they go whenever other rows come (toFirstPage) and once a
+     * website was changed. A ulid that is no row of the page is never counted nor acted on.
+     *
+     * @var list<string>
+     */
+    #[Locked]
+    public array $picked = [];
+
     /** @var list<string> the optional columns this member shows */
     public array $cols = self::DEFAULT_COLS;
 
@@ -107,7 +117,7 @@ final class Index extends Component
         $name = Str::before($property, '.');
         $this->clean();
         if (in_array($name, ['search', 'tab', 'types', 'plans', 'domains', 'per', 'sort'], true)) {
-            $this->after = $this->before = '';
+            $this->toFirstPage();
         }
         if ($name === 'per') {
             UserPreferences::set($this->member(), ['lists', self::PREFS, 'per'], $this->per);
@@ -121,19 +131,19 @@ final class Index extends Component
     public function setSort(string $key): void
     {
         $this->sort = in_array($key, SiteDirectory::SORTS, true) ? $key : SiteDirectory::SORT_NEW;
-        $this->after = $this->before = '';
+        $this->toFirstPage();
     }
 
     public function older(string $ulid): void
     {
+        $this->toFirstPage();
         $this->after = self::ulidOr($ulid);
-        $this->before = '';
     }
 
     public function newer(string $ulid): void
     {
+        $this->toFirstPage();
         $this->before = self::ulidOr($ulid);
-        $this->after = '';
     }
 
     /** Bỏ lọc: the search, the filters and the group go; the page size stays. */
@@ -144,58 +154,77 @@ final class Index extends Component
         $this->types = [];
         $this->plans = [];
         $this->domains = [];
-        $this->after = $this->before = '';
+        $this->toFirstPage();
     }
 
     public function clearTypes(): void
     {
         $this->types = [];
-        $this->after = $this->before = '';
+        $this->toFirstPage();
     }
 
     public function clearPlans(): void
     {
         $this->plans = [];
-        $this->after = $this->before = '';
+        $this->toFirstPage();
     }
 
     public function clearDomains(): void
     {
         $this->domains = [];
-        $this->after = $this->before = '';
+        $this->toFirstPage();
     }
 
     public function removeType(string $key): void
     {
         $this->types = array_values(array_diff($this->types, [$key]));
-        $this->after = $this->before = '';
+        $this->toFirstPage();
     }
 
     public function removePlan(string $key): void
     {
         $this->plans = array_values(array_diff($this->plans, [$key]));
-        $this->after = $this->before = '';
+        $this->toFirstPage();
     }
 
     public function removeDomain(string $key): void
     {
         $this->domains = array_values(array_diff($this->domains, [$key]));
-        $this->after = $this->before = '';
+        $this->toFirstPage();
     }
 
     public function clearSearch(): void
     {
         $this->search = '';
-        $this->after = $this->before = '';
+        $this->toFirstPage();
     }
 
     /**
-     * «Mở lại» changed a website, or found it changed (ReopenDialog): the render reads the list again. A row
-     * that left the group shown took the focus with it: it goes to the list.
+     * Ticks these websites, or unticks them when all of them are ticked: one row's box, or the whole page's.
+     *
+     * @param  array<mixed>  $ulids
+     */
+    public function togglePick(array $ulids): void
+    {
+        $ulids = array_values(array_unique(array_filter(array_map(self::ulidOr(...), Cast::strings($ulids)), static fn (string $u): bool => $u !== '')));
+        $this->picked = array_diff($ulids, $this->picked) === []
+            ? array_values(array_diff($this->picked, $ulids))
+            : array_slice(array_values(array_unique([...$this->picked, ...$ulids])), 0, StatusDialog::MAX);
+    }
+
+    public function clearPicked(): void
+    {
+        $this->picked = [];
+    }
+
+    /**
+     * A dialog changed a website's status, or found it changed (ReopenDialog, StatusDialog): the render reads the
+     * list again and the ticks go. A row that left the group shown took the focus with it: it goes to the list.
      */
     #[On(ReopenDialog::CHANGED)]
     public function siteChanged(): void
     {
+        $this->picked = [];
         $this->js("if (! document.activeElement || document.activeElement === document.body) document.getElementById('sites-list')?.focus()");
     }
 
@@ -251,6 +280,7 @@ final class Index extends Component
             $data = ['rows' => new Collection, 'older' => null, 'newer' => null, 'counts' => ['all' => 0] + array_fill_keys(SiteDirectory::STATUSES, 0), 'typeCounts' => [], 'planCounts' => []];
         }
 
+        $notes = $permissions->viewOnlyNotes($member);
         $view = view('admin::livewire.platform.sites.index', $data + [
             'failed' => $failed,
             'searching' => SiteDirectory::needle($this->search) !== '',
@@ -259,10 +289,10 @@ final class Index extends Component
             'siteTime' => app(SiteTime::class),
             'canOpenCustomers' => $permissions->canOpenCustomers($member),
             'canImpersonate' => $permissions->canImpersonate($member),
-            'roleStrip' => $permissions->roleStrip($member),
+            'roleStrip' => $notes['strip'],
             // «Tạo website»: locked with the reason for a member who may only look (the board's manageWhy)
-            // and so is «Mở lại» on a paused website
-            'createLock' => $permissions->manageLock($member),
+            // and so are «Tạm ngưng website» and «Mở lại»
+            'createLock' => $notes['lock'],
         ]);
         $view->title(__('admin.platform_sites'));
 
@@ -275,6 +305,13 @@ final class Index extends Component
         abort_unless($user instanceof User, 403);
 
         return $user;
+    }
+
+    /** Other rows come to be shown: back to the first page, with nothing ticked. */
+    private function toFirstPage(): void
+    {
+        $this->after = $this->before = '';
+        $this->picked = [];
     }
 
     /** Public properties come from the browser: keep only values the screen knows. */
