@@ -8,8 +8,10 @@ use App\Modules\Cms\Exceptions\MenuChangeRejectedException;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Navigation\MenuGroupCodes;
+use App\Modules\Cms\Navigation\MenuGroupMatch;
 use App\Modules\Cms\Navigation\MenuRules;
 use App\Modules\Shared\Support\Cast;
+use Closure;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -19,6 +21,7 @@ use Illuminate\Support\Facades\DB;
  * adds, moves, removes or restores rows calls settleCodes() before its change and codeNewGroups() after
  * it, both under the menu lock: no group changes its code, and a number once given is never given again
  * (`menus.meta.next_group`, which outlives the rows). Both write nothing when nothing is to be written.
+ * One that writes all the rows anew does it through replaceRows().
  */
 trait EditsMenuTree
 {
@@ -97,6 +100,55 @@ trait EditsMenuTree
         if ($next !== $given) {
             $menu->forceFill(['meta' => [...$menu->meta ?? [], 'next_group' => $next]])->save();
         }
+    }
+
+    /**
+     * Delete every row of the menu for good, its trash included, and let $write put the new ones. A group that is
+     * still there keeps its code, as does one that comes back from the trash or from under another row
+     * (MenuGroupMatch); any other row gets a number never given in this menu.
+     *
+     * @template TResult
+     *
+     * @param  Closure(): TResult  $write
+     * @return TResult
+     */
+    private function replaceRows(int $menuId, Closure $write): mixed
+    {
+        $this->lockMenu($menuId);
+        $held = $this->settleCodes($menuId);
+        $this->codeNewGroups($menuId, $held);   // the next number is saved while the rows it counts are there
+        $site = Menu::query()->whereKey($menuId)->firstOrFail(['id', 'site_id'])->site_id;
+        $before = $this->rowsWithLabels($menuId);
+        // forceDelete() skips the model's scopes, hence the explicit site
+        MenuItem::query()->where('site_id', $site)->where('menu_id', $menuId)->forceDelete();
+
+        $result = $write();
+
+        $now = $this->rowsWithLabels($menuId);
+        $new = MenuGroupMatch::describe($now, array_keys(array_filter($now, static fn (MenuItem $row): bool => $row->parent_id === null)));
+        $metas = array_map(static fn (MenuItem $row): mixed => $row->meta, $before);
+        $saved = MenuGroupCodes::saved(array_replace(array_intersect_key($metas, $held), $metas));   // the shown groups hold theirs first
+        $codes = [];
+        foreach ([array_intersect_key($saved, $held), array_diff_key($saved, $held)] as $given) {
+            $pairs = MenuGroupMatch::pairs(MenuGroupMatch::describe($before, array_keys($given)), array_diff_key($new, $codes));
+            $codes += array_map(static fn (int $was): string => $given[$was], $pairs);
+        }
+        $this->writeCodes($site, $menuId, $codes);
+        $this->codeNewGroups($menuId, $codes);
+
+        return $result;
+    }
+
+    /** @return array<int, MenuItem> every row of the menu by its id, those in the trash too, in the menu's order */
+    private function rowsWithLabels(int $menuId): array
+    {
+        $rows = [];
+        foreach (MenuItem::withTrashed()->with('translations')->where('menu_id', $menuId)->orderBy('position')->orderBy('id')
+            ->get(['id', 'site_id', 'parent_id', 'link_type', 'routable_type', 'routable_id', 'url', 'dynamic_key', 'meta', 'deleted_at']) as $row) {
+            $rows[$row->id] = $row;
+        }
+
+        return $rows;
     }
 
     /**

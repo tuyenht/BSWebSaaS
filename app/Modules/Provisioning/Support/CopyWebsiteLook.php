@@ -11,6 +11,7 @@ use App\Modules\Billing\Actions\ReopenPaidSites;
 use App\Modules\Billing\Actions\ResumeIdleSite;
 use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Catalog\Support\ContactPageSetting;
+use App\Modules\Cms\Actions\Menus\Concerns\EditsMenuTree;
 use App\Modules\Cms\Actions\Menus\SaveMenu;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
@@ -74,6 +75,8 @@ use RuntimeException;
  */
 final readonly class CopyWebsiteLook
 {
+    use EditsMenuTree;
+
     public const string ACTION = 'provisioning.site.look_copied';
 
     /** The marker (site_settings group and key): the look was copied, never to be again. */
@@ -624,7 +627,8 @@ final readonly class CopyWebsiteLook
 
     /**
      * One menu with $items, shown by $areas: in place of the menu that was there for these areas alone (its row
-     * is taken over, so none is left behind), else a new one. How many items it holds.
+     * is taken over, so none is left behind, and its group codes go to no other group), else a new one. How many items
+     * it holds.
      *
      * @param  list<string>  $areas
      * @param  array<string, string>  $follows
@@ -639,15 +643,22 @@ final readonly class CopyWebsiteLook
             $there = null;
         }
         $menu = $this->saveMenu->handle($there === null ? null : Menu::query()->whereKey($there)->firstOrFail(), $name);
-        if ($there !== null) {
-            MenuItem::withTrashed()->where('menu_id', $menu->id)->forceDelete();
-        }
         foreach ($areas as $area) {
             MenuAssignment::query()->updateOrCreate(['region_key' => $area, 'locale' => $locale], ['menu_id' => $menu->id, 'same_as_region' => null]);
         }
 
         $mega = MenuLimits::fromAreas([...$areas, ...array_keys(array_intersect($follows, $areas))])['mega'];
-        $zone = $this->time->zone();
+
+        return $this->replaceRows($menu->id, fn (): int => self::insertTree($menu, $items, $locale, $mega, $this->time->zone()));
+    }
+
+    /**
+     * The items as the rows of $menu, level by level. How many they are.
+     *
+     * @param  list<WebsiteLookItem>  $items
+     */
+    private static function insertTree(Menu $menu, array $items, string $locale, bool $mega, string $zone): int
+    {
         $count = 0;
         $level = [[null, $items]];
         for ($depth = 1; $level !== []; $depth++) {

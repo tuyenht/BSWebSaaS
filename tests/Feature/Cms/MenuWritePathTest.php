@@ -597,9 +597,18 @@ it('writes no code when the change is refused or nobody changes the menu', funct
         [$menu, $rows] = uncodedMenu();
         app(AssignMenu::class)->handle($actor, 'primary', 'vi', $menu);
 
+        $stale = [...draftOf($menu), 'version' => 'older'];
+        DB::flushQueryLog();
+        DB::enableQueryLog();
         app(MenuResolver::class)->resolve('primary', 'vi', 'vi');
-        expect(menuRefusal(fn () => app(ApplyMenuDraft::class)->handle(test()->editor, $menu, [...draftOf($menu), 'version' => 'older'])))->toBe('draft_stale')
-            ->and(menuRefusal(fn () => app(MoveMenuItem::class)->handle(test()->editor, $rows['A'], $rows['A1'], 0)))->toBe('parent_invalid')
+        expect(menuRefusal(fn () => app(ApplyMenuDraft::class)->handle(test()->editor, $menu, $stale)))->toBe('draft_stale')
+            ->and(menuRefusal(fn () => app(MoveMenuItem::class)->handle(test()->editor, $rows['A'], $rows['A1'], 0)))->toBe('parent_invalid');
+        $sent = array_column(DB::getQueryLog(), 'query');
+        DB::disableQueryLog();
+
+        // none was sent at all: a refusal takes back what was written before it, which the rows alone would not show
+        expect($sent)->not->toBeEmpty()
+            ->and(array_filter($sent, fn (string $sql): bool => preg_match('/^\s*(insert|update|delete)\b/i', $sql) === 1))->toBe([])
             ->and(savedCodes($menu))->each->toBeNull()
             ->and($menu->fresh()?->meta)->toBe([]);
     });
