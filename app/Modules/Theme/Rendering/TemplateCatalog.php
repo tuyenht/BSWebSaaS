@@ -146,13 +146,15 @@ final class TemplateCatalog
     /**
      * The list layouts of a kind as the category picker offers them: names() in the picker's order. A
      * post category may hold a detailed product list (the catalog's own category is one: its list is
-     * the products), but the picker of a post section does not offer it.
+     * the products), but the picker of a post section offers it only when one of its categories holds it
+     * already ($held, the stored names), so that one is named and kept.
      *
+     * @param  array<array-key, mixed>  $held
      * @return list<string>
      */
-    public static function offeredLists(string $kind): array
+    public static function offeredLists(string $kind, array $held = []): array
     {
-        $names = array_values(array_filter(self::names(self::ROLE_LIST, $kind), fn (string $name): bool => $kind === self::KIND_PRODUCT || ! self::detailed($name)));
+        $names = array_values(array_filter(self::names(self::ROLE_LIST, $kind), fn (string $name): bool => $kind === self::KIND_PRODUCT || ! self::detailed($name) || in_array($name, $held, true)));
 
         return [...array_values(array_intersect(self::LIST_ORDER, $names)), ...array_values(array_diff($names, self::LIST_ORDER))];
     }

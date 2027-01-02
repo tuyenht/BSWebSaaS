@@ -7,10 +7,12 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Rendering\BlockStyles;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Str;
 use Tests\Fixtures\StorefrontCards;
 
 /*
@@ -170,15 +172,13 @@ it('shows a presenting website\'s reference prices, with no stock', function ():
     expect(lookMain(lookGet('/san-pham')))->toContain('185.000')->not->toContain('sf-catlist__stock');
 });
 
-it('leaves a specification row that names an amount out while the website hides prices', function (): void {
+it('prints a specification name whole, without the colon its author typed', function (string $name, string $shown): void {
     $site = lookSite();
     app(Tenancy::class)->enter($site, fn () => Product::query()->where('sku', 'TR-01')->firstOrFail()->translations()->firstOrFail()
-        ->update(['description' => '<table><tbody><tr><td>Đơn giá</td><td>777.000 đ</td></tr><tr><td>Độ dày</td><td>12 đến 14 mm</td></tr></tbody></table>']));
+        ->update(['description' => "<table><tbody><tr><td>{$name}</td><td>C3604 đồng thau</td></tr></tbody></table>"]));
 
-    expect(lookMain(lookGet('/san-pham')))->toContain('777.000');
-    lookSettings($site, 'brochure', ['reference_price' => false]);
-    expect(lookMain(lookGet('/san-pham')))->not->toContain('777.000')->toContain('<div><dt>Độ dày</dt><dd>12 đến 14 mm</dd></div>');
-});
+    expect(lookMain(lookGet('/san-pham')))->toContain("<div><dt>{$shown}</dt><dd>C3604 đồng thau</dd></div>");
+})->with([['Bánh đà', 'Bánh đà'], ['Bánh đà :', 'Bánh đà'], ['ゴム', 'ゴム'], ['材質：', '材質']]);
 
 it('leaves the price sentence out where the product page prints the website\'s own text in its place', function (array $block, bool $says): void {
     $site = lookSite();
@@ -189,6 +189,26 @@ it('leaves the price sentence out where the product page prints the website\'s o
     expect(str_contains(lookMain(lookGet('/san-pham')), 'Giá theo yêu cầu'))->toBe($says)
         ->and(str_contains(lookMain(lookGet('/khop')), 'Giá theo yêu cầu'))->toBe($says);
 })->with(['a shown text' => [[], false], 'a hidden one' => [['disabled' => true], true]]);
+
+it('follows each product\'s own page where its category has words of its own, or a shared block has nothing to show', function (string $where): void {
+    $site = lookSite();
+    app(Tenancy::class)->enter($site, function () use ($where): void {
+        $words = [['type' => 'richtext_html', 'props' => ['html' => '<p>Chế tạo theo bản vẽ.</p>']]];
+        $gone = [['type' => BlockReference::TYPE, 'props' => ['block' => strtolower((string) Str::ulid())]]];
+        SiteSetting::query()->updateOrCreate(['group_name' => LayoutSlots::SETTING_GROUP, 'key' => LayoutSlots::SETTING_KEY], ['value' => [
+            'product_before_action' => ['vi' => ['blocks' => $where === 'shared' ? $gone : $words]],
+        ]]);
+        $own = ['none' => LayoutSlots::NONE, 'own' => ['vi' => ['blocks' => $words]]][$where] ?? null;
+        if ($own !== null) {
+            $shop = Taxonomy::query()->findOrFail(TaxonomyTranslation::query()->where('slug', 'truc-bac')->value('taxonomy_id'));
+            $shop->update(['meta' => [LayoutSlots::META_KEY => ['product_before_action' => $own]]]);
+        }
+    });
+    $says = $where !== 'own';
+
+    expect(str_contains(lookMain(lookGet('/khop')), 'Giá theo yêu cầu'))->toBe($says)
+        ->and(str_contains(lookMain(lookGet('/san-pham')), 'Giá theo yêu cầu'))->toBe($says);
+})->with(['none', 'own', 'shared']);
 
 it('says what these lists show when read as markdown, each photo by its title', function (): void {
     lookSite();

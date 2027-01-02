@@ -16,9 +16,9 @@ use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Tenancy\Context\SiteTime;
-use App\Modules\Theme\Components\HiddenBlocks;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -292,9 +292,8 @@ final readonly class ListPage
      * name as the label. `offer` (the price and stock the site shows, CatalogMode::offer) is there only
      * when there is something to show; a caller that prints neither passes $offers false and need not
      * read those columns. $detailed adds the product's code (`sku`) and the first rows of the
-     * specification table in its description (`specs`, ProductSpecs; a row naming an amount of money is left
-     * out on a website that shows no prices) and `ask`: no block of the website stands in place of the
-     * "price on request" sentence on the product's own page (product.blade.php).
+     * specification table in its description (`specs`, ProductSpecs) and `ask`: no block of the website
+     * stands in place of the "price on request" sentence on the product's own page (ownPriceWords).
      *
      * @param  iterable<Product>  $products
      * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string, offer?: array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string}, sku?: string, specs?: list<array{name: string, value: string}>, ask?: bool}>
@@ -302,6 +301,7 @@ final readonly class ListPage
     public function productCards(iterable $products, string $locale, bool $offers = true, bool $detailed = false): array
     {
         $mode = $offers ? app(CatalogMode::class) : null;
+        $worded = $detailed ? $this->ownPriceWords($products, $locale) : [];
         $cards = [];
         foreach ($products as $product) {
             $translation = $product->translationFor($locale);
@@ -325,8 +325,8 @@ final readonly class ListPage
                 ...($offer !== null ? ['offer' => $offer] : []),
                 ...($detailed ? [
                     'sku' => trim((string) $product->sku),
-                    'specs' => $this->rowSpecs((string) $translation->description),
-                    'ask' => HiddenBlocks::visible(app(SlotContext::class)->blocks(['product_before_action'], $locale, $category)['product_before_action'] ?? []) === [],
+                    'specs' => self::rowSpecs((string) $translation->description),
+                    'ask' => ! isset($worded[$product->id]),
                 ] : []),
             ];
         }
@@ -334,23 +334,47 @@ final readonly class ListPage
         return $cards;
     }
 
-    /** @return list<array{name: string, value: string}> */
-    private function rowSpecs(string $description): array
+    /**
+     * The first rows of a description's specification table, as its author wrote them (the product's own page
+     * prints the same table). A colon that ends a name is dropped: the list prints its own.
+     *
+     * @return list<array{name: string, value: string}>
+     */
+    private static function rowSpecs(string $description): array
     {
-        $priced = app(CatalogMode::class)->showsPrice();
-        $rows = [];
-        foreach (ProductSpecs::properties($description) as $row) {
-            if (! $priced && preg_match('/\d\s*(?:₫|đ|vnđ|vnd|đồng|usd)(?![\p{L}\p{N}])|\$\s*\d/iu', $row['value']) === 1) {
-                continue;
-            }
-            // the row prints its own colon
-            $rows[] = ['name' => rtrim($row['name'], ": \u{00A0}"), 'value' => $row['value']];
-            if (count($rows) === self::ROW_SPECS) {
-                break;
+        return array_map(
+            static fn (array $row): array => ['name' => mb_rtrim($row['name'], ":： \u{00A0}"), 'value' => $row['value']],
+            array_slice(ProductSpecs::properties($description), 0, self::ROW_SPECS),
+        );
+    }
+
+    /**
+     * The products on whose own page a block of the website stands in place of the "price on request"
+     * sentence (product.blade.php), as product id → true. A shared block that shows nothing is none. The
+     * shared blocks of every row are read together, so the rows add one read at most.
+     *
+     * @param  iterable<Product>  $products
+     * @return array<int, true>
+     */
+    private function ownPriceWords(iterable $products, string $locale): array
+    {
+        $slot = 'product_before_action';
+        $lists = [];
+        $of = [];
+        foreach ($products as $product) {
+            $blocks = app(SlotContext::class)->blocks([$slot], $locale, $product->primaryCategory())[$slot] ?? [];
+            if ($blocks !== []) {
+                $of[$product->id] = $key = md5(serialize($blocks));
+                $lists[$key] = $blocks;
             }
         }
+        $shown = static fn (array $blocks): bool => app(ReusableBlockExpander::class)->expand([], [$slot => $blocks], $locale)['slots'] !== [];
+        if (count($lists) > 1) {
+            $shown(array_merge(...array_values($lists)));
+        }
+        $lists = array_filter($lists, $shown);
 
-        return $rows;
+        return array_map(static fn (): bool => true, array_filter($of, static fn (string $key): bool => isset($lists[$key])));
     }
 
     /**

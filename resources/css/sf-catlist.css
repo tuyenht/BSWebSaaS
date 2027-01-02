@@ -12,6 +12,12 @@
     list-style: none;
 }
 
+/* rows are laid out by the room they have in the reader's own text size */
+.sf-catlist--photo,
+.sf-catlist--price {
+    container-type: inline-size;
+}
+
 .sf-catlist__item {
     position: relative;
     isolation: isolate;
@@ -142,7 +148,7 @@
 
 .sf-catlist--price .sf-catlist__item {
     display: grid;
-    /* the photo gives way first, so an amount stays on one line with large text on a narrow phone */
+    /* the photo gives way first: at 320px an amount of ten digits stays whole */
     grid-template-columns: minmax(0, min(6.5rem, 34%)) minmax(0, 1fr);
     align-items: start;
     gap: 0.75rem 1rem;
@@ -154,6 +160,15 @@
 
 .sf-catlist--price .sf-catlist__body {
     gap: 0.5rem;
+}
+
+/* the photo stands beside both the words and the price, so a short name leaves no hole above its price */
+.sf-catlist--price .sf-catlist__item:has(.sf-catlist__offer) {
+    grid-template-rows: auto 1fr;
+}
+
+.sf-catlist--price .sf-catlist__item:has(.sf-catlist__offer) .sf-catlist__photo {
+    grid-row: 1 / span 2;
 }
 
 .sf-catlist__specs {
@@ -224,7 +239,27 @@
     font-size: 0.875rem;
 }
 
-@media (min-width: 640px) {
+/* very large text on a phone: the photo stands above, so no word and no amount is cut */
+@container (width < 17rem) {
+    .sf-catlist--photo .sf-catlist__item,
+    .sf-catlist--price .sf-catlist__item {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .sf-catlist--price .sf-catlist__item:has(.sf-catlist__offer) {
+        grid-template-rows: none;
+    }
+
+    .sf-catlist--price .sf-catlist__item:has(.sf-catlist__offer) .sf-catlist__photo {
+        grid-row: auto;
+    }
+
+    .sf-catlist--price .sf-catlist__offer {
+        grid-column: auto;
+    }
+}
+
+@container (width >= 36rem) {
     .sf-catlist--photo .sf-catlist__item {
         grid-template-columns: minmax(0, 12rem) minmax(0, 1fr);
         gap: 1rem;
@@ -244,12 +279,35 @@
         display: block;
     }
 
-    .sf-catlist--large {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
     .sf-catlist--price .sf-catlist__item {
         grid-template-columns: minmax(0, 12rem) minmax(0, 1fr);
+    }
+}
+
+@container (width >= 58rem) {
+    .sf-catlist--price .sf-catlist__item {
+        grid-template-columns: minmax(0, 14rem) minmax(0, 1fr) minmax(0, 15rem);
+    }
+
+    .sf-catlist--price .sf-catlist__item:has(.sf-catlist__offer) {
+        grid-template-rows: none;
+    }
+
+    .sf-catlist--price .sf-catlist__item:has(.sf-catlist__offer) .sf-catlist__photo {
+        grid-row: auto;
+    }
+
+    .sf-catlist--price .sf-catlist__offer {
+        grid-column: auto;
+        align-self: stretch;
+        padding-left: 1rem;
+        border-left: 1px solid color-mix(in srgb, var(--color-text) 14%, transparent);
+    }
+}
+
+@media (min-width: 640px) {
+    .sf-catlist--large {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
@@ -260,16 +318,5 @@
 
     .sf-catlist--large {
         gap: 1.5rem;
-    }
-
-    .sf-catlist--price .sf-catlist__item {
-        grid-template-columns: minmax(0, 14rem) minmax(0, 1fr) minmax(0, 15rem);
-    }
-
-    .sf-catlist--price .sf-catlist__offer {
-        grid-column: auto;
-        align-self: stretch;
-        padding-left: 1rem;
-        border-left: 1px solid color-mix(in srgb, var(--color-text) 14%, transparent);
     }
 }
