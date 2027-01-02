@@ -10,13 +10,20 @@ use App\Modules\Cms\Models\MenuItemTranslation;
 /**
  * Which top-level row of a menu written anew is the same group of links as one it had before, told by what
  * the row is (where it leads, its name, the rows under it) and never by its place. A group that cannot be
- * told from another one has no match: a footer that finds no group is better than one that shows another.
- * Pure: no query.
+ * told from another one, or that one sign takes for one group and one for another, has no match: a footer that
+ * finds no group is better than one that shows another. Pure: no query.
  *
  * @phpstan-type Group array{link: string, leads: bool, names: list<string>, under: string}
  */
 final class MenuGroupMatch
 {
+    /** What two groups can have alike; a set of them is their sum. */
+    private const int LINK = 1;
+
+    private const int NAME = 2;
+
+    private const int UNDER = 4;
+
     /**
      * @param  array<int, MenuItem>  $rows  every row of the menu by its id, in the menu's order, with its labels
      * @param  list<int>  $ids  the rows to tell
@@ -46,6 +53,11 @@ final class MenuGroupMatch
     }
 
     /**
+     * Groups alike in everything are the same. Then a group is the one it has the most alike with, when no sign
+     * says it is another one: its link, its name (in any language) and the rows under it must all agree or be
+     * held by no other. Name and rows together stand against a link that was given to another group. A link
+     * alone is enough only when nothing is under either group.
+     *
      * @param  array<int, Group>  $before
      * @param  array<int, Group>  $now
      * @return array<int, int> the id of a row now → the id it had before; a row that is new has none
@@ -64,14 +76,42 @@ final class MenuGroupMatch
             }
         }
 
-        $beforeSigns = array_map(self::signs(...), $before);
-        $nowSigns = array_map(self::signs(...), $now);
-        foreach (['name and link', 'link', 'name', 'under'] as $kind) {
-            $was = self::alone($beforeSigns, $kind);
-            foreach (self::alone($nowSigns, $kind) as $key => $id) {
-                if (isset($was[$key]) && ! isset($pairs[$id]) && ! in_array($was[$key], $pairs, true)) {
-                    $pairs[$id] = $was[$key];
+        $holders = [];
+        foreach ($before as $id => $group) {
+            foreach (self::signs($group) as [$kind, $sign]) {
+                $holders[$kind][$sign][] = $id;
+            }
+        }
+        $settled = array_flip($pairs);
+        $ofNow = [];      // how many groups of before have this set of signs alike with the row, [open, settled]
+        $ofBefore = [];   // the same the other way round
+        $found = [];      // the last open group of before with this set
+        foreach ($now as $id => $group) {
+            $alike = [];
+            foreach (self::signs($group) as [$kind, $sign]) {
+                foreach ($holders[$kind][$sign] ?? [] as $was) {
+                    $alike[$was] = ($alike[$was] ?? 0) | $kind;
                 }
+            }
+            foreach ($alike as $was => $set) {
+                $side = isset($settled[$was]) ? 1 : 0;
+                $ofNow[$id][$side][$set] = ($ofNow[$id][$side][$set] ?? 0) + 1;
+                $side = isset($pairs[$id]) ? 1 : 0;
+                $ofBefore[$was][$side][$set] = ($ofBefore[$was][$side][$set] ?? 0) + 1;
+                if (! isset($settled[$was])) {
+                    $found[$id][$set] = $was;
+                }
+            }
+        }
+
+        foreach (array_diff_key($now, $pairs) as $id => $group) {
+            $set = self::telling($ofNow[$id][0] ?? [], $ofNow[$id][1] ?? []);
+            $was = $set === null ? null : $found[$id][$set] ?? null;
+            if ($was === null || self::telling($ofBefore[$was][0] ?? [], $ofBefore[$was][1] ?? []) !== $set) {
+                continue;
+            }
+            if ($set !== self::LINK || ($group['under'] === '' && $before[$was]['under'] === '')) {
+                $pairs[$id] = $was;
             }
         }
 
@@ -79,38 +119,47 @@ final class MenuGroupMatch
     }
 
     /**
-     * What a group can be told by, the surest first.
+     * The set of signs by which a group is one other group and no second one, if there is one.
      *
-     * @param  Group  $group
-     * @return array{'name and link': list<string>, link: list<string>, name: list<string>, under: list<string>}
+     * @param  array<int, int>  $open  set of signs → how many groups without a match have it alike with this one
+     * @param  array<int, int>  $settled  the same for the groups that have their match: they cannot be this one, but what they hold too tells nothing
      */
-    private static function signs(array $group): array
+    private static function telling(array $open, array $settled): ?int
     {
-        return [
-            'name and link' => array_map(static fn (string $name): string => $group['link'].$name, $group['names']),
-            'link' => $group['leads'] ? [$group['link']] : [],
-            'name' => $group['names'],
-            'under' => $group['under'] === '' ? [] : [$group['under']],
-        ];
-    }
-
-    /**
-     * The groups by a sign of this kind that only they have.
-     *
-     * @param  array<int, array{'name and link': list<string>, link: list<string>, name: list<string>, under: list<string>}>  $signs  by group
-     * @param  'name and link'|'link'|'name'|'under'  $kind
-     * @return array<string, int>
-     */
-    private static function alone(array $signs, string $kind): array
-    {
-        $ids = [];
-        foreach ($signs as $id => $of) {
-            foreach ($of[$kind] as $sign) {
-                $ids[$sign][] = $id;
+        $sure = self::NAME | self::UNDER;
+        foreach ($open as $set => $count) {
+            $tells = $count === 1;
+            foreach (array_keys($open) as $other) {
+                $tells = $tells && ($other === $set || ($other & $set) === $other || (($set & $sure) === $sure && ($other & $sure) !== $sure));
+            }
+            foreach (array_keys($settled) as $other) {
+                $tells = $tells && ($other & $set) !== $set;
+            }
+            if ($tells) {
+                return $set;
             }
         }
 
-        return array_map(static fn (array $found): int => $found[0], array_filter($ids, static fn (array $found): bool => count($found) === 1));
+        return null;
+    }
+
+    /**
+     * What a group can be told by.
+     *
+     * @param  Group  $group
+     * @return list<array{int, string}> the kind of sign and the sign
+     */
+    private static function signs(array $group): array
+    {
+        $signs = array_map(static fn (string $name): array => [self::NAME, $name], $group['names']);
+        if ($group['leads']) {
+            $signs[] = [self::LINK, $group['link']];
+        }
+        if ($group['under'] !== '') {
+            $signs[] = [self::UNDER, $group['under']];
+        }
+
+        return $signs;
     }
 
     private static function link(MenuItem $row): string

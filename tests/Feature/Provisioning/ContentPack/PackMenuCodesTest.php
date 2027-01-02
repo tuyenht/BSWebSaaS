@@ -70,10 +70,10 @@ function packMenuReload(Closure $change, array $force = []): void
     expect($exit)->toBe(0, $output);
 }
 
-/** @return array<string, mixed> a label that goes nowhere, with one link under it */
-function packMenuGroup(string $label, string $under): array
+/** @return array<string, mixed> a label that goes nowhere unless $url is given, with one link under it */
+function packMenuGroup(string $label, string $under, string $url = '#'): array
 {
-    return ['label' => ['vi' => $label], 'url' => '#', 'children' => [['label' => ['vi' => $under], 'url' => 'https://doi-tac.example/'.$under]]];
+    return ['label' => ['vi' => $label], 'url' => $url, 'children' => [['label' => ['vi' => $under], 'url' => 'https://doi-tac.example/'.$under]]];
 }
 
 it('keeps each group’s code when the pack puts a new group between them', function (bool $older): void {
@@ -122,6 +122,17 @@ it('keeps the codes of groups renamed, led elsewhere, or that lead nowhere', fun
 
     expect(packMenuCodes())->toEqual(['Quy định' => $codes['Chính sách'], 'Hỗ trợ' => $codes['Hỗ trợ'], 'Về chúng tôi' => $codes['Giới thiệu'], 'Trang chủ' => $codes['Trang chủ'],
         'Tuyển dụng' => 'g'.(max(array_map(MenuGroupCodes::number(...), $codes)) + 1)]);
+});
+
+it('gives the code of a group to no other that takes its link', function (): void {
+    $link = 'https://doi-tac.example/nhom';
+    packMenuReload(fn (array $items): array => [$items[0], packMenuGroup('Sản phẩm', 'ghe', $link), packMenuGroup('Hỗ trợ', 'bao-hanh', $link.'-2')]);
+    $codes = packMenuCodes();
+
+    packMenuReload(fn (array $items): array => [$items[0], packMenuGroup('Khuyến mãi', 'giam-gia', $link), packMenuGroup('Sản phẩm', 'ghe', $link.'-moi'), packMenuGroup('Về chúng tôi', 'lich-su', $link.'-2')]);
+
+    $next = max(array_map(MenuGroupCodes::number(...), $codes)) + 1;
+    expect(packMenuCodes())->toBe(['Trang chủ' => $codes['Trang chủ'], 'Khuyến mãi' => 'g'.$next, 'Sản phẩm' => $codes['Sản phẩm'], 'Về chúng tôi' => 'g'.($next + 1)]);
 });
 
 it('gives a group its code back when a forced load brings it back from the trash or from under another', function (): void {
