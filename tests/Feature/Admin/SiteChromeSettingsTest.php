@@ -175,6 +175,12 @@ function chromeScreenAwkward(): array
     return [$header, $footer];
 }
 
+/** The mark a save by $user leaves now. */
+function chromeScreenMark(User $user): array
+{
+    return ['saved_as' => ['by' => $user->id, 'platform' => true, 'at' => now()->toIso8601String()]];
+}
+
 /** @param  Closure(Testable): void  $do */
 function chromeScreenOn(Closure $do, ?User $who = null, int $site = 1): void
 {
@@ -199,15 +205,18 @@ it('leaves everything as stored on an untouched save, whatever shape it is in', 
 });
 
 it('writes only the value that was edited', function (Closure $edit, Closure $expected): void {
+    $this->freezeSecond();
     chromeScreenEnglish();
-    [$header, $footer] = chromeScreenAwkward();
+    [$header, $footer] = $was = chromeScreenAwkward();
 
     chromeScreenOn(function (Testable $lw) use ($edit): void {
         $edit($lw, $lw->instance()->order);
         $lw->call('save')->assertHasNoErrors();
-    });
+    }, $who = chromeScreenSuperAdmin());
 
     $expected($header, $footer);
+    $header += $header === $was[0] ? [] : chromeScreenMark($who);
+    $footer += $footer === $was[1] ? [] : chromeScreenMark($who);
     expect(chromeScreenGet('header'))->toEqual($header)->and(chromeScreenGet('footer'))->toEqual($footer)->and(chromeScreenAudits())->toBe(1);
 })->with([
     'a switch of the header' => [
@@ -337,13 +346,14 @@ it('refuses a top bar somebody else changed meanwhile, and keeps the draft', fun
 });
 
 it('saves the footer while the places are changed on their own screen, and keeps those', function (): void {
+    $this->freezeSecond();
     chromeScreenAwkward();
     chromeScreenOn(function (Testable $lw): void {
         $lw->set('footer.about.vi', 'Mới');
         SiteSetting::query()->where('key', 'footer')->first()->update(['value' => ['about' => 'Giới thiệu chung', 'factories' => [['title' => 'Khác']]]]);
         $lw->call('save')->assertReturned(true);
-    });
-    expect(chromeScreenGet('footer'))->toEqual(['about' => ['vi' => 'Mới'], 'factories' => [['title' => 'Khác']]]);
+    }, $who = chromeScreenSuperAdmin());
+    expect(chromeScreenGet('footer'))->toEqual(['about' => ['vi' => 'Mới'], 'factories' => [['title' => 'Khác']], ...chromeScreenMark($who)]);
 });
 
 it('leads to the screen of the places', function (): void {
@@ -428,10 +438,11 @@ it('is seen, opened and saved by a super admin signed in for support, on record 
     chromeScreenVisit('/admin/settings/general')->assertOk()->assertSee('/admin/settings/header-footer', false);
     expect(chromeScreenSearch('chân trang'))->toContain('/admin/settings/header-footer');
     $page = (string) chromeScreenVisit('/admin/settings/header-footer')->assertOk()->assertSee('Xuân Sơn')->getContent();
+    $this->freezeSecond();
     chromeScreenPost($page, 'save', updates: ['header.sticky' => false])->assertOk()->assertJsonPath('components.0.effects.returns.0', true);
 
     $this->assertAuthenticatedAs($owner);
-    expect(chromeScreenGet('header'))->toEqual([...$header, 'sticky' => false]);
+    expect(chromeScreenGet('header'))->toEqual([...$header, 'sticky' => false, ...chromeScreenMark($owner)]);
     [$saved, $entered] = app(Tenancy::class)->enter(1, fn (): array => [
         AuditLog::query()->where('action', 'settings.chrome.changed')->sole(), AuditLog::query()->where('action', 'support.session.entered')->sole(),
     ]);

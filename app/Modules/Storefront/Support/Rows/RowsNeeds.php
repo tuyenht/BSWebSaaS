@@ -8,6 +8,7 @@ use App\Modules\Theme\Chrome\Rows\ChromeItem;
 use App\Modules\Theme\Chrome\Rows\ChromeRow;
 use App\Modules\Theme\Chrome\Rows\ChromeRows;
 use App\Modules\Theme\Chrome\Rows\ItemType;
+use App\Modules\Theme\Chrome\Rows\RowOptions;
 use App\Modules\Theme\Components\ButtonLink;
 
 /**
@@ -84,7 +85,7 @@ final readonly class RowsNeeds
     /** Whether any screen shows the item: one kept for phones in a row kept for computers (or the other way) is on none. */
     public static function shown(ChromeRow $row, ChromeItem $item): bool
     {
-        return $row->dev === 'all' || $item->dev === 'all' || $row->dev === $item->dev;
+        return RowOptions::meet($row->dev, $item->dev);
     }
 
     /** @return list<ChromeItem> */

@@ -446,6 +446,17 @@ it('refuses the mark of a website that only saved its places, and still checks t
     expect($problems)->toContain("setting:storefront.footer: 'places_only' is the website's own mark")->and($problems)->toContain('copyright.start_year is not a year');
 });
 
+it('refuses the mark of who saved the header or footer, and still checks what is beside it', function (string $part, array $beside, string $problem): void {
+    $mark = ['saved_as' => ['by' => 1, 'platform' => false, 'at' => '2026-01-01T00:00:00+00:00']];
+    ContentPacks::edit($this->folder, 'settings.json', fn (array $data): array => ['items' => [...$data['items'], ['key' => "setting:storefront.{$part}", 'value' => $mark + $beside]]]);
+
+    $problems = implode("\n", cpProblems());
+    expect($problems)->toContain("setting:storefront.{$part}: 'saved_as' is the website's own mark")->and($problems)->toContain($problem);
+})->with([
+    'the header' => ['header', ['top_bar' => ['items' => [['kind' => 'phone', 'text' => '0901 234 567', 'sync' => 'yes']]]], "has a 'sync' that is not true or false"],
+    'the footer' => ['footer', ['copyright' => ['start_year' => 'năm nay']], 'copyright.start_year is not a year'],
+]);
+
 it('reports a bad picture and a bad branch list in the same run', function (): void {
     cpFooter($this->folder, [
         ['key' => 'nha-may-1', 'title' => ['vi' => 'Nhà máy 1'], 'image_media_id' => 12],
