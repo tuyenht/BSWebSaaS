@@ -46,7 +46,7 @@ final readonly class SiteExportLimits
 
     /**
      * Whether the files an export has left after $files of them may take the rest of a library. Both are pictures and
-     * bytes: the most that one file took so far, and what is left.
+     * bytes: at least the most that one file took so far, and what is left.
      *
      * A picture costs the time of asking for it and the time of its bytes. So the rest is judged too much only when
      * it is more than the files left take both by pictures and by bytes: many small ones after a few large ones are
