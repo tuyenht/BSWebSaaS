@@ -22,7 +22,8 @@ use Illuminate\Support\Facades\Gate;
  * "Nhân bản" an item: a copy of it and of everything under it (the trash stays behind), labels
  * (the copied item's own marked "(bản sao)") and options included, placed right after the original among its siblings, which are renumbered.
  * Same level as the original, so the depth cannot grow. Given the version the screen holds, a menu
- * changed since is refused (draft_stale), like a draft. Returns the copy.
+ * changed since is refused (draft_stale), like a draft. A copy at the top level gets a group code of its
+ * own. Returns the copy.
  */
 final readonly class DuplicateMenuItem
 {
@@ -56,6 +57,7 @@ final readonly class DuplicateMenuItem
 
             $branch = MenuTree::of($menu->id)->branchOf($original->id);
             $this->ensureRoom($menu->id, count($branch));
+            $codes = $this->settleCodes($menu->id);
             $copies = $this->copyItems($menu->id, $items->whereIn('id', $branch)->values(), [$original->id => $original->parent_id], [$original->id => $original->position + 1], markRoots: true);
             $copyId = $copies[$original->id];
             // the copies' large panels place their shared blocks too (none read when no panel shows one)
@@ -70,6 +72,7 @@ final readonly class DuplicateMenuItem
             $at = array_search($original->id, $siblings, true);
             array_splice($siblings, $at === false ? count($siblings) : $at + 1, 0, [$copyId]);
             $this->renumber($menu->id, $original->parent_id, $siblings);
+            $this->codeNewGroups($menu->id, $codes);
 
             Audit::record('cms.menu_item.duplicated', [
                 'auditable_type' => MenuItem::class,

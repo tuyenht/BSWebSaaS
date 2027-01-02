@@ -44,7 +44,6 @@ final readonly class RowsView
      * @param  list<Place>  $branches  StorefrontChrome::branches()
      * @param  array<array-key, mixed>  $menus  the footer menu's groups of links
      * @param  list<array<string, mixed>>  $languages  StorefrontChrome::languages()
-     * @param  string|null  $about  the footer's own words about the company; null = the profile's
      * @param  string|null  $issuer  who issued the licence, for a profile that does not say
      */
     public function __construct(
@@ -55,7 +54,6 @@ final readonly class RowsView
         private array $branches = [],
         private array $menus = [],
         private array $languages = [],
-        private ?string $about = null,
         private ?string $issuer = null,
     ) {}
 
@@ -203,12 +201,12 @@ final readonly class RowsView
      *
      * @return array<string, mixed>|null
      */
-    private function item(ChromeItem $item, string $bg, bool $dark, bool $narrow, bool $end): ?array
+    public function item(ChromeItem $item, string $bg, bool $dark, bool $narrow, bool $end): ?array
     {
         return match ($item->type) {
             ItemType::Logo => $this->logo($item, $dark),
             ItemType::Title, ItemType::Text => ['rwText' => $item->text],
-            ItemType::About => self::filled('rwText', $this->about ?? self::text($this->brand['description'] ?? null)),
+            ItemType::About => self::filled('rwText', self::text($this->brand['description'] ?? null)),
             ItemType::Contact => self::filled('rwLines', $this->contact($item->lines)),
             ItemType::Branch => $this->places($item, $narrow),
             ItemType::Map => $this->map($item, $bg),

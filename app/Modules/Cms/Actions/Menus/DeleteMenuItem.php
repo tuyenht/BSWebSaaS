@@ -38,11 +38,13 @@ final readonly class DeleteMenuItem
             $this->lockMenu($item->menu_id);
             $branch = MenuTree::of($item->menu_id)->branchOf($item->id);
             $parent = $item->fresh()?->parent_id;
+            $codes = $this->settleCodes($item->menu_id);
 
             // The soft-delete scope turns this into one UPDATE: every row gets the same deleted_at,
             // which is how a restore knows the branch that went with the item.
             $deleted = Cast::int(MenuItem::query()->whereKey($branch)->delete());
             $this->renumber($item->menu_id, $parent);
+            $this->codeNewGroups($item->menu_id, $codes);
 
             Audit::record('cms.menu_item.deleted', [
                 'auditable_type' => MenuItem::class,

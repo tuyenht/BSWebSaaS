@@ -102,7 +102,7 @@
     },
     "resources/css/sf-rows.css": {
       "js": 0,
-      "css": 3186
+      "css": 5110
     },
     "resources/css/sf-floating.css": {
       "js": 0,
@@ -181,7 +181,7 @@
       "css": 0
     },
     "resources/js/sf-toc.js": {
-      "js": 898,
+      "js": 1054,
       "css": 0
     },
     "resources/js/sf-turnstile.js": {
@@ -249,7 +249,7 @@
       "css": 0
     },
     "resources/js/storefront.js": {
-      "js": 4420,
+      "js": 4553,
       "css": 0
     }
   },

@@ -7,7 +7,6 @@ use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
-use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
@@ -15,6 +14,7 @@ use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Forms\Actions\EnsureContactForm;
 use App\Modules\Identity\Models\User;
+use App\Modules\Provisioning\Actions\Concerns\SeedsMenuItems;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Provisioning\Exceptions\HostnameNotPlatformSubdomainException;
 use App\Modules\Provisioning\Exceptions\HostnameOwnedByAnotherTenantException;
@@ -93,6 +93,8 @@ use Spatie\Permission\PermissionRegistrar;
  */
 final readonly class ProvisionSite
 {
+    use SeedsMenuItems;
+
     /** Localized slug of the default post category seeded for every site. */
     private const string NEWS_SLUG = 'tin-tuc';
 
@@ -676,16 +678,10 @@ final readonly class ProvisionSite
 
         // A matching item staff moved to the trash stays there: a re-run neither duplicates it nor
         // brings it back.
-        $home = MenuItem::withTrashed()->firstOrCreate(
-            ['menu_id' => $menu->id, 'link_type' => 'dynamic', 'dynamic_key' => 'home'],
-            ['position' => 0],
-        );
+        $home = $this->seedMenuItem($menu, ['link_type' => 'dynamic', 'dynamic_key' => 'home'], ['position' => 0]);
         $home->translations()->firstOrCreate(['locale' => $locale], ['label' => 'Trang chủ']);
 
-        $newsItem = MenuItem::withTrashed()->firstOrCreate(
-            ['menu_id' => $menu->id, 'link_type' => 'taxonomy', 'routable_type' => 'taxonomy', 'routable_id' => $news->id],
-            ['position' => 1],
-        );
+        $newsItem = $this->seedMenuItem($menu, ['link_type' => 'taxonomy', 'routable_type' => 'taxonomy', 'routable_id' => $news->id], ['position' => 1]);
         $newsItem->translations()->firstOrCreate(['locale' => $locale], ['label' => 'Tin tức']);
 
         MenuAssignment::query()->firstOrCreate(

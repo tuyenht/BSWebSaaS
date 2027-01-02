@@ -203,7 +203,7 @@
 @if (! empty($mediaOrigin))
 <link rel="preconnect" href="{{ $mediaOrigin }}">
 @endif
-@if (! empty($header['text_size']))
+@if (! empty($header['text_size']) || ! empty($headerRows['size']))
 <script>{!! \App\Modules\Theme\Chrome\StorefrontChrome::TEXT_SIZE_BOOT !!}</script>
 @endif
 {{-- Storefront stylesheet (Vite-managed; faked in tests via withoutVite()), then the block stylesheets: all of them here, narrowed to the ones the page uses once it is drawn (BlockStyles). --}}

@@ -13,7 +13,6 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
-use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
@@ -26,6 +25,7 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Media\Services\EnsureMediaFromKey;
 use App\Modules\Media\Support\MediaKeyPrefix;
+use App\Modules\Provisioning\Actions\Concerns\SeedsMenuItems;
 use App\Modules\Provisioning\Support\FirstOwner;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\SiteIntegration;
@@ -58,6 +58,8 @@ use Carbon\CarbonImmutable;
  */
 final readonly class SeedMeasurementSite
 {
+    use SeedsMenuItems;
+
     /** @var array<string, array{0: int, 1: int}> photo name => master width, height */
     public const array PHOTOS = [
         'slide-1' => [640, 360], 'slide-2' => [640, 360], 'slide-3' => [640, 360],
@@ -455,10 +457,7 @@ final readonly class SeedMeasurementSite
             MenuAssignment::query()->updateOrCreate(['region_key' => 'primary', 'locale' => $locale], ['menu_id' => $menu->id, 'same_as_region' => null]);
         }
 
-        $parent = MenuItem::withTrashed()->firstOrCreate(
-            ['menu_id' => $menu->id, 'link_type' => 'taxonomy', 'routable_type' => 'taxonomy', 'routable_id' => $services->id],
-            ['position' => 2],
-        );
+        $parent = $this->seedMenuItem($menu, ['link_type' => 'taxonomy', 'routable_type' => 'taxonomy', 'routable_id' => $services->id], ['position' => 2]);
         $parent->translations()->firstOrCreate(['locale' => $locale], ['label' => 'Dịch vụ']);
 
         foreach (['thiet-ke-do-ga' => 'Thiết kế đồ gá', 'gia-cong-cnc' => 'Gia công CNC'] as $slug => $label) {
@@ -466,8 +465,9 @@ final readonly class SeedMeasurementSite
             if (! is_numeric($entryId)) {
                 continue;
             }
-            $child = MenuItem::withTrashed()->firstOrCreate(
-                ['menu_id' => $menu->id, 'link_type' => 'entry', 'routable_type' => 'entry', 'routable_id' => (int) $entryId],
+            $child = $this->seedMenuItem(
+                $menu,
+                ['link_type' => 'entry', 'routable_type' => 'entry', 'routable_id' => (int) $entryId],
                 ['parent_id' => $parent->id, 'position' => $slug === 'gia-cong-cnc' ? 1 : 0],
             );
             $child->translations()->firstOrCreate(['locale' => $locale], ['label' => $label]);
