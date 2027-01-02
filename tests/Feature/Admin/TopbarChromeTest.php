@@ -406,7 +406,7 @@ it('moves the language and light/dark choices into the user menu below 768px', f
         fn (Element $b): string => trim(preg_replace('/\s+/', ' ', (string) $b->textContent)),
         iterator_to_array($dom->querySelectorAll('div[role="menu"] button[role="menuitem"]')),
     );
-    expect(implode(' | ', $labels))->toContain('Ngôn ngữ giao diện', 'Chuyển sang giao diện tối');
+    expect(implode(' | ', $labels))->toContain('Ngôn ngữ', 'Chế độ tối');
 });
 
 it('writes the footer from the brand config and drops the built-by line when it is switched off', function (): void {
