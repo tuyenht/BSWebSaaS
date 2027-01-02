@@ -31,6 +31,8 @@ async function page({ scrollY = 0, room = 5000, ready = true } = {}) {
             };
             const box = () => win.document.querySelector('.sf-late');
             Object.defineProperty(win.HTMLElement.prototype, 'offsetHeight', { get: () => HEADER });
+            // the browser's own measure of a full window: the address bar of a phone that hides does not change it
+            Object.defineProperty(win.Element.prototype, 'clientHeight', { get: () => state.window ?? win.innerHeight });
             Object.defineProperty(win.Element.prototype, 'scrollHeight', {
                 get: () => Math.max(win.innerHeight, 1000 + state.room + (box()?.classList.contains('sf-late--on') ? 0 : HEADER)),
             });
@@ -53,6 +55,10 @@ async function page({ scrollY = 0, room = 5000, ready = true } = {}) {
         to(y) {
             window.scrollY = y;
             window.dispatchEvent(new window.Event('scroll'));
+        },
+        // the full window stays this tall, whatever shows of it
+        keep(height) {
+            state.window = height;
         },
         // the page gets longer or shorter: a picture, the text size, a list that opens
         size(to) {
@@ -125,6 +131,17 @@ test('a window made smaller counts anew', async () => {
     assert.ok(p.shown());
 });
 
+test('the address bar of a phone that hides does not take the header in and out', async () => {
+    const p = await page({ room: 30 });
+    p.to(0);
+    const before = p.has('on');
+    p.keep(1000);
+    p.window.innerHeight = 1056;
+    p.window.dispatchEvent(new p.window.Event('resize'));
+    assert.equal(p.has('on'), before);
+    assert.ok(before);
+});
+
 test('a page opened far down has its header at once, without a slide', async () => {
     const p = await page({ scrollY: 2000 });
     p.size(5000);
@@ -135,6 +152,16 @@ test('a section a link leads to lands below the header: the page knows its heigh
     const p = await page();
     assert.equal(p.window.document.documentElement.style.getPropertyValue('--sf-late'), `${HEADER}px`);
     assert.match(css, /html:has\(\.sf-late--on\) \{\s*scroll-padding-top: calc\(var\(--sf-late, /);
+    // and below the bar of links under it, which stands at the header's height
+    assert.match(css, /html:has\(\.sf-late--on\) \.sf-ptoc \{\s*--sf-ptoc-top: var\(--sf-late, /);
+    assert.match(css, /html:has\(\.sf-late--on\):has\(\.sf-ptoc\) \{\s*scroll-padding-top: calc\(var\(--sf-late, 4rem\) \+ 4rem\)/);
+});
+
+test('it stands above the page on paper, shows for the keyboard and not for a click, and the plain header over a picture takes no room', () => {
+    assert.match(css, /@media print \{\s*\.sf-late--on \{\s*position: static;\s*translate: none !important;/);
+    assert.match(css, /\.sf-late--on:is\(\.sf-late--in, :has\(:focus-visible\)/);
+    assert.doesNotMatch(css, /\.sf-late[^{]*:focus-within/);
+    assert.match(css, /\.sf-over:has\(> \.site-header\) \{[^}]*height: 0;/);
 });
 
 test('without the script, or without :has(), the header is the website’s own', () => {

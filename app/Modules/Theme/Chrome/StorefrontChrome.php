@@ -1065,7 +1065,7 @@ final class StorefrontChrome
      * It is the whole behaviour, so a browser that does not run it has the website's own header. Double
      * quotes only, no backslash: tests/js/sf-late.test.mjs reads it from here.
      */
-    public const string LATE_HEADER_BOOT = 'try{(function(h,d,c,f){c.add("sf-late--on");f=function(e){var m=d.scrollHeight-innerHeight,t=h.offsetHeight;document.readyState=="loading"||c.toggle("sf-late--on",m>(c.contains("sf-late--on")?1:t+1));c.toggle("sf-late--in",m>1&&scrollY>Math.min(innerHeight*.6,m/2));e.type=="scroll"&&c.add("sf-late--go");t&&d.style.setProperty("--sf-late",t+"px")};addEventListener("scroll",f,{passive:true});addEventListener("resize",f);document.addEventListener("readystatechange",f);new ResizeObserver(f).observe(d)})(document.currentScript.parentNode,document.documentElement,document.currentScript.parentNode.classList)}catch(e){}';
+    public const string LATE_HEADER_BOOT = 'try{(function(h,d,c,f){c.add("sf-late--on");f=function(e){var m=d.scrollHeight-d.clientHeight,t=h.offsetHeight;document.readyState=="loading"||c.toggle("sf-late--on",m>(c.contains("sf-late--on")?1:t+1));c.toggle("sf-late--in",m>1&&scrollY>Math.min(innerHeight*.6,m/2));e.type=="scroll"&&c.add("sf-late--go");t&&d.style.setProperty("--sf-late",t+"px")};addEventListener("scroll",f,{passive:true});addEventListener("resize",f);document.addEventListener("readystatechange",f);new ResizeObserver(f).observe(d)})(document.currentScript.parentNode,document.documentElement,document.currentScript.parentNode.classList)}catch(e){}';
 
     /** The CSP source that allows LATE_HEADER_BOOT and nothing else. */
     public static function lateHeaderBootHash(): string

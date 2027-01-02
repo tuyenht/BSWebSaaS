@@ -300,14 +300,19 @@ html:has(.sf-header--sticky):has(.sf-ptoc) {
         position: fixed;
         inset: 0 0 auto;
         z-index: 60;
-    }
-
-    /* It shows as well while the keyboard is in it, or a menu or search panel is open. */
-    .sf-late--on:not(.sf-late--in, :has(:focus-visible), :has(> header > :is(.sf-drawer, .sf-spanel):not([hidden]))) {
         translate: 0 calc(-100% - 4px);
     }
 
-    /* A page's bar of links is then at the top. */
+    /* It shows as well while the keyboard is in it, or a menu or search panel is open. */
+    .sf-late--on:is(.sf-late--in, :has(:focus-visible), :has(> header > :is(.sf-drawer, .sf-spanel):not([hidden]))) {
+        translate: none;
+    }
+
+    /* A page's bar of links stands below it, or at the top while it is away. */
+    html:has(.sf-late--on) .sf-ptoc {
+        --sf-ptoc-top: var(--sf-late, 4rem);
+    }
+
     .sf-late--on:not(.sf-late--in, :has(:focus-visible)) ~ .sf-ptoc {
         top: 0;
     }
@@ -322,6 +327,10 @@ html:has(.sf-header--sticky):has(.sf-ptoc) {
     /* A section a link leads to lands below it: the script gives its height. */
     html:has(.sf-late--on) {
         scroll-padding-top: calc(var(--sf-late, 4rem) + 1rem);
+    }
+
+    html:has(.sf-late--on):has(.sf-ptoc) {
+        scroll-padding-top: calc(var(--sf-late, 4rem) + 4rem);
     }
 
     @media (prefers-reduced-motion: no-preference) {
