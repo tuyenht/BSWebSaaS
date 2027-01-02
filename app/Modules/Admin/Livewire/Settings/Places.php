@@ -520,7 +520,8 @@ final class Places extends Component
     }
 
     /**
-     * The list a save would store, by row id; null when the stored one is no longer the one the page opened with.
+     * The list a save would store, by row id; null when the stored one is no longer the one the page opened with, or
+     * a row of it cannot be found there any more.
      *
      * @return array<string, array<string, mixed>>|null
      */
@@ -535,7 +536,10 @@ final class Places extends Component
         $items = [];
         foreach ($this->order as $id) {
             $image = $this->images[$id] ?? '';
-            $item = isset($this->origin[$id]) ? $stored[$this->origin[$id]] ?? [] : [];
+            $item = isset($this->origin[$id]) ? $stored[$this->origin[$id]] ?? null : [];
+            if ($item === null) {
+                return null;   // a page open since before a release that reads the keys another way
+            }
             /** @var array<string, mixed> $item */
             $items[$id] = isset($this->places[$id])
                 ? PlaceDraft::item($item, $this->places[$id], $this->loadedRow($id), $image !== '' && $image !== ($was[$id] ?? '') ? $image : null, $default)
