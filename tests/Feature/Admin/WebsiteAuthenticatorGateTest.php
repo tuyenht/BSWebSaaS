@@ -244,6 +244,16 @@ it('refuses a member without the app every route of the signed-in admin that is 
     $this->actingAs($member)->getJson('http://a.test/admin/content')->assertForbidden();
 });
 
+it('answers a header and footer preview with the small frame page for a super admin without the app', function (): void {
+    wagStore();
+    $super = wagMember();
+    app(PlatformAccess::class)->onPlatform(fn () => $super->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    $this->actingAs($super->fresh())->post('http://a.test/admin/settings/header-footer/preview')
+        ->assertForbidden()->assertSeeHtml('bs-pb-error');
+});
+
 it('tells a member without the app nothing of the waiting work on an error page, whichever check refused them', function (): void {
     $member = wagMember(role: 'editor');
     app(Tenancy::class)->enter(1, function (): void {
