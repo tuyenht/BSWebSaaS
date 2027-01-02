@@ -216,6 +216,48 @@ final readonly class MenuResolver
     private function menusFor(array $regions, string $locale, string $defaultLocale): array
     {
         $locales = array_values(array_unique([$locale, $defaultLocale]));
+        $rows = $this->assignments($regions, $locales);
+
+        $chosen = [];
+        foreach ($regions as $region) {
+            $found = self::choose($rows, $region, $locales);
+            if ($found !== null) {
+                $chosen[$region] = $found;
+            }
+        }
+
+        return $chosen;
+    }
+
+    /**
+     * The menu a visitor of each language gets in one area, chosen as above; a language without one is left
+     * out. One query, whatever the number of languages.
+     *
+     * @param  list<string>  $locales
+     * @return array<string, int> language → menu id
+     */
+    public function menusIn(string $region, array $locales, string $defaultLocale): array
+    {
+        $rows = $this->assignments([$region], array_values(array_unique([...$locales, $defaultLocale])));
+
+        $menus = [];
+        foreach ($locales as $locale) {
+            $found = self::choose($rows, $region, array_values(array_unique([$locale, $defaultLocale])));
+            if ($found !== null) {
+                $menus[$locale] = $found['menu'];
+            }
+        }
+
+        return $menus;
+    }
+
+    /**
+     * @param  list<string>  $regions
+     * @param  list<string>  $locales
+     * @return array<string, array<string, MenuAssignment>> region → locale → its row, the regions followed too
+     */
+    private function assignments(array $regions, array $locales): array
+    {
         $assignments = MenuAssignment::query()
             ->whereIn('locale', $locales)
             ->where(fn (Builder $query) => $query
@@ -228,34 +270,38 @@ final readonly class MenuResolver
             ->orderBy('id')
             ->get(['region_key', 'locale', 'menu_id', 'same_as_region']);
 
-        /** @var array<string, array<string, MenuAssignment>> $rows region → locale → its row */
         $rows = [];
         foreach ($assignments as $assignment) {
             $rows[$assignment->region_key][$assignment->locale] ??= $assignment;
         }
 
-        $chosen = [];
-        foreach ($regions as $region) {
-            foreach ($locales as $own) {
-                $row = $rows[$region][$own] ?? null;
-                if ($row?->menu_id !== null) {
-                    $chosen[$region] = ['menu' => $row->menu_id, 'locale' => $own];
-                    break;
-                }
-                if ($row?->same_as_region === null) {
-                    continue;
-                }
-                foreach ($locales as $candidate) {
-                    $followed = $rows[$row->same_as_region][$candidate] ?? null;
-                    if ($followed?->menu_id !== null) {
-                        $chosen[$region] = ['menu' => $followed->menu_id, 'locale' => $candidate];
-                        break 2;
-                    }
+        return $rows;
+    }
+
+    /**
+     * @param  array<string, array<string, MenuAssignment>>  $rows
+     * @param  list<string>  $locales  the visitor's, then the default one
+     * @return array{menu: int, locale: string}|null
+     */
+    private static function choose(array $rows, string $region, array $locales): ?array
+    {
+        foreach ($locales as $own) {
+            $row = $rows[$region][$own] ?? null;
+            if ($row?->menu_id !== null) {
+                return ['menu' => $row->menu_id, 'locale' => $own];
+            }
+            if ($row?->same_as_region === null) {
+                continue;
+            }
+            foreach ($locales as $candidate) {
+                $followed = $rows[$row->same_as_region][$candidate] ?? null;
+                if ($followed?->menu_id !== null) {
+                    return ['menu' => $followed->menu_id, 'locale' => $candidate];
                 }
             }
         }
 
-        return $chosen;
+        return null;
     }
 
     /**

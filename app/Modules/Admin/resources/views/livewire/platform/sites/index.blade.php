@@ -31,7 +31,7 @@
         'count' => $planCounts[$p->id] ?? 0,
     ])->values()->all();
 
-    // the board's «Tên miền» filter: the row badge's states, then «Chỉ địa chỉ tạm»; no counts (SiteDirectory::domainTest)
+    // the board's «Tên miền» filter: the row badge's states, then «Chỉ địa chỉ tạm» (SiteDirectory::domainTest)
     $domainNames = [
         'ip' => __('admin.psites.domain_ip'),
         'wait' => __('admin.psites.domain_wait'),
@@ -39,7 +39,7 @@
         'stopped' => __('admin.psites.domain_stopped'),
         'sub' => __('admin.psites.domain_sub'),
     ];
-    $domainOptions = array_map(fn (string $k): array => ['value' => $k, 'label' => $domainNames[$k]], SiteDirectory::DOMAIN_STATES);
+    $domainOptions = array_map(fn (string $k): array => ['value' => $k, 'label' => $domainNames[$k], 'count' => $domainCounts[$k] ?? 0], SiteDirectory::DOMAIN_STATES);
 
     $sections = [
         ['key' => 'status', 'label' => __('admin.psites.filter_status'), 'icon' => 'ri-flag', 'model' => 'tab', 'value' => $tab, 'default' => 'all',

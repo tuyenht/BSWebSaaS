@@ -7,6 +7,7 @@ namespace App\Modules\Cms\Support;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaHtml;
@@ -61,21 +62,21 @@ final readonly class BlockMediaUsage
             return;
         }
 
-        // What is left is all still referenced: one read, then a createOrFirst (BelongsToSite stamps
-        // site_id; a concurrent save of the same row is absorbed) only for each media new to the
-        // owner, so an unchanged save costs no write.
+        // What is left is all still referenced: one read, then one insert of the media new to the owner
+        // (a concurrent save of the same row is absorbed), so an unchanged save costs no write.
         $recorded = [];
         foreach ($rows()->pluck('media_id') as $id) {
             $recorded[] = Cast::int($id);
         }
 
-        foreach (array_diff($mediaIds, $recorded) as $id) {
-            Mediable::query()->createOrFirst([
-                'media_id' => $id,
-                'mediable_type' => $ownerType,
-                'mediable_id' => $ownerId,
-                'collection' => self::COLLECTION,
-            ]);
+        $new = array_values(array_diff($mediaIds, $recorded));
+        if ($new !== []) {
+            // media of the current website were found above, so there is one
+            $row = [
+                'mediable_type' => $ownerType, 'mediable_id' => $ownerId, 'site_id' => app(CurrentSite::class)->id(),
+                'collection' => self::COLLECTION, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now(),
+            ];
+            Mediable::query()->insertOrIgnore(array_map(static fn (int $id): array => ['media_id' => $id, ...$row], $new));
         }
     }
 
