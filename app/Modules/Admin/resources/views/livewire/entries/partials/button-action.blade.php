@@ -1,6 +1,7 @@
 {{--
     "Khi bấm nút" (the page builder design): what one block button does. $button = one view of
-    ButtonActions::views(). The kind sits in one button that opens the list of kinds; under it the
+    ButtonActions::views(). Until it is being set ($b['editing']) it takes one line: where it leads, with «Đổi» and
+    «Gỡ liên kết», or that it leads nowhere yet, with «Gắn liên kết». Being set, the kind sits in one button that opens the list of kinds; under it the
     value of that kind. Every call names the button by its path; each typed field is saved and
     checked when it is left (wire:blur), and its problem is read with the field (aria-describedby).
     A value in a call or an expression is written with Js::from, never between quotes of its own.
@@ -18,7 +19,10 @@
     $hintId = $id.'-h';
     $desc = $hintId.($err !== null ? ' '.$errId : '');
     $kindLabel = __('entries.btn_kind_'.$b['kind']);
-    $title = ($btnTitle ?? null) ?: ($b['label'] !== '' ? __('entries.btn_when_named', ['label' => $b['label']]) : __('entries.btn_when'));
+    $title = ($btnTitle ?? null) ?: match (true) {
+        $b['alone'] => $b['label'] !== '' ? __('entries.btn_when_item_named', ['label' => $b['label']]) : __('entries.btn_when_item'),
+        default => $b['label'] !== '' ? __('entries.btn_when_named', ['label' => $b['label']]) : __('entries.btn_when'),
+    };
     $group = $b['label'] !== '' ? __('entries.btn_group_named', ['label' => $b['label']]) : __('entries.btn_group');
     $fieldEdge = $err !== null ? ' border-danger-text btn-act__in--bad' : ' border-border-input';
     // an older address says so only when it could not be matched to a page or to a kind that works, and
@@ -36,6 +40,43 @@
 <div class="btn-act" id="{{ $id }}" data-pb-btn="{{ $p }}" wire:key="btn-act-{{ $b['fid'] }}" role="group" aria-labelledby="{{ $id }}-t"
      x-data="{ get open() { return this.$wire.buttonOpen === {{ \Illuminate\Support\Js::from($p) }}; } }">
     <span class="btn-act__title" id="{{ $id }}-t">{{ $title }}</span>
+  @if (! $b['editing'])
+    @if ($b['shown'] !== null)
+        <div class="btn-act__card" id="{{ $id }}-pg" tabindex="-1">
+            <span class="btn-act__ic"><x-bs-admin::icon :name="$b['shown']['icon']" class="btn-act__ic-glyph" /></span>
+            <span class="btn-act__kt"><span class="btn-act__name">{{ $b['shown']['name'] }}</span><span class="btn-act__meta">{{ $b['shown']['meta'] }}</span></span>
+        </div>
+        @if ($err !== null)
+            <p class="btn-act__err" id="{{ $errId }}" role="alert"><x-bs-admin::icon name="ri-error-warning" class="btn-act__err-ic" /><span>{{ $err }}</span></p>
+        @endif
+        @if ($unmatched)
+            <p class="btn-act__hint btn-act__mig"><x-bs-admin::icon name="ri-information" class="btn-act__mig-ic" /><span>{{ __('entries.btn_migrated', ['raw' => $b['raw'], 'kind' => $kindLabel]) }}</span></p>
+        @endif
+
+        <div class="btn-act__row">
+            <x-bs-admin::button size="sm" variant="outline" color="secondary" class="btn-act__go" id="{{ $id }}-go" wire:click="editButton({{ \Illuminate\Support\Js::from($p) }})" :aria-describedby="$id.'-t'"><x-bs-admin::icon name="ri-pencil" class="btn-act__btn-ic" />{{ __('entries.btn_change') }}</x-bs-admin::button>
+            <x-bs-admin::button size="sm" variant="ghost" color="secondary" wire:click="unlinkButton({{ \Illuminate\Support\Js::from($p) }})" :aria-describedby="$id.'-t'"><x-bs-admin::icon name="ri-link-unlink-m" class="btn-act__btn-ic" />{{ __('entries.btn_unlink') }}</x-bs-admin::button>
+        </div>
+    @else
+        <div class="btn-act__none">
+            <span class="btn-act__none-t"><x-bs-admin::icon name="ri-link-unlink-m" class="btn-act__btn-ic" />{{ __('entries.btn_none') }}</span>
+            <x-bs-admin::button size="sm" variant="outline" color="primary" class="btn-act__go" id="{{ $id }}-go" data-pb-unset wire:click="editButton({{ \Illuminate\Support\Js::from($p) }})" :aria-describedby="$id.'-t '.$hintId"><x-bs-admin::icon name="ri-links" class="btn-act__btn-ic" />{{ __('entries.btn_link') }}</x-bs-admin::button>
+        </div>
+        <p class="btn-act__hint" id="{{ $hintId }}">{{ $b['alone'] ? __('entries.btn_none_item') : __('entries.btn_none_button') }}</p>
+    @endif
+  @elseif (! $b['chosen'])
+    <div class="btn-act__list" id="{{ $id }}-kinds" tabindex="-1" role="group" aria-label="{{ $group }}">
+        @foreach (\App\Modules\Theme\Components\ButtonLink::KINDS as $kind)
+            <button type="button" class="btn-act__mi" wire:click="setButtonKind({{ \Illuminate\Support\Js::from($p) }}, {{ \Illuminate\Support\Js::from($kind) }})">
+                <x-bs-admin::icon :name="\App\Modules\Admin\Support\ButtonActions::ICONS[$kind]" class="btn-act__glyph" />
+                <span class="btn-act__kt"><span>{{ __('entries.btn_kind_'.$kind) }}</span><span class="btn-act__meta">{{ __('entries.btn_kind_'.$kind.'_hint') }}</span></span>
+            </button>
+        @endforeach
+    </div>
+    <div class="btn-act__row">
+        <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="closeButton({{ \Illuminate\Support\Js::from($p) }})">{{ __('admin.cancel') }}</x-bs-admin::button>
+    </div>
+  @else
     <button type="button" class="btn-act__cur" id="{{ $id }}-cur" x-on:click="open ? $wire.$set('buttonOpen', null, false) : $wire.toggleButtonKinds({{ \Illuminate\Support\Js::from($p) }})"
             aria-expanded="{{ $b['open'] ? 'true' : 'false' }}" x-bind:aria-expanded="open ? 'true' : 'false'">
         <x-bs-admin::icon :name="$b['icon']" class="btn-act__glyph" />
@@ -207,4 +248,8 @@
                 @break
         @endswitch
     </div>
+    <div class="btn-act__row" x-show="! open" @if ($b['open']) style="display: none" @endif>
+        <x-bs-admin::button size="sm" variant="outline" color="primary" wire:click="closeButton({{ \Illuminate\Support\Js::from($p) }})"><x-bs-admin::icon name="ri-check" class="btn-act__btn-ic" />{{ __('entries.filter_done') }}</x-bs-admin::button>
+    </div>
+  @endif
 </div>

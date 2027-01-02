@@ -1311,7 +1311,7 @@ async function barPart() {
             await until('window.__ups.length>0', 'the button text sent', 20);
             await idle();
             await sleep(500);
-            const after = await evaluate(`(()=>{const a=document.activeElement;return {cur:!!a?.matches('[data-pb-btn="0.props.cta_url"] .btn-act__cur'),seen:(${shown})(a),frame:a?.tagName==='IFRAME',steps:${HOST}.hist.past.length,bar:!!(${FRAME}).contentDocument.querySelector('.pbx-bar')}})()`);
+            const after = await evaluate(`(()=>{const a=document.activeElement;return {cur:!!a?.matches('[data-pb-btn="0.props.cta_url"] :is(.btn-act__cur, .btn-act__go)'),seen:(${shown})(a),frame:a?.tagName==='IFRAME',steps:${HOST}.hist.past.length,bar:!!(${FRAME}).contentDocument.querySelector('.pbx-bar')}})()`);
             const kept = await field('blocks.0.props.cta_label') === 'Gọi ngay';
             check(which === 'done' ? `at ${stage} «Xong» keeps the words as one step and leaves the focus on the page` : `at ${stage} «Liên kết tới…» keeps the words as one step and puts the focus on the button's control`,
                 kept && after.steps === 1 && !after.bar && (which === 'done' ? after.frame : after.cur && after.seen), { ...after, kept });
@@ -1366,7 +1366,7 @@ async function barPart() {
     }
 
     // where the focus is: a button of the bar, the text box, the button's control in the panel, …
-    const focusAt = (path = '0.props.cta_url') => evaluate(`(()=>{const a=document.activeElement;if(a?.tagName!=='IFRAME')return a?.matches('[data-pb-btn="${path}"] .btn-act__cur')?'control':(a?.getAttribute('wire:model')??a?.className??'');const e=a.contentDocument.activeElement;return e.closest('.pbx-bar')?(e.getAttribute('aria-label')??e.textContent):e.matches('.pbx-type')?'words':e.className||e.tagName})()`);
+    const focusAt = (path = '0.props.cta_url') => evaluate(`(()=>{const a=document.activeElement;if(a?.tagName!=='IFRAME')return a?.matches('[data-pb-btn="${path}"] :is(.btn-act__cur, .btn-act__go)')?'control':(a?.getAttribute('wire:model')??a?.className??'');const e=a.contentDocument.activeElement;return e.closest('.pbx-bar')?(e.getAttribute('aria-label')??e.textContent):e.matches('.pbx-type')?'words':e.className||e.tagName})()`);
     for (const [w, h] of [[1366, 900], [390, 844]]) {
         // a slide's button: the bar over it
         await typePage(w, h, 1, { screen: 'editor-add', blocks: 8 });

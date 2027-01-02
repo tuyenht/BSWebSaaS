@@ -210,7 +210,7 @@ if (nonce && window.parent !== window && error) {
     gap.inert = true;
     let count = 0;
     let names = [];
-    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '', off: '', offShort: '', floatOver: '' };
+    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '', off: '', offShort: '', floatOver: '', noLink: '' };
     let chosen = null;
     let boxes = [];
     // how much larger than drawn the page is (1 / the frame's scale): real pixels to the page's own
@@ -562,6 +562,49 @@ if (nonce && window.parent !== window && error) {
         pick.firstChild.append(note);
     };
 
+    // Which buttons and words lead somewhere: on the block chosen or under the mouse each link has a small chain at its
+    // corner; a button with no link yet (ButtonLink::UNSET), which visitors do not see, always says so. They hang on the
+    // block's own button, take no pointer and are no words of its name. Links inside written text look like links already
+    const links = () => {
+        // all is measured before anything is written: the page is laid out once, however many links it has
+        const all = Array.from(layer.querySelectorAll('.pbx-pick'), (pick) => {
+            const box = boxes[Number(pick.dataset.i)];
+            const found = [];
+            const seen = new Map();
+            for (const a of box ? document.querySelectorAll(`[data-pb-i="${pick.dataset.i}"] a[href]`) : []) {
+                const unset = a.getAttribute('href') === '#pb-nolink';
+                const r = a.getBoundingClientRect();
+                if (r.width === 0 || r.height === 0 || a.closest('.sf-prose, .richtext, .about__text, [data-pb-slide]:not(.is-active)')) {
+                    continue;
+                }
+                // a card whose picture and title lead to one place has one chain
+                const card = a.closest('li, article');
+                if (card && !unset) {
+                    const to = seen.get(card) ?? new Set();
+                    if (to.has(a.href)) {
+                        continue;
+                    }
+                    seen.set(card, to.add(a.href));
+                }
+                const right = Math.min(r.right + window.scrollX, document.documentElement.clientWidth - 4 * inv);
+                found.push({ unset, left: round(right - box.x) + 'px', top: round(r.top + window.scrollY - box.y) + 'px' });
+            }
+
+            return [pick, found];
+        });
+        for (const [pick, found] of all) {
+            const made = Array.from(pick.querySelectorAll('.pbx-link'));
+            found.forEach(({ unset, left, top }, n) => {
+                const mark = made[n] ?? pick.appendChild(document.createElement('span'));
+                mark.className = 'pbx-link' + (unset ? ' pbx-link--none' : '');
+                mark.setAttribute('aria-hidden', 'true');
+                mark.textContent = unset ? words.noLink : '';
+                Object.assign(mark.style, { left, top });
+            });
+            made.slice(found.length).forEach((el) => el.remove());
+        }
+    };
+
     let queued = false;
     // the part that adds on the page (sf-builder-add.js), once the editor offered something to add
     let add = null;
@@ -612,6 +655,7 @@ if (nonce && window.parent !== window && error) {
         }
         marks();
         near();
+        links();
         add?.place();
         type?.place();
         tell();
@@ -749,7 +793,20 @@ if (nonce && window.parent !== window && error) {
             }
         }
 
-        return best;
+        // an ornament of a button or a link (an arrow, hidden from screen readers) is no words of its own
+        const link = best?.closest('a, button');
+
+        return link && best !== link && link.contains(best.closest('[aria-hidden="true"]')) ? link : best;
+    };
+    // the words a reader of the page sees on a button or a link: without its ornaments, nor what only a
+    // screen reader says
+    const plain = (el) => {
+        const own = el.matches('a, button') ? el.cloneNode(true) : el;
+        if (own !== el) {
+            own.querySelectorAll('[aria-hidden="true"], .sr-only').forEach((x) => x.remove());
+        }
+
+        return own.textContent.replace(/\s+/g, ' ').trim() || el.textContent.replace(/\s+/g, ' ').trim();
     };
     const under = (best) => {
         if (!best) {
@@ -759,7 +816,7 @@ if (nonce && window.parent !== window && error) {
             return { text: '', img: (best.currentSrc || best.src || '').split(/[?#]/)[0].split('/').pop().slice(0, 200) };
         }
 
-        return { text: best.textContent.replace(/\s+/g, ' ').trim().slice(0, 300), img: '' };
+        return { text: plain(best).slice(0, 300), img: '' };
     };
 
     // a pointer's click on block i says what was under it as well; on words or a card of the block already

@@ -11,6 +11,7 @@
             : app(\App\Modules\Tenancy\Context\OwnHosts::class)->relative($sfViewAllSafe);
         $sfViewAll = $sfViewAllHref === null ? null : ['href' => $sfViewAllHref, 'blank' => false, 'download' => false];
     }
+    $sfViewAll ??= \App\Modules\Theme\Components\ButtonLink::unset($props ?? [], 'view_all_url');
 @endphp
 @if (($show ?? true) && ($label ?? '') !== '' && $sfViewAll !== null)
 <div class="sf-view-all">

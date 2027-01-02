@@ -38,6 +38,9 @@ trait EditsButtonActions
     /** The button whose kinds list is open. */
     public ?string $buttonOpen = null;
 
+    /** The button whose link is being set or changed: every other one shows in a line where it leads, or that it leads nowhere yet. */
+    public ?string $buttonEditing = null;
+
     /** @var array<string, bool> buttons whose field was left (ButtonActions::fid) */
     public array $buttonTouched = [];
 
@@ -64,7 +67,54 @@ trait EditsButtonActions
         $this->authorizeEditing();
         if ($this->buttonPath($path)) {
             $this->buttonOpen = $this->buttonOpen === $path ? null : $path;
+            $this->buttonEditing = $path;
         }
+    }
+
+    /** «Gắn liên kết» and «Đổi»: what the button does, drawn open. A page already chosen goes straight to the search for another. */
+    public function editButton(string $path): void
+    {
+        $this->authorizeEditing();
+        if (! $this->buttonPath($path)) {
+            return;
+        }
+        $this->buttonEditing = $path;
+        $this->buttonOpen = null;
+        $current = ButtonActions::current($this->blocks, $path);
+        if (! ButtonActions::chosen($this->blocks, $path)) {
+            $this->focusButton($path, 'kinds');
+        } elseif ($current['value']['k'] === 'page') {
+            $this->searchButtonPage($path);
+        } else {
+            $this->focusButton($path, 'cur');
+        }
+    }
+
+    /** «Xong» and «Hủy»: back to the one line that says where the button leads. */
+    public function closeButton(string $path): void
+    {
+        $this->authorizeEditing();
+        if ($this->buttonPath($path)) {
+            $this->closedButton($path);
+            $this->focusButton($path, 'go');
+        }
+    }
+
+    /** «Gỡ liên kết»: the button leads nowhere again, as one just added. */
+    public function unlinkButton(string $path): void
+    {
+        $this->authorizeEditing();
+        if (! $this->buttonPath($path)) {
+            return;
+        }
+        $blocks = $this->blocks;
+        data_forget($blocks, $path.ButtonLink::SUFFIX);
+        data_set($blocks, $path, null);
+        /** @var list<array<string, mixed>> $blocks */
+        $this->blocks = $blocks;
+        unset($this->buttonTouched[ButtonActions::fid($path)]);
+        $this->closedButton($path);
+        $this->focusButton($path, 'go');
     }
 
     public function setButtonKind(string $path, string $kind): void
@@ -75,7 +125,8 @@ trait EditsButtonActions
         }
 
         $current = ButtonActions::current($this->blocks, $path);
-        if ($current['value']['k'] !== $kind || $current['auto']) {
+        // a button nothing was chosen for reads as «a page», so picking that very kind still has to be written
+        if ($current['value']['k'] !== $kind || $current['auto'] || ! ButtonActions::chosen($this->blocks, $path)) {
             $keep = $current['auto'] && $current['value']['k'] === $kind;
             $this->putButton($path, match (true) {
                 $keep && $kind === 'page' => array_filter(['k' => 'page', 'page' => $this->legacyPage(Cast::string($current['value']['path'] ?? ''))]),
@@ -86,6 +137,7 @@ trait EditsButtonActions
         $fid = ButtonActions::fid($path);
         unset($this->buttonTouched[$fid], $this->buttonSearching[$fid]);
         $this->buttonOpen = null;
+        $this->buttonEditing = $path;
         $this->focusButton($path, 'cur');
     }
 
@@ -166,7 +218,7 @@ trait EditsButtonActions
         }
         $this->putButton($path, ['k' => 'page', 'page' => $ulid]);
         $fid = ButtonActions::fid($path);
-        unset($this->buttonSearching[$fid], $this->buttonQueries[$fid]);
+        $this->closedButton($path);
         $this->buttonTouched[$fid] = true;
         $this->focusButton($path, 'pg');
     }
@@ -175,6 +227,7 @@ trait EditsButtonActions
     {
         $this->authorizeEditing();
         if ($this->buttonPath($path)) {
+            $this->buttonEditing = $path;
             $this->buttonSearching[ButtonActions::fid($path)] = true;
             $this->focusButton($path, 'q');
         }
@@ -184,7 +237,7 @@ trait EditsButtonActions
     {
         $this->authorizeEditing();
         if ($this->buttonPath($path)) {
-            unset($this->buttonSearching[ButtonActions::fid($path)]);
+            $this->closedButton($path);
             $this->focusButton($path, 'pg');
         }
     }
@@ -195,7 +248,9 @@ trait EditsButtonActions
         $do = $this->buttonPath($path) ? $this->carried(ButtonActions::current($this->blocks, $path)['value']) : null;
         if ($do !== null && $do['k'] === 'anchor' && ButtonLink::anchor($anchor) !== null) {
             $this->putButton($path, ['k' => 'anchor', 'anchor' => $anchor]);
+            $this->closedButton($path);
             $this->buttonTouched[ButtonActions::fid($path)] = true;
+            $this->focusButton($path, 'go');
         }
     }
 
@@ -286,6 +341,7 @@ trait EditsButtonActions
 
         $buttons = $panel->views($this->blocks, $schemas, [
             'open' => $this->buttonOpen,
+            'editing' => $this->buttonEditing,
             'touched' => $this->buttonTouched,
             'searching' => $this->buttonSearching,
             'queries' => $this->buttonQueries,
@@ -313,6 +369,17 @@ trait EditsButtonActions
             'buttons' => $buttons,
             'documents' => $documents,
         ];
+    }
+
+    /** The button at $path is drawn in one line again; what was typed in its page search is dropped. */
+    private function closedButton(string $path): void
+    {
+        $fid = ButtonActions::fid($path);
+        unset($this->buttonSearching[$fid], $this->buttonQueries[$fid]);
+        if ($this->buttonEditing === $path) {
+            $this->buttonEditing = null;
+            $this->buttonOpen = null;
+        }
     }
 
     /**

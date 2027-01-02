@@ -5,6 +5,7 @@ use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -699,4 +700,31 @@ it('draws the page\'s unsaved «Khung trang», the stored one when none is sent,
     });
     expect(bpPost($user, $ulid, $blocks)->assertOk()->getContent())->not->toContain('<footer class="site-footer"');
     expect(bpPost($user, $ulid, $blocks, $frame([]))->assertOk()->getContent())->toContain('<footer class="site-footer"');
+});
+
+it('draws a button that has words and no link yet in the builder only, never on a page a visitor opens', function (): void {
+    $blocks = [
+        ['type' => 'cta', 'props' => ['heading' => 'Ghé xưởng', 'button_label' => 'Đặt lịch xem', 'button2_label' => 'Gọi ngay', 'button2_url' => '/lien-he']],
+        ['type' => 'about', 'props' => ['heading' => 'Xưởng của chúng tôi', 'cta_label' => 'Xem máy móc', 'cta_url_do' => ['k' => 'url']]],
+        ['type' => 'features', 'props' => ['heading' => 'Giá trị', 'items' => [['title' => 'Uy tín', 'text' => 'Đúng hẹn']]]],
+    ];
+    $user = app(Tenancy::class)->enter(1, fn (): User => bpMember());
+    $ulid = app(Tenancy::class)->enter(1, fn (): string => bpDraft(blocks: $blocks));
+    bpFresh();
+    $frame = (string) bpPost($user, $ulid, $blocks)->assertOk()->getContent();
+    expect(substr_count($frame, 'href="#pb-nolink"'))->toBe(2)
+        ->and($frame)->toMatch('~<a [^>]*href="\#pb-nolink"[^>]*>\s*Đặt lịch xem~u')->toMatch('~<a [^>]*href="\#pb-nolink"[^>]*>\s*Xem máy móc~u')
+        // a card's title is no button: it is drawn without a link, as visitors see it
+        ->not->toMatch('~\#pb-nolink"[^>]*>\s*Uy tín~u');
+
+    app(Tenancy::class)->enter(1, function () use ($blocks): void {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()->subDay(), 'meta' => []]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Ghé xưởng', 'slug' => 'ghe-xuong', 'status' => 'published', 'body' => ['blocks' => $blocks]]);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/ghe-xuong', 'entry_id' => $entry->id]);
+    });
+    bpFresh();
+    auth()->logout();
+    app(TeamContext::class)->forget();
+    $this->get('http://a.test/ghe-xuong')->assertOk()->assertSee('Gọi ngay')->assertSee('Uy tín')
+        ->assertDontSee('pb-nolink', false)->assertDontSee('Đặt lịch xem')->assertDontSee('Xem máy móc');
 });
