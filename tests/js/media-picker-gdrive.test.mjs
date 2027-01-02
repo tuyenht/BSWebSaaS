@@ -657,6 +657,20 @@ test('an answer that sends the page elsewhere closes the window; one the person 
     button.shut = true;
 });
 
+test('a tile still busy with the press before opens no second window', () => {
+    popup = fresh();
+    const button = tile();
+    button.open();
+    button.$el.setAttribute('aria-busy', 'true');
+    redirects.forEach((cb) => cb()); // the answer sends the page elsewhere, and the person stays
+    button.open();
+    assert.equal(opened.length, 1);
+    button.$el.removeAttribute('aria-busy');
+    button.open();
+    assert.equal(opened.length, 2);
+    button.shut = true;
+});
+
 test('on the library page, which has no dialog to shut, the tile opens the window all the same', () => {
     document.body.innerHTML = '<div><button></button></div>';
     popup = fresh();
