@@ -20,6 +20,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Chrome\SitePlaces;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -352,6 +353,11 @@ final class Places extends Component
             $this->clean();
             $business = app(SiteIdentity::class)->for($this->locale) ?? [];
         }
+        // a place may say the head office's address in the main language alone
+        $offices = [$this->locale => $business];
+        if (! $this->failed && $this->locale !== $locales->default()) {
+            $offices[$locales->default()] = app(SiteIdentity::class)->for($locales->default()) ?? [];
+        }
         $phone = Cast::string($business['hotline'] ?? null) ?: Cast::string($business['phone'] ?? null);
         $address = Cast::string($business['address'] ?? null);
         // a name without an address names nothing
@@ -367,6 +373,9 @@ final class Places extends Component
             'canPick' => Gate::allows('media.view'),
             'wrongLocales' => $this->wrongLocales(...),
             'rowOf' => $this->rowOf(...),
+            'sameAsOffice' => static fn (array $row): bool => array_any($offices, static fn (array $office, string $locale): bool => SitePlaces::isHeadOffice(
+                SiteChromeDraft::current($row['address'] ?? null, $locale, $locales->default()), SiteChromeDraft::current($row['locality'] ?? null, $locale, $locales->default()), $office,
+            )),
             // the classic footer lists no place: nothing here may say that it does
             'inFooter' => ! $this->failed && StorefrontChrome::hasFooter(app(SettingsRepository::class)->get('storefront', 'footer')),
         ]);

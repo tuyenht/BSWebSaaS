@@ -535,7 +535,7 @@ it('keeps the name of the address per language, and the website says it before t
 
 it('says where the name of the address shows only on a website whose footer prints it', function (): void {
     $admin = gsAdmin();
-    $hint = 'Hiện trên thẻ địa chỉ ở chân trang. Để trống thì ghi «Trụ sở chính».';
+    $hint = 'Hiện trên thẻ địa chỉ ở chân trang và bản đồ. Để trống thì ghi «Trụ sở chính».';
     $screen = fn (): Testable => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(GeneralSettings::class));
     $screen()->assertDontSee($hint);
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'footer', 'value' => ['about' => ['vi' => 'Giới thiệu']]]));
