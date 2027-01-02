@@ -20,8 +20,9 @@ use Closure;
  * and stay as they are stored.
  *
  *  - A file is named in every `image` and `video` prop of a block's schema, lists and look props included, and in
- *    `data-media-id` in formatted text. One that names no file of the website: null, or no picture tag. An older
- *    address in such a prop stays when it is https.
+ *    `data-media-id` in formatted text. One that names no file of the website: null, or no picture tag. The
+ *    description of a product names its pictures by address alone (html()). An older address in such a prop stays
+ *    when it is https.
  *  - A block keeps its type, `id`, `src` and `disabled` (HiddenBlocks: content hidden from visitors must not come
  *    back public). One whose type is not registered has no schema to say which values are ids, so its props are left
  *    out and it is marked `unread`.
@@ -40,9 +41,9 @@ final readonly class SiteExportLabels
 
     /**
      * One tag as RichTextSanitizer prints it (RichHtml::looksSanitized). Where every `<` of a text opens one of these,
-     * a browser sees no other tags.
+     * a browser sees no other tags: `srcdoc`, which it never prints, would hold a page of its own.
      */
-    private const string TAG = '~<(/?[a-z][a-z0-9]*+)((?: [a-z][a-z-]*+="[^"<>]*+")*+)( /)?+>~';
+    private const string TAG = '~<(/?[a-z][a-z0-9]*+)((?: (?!srcdoc=)[a-z][a-z-]*+="[^"<>]*+")*+)( /)?+>~';
 
     /** `{website}/{collection}/{name}.{extension}`: the place of a file in the store. */
     private const string KEY = '~\A[^\s/:]+(?:/[^\s/:]+)+\.[a-z0-9]{2,5}\z~i';

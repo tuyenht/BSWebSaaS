@@ -781,6 +781,7 @@ it('keeps the pictures a description of a product names by their address, withou
         '<h1 class="ten">Máy</h1><p><img src="https://anh.example/x.png" data-media-id="7" alt="b" /></p>',
         '<h1 class="ten">Máy</h1><p><img src="https://anh.example/x.png" alt="b" /></p>',
     ],
+    'in a page that a frame holds' => ['<p>x</p><iframe srcdoc="&lt;img data-media-id=&quot;7&quot;&gt;"></iframe>', '<p>x</p><iframe></iframe>'],
 ]);
 
 it('describes in the first file of a whole website what its texts name beside what it holds, each once', function (): void {
