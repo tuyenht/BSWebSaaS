@@ -377,6 +377,23 @@ it('reads a header or footer staff saved by its values, not by who saved it', fu
     'the footer' => ['footer', ['about' => ['vi' => 'Gói'], 'columns_menu_region' => 'footer'], ['about' => ['vi' => 'Nhân viên']], ['about' => ['vi' => 'Gói 2'], 'columns_menu_region' => 'footer']],
 ]);
 
+it('still names who saved the footer after a pack that sets places alone changes them', function (): void {
+    $key = 'setting:storefront.footer';
+    sfAddSetting($this->folder, $key, ['factories' => [['title' => ['vi' => 'Xưởng 1'], 'address' => ['vi' => 'Hà Nội']]]], ['managed_keys' => ['factories']]);
+    ContentPacks::load();
+    sfStaffSave($this->siteId, 'footer', ['about' => ['vi' => 'Nhân viên']]);
+    $mark = sfStored($this->siteId, 'storefront', 'footer')['saved_as'];
+
+    ContentPacks::edit($this->folder, 'pack.json', fn (array $meta): array => ['version' => 2] + $meta);
+    ContentPacks::item($this->folder, 'settings.json', $key, fn (array $item): array => ['value' => ['factories' => [['title' => ['vi' => 'Xưởng 2'], 'address' => ['vi' => 'Thái Nguyên']]]]] + $item);
+    Auth::logout();
+    [$exit, $output] = ContentPacks::load();
+
+    expect($exit)->toBe(0, $output)
+        ->and(sfStored($this->siteId, 'storefront', 'footer')['factories'][0]['title'])->toBe(['vi' => 'Xưởng 2'])
+        ->and(sfStored($this->siteId, 'storefront', 'footer')['saved_as'])->toBe($mark);
+});
+
 it('does not name staff for what a pack wrote over their header or footer', function (string $part, array $value, array $staff, array $next): void {
     $key = "setting:storefront.{$part}";
     sfAddSetting($this->folder, $key, $value, ['managed_keys' => array_keys($value)]);

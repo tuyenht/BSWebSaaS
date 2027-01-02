@@ -382,7 +382,8 @@ final class Applier
                 $value[StorefrontChrome::PLACES_ONLY] = true;
             }
         }
-        if (in_array($planned->item->key, Planner::CHROME_ITEMS, true)) {
+        $placesAlone = $planned->item->key === Planner::FOOTER_ITEM && array_diff(array_keys($planned->desired), ['factories']) === [];
+        if (in_array($planned->item->key, Planner::CHROME_ITEMS, true) && ! $placesAlone) {
             $value = SetSiteChrome::unmarked($value); // whoever saved it last did not write what the pack sets
         }
 
