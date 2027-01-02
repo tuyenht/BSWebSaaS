@@ -40,16 +40,17 @@ final class FrameRows
         return ChromeRows::of([], null, $own->copyright ?? ChromeCopyright::of([], $locale, $default));
     }
 
-    /** The website's header as it is when its last row is set to lie over the first picture. */
+    /**
+     * The website's header as it is when its last row is set to lie over the first picture. Every row has the mark:
+     * the last one saved may print nothing (the languages of a website with one), and only the last one printed lies there.
+     */
     public static function over(ChromeRows $own): ChromeRows
     {
-        $rows = $own->rows;
-        $last = array_pop($rows);
-        if ($last === null) {
+        if ($own->rows === []) {
             return $own;
         }
 
-        return ChromeRows::of([...$rows, self::lying($last)], $own->phoneRow === null ? null : self::lying($own->phoneRow), $own->copyright, $own->drawer);
+        return ChromeRows::of(array_map(self::lying(...), $own->rows), $own->phoneRow === null ? null : self::lying($own->phoneRow), $own->copyright, $own->drawer);
     }
 
     /** Whether the website's header offers the text size somewhere, so a small header still opens in the chosen one. */

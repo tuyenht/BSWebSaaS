@@ -177,7 +177,7 @@ final readonly class PageChrome
                 // without a setting of its own the header is the plain one, which stays at the top
                 $small = FrameRows::header($ownHeader, $header === null || $header['sticky'], $view->mainNumber());
                 $printedHeader = ['size' => ($header['text_size'] ?? false) === true || ($ownHeader !== null && FrameRows::sizes($ownHeader))]
-                    + (new RowsHeader($view, $roles, home: $homeUrl))->print($small, null);
+                    + (new RowsHeader($ownHeader === null ? $view->withOneLogo() : $view, $roles, home: $homeUrl))->print($small, null);
             }
             $printedHeader = $headerRows === null ? $printedHeader : (new RowsHeader(
                 $view, $roles, $menus['primary'] ?? [], $hasDrawer, $homeUrl, $search, $groups,

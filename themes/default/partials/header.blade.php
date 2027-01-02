@@ -8,7 +8,7 @@
      Above it, outside <header>, the site's notice bar when $noticeBar holds this language's text: plain
      text printed by the server, which scrolls away with the page.
      A page may ask for the same header over its first picture, or only once the visitor has scrolled ($frame,
-     PageFrame): a box of no size of its own then stands around it for sf-frame.css to name (the rows lie over a
+     PageFrame): a box then stands around it (not around a notice that scrolls away above the picture) for sf-frame.css to name (the rows lie over a
      picture by themselves). The second is hidden by the small script printed here, which the CSP allows by its
      hash: before the first paint, and never without a script. --}}
 @php
@@ -19,8 +19,6 @@
 @if ($sfLate)
 <div class="sf-late">
 <script>{!! \App\Modules\Theme\Chrome\StorefrontChrome::LATE_HEADER_BOOT !!}</script>
-@elseif ($sfOver)
-<div class="sf-over">
 @endif
 @if (($noticeBar ?? null) !== null)
     <div class="sf-notice">
@@ -28,6 +26,9 @@
             <p>{{ $noticeBar }}</p>
         </div>
     </div>
+@endif
+@if ($sfOver)
+<div class="sf-over">
 @endif
 @if (! empty($headerRows))
 @include('theme::partials.rows.header', $sfLate ? ['firstBlock' => ''] : [])

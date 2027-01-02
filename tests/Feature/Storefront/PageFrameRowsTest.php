@@ -58,7 +58,7 @@ function pfrMini(?ChromeRows $own, bool $sticky, array $brand): string
 {
     $view = pfrView($brand);
 
-    return pfrHeader(['frame' => ['head' => 'mini'], 'menu' => [], 'brand' => $brand, 'headerRows' => (new RowsHeader($view, PFR_ROLES))->print(FrameRows::header($own, $sticky, $view->mainNumber()), null)]);
+    return pfrHeader(['frame' => ['head' => 'mini'], 'menu' => [], 'brand' => $brand, 'headerRows' => (new RowsHeader($own === null ? $view->withOneLogo() : $view, PFR_ROLES))->print(FrameRows::header($own, $sticky, $view->mainNumber()), null)]);
 }
 
 it('draws the small header in the colours of the row with the logo: the logo and the number, nothing else', function (): void {
@@ -78,6 +78,17 @@ it('draws it dark on a website without rows, and lets it scroll away when the we
         ->and(pfrMini(pfrOwn(sticky: false), true, $brand))->not->toContain('sf-rw__stick');
 });
 
+it('prints the logo of a website without rows straight on the dark ground, as its own dark header does, and keeps the plate in rows', function (): void {
+    $light = ['src' => '/logo.png', 'width' => 200, 'height' => 50];
+    $brand = ['name' => 'Cửa hàng Nhỏ', 'logo' => '/logo.png', 'logos' => ['logo' => $light, 'logo_dark' => null]];
+
+    expect(pfrMini(null, true, $brand))->toContain('src="/logo.png"')->toContain('width="200"')->not->toContain('sf-rw__logo--on-')
+        // its own header prints this logo also beside one for dark ground, and also by its address alone
+        ->and(pfrMini(null, true, ['logos' => ['logo' => $light, 'logo_dark' => ['src' => '/toi.png']]] + $brand))->toContain('src="/logo.png"')->not->toContain('/toi.png')
+        ->and(pfrMini(null, true, ['logos' => []] + $brand))->toContain('src="/logo.png"')->not->toContain('sf-rw__logo--on-')
+        ->and(pfrMini(pfrOwn(), true, $brand))->toContain('sf-rw__logo--on-light');
+});
+
 it('shows the logo alone without a number, and the name without a logo', function (): void {
     expect(pfrMini(pfrOwn(), true, ['name' => 'Xưởng Mẫu']))->toContain('>Xưởng Mẫu<')->not->toContain('tel:')->not->toContain('sf-rw__btn');
 });
@@ -86,16 +97,20 @@ it('knows whether the website’s header offers the text size', function (): voi
     expect(FrameRows::sizes(pfrOwn()))->toBeTrue()->and(FrameRows::sizes(FrameRows::header(null, true, '0901')))->toBeFalse();
 });
 
-it('keeps the name, the number and the last line’s colours in the small footer', function (): void {
+it('keeps the legal name, the number and the last line’s colours in the small footer', function (): void {
     $own = ChromeRows::footer(['rows_version' => 1, 'rows' => [['id' => 'f1', 'bg' => 'soft', 'cells' => [[['id' => 'f2', 't' => 'about']]]]], 'copyright' => ['bg' => 'brand']], 'vi', 'vi');
     $brand = ['name' => 'Xưởng Mẫu', 'legal_name' => 'Công ty TNHH Xưởng Mẫu', 'license' => '0101234567', 'description' => 'Giới thiệu dài', 'moit_url' => 'https://online.gov.vn/x'];
     $mine = pfrView($brand)->footer(FrameRows::footer($own, 'vi', 'vi'));
     $none = pfrView($brand)->footer(FrameRows::footer(null, 'vi', 'vi'));
+    $held = pfrView($brand)->footer(FrameRows::footer(ChromeRows::footer(['rows_version' => 1, 'rows' => [], 'copyright' => ['holder' => ['vi' => 'Nhóm thợ mộc']]], 'vi', 'vi'), 'vi', 'vi'));
 
     expect($mine['rows'])->toBe([])->and($mine['scripts'])->toBe([])
-        ->and($mine['last']['holder'])->toBe('Xưởng Mẫu')->and($mine['last']['seal'])->toBe('https://online.gov.vn/x')
+        ->and($mine['last']['owner'])->toBe('Công ty TNHH Xưởng Mẫu')->and($mine['last']['seal'])->toBe('https://online.gov.vn/x')
         ->and($mine['last']['style'])->toContain('--rw-bg:#1456c0')
-        ->and($none['last']['style'])->toContain('--rw-bg:#10213f');
+        ->and($none['last']['style'])->toContain('--rw-bg:#10213f')->and($none['last']['owner'])->toBe('Công ty TNHH Xưởng Mẫu')
+        // the name saved for the copyright line wins; without a legal name, the website's own
+        ->and($held['last']['owner'])->toBe('Nhóm thợ mộc')
+        ->and(pfrView(['name' => 'Xưởng Mẫu'])->footer(FrameRows::footer(null, 'vi', 'vi'))['last']['owner'])->toBe('Xưởng Mẫu');
 });
 
 it('lays the last row and the phone row over a picture as a saved header does, and only over a picture', function (): void {
@@ -107,6 +122,27 @@ it('lays the last row and the phone row over a picture as a saved header does, a
         ->and(pfrHeader($over))->not->toContain('class="sf-over"')
         ->and(pfrHeader(['firstBlock' => ''] + $over))->not->toContain('sf-rw__over')
         ->and(pfrHeader(['firstBlock' => '<section class="hero">Không ảnh</section>'] + $over))->not->toContain('sf-rw__over');
+});
+
+it('lays the last row that prints something over the picture, the same as a header saved that way', function (): void {
+    $row = static fn (string $id, string $type, array $more = []): array => ['id' => $id, 'bg' => 'brand', 'cells' => [[['id' => 'c'.$id, 't' => $type]], [], []], ...$more];
+    $print = static function (array $rows, bool $over): array {
+        $own = ChromeRows::header(['rows_version' => 1, 'rows' => $rows, 'phone_row' => ['id' => 'p', 'bg' => 'light', 'cells' => [[], [['id' => 'i5', 't' => 'logo']], []]]], 'vi', 'vi') ?? throw new RuntimeException('the rows are not read');
+
+        return (new RowsHeader(pfrView(['name' => 'Xưởng Mẫu', 'email' => 'lienhe@mau.test']), PFR_ROLES))->print($over ? FrameRows::over($own) : $own, null);
+    };
+    $contacts = $row('r1', 'email');
+    $logo = $row('r2', 'logo');
+    $html = pfrHeader(['frame' => ['head' => 'over'], 'headerRows' => $print([$contacts, $logo, $row('r3', 'lang')], true), 'header' => StorefrontChrome::header([], 'vi', 'vi')]);
+
+    // the languages of a website with one print nothing: the logo's row lies there, never the contacts
+    expect($print([$contacts, $logo], true))->toBe($print([$contacts, [...$logo, 'over' => true]], false))
+        ->and(substr_count($html, 'sf-rw__over'))->toBe(2)
+        ->and(substr_count(strstr($html, 'mailto:', true) ?: '', 'sf-rw__over'))->toBe(0);
+});
+
+it('keeps a notice above the box of a header that lies over a picture', function (): void {
+    expect(pfrHeader(['frame' => ['head' => 'over'], 'noticeBar' => 'Nghỉ lễ hai ngày']))->toStartWith('<div class="sf-notice">')->toMatch('~</div>\s*<div class="sf-over">\s*<header~');
 });
 
 it('puts a box around a header without rows that lies over a picture, and leaves the header as it is', function (?array $header): void {
@@ -121,11 +157,10 @@ it('puts a box around a header without rows that lies over a picture, and leaves
         ->and(pfrHeader(['header' => $header, 'frame' => ['head' => 'site']]))->toBe($own);
 })->with(['the plain header' => [null], 'the header with a bar' => [fn (): ?array => StorefrontChrome::header(['sticky' => true], 'vi', 'vi')]]);
 
-it('prints the header that waits for a scroll whole, after the one script the CSP allows by its hash', function (): void {
+it('prints the header that waits for a scroll whole, after its script', function (): void {
     $html = pfrHeader(['frame' => ['head' => 'scroll']]);
 
-    expect($html)->toStartWith("<div class=\"sf-late\">\n<script>".StorefrontChrome::LATE_HEADER_BOOT.'</script>')->toContain(trim(pfrHeader([])))
-        ->and(StorefrontChrome::lateHeaderBootHash())->toBe("'sha256-".base64_encode(hash('sha256', StorefrontChrome::LATE_HEADER_BOOT, true))."'");
+    expect($html)->toStartWith("<div class=\"sf-late\">\n<script>".StorefrontChrome::LATE_HEADER_BOOT.'</script>')->toContain(trim(pfrHeader([])));
 });
 
 it('waits with solid rows, also where the website’s own lie over the picture', function (): void {

@@ -100,8 +100,8 @@ final readonly class RowsHeader
 
     /**
      * `wide`: the menu needs a screen of 1280px, and the phone row stays up to there; `narrow`: it has no room
-     * there either, or no row shows the logo or the menu, and the phone row stays at every width. `over`: the last row and the phone row as they are
-     * drawn over the page's first picture (null = the saved header asks for no such row). `drawerLanguages`:
+     * there either, or no row shows the logo or the menu, and the phone row stays at every width. `over`: the last
+     * printed row and the phone row as they are drawn over the page's first picture (null = that row is not to lie there). `drawerLanguages`:
      * the phone menu lists the languages the way it does on a website without rows. `size`: the text size is offered
      * somewhere, so a page opens in the one the visitor chose.
      *
@@ -127,7 +127,7 @@ final readonly class RowsHeader
         }
         $drawer = array_values(array_filter($drawer));
         $printed = [];
-        $over = null;
+        $over = $last = null;
         $from = 'lg';
         $leads = false;
         foreach ($desktop as $row) {
@@ -135,12 +135,14 @@ final readonly class RowsHeader
             $leads = $leads || $has;
             if ($one !== null) {
                 $printed[] = $one;
-                // a logo may be wider over the picture (on a plate): the menu changes at one width on every page
-                [$over, $also] = $row->over ? $this->row(self::overPicture($row), 'header', $rows, $opens) : [null, 'lg'];
-                foreach ($one['main'] ? [$fits, $also] : [] as $screen) {
-                    $from = $screen === 'lg' || $from === null ? $from : $screen;
-                }
+                $last = $row;
+                $from = ! $one['main'] || $fits === 'lg' || $from === null ? $from : $fits;
             }
+        }
+        if ($last !== null && $last->over) {
+            // a logo may be wider over the picture (on a plate): the menu changes at one width on every page
+            [$over, $fits] = $this->row(self::overPicture($last), 'header', $rows, $opens);
+            $from = $over === null || ! $over['main'] || $fits === 'lg' || $from === null ? $from : $fits;
         }
         $phone = $phoneRow === null ? null : $this->row($phoneRow, 'phone', $rows, $opens)[0];
         if ($over !== null) {
@@ -418,10 +420,14 @@ final readonly class RowsHeader
         return ($data['rwHome'] ?? false) === true ? 1 : 0;
     }
 
-    /** @param  array<string, mixed>  $link */
+    /**
+     * Whether a computer shows nothing of this link but its large panel: it has no page, and no link below it that leads anywhere there.
+     *
+     * @param  array<string, mixed>  $link
+     */
     private static function opensPanelAlone(array $link): bool
     {
-        return ($link['url'] ?? '#') === '#' && empty($link['children']);
+        return ($link['url'] ?? '#') === '#' && ! self::leadsBelow($link);
     }
 
     /**
@@ -451,7 +457,13 @@ final readonly class RowsHeader
     private static function leads(array $link): bool
     {
         return ($link['device'] ?? 'all') !== 'phone'
-            && (($link['url'] ?? '#') !== '#' || ! empty($link['panel']) || array_any(Cast::arr($link['children'] ?? null), static fn (mixed $below): bool => self::leads(Cast::arr($below))));
+            && (($link['url'] ?? '#') !== '#' || ! empty($link['panel']) || self::leadsBelow($link));
+    }
+
+    /** @param  array<string, mixed>  $link */
+    private static function leadsBelow(array $link): bool
+    {
+        return array_any(Cast::arr($link['children'] ?? null), static fn (mixed $below): bool => self::leads(Cast::arr($below)));
     }
 
     /**

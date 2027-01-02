@@ -180,6 +180,14 @@ it('counts a link that only opens a large panel in the width of the menu, and ke
     expect($html)->toContain('sf-rw__rest')->toContain('Khối 1')->toContain('Khối 2')->toContain('Khối 3')->toContain('href="/muc-7"');
 });
 
+it('keeps a large panel’s link in the row when only phones show what is listed below it', function (string $device, bool $alone): void {
+    $large = rkLink('Nhóm lớn', '#', ['panel' => new HtmlString('<p>Khối lớn</p>'), 'children' => [rkLink('Mục nhỏ', '/muc-nho', ['device' => $device])]]);
+    $html = rkHeader(rkSaved(RK_ROWS), [...rkMenu(12), $large])['rows'];
+
+    // a link below it that a computer shows: a heading with its list under «Thêm»
+    expect($html)->toContain('sf-rw__rest')->and(str_contains($html, 'Khối lớn'))->toBe($alone);
+})->with(['phones only' => ['phone', true], 'every screen' => ['all', false]]);
+
 it('keeps large panels within reach of a wide screen that has no room for the menu: the phone menu does not list them', function (): void {
     $panel = static fn (int $n): array => rkLink('Nhóm sản phẩm lớn '.$n, '#', ['panel' => new HtmlString('<p>Khối '.$n.'</p>')]);
     ['printed' => $printed, 'rows' => $html] = rkHeader(rkSaved(RK_ROWS), [...array_map($panel, range(1, 9)), ...rkMenu(2)]);

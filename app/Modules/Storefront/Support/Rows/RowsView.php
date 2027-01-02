@@ -62,7 +62,7 @@ final readonly class RowsView
      * what it still has to say: the company's name and number, and the mark of the Ministry of Industry
      * and Trade, each left out only where an item every visitor sees already shows it.
      *
-     * @return array{rows: list<PrintedRow>, scripts: array<string, true>, last: array{style: string, align: string, legal: list<string>, links: array<string, mixed>|null, holder: string|null, from: int|null, credit: array{label: string, url: string|null}|null, seal: string|null}}
+     * @return array{rows: list<PrintedRow>, scripts: array<string, true>, last: array{style: string, align: string, legal: list<string>, links: array<string, mixed>|null, holder: string|null, owner: string|null, from: int|null, credit: array{label: string, url: string|null}|null, seal: string|null}}
      */
     public function footer(ChromeRows $rows): array
     {
@@ -83,6 +83,8 @@ final readonly class RowsView
             'legal' => $this->showsCompany($rows) ? [] : $legal,
             'links' => $line === null || $line->links === '' ? null : $this->policies($line->links),
             'holder' => $line->holder ?? self::text($this->brand['name'] ?? null),
+            // the small footer says nothing else of the company: its legal name, unless a holder was saved
+            'owner' => $line->holder ?? $this->company(),
             'from' => $line?->startYear,
             'credit' => $line?->creditLabel === null ? null : ['label' => $line->creditLabel, 'url' => $line->creditUrl],
             'seal' => $this->everywhere($rows, ItemType::TradeSeal) === [] ? $this->seal() : null,
@@ -193,6 +195,19 @@ final readonly class RowsView
         }
 
         return array_values($items);
+    }
+
+    /**
+     * The same website with its logo as a header not made of rows prints it: one logo, straight on that header's
+     * dark ground, never on a plate.
+     */
+    public function withOneLogo(): self
+    {
+        $logos = Cast::arr($this->brand['logos'] ?? null);
+        $src = self::text($this->brand['logo'] ?? null);
+        $logo = $logos['logo'] ?? ($src === null ? null : ['src' => $src]);
+
+        return new self($this->data, [...$this->brand, 'logos' => ['logo' => $logo, 'logo_dark' => $logo]], $this->roles, $this->locale, $this->branches, $this->menus, $this->languages, $this->issuer);
     }
 
     /** The company's main number, null when it has none that can be dialled. */

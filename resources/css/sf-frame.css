@@ -248,9 +248,18 @@ html:has(.sf-header--sticky):has(.sf-ptoc) {
 }
 
 .sf-over > .site-header {
-    margin-bottom: -4.5rem;
+    position: static;
     background: var(--sf-veil);
     box-shadow: none;
+}
+
+/* The plain header may wrap onto more lines: its box takes no room in the page, whatever its height. */
+.sf-over:has(> .site-header) {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    height: 0;
 }
 
 .sf-over .sf-bar {
@@ -282,46 +291,54 @@ html:has(.sf-header--sticky):has(.sf-ptoc) {
 }
 
 /* ───── The website's header shown once the visitor has scrolled ─────────────
-   The script printed before the header (StorefrontChrome::LATE_HEADER_BOOT) adds --on, --in past 60% of the
-   window and --go once the page has moved: without it none of this applies and the header is the website's own. The box moves as a whole and stands
-   still while it is in view, so the phone menu and the search panel in it still cover the window. */
-.sf-late--on {
-    position: fixed;
-    inset: 0 0 auto;
-    z-index: 60;
-}
-
-/* It shows as well while the keyboard is in it, or a menu or search panel is open. */
-.sf-late--on:not(.sf-late--in, :focus-within, :has(> header > :is(.sf-drawer, .sf-spanel):not([hidden]))) {
-    translate: 0 calc(-100% - 4px);
-}
-
-/* What slides in is what stays at the top on any other page; the whole header where nothing does. */
-.sf-late--on > :is(.sf-notice, .sf-rw__notice),
-.sf-late--on > .sf-header--sticky > .sf-topbar {
-    display: none;
-}
-
-.sf-late--on:has(.sf-rw__stick) > .sf-rw__head > .sf-rw:not(.sf-rw__stick) {
-    display: none;
-}
-
-html:has(.sf-late--on:not(.sf-late--in, :focus-within)) .sf-ptoc {
-    top: 0;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-    html:not([data-motion="off"]) .sf-late--go {
-        transition: translate 0.2s;
-    }
-
-    html:not([data-motion="off"]):has(.sf-late--go) .sf-ptoc {
-        transition: top 0.2s;
-    }
-}
-
-@media print {
+   The script printed before the header (StorefrontChrome::LATE_HEADER_BOOT) adds --on, --in once the visitor is
+   far enough down and --go once the page has moved: without it, on a page that cannot scroll, and in a browser
+   without :has(), none of this applies and the header is the website's own, in its place. The box moves as a whole
+   and stands still while it is in view, so the phone menu and the search panel in it still cover the window. */
+@supports selector(:has(a)) {
     .sf-late--on {
-        position: static;
+        position: fixed;
+        inset: 0 0 auto;
+        z-index: 60;
+    }
+
+    /* It shows as well while the keyboard is in it, or a menu or search panel is open. */
+    .sf-late--on:not(.sf-late--in, :has(:focus-visible), :has(> header > :is(.sf-drawer, .sf-spanel):not([hidden]))) {
+        translate: 0 calc(-100% - 4px);
+    }
+
+    /* A page's bar of links is then at the top. */
+    .sf-late--on:not(.sf-late--in, :has(:focus-visible)) ~ .sf-ptoc {
+        top: 0;
+    }
+
+    /* What slides in is what stays at the top on any other page; the whole header where nothing does. */
+    .sf-late--on > :is(.sf-notice, .sf-rw__notice),
+    .sf-late--on > .sf-header--sticky > .sf-topbar,
+    .sf-late--on:has(.sf-rw__stick) > .sf-rw__head > .sf-rw:not(.sf-rw__stick) {
+        display: none;
+    }
+
+    /* A section a link leads to lands below it: the script gives its height. */
+    html:has(.sf-late--on) {
+        scroll-padding-top: calc(var(--sf-late, 4rem) + 1rem);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        html:not([data-motion="off"]) .sf-late--go {
+            transition: translate 0.2s;
+        }
+
+        html:not([data-motion="off"]) .sf-late--go ~ .sf-ptoc {
+            transition: top 0.2s;
+        }
+    }
+
+    /* On paper it stands above the page. */
+    @media print {
+        .sf-late--on {
+            position: static;
+            translate: none !important;
+        }
     }
 }
