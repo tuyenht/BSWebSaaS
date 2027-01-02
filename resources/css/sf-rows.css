@@ -876,6 +876,11 @@
     text-align: center;
 }
 
+/* A page's small footer. */
+.sf-rw__last.sf-rw__mini {
+    font-size: 0.8125rem;
+}
+
 .sf-rw__last .sf-rw__links--row {
     justify-content: var(--rw-al, start);
 }
@@ -1065,6 +1070,27 @@ html:has(.sf-rw__head > .sf-rw__stick) .sf-ptoc {
     overflow-wrap: normal;
 }
 
+/* A page's small header (FrameRows): that one row at every width, a little taller on a wide screen. The number stays whole, the logo gives way. */
+.sf-rw--mini > .sf-rw__line {
+    flex-wrap: nowrap;
+    gap: 0.75rem;
+}
+
+.sf-rw--mini > .sf-rw__line > .sf-rw__side--l {
+    flex: 1 1 5rem;
+    min-width: 5rem;
+}
+
+.sf-rw--mini .sf-rw__logo {
+    padding-block: 0.125rem;
+}
+
+@media (min-width: 768px) {
+    .sf-rw--mini > .sf-rw__line.sf-rw__line {
+        min-height: 4rem;
+    }
+}
+
 @container (max-width: 15rem) {
     .sf-rw__mob .sf-rw__btn {
         padding-inline: 0.5rem;
@@ -1092,7 +1118,7 @@ html:has(.sf-rw__head > .sf-rw__stick) .sf-ptoc {
             display: grid;
         }
 
-        .sf-rw__head:not(.sf-header--menu-xl) > .sf-rw__mob > .sf-rw__line {
+        .sf-rw__head:not(.sf-header--menu-xl, .sf-rw__head--mob) > .sf-rw__mob > .sf-rw__line {
             display: none;
         }
     }

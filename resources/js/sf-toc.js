@@ -59,10 +59,11 @@ if (pairs.length && 'IntersectionObserver' in window) {
     mark();
 }
 
-// A page's contents bar sits right under the row of the header that stays, which is as tall as its logo and the
+// A page's contents bar sits right under the row of the header that stays (or the header that comes once the
+// visitor scrolls; away, the stylesheet has the bar at the top), which is as tall as its logo and the
 // visitor's text size make it: its height is read, and a section a link leads to lands below both. The stylesheet's
 // own figures hold without this file.
-const stays = [...document.querySelectorAll('.sf-rw__stick')];
+const stays = [...document.querySelectorAll('.sf-rw__stick, .sf-late--on')];
 if (stays.length && nav?.matches('.sf-ptoc') && 'ResizeObserver' in window) {
     const observer = new ResizeObserver(() => {
         const height = Math.floor(Math.max(...stays.map((row) => row.getBoundingClientRect().height)));

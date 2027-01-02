@@ -195,6 +195,12 @@ final readonly class RowsView
         return array_values($items);
     }
 
+    /** The company's main number, null when it has none that can be dialled. */
+    public function mainNumber(): ?string
+    {
+        return $this->numbers()[0]['number'] ?? null;
+    }
+
     /**
      * What one item is drawn from, null when the website has nothing for it. A kind not listed here is
      * not printed.

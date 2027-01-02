@@ -1057,6 +1057,21 @@ final class StorefrontChrome
     }
 
     /**
+     * The header of a page that shows it only once the visitor scrolls (theme::partials.header prints this inside
+     * the header's box, before the header): hides it before the first paint and shows it past 60% of the window;
+     * it slides (--go) from the first scroll on, never as the page opens.
+     * It is the whole behaviour, so a browser that does not run it has the website's own header. Double
+     * quotes only, no backslash: tests/js/sf-late.test.mjs reads it from here.
+     */
+    public const string LATE_HEADER_BOOT = 'try{(function(h,f){h.classList.add("sf-late--on");f=function(e){e&&h.classList.add("sf-late--go");h.classList.toggle("sf-late--in",scrollY>innerHeight*.6)};f();addEventListener("scroll",f,{passive:true});addEventListener("resize",f)})(document.currentScript.parentNode)}catch(e){}';
+
+    /** The CSP source that allows LATE_HEADER_BOOT and nothing else. */
+    public static function lateHeaderBootHash(): string
+    {
+        return "'sha256-".base64_encode(hash('sha256', self::LATE_HEADER_BOOT, true))."'";
+    }
+
+    /**
      * Shows the consent bar before the first paint (theme::partials.consent-bar prints it right after
      * the hidden bar): unhides the bar when the visitor's consent cookie holds no answer for this page's
      * notice, by the rules resources/js/sf-consent.js reads it with, measures it (the height it needs
