@@ -9,6 +9,7 @@
 // shows with its field focused. «Dịch» fills the empty languages of the form (admin-ai-fill.js). «Sao chép» copies the file address; the toast is the page's.
 // «Thay tệp» is the part 'bsMediaReplace', beside the panel (its dialog must not be trapped in it).
 import { aiFill } from './admin-ai-fill.js';
+import { shrinkPicture, sizeLimit } from './media-shrink.js';
 import { presign } from './media-upload-pipeline.js';
 
 /**
@@ -202,7 +203,8 @@ export function mediaDrawer(cfg) {
 
 /**
  * «Thay tệp»: the question, then the file chooser (opened inside the click that answered it, as
- * browsers ask), then the upload of the chosen file straight to storage, and the server's
+ * browsers ask), then the upload of the chosen file (a large picture made smaller first, its type
+ * kept) straight to storage, and the server's
  * replaceDetail, which checks everything again and says how it went. The part lives as long as its
  * file's drawer: closing the drawer stops the upload, and nothing is replaced.
  *
@@ -260,16 +262,16 @@ export function mediaReplace(cfg) {
             this.close();
         },
 
-        async send(file) {
-            if (!file || abort) {
+        async send(picked) {
+            if (!picked || abort) {
                 return;
             }
-            if (!cfg.types.includes(file.type)) {
+            if (!cfg.types.includes(picked.type)) {
                 wire.replaceFailed('replace_group');
 
                 return;
             }
-            if (file.size > cfg.max) {
+            if (picked.size > sizeLimit(picked, cfg.max)) {
                 wire.replaceFailed('too_large');
 
                 return;
@@ -278,7 +280,15 @@ export function mediaReplace(cfg) {
             abort = mine;
             sent = false;
             this.busy(true);
+            let file = picked;
             try {
+                ({ file } = await shrinkPicture(picked, { maxBytes: cfg.max, keepType: true, wanted: () => abort === mine }));
+                if (abort !== mine) {
+                    return; // closed meanwhile
+                }
+                if (file.size > cfg.max) {
+                    throw Object.assign(new Error('still too large'), { reason: 'too_large' });
+                }
                 const { url, headers, tempKey } = await presign(cfg.presign, file, { replaces: cfg.ulid }, mine.signal);
                 const put = await fetch(url, { method: 'PUT', headers, body: file, signal: mine.signal });
                 if (!put.ok) {

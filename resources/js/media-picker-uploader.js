@@ -11,7 +11,8 @@ import AwsS3 from '@uppy/aws-s3';
 import XHRUpload from '@uppy/xhr-upload';
 import Vietnamese from '@uppy/locales/lib/vi_VN';
 import '@uppy/core/css/style.min.css';
-import { usePipeline } from './media-upload-pipeline.js';
+import { sizeLimit } from './media-shrink.js';
+import { shrinkFirst, usePipeline } from './media-upload-pipeline.js';
 import { classify, createUploadList, reasonOf } from './media-upload-rows.js';
 
 const PRIMARY = 'var(--color-admin-primary)';
@@ -25,18 +26,23 @@ export function createPickerUploader(el) {
     const inputEl = el.querySelector('[data-input]');
     const listEl = el.querySelector('[data-progress]');
     const headEl = el.querySelector('[data-up-head]');
-    const rules = { maxBytes, allowed };
+    const refusal = (file) => classify(file, { maxBytes: sizeLimit(file, maxBytes), allowed });
 
     const uppy = new Uppy({
         locale: Vietnamese,
         autoProceed: true,
         restrictions: { maxFileSize: maxBytes, allowedFileTypes: allowed.length ? allowed : null },
     });
+    // a picture that could not be brought under the limit: the same row and words as a file refused when added
+    shrinkFirst(uppy, maxBytes, (file) => {
+        kept.delete(file.id);
+        list.fail(file.id, 'too_large');
+    });
     const { directToStorage, registerFile } = usePipeline(uppy, cfg, AwsS3, XHRUpload);
 
     function addFiles(fileList) {
         for (const file of fileList) {
-            const code = classify(file, rules);
+            const code = refusal(file);
             if (code !== null) {
                 const id = 'local-' + local++;
                 list.add(id, { name: file.name, size: file.size });
@@ -92,7 +98,7 @@ export function createPickerUploader(el) {
     });
     let local = 0; // ids for files refused before they reach Uppy
     let retrying = null; // the row a retried file takes back
-    // each file's bytes, kept by row: a failed or finished file leaves Uppy (Uppy would otherwise send
+    // each file's bytes as they were picked, kept by row: a failed or finished file leaves Uppy (Uppy would otherwise send
     // every failed file again with the next one, and refuse the same file picked a second time)
     const kept = new Map();
     const forget = (id) => {
@@ -164,7 +170,7 @@ export function createPickerUploader(el) {
 
     const done = (file) => {
         owed = true;
-        list.done(file.id, { width: file.meta?.width, height: file.meta?.height });
+        list.done(file.id, { width: file.meta?.width, height: file.meta?.height, name: file.name, size: file.size });
     };
     const failed = (file, error, fallback) => {
         owed = true;
@@ -203,7 +209,7 @@ export function createPickerUploader(el) {
     });
     uppy.on('restriction-failed', (file) => {
         // a file Uppy already holds (picked again while it is still going up) keeps its one row
-        const code = file ? classify(file, rules) : null;
+        const code = file ? refusal(file) : null;
         if (code !== null) {
             const id = 'local-' + local++;
             list.add(id, { name: file.name, size: file.size });
