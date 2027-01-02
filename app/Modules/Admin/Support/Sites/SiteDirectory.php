@@ -31,11 +31,11 @@ use Illuminate\Support\Facades\DB;
  *   row's ulid, never its id, and the row's values are read again from the database;
  * - a page reads only the columns its rows show, then its customers, types and domains in one query
  *   each (eager loads), whatever the page size;
- * - the status groups and the type and plan filters' counts come from one GROUP BY over the
- *   websites matching the search (statuses x types x plans: a handful of groups), summed here;
+ * - the status groups and the counts of the type, plan and domain filters come from one GROUP BY over the
+ *   websites matching the search (statuses x types x plans x domain states: a few dozen groups), summed
+ *   here. The domain state is read per website in that statement (DOMAIN_STATE_SQL);
  * - the domain filter is the row badge's own rule (domainState) as EXISTS tests on the website's
- *   domains, each served by the (site_id, hostname) index; its options carry no counts (a count per
- *   state would be one more pass over every website's domains).
+ *   domains, each served by the (site_id, hostname) index.
  *
  * Search ignores diacritics and case (VietnameseFold) over the website's name (the trigram index on
  * sites.name) and its customer's name (the trigram index on tenants.name); a six-character text is
@@ -71,6 +71,17 @@ final class SiteDirectory
 
     /** A customer name of the website that serves it (not a spelling that only redirects): what domainState() reads. */
     private const string OWN_NAME = "domains.site_id = sites.id and domains.kind = 'custom' and not domains.is_redirect";
+
+    /**
+     * A website's own names as the one option of the domain filter they fall in, by the rule of domainState()
+     * and domainTest(): a DOMAIN_STATES key, or `ok` (every name fine, no option's).
+     */
+    private const string DOMAIN_STATE_SQL = '(select case when count(*) = 0 then \'sub\''
+        ." when bool_or(domains.verified_at is null and domains.failing_since is not null) then 'stopped'"
+        ." when bool_or(domains.failing_since is not null) then 'broken'"
+        ." when bool_or(domains.verified_at is null) then 'wait'"
+        ." when bool_or(domains.pointing_method = 'a_record') then 'ip'"
+        ." else 'ok' end from domains where ".self::OWN_NAME.')';
 
     /** How many letters or digits in a row a trigram index can look up. */
     private const int TRIGRAM = 3;
@@ -109,7 +120,7 @@ final class SiteDirectory
      * @param  list<int>  $types  site type ids
      * @param  list<int>  $plans  plan ids (the customer's plan)
      * @param  list<string>  $domains  DOMAIN_STATES keys: a website whose badge says one of them
-     * @return array{rows: Collection<int, Site>, older: string|null, newer: string|null, groups: array<string, int>, types: array<int, int>, plans: array<int, int>}
+     * @return array{rows: Collection<int, Site>, older: string|null, newer: string|null, groups: array<string, int>, types: array<int, int>, plans: array<int, int>, domains: array<string, int>}
      */
     public function page(string $search, string $status, array $types, array $plans, int $per, string $after, string $before, array $domains = [], string $sort = self::SORT_NEW): array
     {
@@ -163,7 +174,7 @@ final class SiteDirectory
             'rows' => $rows,
             'older' => $hasOlder && $rows->isNotEmpty() ? $rows->last()->ulid : null,
             'newer' => $hasNewer && $rows->isNotEmpty() ? $rows->first()->ulid : null,
-            ...$this->tally($this->groups($search, $domains), $types, $plans),
+            ...$this->tally($this->groups($search), $types, $plans, $domains),
         ];
     }
 
@@ -605,20 +616,17 @@ final class SiteDirectory
     }
 
     /**
-     * How many websites match $search (and the domain filter) in each (status, type, customer plan): one GROUP BY.
+     * How many websites match $search in each (status, type, customer plan, domain state): one GROUP BY.
      *
-     * @param  list<string>  $domains
-     * @return list<array{status: string, type: int|null, plan: int|null, n: int}>
+     * @return list<array{status: string, type: int|null, plan: int|null, domain: string, n: int}>
      */
-    private function groups(string $search, array $domains): array
+    private function groups(string $search): array
     {
-        $domainTest = self::domainTest($domains);
         $rows = $this->filtered($search)
-            ->when($domainTest !== null, fn (Builder $w) => $w->whereRaw($domainTest ?? 'true'))
             ->toBase()
             ->leftJoin('tenants', 'tenants.id', '=', 'sites.tenant_id')
-            ->selectRaw('sites.status, sites.site_type_id, tenants.plan_id, count(*) as n')
-            ->groupBy('sites.status', 'sites.site_type_id', 'tenants.plan_id')
+            ->selectRaw('sites.status, sites.site_type_id, tenants.plan_id, '.self::DOMAIN_STATE_SQL.' as domain_state, count(*) as n')
+            ->groupBy('sites.status', 'sites.site_type_id', 'tenants.plan_id', 'domain_state')
             ->get();
 
         $out = [];
@@ -628,6 +636,7 @@ final class SiteDirectory
                 'status' => Cast::string($row['status'] ?? ''),
                 'type' => is_numeric($row['site_type_id'] ?? null) ? (int) $row['site_type_id'] : null,
                 'plan' => is_numeric($row['plan_id'] ?? null) ? (int) $row['plan_id'] : null,
+                'domain' => Cast::string($row['domain_state'] ?? ''),
                 'n' => Cast::int($row['n'] ?? 0),
             ];
         }
@@ -636,31 +645,39 @@ final class SiteDirectory
     }
 
     /**
-     * Sums the groups the way the board counts: each status group within the chosen types and plans;
-     * each type within the chosen plans and each plan within the chosen types, whatever the status
-     * group (a filter's own counts never shrink to the group shown).
+     * Sums the groups the way the board counts: each status group within all three filters; each option
+     * of a filter within the other two, whatever the status group and whatever is chosen in its own
+     * filter (a filter's own counts never shrink to the group shown).
      *
-     * @param  list<array{status: string, type: int|null, plan: int|null, n: int}>  $rows
+     * @param  list<array{status: string, type: int|null, plan: int|null, domain: string, n: int}>  $rows
      * @param  list<int>  $types
      * @param  list<int>  $plans
-     * @return array{groups: array<string, int>, types: array<int, int>, plans: array<int, int>}
+     * @param  list<string>  $domains
+     * @return array{groups: array<string, int>, types: array<int, int>, plans: array<int, int>, domains: array<string, int>}
      */
-    private function tally(array $rows, array $types, array $plans): array
+    private function tally(array $rows, array $types, array $plans, array $domains): array
     {
+        // as domainTest(): a key it does not know filters nothing
+        $domains = array_intersect($domains, self::DOMAIN_STATES);
         $groups = ['all' => 0] + array_fill_keys(self::STATUSES, 0);
         $byType = [];
         $byPlan = [];
+        $byDomain = array_fill_keys(self::DOMAIN_STATES, 0);
 
         foreach ($rows as $row) {
+            $domainOk = $domains === [] || in_array($row['domain'], $domains, true);
             $typeOk = $types === [] || ($row['type'] !== null && in_array($row['type'], $types, true));
             $planOk = $plans === [] || ($row['plan'] !== null && in_array($row['plan'], $plans, true));
-            if ($planOk && $row['type'] !== null) {
+            if ($planOk && $domainOk && $row['type'] !== null) {
                 $byType[$row['type']] = ($byType[$row['type']] ?? 0) + $row['n'];
             }
-            if ($typeOk && $row['plan'] !== null) {
+            if ($typeOk && $domainOk && $row['plan'] !== null) {
                 $byPlan[$row['plan']] = ($byPlan[$row['plan']] ?? 0) + $row['n'];
             }
-            if (! $typeOk || ! $planOk) {
+            if ($typeOk && $planOk && array_key_exists($row['domain'], $byDomain)) {
+                $byDomain[$row['domain']] += $row['n'];
+            }
+            if (! $typeOk || ! $planOk || ! $domainOk) {
                 continue;
             }
             if (array_key_exists($row['status'], $groups)) {
@@ -669,6 +686,6 @@ final class SiteDirectory
             $groups['all'] += $row['n'];
         }
 
-        return ['groups' => $groups, 'types' => $byType, 'plans' => $byPlan];
+        return ['groups' => $groups, 'types' => $byType, 'plans' => $byPlan, 'domains' => $byDomain];
     }
 }

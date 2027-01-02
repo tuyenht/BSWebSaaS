@@ -347,15 +347,18 @@ it('filters by the state of the customer domain names, by the rule the row badge
         ->and($names(['nope']))->toHaveCount(8);
 
     // every website lands in the option its badge names (or «Chỉ địa chỉ tạm» when it has no name of its own)
-    $all = $directory->page('', '', [], [], 50, '', '')['rows'];
+    ['rows' => $all, 'domains' => $counts] = $directory->page('', '', [], [], 50, '', '');
     foreach (SiteDirectory::DOMAIN_STATES as $state) {
         $expected = $all->filter(function (Site $site) use ($state): bool {
             $own = $site->domains->contains(fn ($d): bool => $d->kind === 'custom' && ! $d->is_redirect);
 
             return $state === 'sub' ? ! $own : (SiteDirectory::domainState($site)['state'] ?? null) === $state;
         })->pluck('name')->sort()->values()->all();
-        expect($names([$state]))->toBe($expected);
+        expect($names([$state]))->toBe($expected)
+            // and is counted there, beside that option
+            ->and($counts[$state])->toBe(count($expected));
     }
+    expect(array_keys($counts))->toBe(SiteDirectory::DOMAIN_STATES);
 
     // the status groups count within the filter
     expect($directory->page('', '', [], [], 50, '', '', ['sub'])['groups']['all'])->toBe(3);
@@ -380,8 +383,18 @@ it('combines the domain filter with the type and plan filters, and counts those 
     $page = $directory->page('', '', [], [], 50, '', '', ['wait', 'ip']);
     expect($page['types'])->toEqual([$shop => 2])
         ->and($page['plans'])->toEqual([$pro => 1])
-        ->and($page['groups']['all'])->toBe(2);
+        ->and($page['groups']['all'])->toBe(2)
+        // each domain option counts within the other filters, never within its own
+        ->and($page['domains'])->toBe(['ip' => 1, 'wait' => 1, 'broken' => 1, 'stopped' => 1, 'sub' => 3]);
+    $counts = fn (string $search, string $status, array $types, array $plans): array => $directory->page($search, $status, $types, $plans, 50, '', '', ['wait'])['domains'];
+    expect($counts('', '', [$shop], []))->toBe(['ip' => 1, 'wait' => 1, 'broken' => 0, 'stopped' => 0, 'sub' => 0])
+        ->and($counts('', '', [], [$pro]))->toBe(['ip' => 0, 'wait' => 1, 'broken' => 0, 'stopped' => 1, 'sub' => 0])
+        ->and($counts('ngung.vn', '', [], []))->toBe(['ip' => 0, 'wait' => 0, 'broken' => 0, 'stopped' => 1, 'sub' => 0])
+        // whatever the status group shown
+        ->and($counts('', 'archived', [], [])['sub'])->toBe(3);
 
+    // the number stands beside its option on the screen
+    expect(Livewire::actingAs(wsStaff('super_admin'))->test(Index::class)->viewData('domainCounts'))->toBe($counts('', '', [], []));
     Livewire::actingAs(wsStaff('super_admin'))->test(Index::class)->set('types', ['shop'])->set('domains', ['wait'])
         ->assertSee('Web Chờ')->assertDontSee('Web Dãy số')
         ->assertSee(__('admin.psites.chip_domain', ['domain' => __('admin.psites.domain_wait')]))
