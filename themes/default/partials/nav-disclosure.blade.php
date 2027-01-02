@@ -20,7 +20,7 @@
     "Tổng quan <name>" row linking to that page ($overview, StorefrontChrome::drawerOverview), which carries
     the current-page mark when that page is the one shown. The branch holding the current page is open on
     render and marked (is-trail, aria-current="true"; in the phone menu at every level); the current page
-    itself carries aria-current="page". Item icons are drawn at 20px. The desktop bar's submenus always start closed.
+    itself carries aria-current="page". A heading that a header row moved into its «Thêm» list (`heading`) is words there. Item icons are drawn at 20px. The desktop bar's submenus always start closed.
 --}}
 @php($sfDrawer = ! empty($drawer))
 <ul class="sf-nav__list{{ $depth > 0 ? ' sf-nav__nested' : '' }}">
@@ -53,6 +53,11 @@
                         @include('theme::partials.nav-disclosure', ['items' => $item['children'], 'depth' => 1, 'overview' => null])
                     </div>
                 @endif
+            </li>
+        @elseif (! empty($item['heading']))
+            <li class="sf-nav__item">
+                <span class="sf-nav__sublink">{{ \App\Modules\Theme\Chrome\StorefrontChrome::menuLabel($item, true) }}</span>
+                @include('theme::partials.nav-disclosure', ['items' => $item['children'], 'depth' => $depth + 1, 'overview' => null])
             </li>
         @elseif ($item['url'] !== '#' || ! empty($item['children']))
             {{-- The drawer marks the trail on its top level only: inside an open group the current page alone stands out. --}}

@@ -87,3 +87,24 @@ it('hands the colours to the stylesheet as the row’s own properties', function
     expect(RowTones::style('light', rowToneRoles(['#1e3a8a'])['#1e3a8a']))
         ->toBe('--rw-bg:#ffffff;--rw-ink:#111111;--rw-btn:#1e3a8a;--rw-btn-ink:#ffffff;--rw-btn-line:transparent');
 });
+
+it('keeps white readable on a row over a picture, at every point of its veil, whatever the picture', function (): void {
+    $roles = rowToneRoles(['#ffee00'])['#ffee00'];
+    $row = RowTones::for('over', $roles);
+    expect($row)->toMatchArray(['ink' => '#ffffff', 'dark' => true, 'button' => '#ffffff'])
+        ->and(ReadableColor::ratio($row['buttonInk'], $row['button']))->toBeGreaterThanOrEqual(4.5);
+
+    // the veil as it is printed, and the thicker one of a row that stays while the page scrolls
+    $veils = RowTones::style('over', $roles).(string) file_get_contents(resource_path('css/sf-rows.css'));
+    expect(preg_match_all('~rgb\((\d+) (\d+) (\d+) ?/ ?(0?\.\d+)\)~', strstr($veils, 'linear-gradient') ?: '', $stops, PREG_SET_ORDER))->toBeGreaterThanOrEqual(4);
+    foreach ($stops as [$stop, $r, $g, $b, $alpha]) {
+        if ((float) $alpha < 0.5) {
+            continue; // a shadow
+        }
+        // over a white picture, the palest one there is
+        $mixed = sprintf('#%02x%02x%02x', ...array_map(static fn (string $c): int => (int) round((float) $alpha * (int) $c + (1 - (float) $alpha) * 255), [$r, $g, $b]));
+        expect(ReadableColor::ratio('#ffffff', $mixed))->toBeGreaterThanOrEqual(4.5, $stop)
+            // and no paler than the ground the row's colours are worked out on
+            ->and(ReadableColor::ratio('#ffffff', $mixed))->toBeGreaterThanOrEqual(ReadableColor::ratio('#ffffff', $row['bg']) - 0.1, $stop);
+    }
+});

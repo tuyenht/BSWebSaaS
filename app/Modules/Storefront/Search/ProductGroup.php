@@ -34,13 +34,19 @@ final readonly class ProductGroup
         public string $value,
     ) {}
 
+    /** The name of the group whose page has this path (without the language prefix, as the routes store it). */
+    public static function named(string $path): string
+    {
+        return trim(strtolower($path), '/');   // as the storefront reads a page's own address
+    }
+
     public static function from(mixed $raw, string $locale): ?self
     {
         // letters of any script, digits, marks, dashes and slashes: nothing the database would refuse as text
         if (! is_string($raw) || preg_match('#^[\p{L}\p{M}\p{N}/_.-]{1,'.self::MAX_LENGTH.'}$#Du', $raw) !== 1) {
             return null;
         }
-        $value = trim(strtolower($raw), '/');   // as the storefront reads a page's own address
+        $value = self::named($raw);
         // asked for at the call: each belongs to the request and its site
         $root = $value === '' ? null : app(ProductIndexLink::class)->catalogRoot();
         if ($root === null) {
