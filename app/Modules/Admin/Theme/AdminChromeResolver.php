@@ -68,7 +68,7 @@ final class AdminChromeResolver
 
     /**
      * "Follow the device" for light/dark (Theo máy). Stored as scheme = 'auto' on the member's
-     * own preferences (My account) or on the site default (Giao diện mặc định cho thành viên); never a
+     * own preferences (My account) or on the site default (Giao diện thành viên); never a
      * resolved value: the server still renders a light/dark scheme into data-bs-theme and adds
      * this flag, and theme-boot swaps in the device's light/dark before paint. A member's own
      * light or dark pick wins over a site's 'auto'.

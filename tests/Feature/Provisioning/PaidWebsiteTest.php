@@ -2219,18 +2219,28 @@ it('answers the same at the real end of the paid period, for a customer who is o
     'made with a plan, room left and another one open' => [[], 5, true, TrialSiteGuard::OPEN],
 ]);
 
-it('lets a trial never paid for stay open beside another free website, and not open again beside it', function (string $status, string $verdict): void {
+it('lets a trial never paid for stay open beside another free website, and not open again beside it', function (string $status, string $other, string $verdict, bool $otherEnded = false): void {
     pwPlan(5);
     pwWork(pwJob(pwPress($this->owner, PW_TRIAL)->ulid));
     $site = (int) pwSite()?->id;
     expect(pwSite()?->status)->toBe('active');
     pwOtherFree();
     DB::table('sites')->where('id', $site)->update(['status' => $status]);
+    DB::table('sites')->where('id', 2)->update(['status' => $other]);
+    if ($otherEnded) {
+        $price = DB::table('billing_item_prices as p')->join('billing_items as i', 'i.id', '=', 'p.item_id')->where('i.code', 'plan.biz')->first(['p.id', 'p.item_id']);
+        DB::connection('pgsql_admin')->table('subscriptions')->insert(['ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 2, 'item_id' => $price->item_id, 'kind' => 'plan',
+            'quantity' => 1, 'cycle' => 'monthly', 'price_id' => $price->id, 'status' => 'cancelled', 'updated_at' => now()]);
+    }
 
     expect(DB::transaction(static fn (): ?array => app(TrialSiteGuard::class)->judge($site, $status))['trial'] ?? null)->toBe($verdict);
 })->with([
-    'open' => ['active', TrialSiteGuard::OPEN],
-    'paused' => ['paused', TrialSiteGuard::CLAIMED],
+    'open' => ['active', 'active', TrialSiteGuard::OPEN],
+    'paused' => ['paused', 'active', TrialSiteGuard::CLAIMED],
+    'suspended by staff' => ['suspended', 'active', TrialSiteGuard::CLAIMED],
+    'paused, the other suspended by staff, who may open it at any time' => ['paused', 'suspended', TrialSiteGuard::CLAIMED],
+    'paused, the other paused too' => ['paused', 'paused', TrialSiteGuard::OPEN],
+    'suspended by staff, the other too, and judged itself before it opens' => ['suspended', 'suspended', TrialSiteGuard::OPEN, true],
 ]);
 
 it('tells a paused trial that another open website takes the only place, before its trial is named', function (): void {

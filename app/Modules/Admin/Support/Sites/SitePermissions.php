@@ -30,10 +30,23 @@ final readonly class SitePermissions
         return $this->platform->isSuperAdmin($user) || $this->platform->can($user, 'platform.sites.manage');
     }
 
-    /** Why the controls that change a website are locked for this member (the board's manageWhy), or null when they are not. */
-    public function manageLock(User $user): ?string
+    /**
+     * What a member who may not change websites is told, naming their group (read once): `strip`, the note under the
+     * header, and `lock`, why the controls that change a website are locked (the board's manageWhy). Both null when they may.
+     *
+     * @return array{strip: string|null, lock: string|null}
+     */
+    public function viewOnlyNotes(User $user): array
     {
-        return $this->canManage($user) ? null : Cast::string(__('admin.psites.wz_locked_why', ['role' => $this->customers->groupName($user)]));
+        if ($this->canManage($user)) {
+            return ['strip' => null, 'lock' => null];
+        }
+        $role = ['role' => $this->customers->groupName($user)];
+
+        return [
+            'strip' => $this->canView($user) ? Cast::string(__($this->canImpersonate($user) ? 'admin.psites.role_strip_view_imp' : 'admin.psites.role_strip_view', $role)) : null,
+            'lock' => Cast::string(__('admin.psites.wz_locked_why', $role)),
+        ];
     }
 
     public function canOpenCustomers(User $user): bool
@@ -62,13 +75,5 @@ final readonly class SitePermissions
         }
 
         return $this->platform->can($user, 'platform.entitlements.manage') && ($key === null || ! FeatureRegistry::siteOnly($key));
-    }
-
-    /** The note under the header for a member who may see websites but not change them, or null. */
-    public function roleStrip(User $user): ?string
-    {
-        return $this->canView($user) && ! $this->canManage($user)
-            ? Cast::string(__($this->canImpersonate($user) ? 'admin.psites.role_strip_view_imp' : 'admin.psites.role_strip_view', ['role' => $this->customers->groupName($user)]))
-            : null;
     }
 }

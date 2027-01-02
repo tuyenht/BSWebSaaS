@@ -29,24 +29,7 @@
                 <x-bs-admin::alert color="danger" icon="ri-close-circle">{{ __($failure === 'unchecked' ? 'admin.psites.reopen_unchecked' : 'admin.psites.reopen_failed') }}</x-bs-admin::alert>
             @endif
 
-            {{-- The error shows once the field is left without a word in it, or after a try so (ResumeIdleSite::saysSomething). --}}
-            <div x-data="{ left: false, get empty() { return ! /(?![\u115F\u1160\u3164\uFFA0])[\p{L}\p{N}]/u.test(this.$wire.reason ?? ''); } }" x-effect="if (! $wire.isOpen) left = false"
-                 wire:key="wn-reason-{{ $siteUlid }}">
-                <label for="wn-reason" class="mb-1.5 block text-body font-medium text-text-strong">
-                    {{ __('admin.psites.reopen_reason') }} <span class="text-danger-text" aria-hidden="true">*</span><span class="sr-only">{{ __('admin.customers_dlg_required') }}</span>
-                </label>
-                <textarea id="wn-reason" wire:model="reason" maxlength="{{ ResumeIdleSite::REASON_MAX }}" rows="3"
-                    placeholder="{{ __('admin.psites.reopen_reason_ph') }}" aria-describedby="wn-reason-h"
-                    wire:loading.attr="readonly" wire:target="submit"
-                    x-on:blur="left = true"
-                    :aria-invalid="({{ $reasonMissing ? 'true' : 'false' }} || left) && empty ? 'true' : 'false'"
-                    class="field block min-h-22 w-full resize-y rounded border border-border-input bg-surface px-3 py-2 text-body text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text"></textarea>
-                <div id="wn-reason-h" class="mt-1.5 text-small">
-                    <p x-show="({{ $reasonMissing ? 'true' : 'false' }} || left) && empty" @unless ($reasonMissing) x-cloak @endunless class="m-0 flex items-start gap-1.5 text-danger-text">
-                        <x-bs-admin::icon name="ri-error-warning" class="mt-0.5 size-4 shrink-0" />{{ __('admin.psites.reopen_reason_error', ['ph' => __('admin.psites.reopen_reason_ph')]) }}
-                    </p>
-                </div>
-            </div>
+            @include('admin::livewire.platform.sites.partials.reason', ['id' => 'wn-reason', 'key' => $siteUlid, 'missing' => $reasonMissing, 'ph' => __('admin.psites.reopen_reason_ph')])
         @endif
 
         <x-slot:footer>

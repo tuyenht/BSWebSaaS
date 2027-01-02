@@ -404,10 +404,15 @@ it('ends the session, on record, once the member is removed from the site, on pa
     enterSupport($this, supportToken(platformStaff('support'), $editor))->assertStatus(303);
     $this->get('http://a.test/admin')->assertOk();
 
-    // removed outright, or left only with a role that went to the trash
-    $how === 'removed'
-        ? app(Tenancy::class)->enter(1, fn () => $editor->roles()->detach())
-        : DB::connection('pgsql_admin')->table('roles')->where('site_id', 1)->where('name', 'editor')->update(['deleted_at' => now()]);
+    // removed outright, or left only with a role that went to the trash or is another website's
+    $admin = DB::connection('pgsql_admin');
+    supportMember(2, 'owner');
+    match ($how) {
+        'removed' => app(Tenancy::class)->enter(1, fn () => $editor->roles()->detach()),
+        'role in the trash' => $admin->table('roles')->where('site_id', 1)->where('name', 'editor')->update(['deleted_at' => now()]),
+        'another website\'s role' => $admin->table('model_has_roles')->where(['site_id' => 1, 'model_id' => $editor->id])
+            ->update(['role_id' => $admin->table('roles')->where('site_id', 2)->where('name', 'owner')->value('id')]),
+    };
     app(TeamContext::class)->forget();
 
     $via === 'page'
@@ -416,7 +421,7 @@ it('ends the session, on record, once the member is removed from the site, on pa
 
     $this->assertGuest();
     expect(AuditLog::query()->where('action', 'support.session.ended')->sole()->meta)->toBe(['why' => 'member_removed']);
-})->with(['page', 'livewire'])->with(['removed', 'role in the trash']);
+})->with(['page', 'livewire'])->with(['removed', 'role in the trash', 'another website\'s role']);
 
 it('fills the staff member into every audit row of the session, and nowhere else', function (): void {
     $owner = supportMember(1, 'owner');
