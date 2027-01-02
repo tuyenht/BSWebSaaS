@@ -45,10 +45,11 @@ Lệnh hỏi Client ID, rồi hỏi Client secret (chữ không hiện khi gõ h
 | `php artisan media:google-picture-keys --off` | Tắt Google Drive, giữ khoá |
 | `php artisan media:google-picture-keys --on` | Bật lại với khoá đã có |
 
-## 3. Mở cho mọi khách (dự án chạy thật)
+## 3. Mở cho mọi khách
 
 1. Search Console: xác minh tên miền của nền tảng bằng tài khoản là chủ hoặc người sửa dự án.
 2. Bấm **Publish app**, rồi **Verify Branding** để tên và logo của nền tảng hiện trên màn hình đồng ý của Google.
+   Cả hai nút có hiệu lực cho cả phần đăng nhập, vì cùng một dự án.
 3. Chính sách riêng tư nói rõ: lấy ảnh nào, để làm gì, lưu ở đâu, xoá thế nào.
 
 Quyền `drive.file` thuộc nhóm không nhạy cảm, nên Google không bắt xét duyệt ứng dụng trước khi mở.

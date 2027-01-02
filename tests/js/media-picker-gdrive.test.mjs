@@ -8,13 +8,20 @@ import { register } from 'node:module';
 import { beforeEach, afterEach, mock, test } from 'node:test';
 import { JSDOM } from 'jsdom';
 
-// app.js pulls every admin part in; here only the pane's module is real, the others are nothing
+// app.js pulls every admin part in; here only the pane's module is real, the others are nothing. While
+// offline[0] is 1 the pane's file does not load.
+const offline = new Int32Array(new SharedArrayBuffer(4));
 register(
     'data:text/javascript,' +
-        encodeURIComponent(`export async function resolve(spec, ctx, next) {
-            return ctx.parentURL?.endsWith('/resources/js/app.js') && spec !== './media-picker-gdrive.js'
-                ? { url: 'data:text/javascript,', shortCircuit: true } : next(spec, ctx);
+        encodeURIComponent(`let offline;
+        export const initialize = (flag) => { offline = flag; };
+        export async function resolve(spec, ctx, next) {
+            if (!ctx.parentURL?.endsWith('/resources/js/app.js')) return next(spec, ctx);
+            if (spec !== './media-picker-gdrive.js') return { url: 'data:text/javascript,', shortCircuit: true };
+            if (Atomics.load(offline, 0)) throw new Error('offline');
+            return next(spec, ctx);
         }`),
+    { data: offline },
 );
 
 const source = readFileSync(new URL('../../app/Modules/Admin/resources/views/partials/media-picker-gdrive-pane.blade.php', import.meta.url), 'utf8')
@@ -375,6 +382,7 @@ test('«Hủy» forgets without a note; leaving stops the questions and closes t
     press('cancel');
     assert.equal(state(), 'start');
     assert.equal(noteText(), null);
+    assert.equal(channels[0].closed, true);
     press('start');
     pane.destroy();
     await pass(60000);
@@ -513,6 +521,38 @@ test('the files listed for a pane left meanwhile are not confirmed', async () =>
     assert.deepEqual(channels[0].said, []);
 });
 
+test('a hash that is ready only after a new pick began is not said, nor one the browser cannot make', async () => {
+    const { subtle } = crypto;
+    let late;
+    const give = (value) => Object.defineProperty(crypto, 'subtle', { value, configurable: true });
+    try {
+        give({ digest: () => new Promise((res) => { late = () => res(new ArrayBuffer(32)); }) });
+        ready({});
+        answers.import = [reply(422, { reason: 'fetch_failed' })];
+        await go();
+        press('more');
+        late();
+        await run();
+        assert.deepEqual(channels.map((c) => c.said), [[], []]);
+        give(undefined); // plain http
+        await go();
+        assert.equal(state(), 'list');
+        assert.ok(channels.every((c) => c.said.length === 0));
+    } finally {
+        delete crypto.subtle;
+    }
+    assert.equal(crypto.subtle, subtle);
+});
+
+test('a page that is left closes the channel, the list of files on screen or not', async () => {
+    ready({});
+    answers.import = [ok()];
+    await go();
+    assert.equal(channels[0].closed, false);
+    window.dispatchEvent(new window.Event('pagehide'));
+    assert.equal(channels[0].closed, true);
+});
+
 test('the word of the return page is heard while this tab is hidden behind it', async () => {
     answers.status = [reply(200, { state: 'waiting' })];
     press('start');
@@ -574,6 +614,8 @@ function tile() {
 /** The server's answer to the tile: the action ends, with the pane drawn or not. */
 const hooks = [];
 window.Livewire.interceptAction = (fn) => hooks.push(fn);
+const redirects = [];
+window.Livewire.interceptRequest = (fn) => fn({ onRedirect: (cb) => redirects.push(cb) });
 document.dispatchEvent(new window.Event('livewire:init'));
 function action(over = {}) {
     const ends = [];
@@ -588,6 +630,43 @@ function action(over = {}) {
     };
 }
 const settled = async () => { for (let i = 0; i < 3; i++) await flush(); };
+
+test('a pane whose file does not load closes the window', async () => {
+    popup = fresh();
+    const end = action();
+    tile().open();
+    end(true);
+    Atomics.store(offline, 0, 1);
+    await assert.rejects(island('pickerGdrive', document.querySelector('[data-picker-gdrive]')).init(), /offline/);
+    Atomics.store(offline, 0, 0);
+    assert.equal(popup.closed, true);
+});
+
+test('an answer that sends the page elsewhere closes the window; one the person closed does not hold the tile', () => {
+    popup = fresh();
+    const button = tile();
+    button.open();
+    redirects.forEach((cb) => cb());
+    assert.equal(popup.closed, true);
+    popup = fresh();
+    button.open();
+    popup.close();
+    popup = fresh();
+    button.open();
+    assert.equal(opened.length, 3);
+    button.shut = true;
+});
+
+test('on the library page, which has no dialog to shut, the tile opens the window all the same', () => {
+    document.body.innerHTML = '<div><button></button></div>';
+    popup = fresh();
+    const self = island('pickerDriveTile', document.querySelector('button'));
+    self.$watch = () => assert.fail('there is no `shut` to watch');
+    self.init();
+    self.open();
+    assert.equal(opened.length, 1);
+    window.dispatchEvent(new window.Event('pagehide'));
+});
 
 test('a press on the tile opens one window in the click itself, and the pane takes it over', async () => {
     popup = fresh();

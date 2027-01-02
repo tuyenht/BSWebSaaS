@@ -317,6 +317,8 @@ document.addEventListener('livewire:init', () => {
             });
         }
     });
+    // an answer that sends the page elsewhere (the session is over) ends no action, and the person may stay
+    window.Livewire.interceptRequest(({ onRedirect }) => onRedirect(dropDriveWindow));
 });
 
 // Picker «Google Drive» tile and pane. The pane is loaded only when it renders. Leaving it removes it (destroy);
@@ -334,7 +336,7 @@ document.addEventListener('alpine:init', () => {
             }
         },
         open() {
-            if (driveWindow === undefined) {
+            if (driveWindow === undefined || driveWindow?.closed) {
                 // name and size as media-picker-gdrive.js has them: not imported, it would come with every page
                 driveWindow = window.open('', 'bs-drive-pick', 'popup,width=600,height=720');
             }

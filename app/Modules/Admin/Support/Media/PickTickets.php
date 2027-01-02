@@ -43,7 +43,10 @@ final readonly class PickTickets
         return is_string($code) && preg_match(self::CODE, $code) === 1;
     }
 
-    /** Where the ticket of this pick code is kept: what a flow carries on the server in place of the code. */
+    /**
+     * Where the ticket of this pick code is kept: what a flow carries on the server in place of the code, and the
+     * mark by which the picker tells the return page of that pick to close. It opens nothing: it is no pick code.
+     */
     public static function keyOf(string $code): string
     {
         return hash('sha256', $code);

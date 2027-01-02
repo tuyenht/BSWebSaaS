@@ -49,11 +49,11 @@ export function pickCode() {
 // read here, not from the upload pipeline: a shared chunk would cost the uploader one more request
 const csrfToken = () => document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '';
 
-/** The name a pick has on the channel, as the return page knows it; null where the page may not hash (plain http). */
+/** The name a pick has on the channel, as the return page knows it. It throws where the page may not hash (plain http). */
 async function markOf(code) {
-    const hash = await crypto.subtle?.digest('SHA-256', new TextEncoder().encode(code));
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
 
-    return hash ? Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('') : null;
+    return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 function fill(text, values) {
