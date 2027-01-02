@@ -207,7 +207,8 @@ const MEASURE = async () => {
         const large = size >= 24 || (size >= 18.66 && Number(cs.fontWeight) >= 700);
         measure.push({ kind: 'contrast', region: regionOf(el), label: `«${words(node.textContent)}» ${name(el)}`, colour: cs.color, opacity: opacity(el), need: large ? 3 : 4.5, rects: lines.map(at) });
     }
-    for (const svg of all.filter((e) => e.tagName === 'svg' && !e.closest('[class*="flag"], [class*="logo"], :disabled'))) {
+    // a scan code brings its own white ground: black squares on it, whatever lies behind
+    for (const svg of all.filter((e) => e.tagName === 'svg' && !e.closest('[class*="flag"], [class*="logo"], [class*="__qr"], :disabled'))) {
         const shape = [svg, ...svg.querySelectorAll('path, circle, rect, polygon, line, polyline')].map((p) => getComputedStyle(p));
         const drawn = shape.slice(1).find((cs) => cs.fill !== 'none') ?? shape.slice(1).find((cs) => cs.stroke !== 'none') ?? shape[0];
         const colour = drawn.fill !== 'none' && !drawn.fill.startsWith('url') ? drawn.fill : drawn.stroke !== 'none' ? drawn.stroke : drawn.color;
