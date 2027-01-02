@@ -1,8 +1,9 @@
 // A large picture is made smaller in the browser before it is uploaded: one wider than MAX_WIDTH becomes
 // that wide, its height in proportion, which also takes a phone's 20 MB photo under the server's limit.
 // The width counts because the website serves pictures by width: a tall screenshot within it keeps its
-// size. Every browser upload of the media library goes through here (media-upload-pipeline.js, «Thay tệp»
-// in admin-media-drawer.js); the server checks the file it gets as it checks any other.
+// size. The library page, the picture picker, «Chụp ảnh» (media-upload-pipeline.js) and «Thay tệp»
+// (admin-media-drawer.js) send pictures through here; the server checks the file it gets as it checks any
+// other. The copy carries the picture alone: what the camera wrote beside it (place, date) stays behind.
 //
 // Only JPEG, PNG and still WebP pictures are touched, and only when they are too wide or over the
 // server's limit; an animation would lose its frames. Whatever goes wrong, the caller gets the original
@@ -195,7 +196,7 @@ async function jpegHead(at, size) {
     return null;
 }
 
-/** The orientation (1 to 8) an APP1 segment gives; 1 when it holds something else than EXIF, a damaged one or no such value. */
+/** The orientation (1 to 8, 0 for none) an APP1 segment gives; 1 when it holds something else than EXIF, a damaged one or no such value. */
 function exifTurn(segment) {
     if (segment.byteLength < 16 || segment.getUint32(0) !== 0x45786966) {
         return 1;

@@ -36,14 +36,14 @@ const be = (n, size) => Array.from({ length: size }, (_, i) => (n >>> (8 * (size
 const le = (n, size) => be(n, size).reverse();
 const file = (head, name, type, size) => new File([new Uint8Array(head), new Uint8Array(Math.max(0, size - head.length))], name, { type, lastModified: 1 });
 
-/** `turn`: the EXIF orientation; width and height are the stored ones, before it. */
-function jpeg(width, height, { size = 4 * MB, name = 'anh.jpg', turn = 0, little = true } = {}) {
+/** `turn`: the EXIF orientation, no EXIF block without one; width and height are the stored ones, before it. */
+function jpeg(width, height, { size = 4 * MB, name = 'anh.jpg', turn = null, little = true } = {}) {
     const n = little ? le : be;
     const exif = [...ascii('Exif'), 0, 0, ...ascii(little ? 'II' : 'MM'), ...n(42, 2), ...n(8, 4), ...n(2, 2),
         ...n(0x0100, 2), ...n(3, 2), ...n(1, 4), ...n(7, 2), 0, 0, ...n(0x0112, 2), ...n(3, 2), ...n(1, 4), ...n(turn, 2), 0, 0, ...n(0, 4)];
     const colours = Array(70000 - 65535).fill(0);
 
-    return file([0xff, 0xd8, ...(turn ? [0xff, 0xe1, ...be(exif.length + 2, 2), ...exif] : []),
+    return file([0xff, 0xd8, ...(turn !== null ? [0xff, 0xe1, ...be(exif.length + 2, 2), ...exif] : []),
         0xff, 0xe2, 0xff, 0xff, ...Array(65533).fill(0), 0xff, 0xe2, ...be(colours.length + 2, 2), ...colours, // the frame comes late
         0xff, 0xff, 0xc2, 0, 17, 8, ...be(height, 2), ...be(width, 2), 3], name, 'image/jpeg', size);
 }
@@ -126,6 +126,7 @@ test('a picture too wide becomes MAX_WIDTH wide, its height in proportion', asyn
         assert.deepEqual(r.before, { size: f.size, width: w, height: h });
         assert.deepEqual(r.after, { size: r.file.size, width: MAX_WIDTH, height });
         assert.deepEqual([r.file.name, r.file.type, seen.decoded, seen.open], [f.name, f.type, [MAX_WIDTH], 0]);
+        assert.equal(seen.drawn[0][2], f.type !== 'image/png'); // only a picture that may be clear in places may come out empty there
     }
 });
 
@@ -387,6 +388,58 @@ test('a local upload sends the smaller file too, under its new name', async () =
     assert.deepEqual([sent.name, sent.type, sent.size], ['so-do.webp', 'image/webp', MB]);
     assert.match(p.row().querySelector('.mp-upnm').textContent, /so-do\.webp/);
     p.up.destroy();
+});
+
+test('a PNG that became a WebP is signed for, sent and recorded as one', async () => {
+    const real = window.HTMLCanvasElement.prototype.toBlob;
+    window.HTMLCanvasElement.prototype.toBlob = (done, type) => done(new Blob([new Uint8Array(type === 'image/png' ? 11 * MB : MB)], { type }));
+    const p = picker();
+    p.drop(png(WIDE, 3000, { size: 20 * MB, name: 'so-do.png' }));
+    await until(() => p.row()?.dataset.st === 'done');
+    window.HTMLCanvasElement.prototype.toBlob = real;
+    assert.deepEqual(net.presigned, [{ filename: 'so-do.webp', mime: 'image/webp', size: MB }]);
+    assert.deepEqual([net.put[0].type, net.put[0].size, net.registered[0].filename], ['image/webp', MB, 'so-do.webp']);
+    p.up.destroy();
+});
+
+test('a canvas that stays empty or is read back wrong gives the original back', async () => {
+    const proto = window.HTMLCanvasElement.prototype;
+    const real = proto.getContext;
+    const reads = (...dots) => {
+        proto.getContext = () => ({ fillRect() {}, clearRect() {}, drawImage() {}, getImageData: () => ({ data: dots.length > 1 ? dots.shift() : dots[0] }) });
+    };
+    const clear = [0, 0, 0, 0];
+    const drawn = [40, 120, 200, 255];
+    const [photo, logo] = [jpeg(WIDE, 3000), png(WIDE, 3000)];
+    try {
+        for (const dot of [clear, [200, 120, 40, 255]]) {
+            reads(dot, drawn);
+            assert.equal((await shrinkPicture(photo)).file, photo);
+        }
+        reads(drawn, clear); // the dot holds, the picture was not drawn
+        assert.equal((await shrinkPicture(photo)).file, photo);
+        reads(drawn, clear); // a logo may be clear in its middle
+        assert.equal((await shrinkPicture(logo)).after.width, MAX_WIDTH);
+    } finally {
+        proto.getContext = real;
+    }
+});
+
+test('a picture the browser resized before it turned it is opened the other way', async () => {
+    const { createImageBitmap: real, Image: none } = globalThis;
+    let closed = 0;
+    globalThis.createImageBitmap = async () => ({ width: 1000, height: MAX_WIDTH, close: () => closed++ });
+    globalThis.Image = class {
+        naturalWidth = WIDE;
+        naturalHeight = WIDE / 2;
+        set src(url) { setTimeout(() => this.onload(), 0); }
+    };
+    try {
+        const r = await shrinkPicture(jpeg(WIDE / 2, WIDE, { turn: 6 }));
+        assert.deepEqual([r.after.width, r.after.height, closed], [MAX_WIDTH, MAX_WIDTH / 2, 1]);
+    } finally {
+        Object.assign(globalThis, { createImageBitmap: real, Image: none });
+    }
 });
 
 test('files over the limit that cannot be shrunk are refused with the same words', async () => {
