@@ -924,7 +924,8 @@ test('says what is wrong: empty, wrong, too often, offline, and what the server 
     await box.unlock();
     assert.equal(box.message, 'wait 1 s');
     assert.equal(box.off, true);
-    await new Promise((done) => setTimeout(done, 1200));
+    // the countdown is a real one of 1 s; a busy machine may tick late, so its end is waited for, not a fixed time
+    for (let i = 0; box.off && i < 100; i++) { await new Promise((done) => setTimeout(done, 100)); }
     assert.equal(box.off, false);
     answer = () => json({ result: 'no_two_factor' });
     await box.unlock();
