@@ -17,6 +17,10 @@ import { classify, createUploadList, reasonOf } from './media-upload-rows.js';
 
 const PRIMARY = 'var(--color-admin-primary)';
 
+// Where «Tự thu nhỏ ảnh lớn» was turned off: the open picker dialog, or the library's upload panel. The pane
+// comes and goes inside it; a newly opened one is another element, so it starts on. Nothing is stored.
+const shrinkOff = new WeakSet();
+
 export function createPickerUploader(el) {
     const cfg = el.dataset;
     const maxBytes = Number(cfg.maxBytes) || null;
@@ -26,7 +30,25 @@ export function createPickerUploader(el) {
     const inputEl = el.querySelector('[data-input]');
     const listEl = el.querySelector('[data-progress]');
     const headEl = el.querySelector('[data-up-head]');
-    const refusal = (file) => classify(file, { maxBytes: sizeLimit(file, maxBytes), allowed });
+    const host = el.closest('[data-picker-root], [data-upload-folder]') ?? el;
+    const switchEl = el.querySelector('[data-rz]');
+    const shrinking = () => !shrinkOff.has(host);
+    const showSwitch = () => {
+        switchEl?.setAttribute('aria-checked', String(shrinking()));
+        el.querySelectorAll('[data-rz-hint]').forEach((hint) => {
+            hint.hidden = (hint.dataset.rzHint === 'on') !== shrinking();
+        });
+    };
+    switchEl?.addEventListener('click', () => {
+        shrinkOff[shrinking() ? 'add' : 'delete'](host);
+        showSwitch();
+    });
+    showSwitch();
+
+    // A picture that is to be made smaller has no limit here: what stays over the server's is refused
+    // afterwards (shrinkFirst), which can tell a picture too large for the browser from an animation.
+    const limitOf = (file, shrink) => (shrink && sizeLimit(file, maxBytes) !== maxBytes ? null : maxBytes);
+    const refusal = (file, shrink) => classify(file, { maxBytes: limitOf(file, shrink), allowed });
 
     const uppy = new Uppy({
         locale: Vietnamese,
@@ -34,15 +56,19 @@ export function createPickerUploader(el) {
         restrictions: { maxFileSize: maxBytes, allowedFileTypes: allowed.length ? allowed : null },
     });
     // a picture that could not be brought under the limit: the same row and words as a file refused when added
-    shrinkFirst(uppy, maxBytes, (file) => {
+    shrinkFirst(uppy, maxBytes, (file, code) => {
         kept.delete(file.id);
-        list.fail(file.id, 'too_large');
+        list.fail(file.id, code);
+    }, {
+        limitFor: (file) => limitOf(file, file.meta.shrink),
+        onShrink: (id, on) => list.shrinking(id, on),
     });
     const { directToStorage, registerFile } = usePipeline(uppy, cfg, AwsS3, XHRUpload);
 
     function addFiles(fileList) {
         for (const file of fileList) {
-            const code = refusal(file);
+            const shrink = shrinking(); // the file keeps this rule, whatever the switch does later
+            const code = refusal(file, shrink);
             if (code !== null) {
                 const id = 'local-' + local++;
                 list.add(id, { name: file.name, size: file.size });
@@ -50,7 +76,7 @@ export function createPickerUploader(el) {
                 continue;
             }
             try {
-                uppy.addFile({ name: file.name, type: file.type, data: file });
+                uppy.addFile({ name: file.name, type: file.type, data: file, meta: { shrink } });
             } catch {
                 // restriction-failed fires separately; ignore the duplicate throw here.
             }
@@ -106,6 +132,11 @@ export function createPickerUploader(el) {
             uppy.removeFile(id); // stops a running upload
         }
     };
+    const follows = new Map(); // picked again while being recorded, by row: goes up next
+    const addAgain = (id, file) => {
+        forget(id);
+        uppy.addFile(file);
+    };
     const list = createUploadList({
         listEl,
         headEl,
@@ -135,6 +166,7 @@ export function createPickerUploader(el) {
         onRemove(id) {
             forget(id);
             kept.delete(id);
+            follows.delete(id);
             list.remove(id);
         },
     });
@@ -153,8 +185,8 @@ export function createPickerUploader(el) {
         if (file.meta.folder === undefined && folderNow() !== undefined) {
             uppy.setFileMeta(file.id, { folder: folderNow() });
         }
-        const folder = uppy.getFile(file.id)?.meta.folder;
-        kept.set(file.id, { name: file.name, type: file.type, data: file.data, ...(folder === undefined ? {} : { meta: { folder } }) });
+        const { folder, shrink } = uppy.getFile(file.id)?.meta ?? {};
+        kept.set(file.id, { name: file.name, type: file.type, data: file.data, meta: { shrink, ...(folder === undefined ? {} : { folder }) } });
         if (retrying !== null) {
             list.rekey(retrying, file.id);
         } else {
@@ -170,7 +202,7 @@ export function createPickerUploader(el) {
 
     const done = (file) => {
         owed = true;
-        list.done(file.id, { width: file.meta?.width, height: file.meta?.height, name: file.name, size: file.size });
+        list.done(file.id, { width: file.meta?.width, height: file.meta?.height, name: file.name, size: file.size, from: file.meta?.shrunkFrom });
     };
     const failed = (file, error, fallback) => {
         owed = true;
@@ -188,12 +220,24 @@ export function createPickerUploader(el) {
         if (directToStorage) {
             list.sent(file.id); // in storage, being recorded: × no longer stops it
         }
+        const row = list.rows.get(file.id);
+        // × and the same picture picked again draw a new row: this answer says nothing about that one
+        const ours = (settle) => {
+            owed = true;
+            if (list.rows.get(file.id) === row) settle();
+        };
         track(
             directToStorage
                 ? registerFile(file).then(
-                      () => done(uppy.getFile(file.id) ?? file),
-                      (e) => failed(file, e, 'unexpected'),
-                  )
+                      () => ours(() => done(uppy.getFile(file.id) ?? file)),
+                      (e) => ours(() => failed(file, e, 'unexpected')),
+                  ).then(() => {
+                      const next = follows.get(file.id);
+                      if (next) {
+                          follows.delete(file.id);
+                          addAgain(file.id, next);
+                      }
+                  })
                 : Promise.resolve(done(file)),
         );
     });
@@ -208,14 +252,39 @@ export function createPickerUploader(el) {
         }
     });
     uppy.on('restriction-failed', (file) => {
-        // a file Uppy already holds (picked again while it is still going up) keeps its one row
-        const code = file ? refusal(file) : null;
+        const code = file ? refusal(file, file.meta?.shrink ?? shrinking()) : null;
+        if (file && code === null && pickedAnew(file)) {
+            return;
+        }
+        // any other file Uppy already holds (picked again while it is still going up) keeps its one row
         if (code !== null) {
             const id = 'local-' + local++;
             list.add(id, { name: file.name, size: file.size });
             list.fail(id, code);
         }
     });
+
+    // Uppy holds each file until its whole batch is over, and refuses the same one picked again meanwhile. Picked
+    // after it failed, or to go up under the other rule («Tự thu nhỏ ảnh lớn» switched since), it is a new request:
+    // the held one gives way. One already in storage and being recorded can no longer be taken back: the new one
+    // follows once that is answered.
+    const pickedAnew = (file) => {
+        const row = list.rows.get(file.id);
+        const held = uppy.getFile(file.id);
+        if (!row || !held || (row.st !== 'err' && held.meta.shrink === file.meta?.shrink)) {
+            follows.delete(file.id); // the rule it goes up under is the one asked for last
+            return false;
+        }
+        const folder = folderNow(); // the one open as it is picked, also when it goes up later
+        const again = { name: file.name, type: file.type, data: file.data, meta: { shrink: file.meta?.shrink, ...(folder === undefined ? {} : { folder }) } };
+        if (row.sent && row.st === 'run') {
+            follows.set(file.id, again);
+        } else {
+            addAgain(file.id, again);
+        }
+
+        return true;
+    };
 
     uppy.on('complete', async () => {
         await Promise.allSettled([...pending]);
@@ -244,6 +313,7 @@ export function createPickerUploader(el) {
         // them at once, and the handlers above draw their rows and tell the page.
         addFiles,
         destroy() {
+            follows.clear();
             (uppy.destroy ?? uppy.close)?.call(uppy);
         },
     };

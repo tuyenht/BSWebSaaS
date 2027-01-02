@@ -12,7 +12,7 @@
 
 /** The widest a picture is uploaded, in pixels, as it is seen (after its EXIF turn). */
 export const MAX_WIDTH = 2560;
-const MAX_SOURCE = 50 * 1048576; // a heavier picture is not opened at all
+const MAX_SOURCE = 50 * 1048576; // a heavier picture is not decoded
 const MAX_PIXELS = 100_000_000; // nor one with more: the browser decodes it full size, which can end a phone's tab
 const WEBP_MAX_SIDE = 16383; // the format holds no longer side
 const QUALITY = 0.85;
@@ -33,24 +33,29 @@ export function sizeLimit(file, maxBytes) {
 }
 
 /**
- * The file to upload for `blob`: a smaller copy, with the sizes before and after, or `blob` itself.
+ * The file to upload for `blob`: a smaller copy, with the sizes before and after, or `blob` itself
+ * (`unfit` then tells that it is no still picture: it moves, or its bytes are not of its type).
  * Never rejects. One picture is worked on at a time, so a batch of photos does not fill the memory.
  *
  * @param {Blob} blob
  * @param {{ name?: string, type?: string, maxBytes?: number|null, keepType?: boolean, wanted?: () => boolean,
- *           tools?: typeof browserTools, limitMs?: number }} [o]
+ *           starting?: () => void, tools?: typeof browserTools, limitMs?: number }} [o]
  *   keepType: the copy must have the type of the original; wanted: false once nobody waits for the
- *   answer (the file was taken off the list, the dialog closed), which ends the work early
- * @returns {Promise<{ file: Blob, before?: { size: number, width: number, height: number }, after?: { size: number, width: number, height: number } }>}
+ *   answer (the file was taken off the list, the dialog closed), which ends the work early;
+ *   starting: called as the decoding begins, so only for a picture that is being made smaller
+ * @returns {Promise<{ file: Blob, unfit?: boolean, before?: { size: number, width: number, height: number }, after?: { size: number, width: number, height: number } }>}
  */
 export async function shrinkPicture(blob, o = {}) {
     const { type = blob.type, maxBytes = null, limitMs = LIMIT_MS } = o;
-    if (!(type in EXT) || blob.size > MAX_SOURCE) {
+    if (!(type in EXT)) {
         return { file: blob };
     }
     try {
         const head = await within(limitMs, () => readHead(blob, type));
-        if (!head || head.width * head.height > MAX_PIXELS || (head.width <= MAX_WIDTH && !(maxBytes && blob.size > maxBytes))) {
+        if (!head || head.animated) {
+            return { file: blob, unfit: true };
+        }
+        if (blob.size > MAX_SOURCE || head.width * head.height > MAX_PIXELS || (head.width <= MAX_WIDTH && !(maxBytes && blob.size > maxBytes))) {
             return { file: blob };
         }
 
@@ -83,13 +88,14 @@ function within(ms, work) {
     return Promise.race([work(() => over), end]).finally(() => clearTimeout(timer));
 }
 
-async function redraw(blob, head, { name = blob.name, type, maxBytes, keepType = false, wanted = () => true, tools = browserTools }, late) {
+async function redraw(blob, head, { name = blob.name, type, maxBytes, keepType = false, wanted = () => true, starting, tools = browserTools }, late) {
     const goOn = () => {
         if (late() || !wanted()) {
             throw new Error('no longer wanted');
         }
     };
     goOn();
+    starting?.();
     const picture = await tools.decode(blob, head.width > MAX_WIDTH ? MAX_WIDTH : null);
     let width, height, sheet;
     try {
@@ -146,8 +152,8 @@ function rename(name, ext) {
 
 /**
  * The sides of a picture as it is seen (a JPEG's EXIF turn counted) and whether it may have transparent
- * parts, read from its head so that a picture within the limits is never decoded here. Null for an
- * animation, and for a file whose bytes are not of its type.
+ * parts, read from its head so that a picture within the limits is never decoded here. `{ animated: true }`
+ * for an animation; null for a file whose bytes are not of its type.
  */
 async function readHead(blob, type) {
     let from = 0;
@@ -209,7 +215,7 @@ function exifTurn(segment) {
             if (segment.getUint16(entry, little) === 0x0112) {
                 const turn = segment.getUint16(entry + 8, little);
 
-                return turn <= 8 ? turn : 1;
+                return turn >= 1 && turn <= 8 ? turn : 1;
             }
         }
     } catch {
@@ -230,7 +236,7 @@ async function pngHead(at, size) {
         const chunk = await at(pos, 8);
         const kind = chunk.getUint32(4);
         if (kind === 0x6163544c) {
-            return null; // acTL: an animation
+            return { animated: true }; // acTL
         }
         if (kind === 0x49444154) {
             return { width, height, alpha }; // IDAT: the picture starts
@@ -252,7 +258,7 @@ async function webpHead(at) {
         const flags = head.getUint8(20);
         const side = (pos) => 1 + head.getUint16(pos, true) + head.getUint8(pos + 2) * 65536;
 
-        return flags & 0x02 ? null : { width: side(24), height: side(27), alpha: (flags & 0x10) !== 0 };
+        return flags & 0x02 ? { animated: true } : { width: side(24), height: side(27), alpha: (flags & 0x10) !== 0 };
     }
     if (kind === 0x5650384c && head.getUint8(20) === 0x2f) { // VP8L
         const bits = head.getUint32(21, true);

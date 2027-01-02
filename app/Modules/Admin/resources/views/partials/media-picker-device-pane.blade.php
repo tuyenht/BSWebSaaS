@@ -1,6 +1,7 @@
 {{-- «Ảnh trong máy» upload pane (handoff screen 3, upload list from board 13). The island
      (wire:ignore + x-data) drives the shared DAM pipeline (presign → R2 → register) with a custom
-     dropzone + the upload list (a row per file, its reason in plain words, «Thử lại») —
+     dropzone, the switch «Tự thu nhỏ ảnh lớn» (on in each newly opened dialog; kept in the browser
+     only) + the upload list (a row per file, its reason in plain words, «Thử lại») —
      NOT Uppy's Dashboard. On a finished batch it dispatches `media-uploaded`; the trait's
      onPickerMediaUploaded listener lands on the library tab so the new masters are pickable. --}}
 @php
@@ -14,9 +15,10 @@
     $lastName = (string) array_pop($names);
     $types = __('media.picker_type_list', ['list' => implode(__('media.picker_type_sep'), $names), 'last' => $lastName]);
     $max = \App\Modules\Shared\Support\Bytes::megabytes(\App\Modules\Media\Actions\UploadMedia::MAX_KB * 1024, 0);
+    $shrinkWidth = 2560; // MAX_WIDTH of resources/js/media-shrink.js
     // the sentence for each reason a file is refused (board 13); one with no sentence here keeps the server's
     $upMsgs = [];
-    foreach (['unsupported_type', 'unsupported_svg', 'too_large', 'image_too_large', 'file_invalid', 'upload_session_invalid', 'upload_missing', 'storage_failed', 'unexpected'] as $code) {
+    foreach (['unsupported_type', 'unsupported_svg', 'too_large', 'resize_failed', 'image_too_large', 'file_invalid', 'upload_session_invalid', 'upload_missing', 'storage_failed', 'unexpected'] as $code) {
         // the two sentences that name what is taken have a picture-only wording
         $key = ! $pickerManageMode && in_array($code, ['unsupported_type', 'unsupported_svg'], true) ? $code.'_image' : $code;
         $upMsgs[$code] = __('media.up_err_'.$key, ['max' => $max]);
@@ -24,6 +26,9 @@
     $upLabels = ['done' => __('media.picker_device_done'), 'failed' => __('media.up_failed'), 'retry' => __('media.up_retry'),
         'stop' => __('media.up_stop', ['name' => ':name']), 'drop' => __('media.up_drop', ['name' => ':name']),
         'meta' => __('media.up_meta', ['size' => ':size', 'w' => ':w', 'h' => ':h']), 'metaNoDim' => __('media.up_meta_nodim', ['size' => ':size']),
+        'shrinking' => __('media.up_shrinking'),
+        'metaShrunk' => __('media.up_meta_shrunk', ['from' => ':from', 'size' => ':size', 'w' => ':w', 'h' => ':h']),
+        'metaShrunkNoDim' => __('media.up_meta_shrunk_nodim', ['from' => ':from', 'size' => ':size']),
         'headRun' => __('media.up_head_run', ['n' => ':n']), 'headDone' => __('media.up_head_done', ['n' => ':n']), 'headErr' => __('media.up_head_err', ['n' => ':n'])];
 @endphp
 <div class="flex shrink-0 items-center gap-3 border-b border-border px-[18px] py-[11px]">
@@ -62,10 +67,17 @@
         <span class="inline-flex items-center gap-1.5 rounded-lg bg-primary px-[18px] py-[9px] text-body font-semibold text-white">
             <x-bs-admin::icon name="ri-folder-open" class="size-[15px]" />{{ __('media.picker_device_browse') }}
         </span>
-        <div class="text-small text-text-muted">{{ __('media.picker_device_hint', ['types' => $types, 'max' => $max]) }}</div>
+        {{-- the limits, with the switch on and off; the island shows the one that holds --}}
+        <div data-rz-hint="on" class="text-small text-text-muted">{{ __($pickerManageMode ? 'media.picker_device_hint_shrink' : 'media.picker_device_hint_shrink_image', ['types' => $types, 'max' => $max]) }}</div>
+        <div data-rz-hint="off" class="text-small text-text-muted" hidden>{{ __('media.picker_device_hint', ['types' => $types, 'max' => $max]) }}</div>
     </div>
 
     <input type="file" data-input multiple accept="{{ implode(',', $ext) }}" class="hidden">
+
+    <div class="mp-rz">
+        <x-bs-admin::switch row :checked="true" data-rz aria-describedby="mp-rz-note" class="min-h-hit rounded-sm text-body font-semibold text-text-strong">{{ __('media.up_shrink_switch') }}</x-bs-admin::switch>
+        <p class="mp-rzd" id="mp-rz-note">{{ __($pickerManageMode ? 'media.up_shrink_note' : 'media.up_shrink_note_image', ['width' => $shrinkWidth, 'max' => $max]) }}</p>
+    </div>
 
     {{-- the upload list (board 13): drawn by media-upload-rows.js; the icons it needs, ready to clone --}}
     @foreach (['image' => 'ri-image-2', 'pdf' => 'ri-file-pdf-2', 'err' => 'ri-error-warning', 'running' => 'ri-loader-4', 'done' => 'ri-checkbox-circle', 'failed' => 'ri-close-circle', 'retry' => 'ri-refresh', 'remove' => 'ri-close'] as $key => $icon)

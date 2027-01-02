@@ -85,6 +85,30 @@
     .mp-upbar > span { transition: none; }
 }
 
+/* «Tự thu nhỏ ảnh lớn» under the dropzone: the shared switch row, its sentence under the words (the
+   track's width and gap in) unless the place is too narrow for that */
+.mp-rz {
+    container-type: inline-size;
+    width: 100%;
+    max-width: 440px;
+    margin: 0.75rem auto 0;
+}
+.mp-rzd {
+    margin: 0.25rem 0 0; /* room for the switch row's focus ring */
+    padding-inline-start: 3.375rem;
+    font-size: calc(0.8125rem + var(--user-text-boost));
+    line-height: 1.5;
+    color: var(--color-text-muted);
+}
+@container (max-width: 311px) {
+    .mp-rzd { padding-inline-start: 0; }
+}
+/* the row's icon turns while its picture is being made smaller */
+.mp-up[data-rz] .mp-ups > :first-child { animation: mp-gspin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+    .mp-up[data-rz] .mp-ups > :first-child { animation: none; }
+}
+
 /* the list block under the dropzone; with nothing in the list it takes no room */
 .mp-upwrap {
     margin-top: 1rem;
@@ -152,11 +176,12 @@
     .mp-mobnote { display: block; }
     .mp-dnd { display: none !important; }
     .mp-srcpad { padding: 12px !important; }
-    .mp-srcbox { padding: 14px 12px !important; justify-content: flex-start !important; }
-    /* six sources, at most three columns (min 30%): 1, 2 or 3 columns all divide six, no empty cell */
-    .mp-srcstrip { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(calc(7.5rem + var(--user-text-boost, 0px) * 7), 30%)), 1fr)) !important; }
+    /* min-width: the strip's one-line width must not hold the box wider than its place */
+    .mp-srcbox { min-width: 0; padding: 14px 12px !important; justify-content: flex-start !important; }
+    /* five sources in rows that wrap, the last row's tiles filling it: no empty place (320px: 2 + 2 + 1) */
+    .mp-srcstrip { display: flex; flex-wrap: wrap; }
+    .mp-srcstrip > [role='listitem'] { flex: 1 1 calc(5.5rem + var(--user-text-boost, 0px) * 7); }
     .mp-srcstrip button { min-height: 2.75rem; }
-    .mp-srcstrip .mp-srclbl { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 }
 
 /* Board 13, «Chụp ảnh» pane: one state at a time (live viewfinder, photo just taken, camera blocked, no camera). */
