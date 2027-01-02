@@ -2,7 +2,7 @@
      shows one [data-cam-state] at a time: the live viewfinder with «Đổi camera» · the 64px shutter ·
      «Bộ đếm giờ» and «Ảnh đã chụp»; the photo just taken with «Chụp lại» / «Dùng ảnh này»; the camera
      kept from this page by the browser; the camera held by another app («busy», same card); a device with no camera. A used photo goes up exactly like a
-     file from «Ảnh trong máy»: it is staged and handed to the device pane's uploader (same pipeline,
+     file from «Ảnh trong máy»: it is handed to the device pane's uploader (same pipeline,
      same server-side checks). --}}
 <div class="flex shrink-0 items-center gap-3 border-b border-border px-[18px] py-[11px]">
     <button type="button" wire:click="backToPickerSources"
@@ -15,7 +15,9 @@
     <span class="text-body font-semibold text-text-strong">{{ __('media.picker_source_camera') }}</span>
 </div>
 
-<div class="p-6" wire:ignore x-data="pickerCamera" data-picker-camera>
+{{-- Its own wire:key, as each pane's island has: two kept islands without one are taken for the same box, and the
+     uploader a photo is handed to would never replace this pane. --}}
+<div class="p-6" wire:ignore wire:key="mp-camera" x-data="pickerCamera" data-picker-camera data-unloaded="{{ __('media.drive_err_stopped') }}">
     <div data-cam-state="live" class="mp-cam-state">
         <div class="mp-cam-vf">
             <div class="mp-cam-grid"></div>

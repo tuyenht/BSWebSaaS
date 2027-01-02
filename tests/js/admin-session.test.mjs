@@ -56,6 +56,12 @@ const STALLED = (log, init) => new Promise((resolve, reject) => {
     init.signal.addEventListener('abort', () => reject(init.signal.reason));
 });
 
+// Alpine's $watch: runs `fn` with each new value of the component's `key`.
+function watch(key, fn) {
+    let value = this[key];
+    Object.defineProperty(this, key, { get: () => value, set: (v) => { if (v !== value) { value = v; fn(v); } }, configurable: true, enumerable: true });
+}
+
 // One guard as Alpine would hold it: the dialog's buttons, the hidden sign-out form, and every
 // request or navigation it makes written down. `answers` sets what the server says per address.
 function guard({ answers = {}, words = {} } = {}) {
@@ -82,6 +88,7 @@ function guard({ answers = {}, words = {} } = {}) {
     Object.assign(g, {
         $refs: { dlg: document.getElementById('dlg'), logoutForm: form },
         $nextTick: (fn) => fn(),
+        $watch: watch,
     });
     g.go = (url, replace = false) => {
         log.went.push(url);
@@ -708,13 +715,26 @@ test('the sign-in reads the cleared-text flag once', () => {
 function started({ ping = '/admin/session/ping' } = {}) {
     const base = guard();
     const g = sessionGuard({ lifetime: 600, warn: true, ping, expired: '/admin/session/expired', words: {} });
-    Object.assign(g, { $refs: base.g.$refs, $nextTick: (fn) => fn(), go: base.g.go });
+    Object.assign(g, { $refs: base.g.$refs, $nextTick: (fn) => fn(), $watch: watch, go: base.g.go });
     g.init();
     g.show();
     made.push(g);
 
     return { g, log: base.log };
 }
+
+test('<html> says the session has ended while the dialog says so, and no longer once the page is left', () => {
+    const says = () => document.documentElement.hasAttribute('data-bs-session-ended');
+    const { g } = started();
+    assert.equal(says(), false);
+    ended(g);
+    assert.equal(says(), true);
+    g.ended = false; // another tab renewed it
+    assert.equal(says(), false);
+    ended(g);
+    g.destroy();
+    assert.equal(says(), false);
+});
 
 function otherTab(at = Date.now()) {
     store.setItem('bs-admin-activity', String(at));

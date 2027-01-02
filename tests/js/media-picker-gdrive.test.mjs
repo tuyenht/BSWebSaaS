@@ -618,9 +618,15 @@ const hooks = [];
 window.Livewire.interceptAction = (fn) => hooks.push(fn);
 const redirects = [];
 window.Livewire.interceptRequest = (fn) => fn({ onRedirect: (cb) => redirects.push(cb) });
-window.name = WINDOW_NAME;
-document.dispatchEvent(new window.Event('livewire:init'));
-const nameLeft = window.name;
+/** The name a window has after an admin page started in it. */
+const namesLeft = ['pb-frame-a', WINDOW_NAME].map((name) => {
+    hooks.length = 0;
+    redirects.length = 0;
+    window.name = name;
+    document.dispatchEvent(new window.Event('livewire:init'));
+
+    return window.name;
+});
 function action(over = {}) {
     const ends = [];
     hooks.forEach((fn) => fn({ action: { name: 'openPickerSource', params: ['gdrive'], isCancelled: () => false, ...over }, onFinish: (cb) => ends.push(cb) }));
@@ -641,7 +647,11 @@ test('a pane whose file does not load closes the window', async () => {
     tile().open();
     end(true);
     Atomics.store(offline, 0, 1);
-    await assert.rejects(island('pickerGdrive', document.querySelector('[data-picker-gdrive]')).init(), /offline/);
+    const pane = document.querySelector('[data-picker-gdrive]');
+    pane.dataset.unloaded = 'Tải lại trang';
+    await assert.rejects(island('pickerGdrive', pane).init(), /offline/);
+    assert.equal(pane.querySelector('[role="alert"]').textContent, 'Tải lại trang');
+    assert.equal(pane.querySelector('button'), null);
     Atomics.store(offline, 0, 0);
     assert.equal(popup.closed, true);
 });
@@ -734,8 +744,8 @@ test('a pane the server does not open closes the window, and the tile can be pre
     button.shut = true;
 });
 
-test('a page that runs in the window of an earlier pick has given its name up', () => {
-    assert.equal(nameLeft, '');
+test('a page that runs in the window of an earlier pick has given its name up, and another window keeps its own', () => {
+    assert.deepEqual(namesLeft, ['pb-frame-a', '']);
 });
 
 test('a picker closed or a page left before the pane is there closes the window', async () => {

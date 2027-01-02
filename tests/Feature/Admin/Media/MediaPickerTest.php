@@ -1157,7 +1157,7 @@ it('gives the device pane the upload list: a plain sentence per refusal and the 
         expect(preg_match('/data-msgs="([^"]*)"/', $html, $m))->toBe(1);
         $msgs = json_decode(html_entity_decode($m[1], ENT_QUOTES), true);
         // what the board says for each refusal a device upload can meet; the size limit comes from the upload rule
-        expect(array_keys($msgs))->toBe(['unsupported_type', 'unsupported_svg', 'too_large', 'image_too_large', 'file_invalid',
+        expect(array_keys($msgs))->toBe(['unsupported_type', 'unsupported_svg', 'too_large', 'resize_failed', 'image_too_large', 'file_invalid',
             'upload_session_invalid', 'upload_missing', 'storage_failed', 'unexpected'])
             ->and($msgs['too_large'])->toBe('Tệp nặng :size, quá mức 10 MB. Hãy nén ảnh hoặc giảm kích thước rồi tải lên lại.')
             ->and($msgs['storage_failed'])->toBe('Chưa lưu được tệp — không phải lỗi của bạn. Bấm Thử lại sau ít phút.');
@@ -1305,7 +1305,7 @@ it('names the two own sources as board 13 does: «Ảnh trong máy» and «Chụ
     });
 });
 
-it('draws board 13\'s source screen: two big buttons, the narrow-box line and only the six clouds in the grid', function (): void {
+it('draws board 13\'s source screen: two big buttons, the narrow-box line and only the five clouds in the grid', function (): void {
     $user = pickerManager(['media.upload']);
     app()->setLocale('vi');
 
@@ -1336,9 +1336,9 @@ it('draws board 13\'s source screen: two big buttons, the narrow-box line and on
             ->and($grid?->getAttribute('aria-label'))->toBe('Nguồn ảnh')
             ->and($grid?->children->length)->toBe(count($items))
             ->and(array_map(fn ($i): string => (string) $i->getAttribute('wire:key'), $items))
-            ->toBe(['mp-src-dropbox', 'mp-src-gdrive', 'mp-src-gphotos', 'mp-src-onedrive', 'mp-src-unsplash', 'mp-src-box'])
+            ->toBe(['mp-src-dropbox', 'mp-src-gdrive', 'mp-src-onedrive', 'mp-src-unsplash', 'mp-src-box'])
             ->and(array_map(fn ($i): bool => (bool) $i->firstElementChild?->matches('button[disabled]'), $items))
-            ->toBe(array_fill(0, 6, true));
+            ->toBe(array_fill(0, 5, true));
     });
 });
 
@@ -1433,9 +1433,41 @@ it('lets the «Ảnh trong máy» pane of a picture field take, and name, pictur
         expect($doc->querySelector('input[data-input]')?->getAttribute('accept'))->toBe(implode(',', $images))
             ->and($doc->querySelector('[data-picker-uploader]')?->getAttribute('data-allowed'))->toBe(implode(',', $images))
             ->and($doc->querySelector('[data-drop]')?->textContent)->toContain('JPG, PNG, WebP hoặc GIF · tối đa 10 MB mỗi tệp')->not->toContain('PDF')
-            ->and($doc->querySelector('[data-picker-uploader]')?->getAttribute('data-msgs'))->not->toContain('PDF');
+            ->and($doc->querySelector('[data-picker-uploader]')?->getAttribute('data-msgs'))->not->toContain('PDF')
+            ->and(trim((string) $doc->querySelector('[data-rz-hint="on"]')?->textContent))->toBe('JPG, PNG, WebP hoặc GIF · ảnh lớn được tự thu nhỏ · GIF và ảnh động tối đa 10 MB')
+            ->and($doc->querySelector('#mp-rz-note')?->textContent)->toEndWith('Ảnh động giữ nguyên.')->not->toContain('PDF');
     });
 })->with(['editor', 'single', 'gallery']);
+
+it('draws «Tự thu nhỏ ảnh lớn» on, between the drop zone and the upload list, and says what it does', function (): void {
+    app()->setLocale('vi');
+    $user = pickerManager(['media.upload']);
+    preg_match('/MAX_WIDTH = (\d+);/', (string) file_get_contents(resource_path('js/media-shrink.js')), $width);
+
+    app(Tenancy::class)->enter(1, function () use ($user, $width): void {
+        $html = Livewire::actingAs($user)->test(Library::class)
+            ->call('openUpload')
+            ->call('openPickerSource', 'device')
+            ->html();
+        $doc = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+        $switch = $doc->querySelector('[data-picker-uploader][wire\\:ignore] [data-drop] ~ .mp-rz > button[data-rz]');
+
+        expect($switch?->getAttribute('role'))->toBe('switch')
+            ->and($switch?->getAttribute('aria-checked'))->toBe('true')
+            ->and($switch?->hasAttribute('disabled'))->toBeTrue() // until the uploader's code hears a press
+            ->and($switch?->hasAttribute('wire:click'))->toBeFalse()
+            ->and(trim((string) $switch?->textContent))->toBe('Tự thu nhỏ ảnh lớn')
+            ->and($switch?->getAttribute('aria-describedby'))->toBe('mp-rz-note')
+            ->and($doc->querySelector('.mp-rz ~ .mp-upwrap'))->not->toBeNull()
+            // the width said is the width the browser makes pictures
+            ->and(trim((string) $doc->querySelector('#mp-rz-note')?->textContent))
+            ->toBe("Ảnh JPG, PNG, WebP rộng hơn {$width[1]} điểm ảnh hoặc nặng hơn 10 MB được thu về rộng tối đa {$width[1]} điểm ảnh nếu nhờ vậy nhẹ hơn; giữ nguyên tỉ lệ, không cắt ảnh. Ảnh động và PDF giữ nguyên.")
+            ->and(trim((string) $doc->querySelector('[data-rz-hint="on"]')?->textContent))->toBe('JPG, PNG, WebP, GIF hoặc PDF · ảnh lớn được tự thu nhỏ · GIF, PDF và ảnh động tối đa 10 MB')
+            ->and($doc->querySelector('[data-rz-hint="off"]')?->hasAttribute('hidden'))->toBeTrue()
+            ->and(json_decode((string) $doc->querySelector('[data-picker-uploader]')?->getAttribute('data-msgs'), true)['resize_failed'])
+            ->toBe('Ảnh này quá lớn nên trình duyệt không thu nhỏ được. Hãy giảm kích thước ảnh trên máy xuống dưới 10 MB rồi tải lên lại.');
+    });
+});
 
 it('lets the library page’s upload pane take, and name, every type the server accepts', function (): void {
     app()->setLocale('vi');
@@ -1450,6 +1482,34 @@ it('lets the library page’s upload pane take, and name, every type the server 
 
         expect($doc->querySelector('input[data-input]')?->getAttribute('accept'))->toBe(implode(',', array_keys(UploadMedia::MIME_EXT)))
             ->and($doc->querySelector('[data-drop]')?->textContent)->toContain('JPG, PNG, WebP, GIF hoặc PDF · tối đa 10 MB mỗi tệp');
+    });
+});
+
+it('opens a pane on the library page for every source that can be pressed there', function (): void {
+    $user = pickerManager(['media.upload']);
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $page = Livewire::actingAs($user)->test(Library::class)->call('openUpload');
+        $doc = HTMLDocument::createFromString($page->html(), LIBXML_NOERROR);
+        $sources = [];
+        foreach ($doc->querySelectorAll('[data-upload-folder] button:not([disabled])') as $button) {
+            if (preg_match('/^openPickerSource\(\'(\w+)\'\)$/', (string) $button->getAttribute('wire:click'), $m) === 1) {
+                $sources[] = $m[1];
+            }
+        }
+        expect($sources)->toBe(['device', 'camera']); // no cloud source is ready here
+
+        foreach (['device' => '[data-picker-uploader]', 'camera' => '[data-picker-camera]'] as $source => $pane) {
+            $opened = HTMLDocument::createFromString($page->call('openPickerSource', $source)->html(), LIBXML_NOERROR);
+            expect($opened->querySelector('[data-upload-folder] '.$pane))->not->toBeNull($source)
+                ->and($opened->querySelector('[data-mp-big]'))->toBeNull($source)
+                // a kept island (wire:ignore) gives way to another one only when each has a key of its own
+                ->and($opened->querySelector($pane)?->getAttribute('wire:key'))->toBe('mp-'.$source)
+                ->and($opened->querySelector($pane)?->getAttribute('data-unloaded'))->toBe(__('media.drive_err_stopped'));
+            $back = HTMLDocument::createFromString($page->call('backToPickerSources')->html(), LIBXML_NOERROR);
+            expect($back->querySelector($pane))->toBeNull($source)
+                ->and($back->querySelector('[data-mp-big="camera"]'))->not->toBeNull($source);
+        }
     });
 });
 

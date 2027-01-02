@@ -157,8 +157,7 @@
              if (e.defaultPrevented || inner || ! [...(e.dataTransfer?.types ?? [])].includes('Files')) return;
              e.preventDefault();
              if (! this.ok()) return;
-             const list = [...(e.dataTransfer?.files ?? [])];
-             if (list.length) { window.__pendingPickerFiles = list; this.$wire.openUpload('device') }
+             window.bsOpenPickerFiles(this.$wire, e.dataTransfer?.files, () => this.$wire.openUpload('device'));
          },
      }"
      x-on:media-upload-opened.window="$nextTick(() => document.getElementById('media-up-h')?.focus())"
@@ -200,6 +199,8 @@
                     @include('admin::partials.media-picker-device-pane')
                 @elseif ($pickerSource === 'gdrive')
                     @include('admin::partials.media-picker-gdrive-pane')
+                @elseif ($pickerSource === 'camera')
+                    @include('admin::partials.media-picker-camera-pane')
                 @else
                     @include('admin::partials.media-picker-sources')
                 @endif

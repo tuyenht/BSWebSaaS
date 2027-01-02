@@ -130,7 +130,7 @@ it('platform login carries baseline headers but no Content-Security-Policy', fun
 
 const PLATFORM_HSTS = 'max-age=31536000; includeSubDomains';
 
-/** The five baseline headers, each sent once. */
+/** The five baseline headers, each sent once. The camera is closed: only a signed-in admin page opens it. */
 function assertBaselineHeaders(TestResponse $response, string $hsts = PLATFORM_HSTS): void
 {
     foreach ([
@@ -242,6 +242,31 @@ it('answers the sign-up host with the baseline headers and the strict policy, ea
     'open, the sign-up page' => [true, '/dang-ky', 200],
     'open, an address that is not for sign-up' => [true, '/tin-tuc', 404],
 ]);
+
+it('opens the camera to the admin screens of a signed-in person only', function (string $url, string $signedIn): void {
+    config(['signup.enabled' => true]);
+    seedHomepage(1, 'Trang chủ');
+    $sent = fn (): array => $this->get($url)->headers->all('Permissions-Policy');
+    $policy = fn (string $camera): array => ['geolocation=(), microphone=(), camera='.$camera];
+
+    expect($sent())->toBe($policy('()'));
+    $this->actingAs(blockLibraryUser(1, 'owner'));
+    expect($sent())->toBe($policy($signedIn));
+})->with([
+    'the admin\'s front door' => ['http://a.test/admin', '(self)'],
+    'the library' => ['http://a.test/admin/media', '(self)'],
+    'a page whose name starts like the admin' => ['http://a.test/administrator', '()'],
+    'the storefront' => ['http://a.test/', '()'],
+    'the console' => ['http://platform.bswebsaas.test/login', '()'],
+    'the sign-up host under the admin\'s prefix' => ['https://signup.test/admin', '()'],
+    'the console under the admin\'s prefix' => ['http://platform.bswebsaas.test/admin/login', '()'],
+]);
+
+it('keeps the camera from the storefront page an admin previews', function (): void {
+    $response = $this->actingAs(blockLibraryUser(1, 'owner'))->get('http://a.test/admin/settings/advanced/preview')->assertOk();
+
+    expect($response->headers->all('Permissions-Policy'))->toBe(['geolocation=(), microphone=(), camera=()']);
+});
 
 // ── The storefront's policy and caching ──────────────────────────────────────
 

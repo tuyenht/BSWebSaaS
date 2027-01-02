@@ -48,7 +48,7 @@
 
 <div class="flex w-full min-w-0 flex-1 flex-col items-center gap-4 px-5 py-7" wire:ignore wire:key="mp-gdrive"
      x-data="pickerGdrive"
-     data-picker-gdrive
+     data-picker-gdrive data-unloaded="{{ __('media.drive_err_stopped') }}"
      data-pictures-only="{{ $pickerManageMode ? '' : '1' }}"
      data-start-url="{{ route('admin.media.sources.drive') }}"
      data-status-url="{{ route('admin.media.sources.status') }}"

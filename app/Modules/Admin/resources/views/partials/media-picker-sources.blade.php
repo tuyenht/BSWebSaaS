@@ -1,5 +1,5 @@
 {{-- Upload tab — source-select screen (board 13 «Chọn ảnh»). Two big buttons «Ảnh trong máy» /
-     «Chụp ảnh» sit above the drop zone at every width; the grid below holds only the six cloud
+     «Chụp ảnh» sit above the drop zone at every width; the grid below holds only the five cloud
      sources. A cloud tile stays visibly inert (muted + tooltip) until its OAuth keys are wired —
      never a silent no-op. Google Drive's opens Google's window in the click itself, before the
      same click asks the server (.capture, app.js). Narrow box (<600px, a container query in admin-upload.css): the drop
@@ -7,7 +7,6 @@
 @php($sources = [
     ['key' => 'dropbox',  'icon' => 'ri-dropbox',       'label' => 'Dropbox',       'color' => '#0061FF'],
     ['key' => 'gdrive',   'icon' => 'ri-drive',         'label' => 'Google Drive',  'color' => '#1a73e8'],
-    ['key' => 'gphotos',  'icon' => 'ri-google',        'label' => 'Google Photos', 'color' => '#EA4335'],
     ['key' => 'onedrive', 'icon' => 'ri-microsoft',     'label' => 'OneDrive',      'color' => '#0364B7'],
     ['key' => 'unsplash', 'icon' => 'ri-camera-lens',   'label' => 'Unsplash',      'color' => '#111827'],
     ['key' => 'box',      'icon' => 'ri-inbox-archive', 'label' => 'Box',           'color' => '#0061D5'],
@@ -18,7 +17,7 @@
 <div class="mp-srcwrap flex flex-1 flex-col">
 <div class="mp-srcpad flex flex-1 p-[18px]">
     {{-- The whole dashed box doubles as a quick-upload dropzone for media.upload users: dropped
-         files are staged client-side and handed to the «Ảnh trong máy» pane's uploader. --}}
+         files are handed, in the browser, to the «Ảnh trong máy» pane's uploader. --}}
     <div class="mp-srcbox flex flex-1 flex-col justify-center rounded-md border-2 border-dashed border-[#dfe3ea] bg-surface-muted px-[22px] py-6 transition-colors"
          @if ($canUpload) x-data="pickerQuickUpload" x-on:dragover.prevent x-on:drop.prevent="onDrop($event)" @endif>
         <div class="mp-mob">
@@ -39,7 +38,7 @@
             <div class="text-lead font-semibold text-text-strong">{{ __('media.picker_drop_title') }}</div>
             <div class="text-small text-text-muted">{{ __('media.picker_drop_sub') }}</div>
         </div>
-        <div class="mp-srcstrip mx-auto grid w-full max-w-[640px] grid-cols-3 gap-3" role="list" aria-label="{{ __('media.picker_sources_label') }}">
+        <div class="mp-srcstrip mx-auto grid w-full max-w-[640px] grid-cols-5 gap-3" role="list" aria-label="{{ __('media.picker_sources_label') }}">
             @foreach ($sources as $source)
                 <div role="listitem" wire:key="mp-src-{{ $source['key'] }}" class="flex min-w-0">
                 @php($open = $source['key'] === 'gdrive' && $driveOpen)
@@ -49,7 +48,7 @@
                           style="background: {{ $source['color'] }}1a; color: {{ $source['color'] }};">
                         <x-bs-admin::icon :name="$source['icon']" class="size-[22px]" />
                     </span>
-                    <span class="mp-srclbl max-w-full truncate text-center text-caption font-medium leading-snug text-text">{{ $source['label'] }}</span>
+                    <span class="mp-srclbl max-w-full wrap-anywhere text-center text-caption font-medium leading-snug text-text">{{ $source['label'] }}</span>
                 </button>
                 </div>
             @endforeach

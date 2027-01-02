@@ -3245,7 +3245,7 @@ final class Editor extends Component
     /**
      * Pictures dropped on the empty cover box («Kéo thả ảnh vào đây», design 07): the cover's «Chọn ảnh»
      * opens on its device upload, which takes the dropped files the browser kept for it
-     * (window.__pendingPickerFiles, as the picker's own drop area does). Once they are in the library
+     * (window.bsOpenPickerFiles, as the picker's own drop area does). Once they are in the library
      * the member picks the cover there, as after any upload. Only for who may add files.
      */
     public function dropCover(): bool
