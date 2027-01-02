@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Support;
 
+use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\HtmlString;
 
@@ -36,6 +37,8 @@ final class BuilderPreview
 
     private const string KEY = 'storefront.builder-preview';
 
+    private const string PART = 'storefront.builder-preview.own-part';
+
     /** 128 random bits as 32 lower-case hex digits: the only nonce ever printed into a page. */
     private const string NONCE = '/^[0-9a-f]{32}$/';
 
@@ -50,6 +53,33 @@ final class BuilderPreview
     public static function on(): bool
     {
         return self::nonce() !== null;
+    }
+
+    /**
+     * What $draw gives, drawn as one of the page's own blocks (`$own`: INDEX and OWN) or as another part of the frame:
+     * the side column, the header and footer, a block a shared one brought, none of which is edited in this frame.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $draw
+     * @return T
+     */
+    public static function part(bool $own, Closure $draw): mixed
+    {
+        $on = request()->attributes;
+        $was = $on->get(self::PART);
+        $on->set(self::PART, $own);
+        try {
+            return $draw();
+        } finally {
+            $on->set(self::PART, $was);
+        }
+    }
+
+    /** Whether one of the page's own blocks is being drawn in the frame (part()): only there a button with no link is shown. */
+    public static function ownPart(): bool
+    {
+        return self::on() && request()->attributes->get(self::PART) === true;
     }
 
     /**

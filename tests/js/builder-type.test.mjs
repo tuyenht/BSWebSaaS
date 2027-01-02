@@ -227,6 +227,91 @@ test('a click on words of the chosen block asks about them; elsewhere it stays t
     assert.equal(p.doc.querySelector('[contenteditable]'), null, 'nothing opens before the editor says so');
 });
 
+const BUTTONS = `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400">
+<a href="/xuong" data-r="0,0,300,50">Xem nhà xưởng${mark('cta_label')}<span aria-hidden="true" data-r="260,10,20,30">→</span></a>
+<a href="#pb-nolink" data-r="0,100,300,50">Tải hồ sơ${mark('cta2_label')}</a>
+<div class="sf-prose" data-r="0,150,300,40"><a href="/a" data-r="0,150,50,20">trong bài</a></div>
+<ul data-r="0,200,900,100"><li data-r="0,200,100,80"><a href="/b" data-r="0,200,100,40"><img data-r="0,200,100,40" alt=""></a><a href="/b" data-r="0,240,100,40">Một</a></li></ul>
+<a href="/an" data-r="0,0,0,0">Ẩn</a></section><section data-pb-i="1" data-r="0,400,1000,100">Khác</section></main>`;
+
+test('a press on a button’s arrow is one on its words, and both are typed in', async (t) => {
+    const p = await page(t, BUTTONS);
+    p.tell({ type: 'select', i: 1 });
+    assert.deepEqual(p.click(270, 20).hint, { text: 'Xem nhà xưởng', img: '' }, 'the block not chosen yet: the field of the words is meant');
+    p.tell({ type: 'select', i: 0 });
+    for (const x of [10, 270]) {
+        const m = p.click(x, 20);
+        assert.deepEqual([m.type, m.text, m.path, m.of], ['text', 'Xem nhà xưởng', 'cta_label', 1]);
+    }
+    const el = p.open(270, 20);
+    assert.equal(el.textContent, 'Xem nhà xưởng', 'the arrow stays out of the text box');
+    p.type(el, 'Xem xưởng');
+    p.key(el, 'Enter');
+    assert.equal(p.doc.querySelector('a[href="/xuong"]').textContent, 'Xem xưởng→');
+});
+
+test('each link has a chain on its block, a button with no link says so', async (t) => {
+    const p = await page(t, BUTTONS);
+    Object.defineProperty(p.doc.documentElement, 'clientWidth', { value: 1000 });
+    p.tell({ type: 'init', names: ['Banner', 'Lưới'], say: { pick: 'Chọn :name', noLink: 'Chưa gắn liên kết' } });
+    await wait(40);
+    const marks = () => Array.from(p.pick().querySelectorAll('.pbx-link'), (m) => [m.textContent, m.classList.contains('pbx-link--none'), m.getAttribute('aria-hidden'), m.style.left, m.style.top]);
+    const want = [['', false, 'true', '300px', '0px'], ['Chưa gắn liên kết', true, 'true', '300px', '100px'], ['', false, 'true', '100px', '200px']];
+    assert.deepEqual(marks(), want, 'none for written text, for what is not shown, nor a second one for a card’s other link to the same place');
+    assert.equal(p.pick(1).querySelector('.pbx-link'), null);
+    p.doc.querySelector('a[href="#pb-nolink"]').setAttribute('href', '/ho-so');
+    p.w.dispatchEvent(new p.w.Event('resize'));
+    await wait(40);
+    assert.deepEqual(marks()[1].slice(0, 2), ['', false], 'given a link: a chain as the others');
+    assert.equal(marks().length, 3);
+});
+
+test('a link that does not open says that, and what a sideways row or the page’s edge hides has no mark', async (t) => {
+    const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400"><a href="#pb-badlink" data-r="0,0,300,50">Xem trang</a>
+<ul data-r="100,200,800,100" style="overflow-x: auto"><li data-r="100,200,300,80"><a href="/a" data-r="100,200,300,80">A</a></li><li data-r="700,200,300,80"><a href="/b" data-r="700,200,300,80">B</a></li>
+<li data-r="1000,200,300,80"><a href="/c" data-r="1000,200,300,80">C</a></li><li data-r="1300,200,300,80"><a href="/d" data-r="1300,200,300,80">D</a></li></ul>
+<a href="/e" data-r="1200,300,100,30">E</a></section></main>`);
+    Object.defineProperty(p.doc.documentElement, 'clientWidth', { value: 1000 });
+    p.tell({ type: 'init', names: ['Banner'], say: { pick: 'Chọn :name', noLink: 'Chưa gắn liên kết', badLink: 'Liên kết chưa mở được' } });
+    await wait(40);
+    assert.deepEqual(Array.from(p.pick().querySelectorAll('.pbx-link'), (m) => [m.textContent, m.classList.contains('pbx-link--none'), m.style.left]),
+        [['Liên kết chưa mở được', true, '300px'], ['', false, '400px'], ['', false, '900px']]);
+});
+
+test('the words on a button with no link begin inside the page, however narrow the button is', async (t) => {
+    const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400"><a href="#pb-nolink" data-r="20,0,80,50">Xem</a>
+<a href="#pb-nolink" data-r="600,0,300,50">Xem trang</a></section></main>`);
+    Object.defineProperty(p.doc.documentElement, 'clientWidth', { value: 1000 });
+    Object.defineProperty(p.doc.defaultView.HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { return this.classList.contains('pbx-link--none') ? 150 : 0; } });
+    p.tell({ type: 'init', names: ['Banner'], say: { pick: 'Chọn :name', noLink: 'Chưa gắn liên kết', badLink: 'Liên kết chưa mở được' } });
+    await wait(40);
+    // 150px wide, its right end 8px past the mark's place: the first one begins 4px from the edge, the second is where it was
+    assert.deepEqual(Array.from(p.pick().querySelectorAll('.pbx-link'), (m) => m.style.left), ['146px', '900px']);
+});
+
+test('a press beside the words of the chosen block lets it go, one on its words, a picture or a button keeps it', async (t) => {
+    const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400"><div data-r="0,0,600,200"><p data-r="0,0,500,50">Xin <b data-r="40,0,40,50">chào</b></p></div>
+<img src="/m/may.jpg" data-r="700,0,200,200"><a href="/x" data-r="0,250,200,50"><span data-r="20,260,100,30">Gọi ngay</span></a>
+<input data-r="0,320,200,40"><select data-r="550,320,100,40"><option>Hà Nội</option></select><video controls data-r="300,320,200,60"></video></section></main>`);
+    const win = {};
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.$wire = { $id: 'ed', locale: 'vi', title: 'Trang', blocks: [{ type: 'cta' }] };
+    b.$nextTick = (f) => f();
+    b.$refs = {};
+    b.count = 1;
+    b.shown = 'a';
+    b.frames.a = { win, nonce: NONCE, rev: b.rev, print: b.printNow() };
+    // what the page really says for a press there, heard by the editor with the block chosen
+    const after = (x, y) => {
+        b.sel = 0;
+        const said = { ...p.click(x, y), type: 'select', kb: false };
+        b.message({ origin: ORIGIN, source: win, data: said });
+
+        return b.sel;
+    };
+    assert.deepEqual([[950, 380], [300, 150], [10, 10], [750, 100], [180, 290], [10, 330], [310, 330], [560, 330]].map(([x, y]) => after(x, y)), [null, null, 0, 0, 0, 0, 0, 0]);
+});
+
 test('a card with nothing but its title is typed in: of boxes of one size the inner one holds the words', async (t) => {
     const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400"><ul data-r="0,0,1000,90">
 <li data-r="0,0,300,90"><div data-r="0,20,300,40"><h3 data-r="0,20,300,40">Một${mark('items.0.title')}</h3></div></li>
@@ -1342,6 +1427,21 @@ test('«Liên kết tới…»: what was typed is sent first, one step, then the
     assert.equal(e.w.document.activeElement, e.current('cta2_url'));
     assert.deepEqual(e.shown, ['right']);
     assert.equal(e.b.hist.past.length, 1, 'nothing changed: no step');
+});
+
+test('«Liên kết tới…» on a button with no link yet offers at once what it can do; on one that has a link it changes nothing', async (t) => {
+    for (const unset of [true, false]) {
+        const e = buttons(t);
+        const control = e.current('cta2_url');
+        control.className = 'btn-act__go';
+        control.toggleAttribute('data-pb-unset', unset);
+        let asked = 0;
+        control.addEventListener('click', () => asked++);
+        await e.go(0);
+        await wait(60);
+        assert.equal(e.w.document.activeElement, control);
+        assert.equal(asked, unset ? 1 : 0);
+    }
 });
 
 test('«Liên kết tới…» goes nowhere for another block, words that are no button’s, or a request of another shape', async (t) => {
