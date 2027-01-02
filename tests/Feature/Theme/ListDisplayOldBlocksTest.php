@@ -152,12 +152,7 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--project
   ul.sf-grid.sf-grid--4s
    li
     article.sf-card.sf-card--project
-     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
-      span.sf-card__nophoto
-       svg.sf-icon
-        rect
-        circle
-        path
+     div.sf-card__frame.sf-card__frame--8x5.sf-nopic
       span.sf-card__shade
      div.sf-card__body
       h3.sf-card__title
@@ -165,12 +160,7 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--project
       p.sf-card__text
    li
     article.sf-card.sf-card--project
-     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
-      span.sf-card__nophoto
-       svg.sf-icon
-        rect
-        circle
-        path
+     div.sf-card__frame.sf-card__frame--8x5.sf-nopic
       span.sf-card__shade
      div.sf-card__body
       h3.sf-card__title
@@ -178,12 +168,7 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--project
       p.sf-card__text
    li
     article.sf-card.sf-card--project
-     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
-      span.sf-card__nophoto
-       svg.sf-icon
-        rect
-        circle
-        path
+     div.sf-card__frame.sf-card__frame--8x5.sf-nopic
       span.sf-card__shade
      div.sf-card__body
       h3.sf-card__title
@@ -201,12 +186,7 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--news
   ul.sf-grid.sf-grid--4s
    li
     article.sf-card.sf-card--news
-     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
-      span.sf-card__nophoto
-       svg.sf-icon
-        rect
-        circle
-        path
+     div.sf-card__frame.sf-card__frame--8x5.sf-nopic
      div.sf-card__body
       h3.sf-card__title
        a.sf-card__link
@@ -215,12 +195,7 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--news
        span.sf-card__arrow
    li
     article.sf-card.sf-card--news
-     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
-      span.sf-card__nophoto
-       svg.sf-icon
-        rect
-        circle
-        path
+     div.sf-card__frame.sf-card__frame--8x5.sf-nopic
      div.sf-card__body
       h3.sf-card__title
        a.sf-card__link
@@ -229,12 +204,7 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--news
        span.sf-card__arrow
    li
     article.sf-card.sf-card--news
-     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
-      span.sf-card__nophoto
-       svg.sf-icon
-        rect
-        circle
-        path
+     div.sf-card__frame.sf-card__frame--8x5.sf-nopic
      div.sf-card__body
       h3.sf-card__title
        a.sf-card__link
@@ -253,12 +223,7 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--product-overlay
   ul.sf-grid.sf-grid--3s
    li
     article.sf-card.sf-card--product-overlay
-     div.sf-card__frame.sf-card__frame--4x3.sf-card__frame--empty
-      span.sf-card__nophoto
-       svg.sf-icon
-        rect
-        circle
-        path
+     div.sf-card__frame.sf-card__frame--4x3.sf-nopic
       span.sf-card__shade
       span.sf-card__hover
        span.sf-card__eye
@@ -270,12 +235,7 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--product-overlay
         a.sf-card__link
    li
     article.sf-card.sf-card--product-overlay
-     div.sf-card__frame.sf-card__frame--4x3.sf-card__frame--empty
-      span.sf-card__nophoto
-       svg.sf-icon
-        rect
-        circle
-        path
+     div.sf-card__frame.sf-card__frame--4x3.sf-nopic
       span.sf-card__shade
       span.sf-card__hover
        span.sf-card__eye
@@ -287,12 +247,7 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--product-overlay
         a.sf-card__link
    li
     article.sf-card.sf-card--product-overlay
-     div.sf-card__frame.sf-card__frame--4x3.sf-card__frame--empty
-      span.sf-card__nophoto
-       svg.sf-icon
-        rect
-        circle
-        path
+     div.sf-card__frame.sf-card__frame--4x3.sf-nopic
       span.sf-card__shade
       span.sf-card__hover
        span.sf-card__eye

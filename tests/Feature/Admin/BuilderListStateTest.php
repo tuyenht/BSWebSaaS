@@ -135,16 +135,24 @@ it('says how many logos each screen shows as the page draws them', function (arr
 
     expect($note)->toContain("Máy tính bảng: {$tablet}. Điện thoại: {$phone}.")
         ->and(str_ends_with($note, 'Hàng cuối thiếu logo thì căn giữa.'))->toBe($last)
-        ->and($note)->not->toMatch('/entries\.|:(tablet|phone|last)|\s$/');
+        ->and($note)->not->toMatch('/entries\.|:(auto|count|tablet|phone|last)|\s$/');
 })->with([
-    'a grid' => [['layout' => 'grid'], '3 logo một hàng', '2 logo đủ và một phần logo kế (để khách biết còn vuốt được), trượt ngang khi có từ 3 logo', true],
-    'a grid, two columns on a phone' => [['layout' => 'grid', 'mobile' => 'two'], '3 logo một hàng', '2 logo một hàng, không trượt', true],
-    'a grid, one column on a phone' => [['layout' => 'grid', 'mobile' => 'one'], '3 logo một hàng', '1 logo một hàng, không trượt', true],
-    'a grid, swiped on a phone' => [['layout' => 'grid', 'mobile' => 'swipe'], '3 logo một hàng', '2 logo đủ và một phần logo kế, khách vuốt ngang', true],
+    'a grid' => [['layout' => 'grid'], '4 logo một hàng', '2 logo đủ và một phần logo kế (để khách biết còn vuốt được), trượt ngang khi có từ 3 logo', true],
+    'a grid, two columns on a phone' => [['layout' => 'grid', 'mobile' => 'two'], '4 logo một hàng', '2 logo một hàng, không trượt', true],
+    'a grid, one column on a phone' => [['layout' => 'grid', 'mobile' => 'one'], '4 logo một hàng', '1 logo một hàng, không trượt', true],
+    'a grid, swiped on a phone' => [['layout' => 'grid', 'mobile' => 'swipe'], '4 logo một hàng', '2 logo đủ và một phần logo kế, khách vuốt ngang', true],
     'a slider' => [['layout' => 'auto'], '3 logo trong khung, nhiều hơn thì trượt ngang', '2 logo đủ và một phần logo kế (để khách biết còn vuốt được), trượt ngang khi có từ 3 logo', false],
     'a slider, two on a phone' => [['layout' => 'slider', 'mobile' => 'two'], '3 logo trong khung, nhiều hơn thì trượt ngang', '2 logo trong khung, nhiều hơn thì trượt ngang', false],
     'a slider, one on a phone' => [['layout' => 'slider', 'mobile' => 'one'], '3 logo trong khung, nhiều hơn thì trượt ngang', '1 logo trong khung, nhiều hơn thì trượt ngang', false],
     'a grid on a computer only' => [['layout' => 'slider_small', 'mobile' => 'two'], '3 logo trong khung, nhiều hơn thì trượt ngang', '2 logo một hàng, không trượt', true],
+]);
+
+it('says how many logos «Tự động» sets side by side on a computer, and on a tablet, by how many there are', function (array $props, int $logos, string $auto, string $tablet): void {
+    expect(LookRows::logoSizes($props + ['logos' => blsLogos($logos)])['note'] ?? '')->toContain("(Tự động = {$auto}). Máy tính bảng: {$tablet}");
+})->with([
+    'five in a grid' => [['layout' => 'grid'], 5, '5', '3 logo một hàng'],
+    'eight in a grid of three columns' => [['layout' => 'grid', 'columns' => '3'], 8, '4', '3 logo một hàng'],
+    'eight that slide' => [['layout' => 'auto'], 8, '6', '3 logo trong khung'],
 ]);
 
 it('says no logo sizes for a list saved before the settings', function (): void {
@@ -168,7 +176,7 @@ it('has the words of every state of a list in every language, and names the pane
     }
     $quotes = blsRows('testimonial', ['layout' => 'auto', 'columns' => '4', 'items' => array_fill(0, 4, ['quote' => 'Tốt'])])['state'];
 
-    expect(implode(' ', [...$notes, $quotes['label'], $quotes['note']]))->not->toMatch('/entries\.|:(count|fit|tablet|phone|last)/')
+    expect(implode(' ', [...$notes, $quotes['label'], $quotes['note']]))->not->toMatch('/entries\.|:(auto|count|fit|tablet|phone|last)/')
         ->and(__('entries.pb.ie_off'))->toContain((string) __('entries.pb.tab_content'));
 })->with(['vi', 'en', 'ja', 'zh']);
 

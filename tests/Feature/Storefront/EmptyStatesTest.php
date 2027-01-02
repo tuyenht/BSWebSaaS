@@ -86,9 +86,9 @@ it('keeps a card’s frame when the post has no photo: tinted, a hidden picture 
 
     $html = emptyStatesPage('/tin-tuc');
 
-    expect(substr_count($html, 'sf-card__frame--empty'))->toBe(1)
+    expect(substr_count($html, 'sf-nopic'))->toBe(1)
         ->and(substr_count($html, 'class="sf-card__img"'))->toBe(1)
-        ->and($html)->toMatch('#<div class="sf-card__frame sf-card__frame--8x5 sf-card__frame--empty">\s*<span class="sf-card__nophoto" aria-hidden="true"><svg #');
+        ->and($html)->toContain('<div class="sf-card__frame sf-card__frame--8x5 sf-nopic">');
 });
 
 it('keeps the full-width frame of a «hero» post with no cover, named as having no cover photo yet', function (): void {
@@ -104,7 +104,7 @@ it('keeps the full-width frame of a «hero» post with no cover, named as having
     $hero = emptyStatesPage('/tin-tuc/bai-khong-anh');
 
     expect($hero)->toContain('<div class="post-cover post-cover--hero">')
-        ->toContain('<div class="post-cover__empty" role="img" aria-label="Chưa có ảnh đầu bài">')
+        ->toContain('<div class="post-cover__empty sf-nopic" role="img" aria-label="Chưa có ảnh đầu bài">')
         ->not->toContain('class="post-cover__img')
         ->and(strpos($hero, 'post-cover__empty'))->toBeLessThan(strpos($hero, 'class="post-band'));
 });
