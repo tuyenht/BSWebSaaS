@@ -415,3 +415,22 @@ it('draws a footer full of blocks and links for as many queries as one of each',
 
     expect($many)->toBe($one, "{$many} queries")->and($one)->toBeGreaterThan(5)->toBeLessThanOrEqual(10);
 });
+
+it('counts the previews of a support session apart from those of the member it is signed in as', function (): void {
+    Notification::fake();
+    Mail::fake();
+    $staff = cpvUser(sites: []);
+    $member = cpvUser(super: false);
+    for ($i = 0; $i < ChromePreviewController::PER_MINUTE; $i++) {
+        cpvPost($member, '{');
+    }
+    cpvRefused(cpvPost($member, '{'), 429);
+
+    app('auth')->forgetGuards();
+    test()->flushSession();
+    $agent = ['User-Agent' => 'Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0'];
+    $token = app(SupportSignIn::class)->issue($staff, Site::query()->findOrFail(1), $member, 'Khách nhờ', 15, $agent['User-Agent']);
+    test()->get('http://a.test/admin/support/enter?token='.$token, $agent)->assertStatus(303);
+
+    cpvPost(null, '{', headers: $agent)->assertStatus(422);
+});

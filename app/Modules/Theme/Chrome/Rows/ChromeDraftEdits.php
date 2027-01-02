@@ -26,13 +26,16 @@ final class ChromeDraftEdits
     private const int PHONE_CELL = 2;
 
     /**
-     * @param  'header'|'footer'  $part
+     * @param  string  $part  anything else is refused
      * @param  array<string, mixed>  $options  ROW_OPTIONS
      * @param  int|null  $at  before this row; null = the last
      * @param  int  $columns  of a footer row
      */
     public static function addRow(ChromeDraft $draft, string $part, array $options = [], ?int $at = null, int $columns = 1): ChromeDraft|RowsProblem
     {
+        if ($part !== 'header' && $part !== 'footer') {
+            return new RowsProblem(RowsFault::Shape, $part);
+        }
         $value = $draft->{$part};
         if (! is_array($value)) {
             return new RowsProblem(RowsFault::Gone, $part);
@@ -45,9 +48,12 @@ final class ChromeDraftEdits
         return self::sticking(self::settled($draft, $part, [...$value, 'rows' => $rows]), $part, $at, $options);
     }
 
-    /** @param  'header'|'footer'  $part */
+    /** @param  string  $part  anything else is refused */
     public static function moveRow(ChromeDraft $draft, string $part, string $row, int $to): ChromeDraft|RowsProblem
     {
+        if ($part !== 'header' && $part !== 'footer') {
+            return new RowsProblem(RowsFault::Shape, $part);
+        }
         [$value, $at] = self::row($draft, $part, $row);
         if ($at === null) {
             return new RowsProblem(RowsFault::Gone, "{$part}.{$row}");
@@ -62,10 +68,13 @@ final class ChromeDraftEdits
     /**
      * The row with everything in it; words another item shows too stay with that one.
      *
-     * @param  'header'|'footer'  $part
+     * @param  string  $part  anything else is refused
      */
     public static function removeRow(ChromeDraft $draft, string $part, string $row): ChromeDraft|RowsProblem
     {
+        if ($part !== 'header' && $part !== 'footer') {
+            return new RowsProblem(RowsFault::Shape, $part);
+        }
         [$value, $at] = self::row($draft, $part, $row);
         if ($at === null) {
             return new RowsProblem(RowsFault::Gone, "{$part}.{$row}");
@@ -79,11 +88,14 @@ final class ChromeDraftEdits
     }
 
     /**
-     * @param  'header'|'footer'  $part
+     * @param  string  $part  anything else is refused
      * @param  array<string, mixed>  $options  only what changes, of ROW_OPTIONS; the phone row has a background alone
      */
     public static function rowOptions(ChromeDraft $draft, string $part, string $row, array $options): ChromeDraft|RowsProblem
     {
+        if ($part !== 'header' && $part !== 'footer') {
+            return new RowsProblem(RowsFault::Shape, $part);
+        }
         $unknown = array_diff(array_keys($options), self::ROW_OPTIONS);
         if ($unknown !== []) {
             return new RowsProblem(RowsFault::UnknownField, implode('.', [$part, $row, reset($unknown)]));
@@ -146,12 +158,15 @@ final class ChromeDraftEdits
     }
 
     /**
-     * @param  'header'|'footer'  $part
+     * @param  string  $part  anything else is refused
      * @param  array<array-key, mixed>  $item  as it is stored, without an id
      * @param  int|null  $at  before this item of the cell; null = the last
      */
     public static function add(ChromeDraft $draft, string $part, string $row, int $cell, array $item, ?int $at = null): ChromeDraft|RowsProblem
     {
+        if ($part !== 'header' && $part !== 'footer') {
+            return new RowsProblem(RowsFault::Shape, $part);
+        }
         $value = Cast::arr($draft->{$part});
 
         return self::put($draft, $part, $value, $row, $cell, [...$item, 'id' => self::freeId($value, 'i')], $at);
@@ -161,10 +176,13 @@ final class ChromeDraftEdits
      * An item to another cell, or to another place in its own: `$at` counts the items without it. One kept for
      * screens the row is not on is shown on all of the row's.
      *
-     * @param  'header'|'footer'  $part
+     * @param  string  $part  anything else is refused
      */
     public static function move(ChromeDraft $draft, string $part, string $item, string $row, int $cell, ?int $at = null): ChromeDraft|RowsProblem
     {
+        if ($part !== 'header' && $part !== 'footer') {
+            return new RowsProblem(RowsFault::Shape, $part);
+        }
         $value = Cast::arr($draft->{$part});
         $moved = self::items($value)[$item] ?? null;
         if ($moved === null) {
@@ -178,10 +196,13 @@ final class ChromeDraftEdits
     /**
      * Words the item shares stay with the next one that shows them.
      *
-     * @param  'header'|'footer'  $part
+     * @param  string  $part  anything else is refused
      */
     public static function remove(ChromeDraft $draft, string $part, string $item): ChromeDraft|RowsProblem
     {
+        if ($part !== 'header' && $part !== 'footer') {
+            return new RowsProblem(RowsFault::Shape, $part);
+        }
         $value = Cast::arr($draft->{$part});
 
         return isset(self::items($value)[$item])
@@ -224,11 +245,14 @@ final class ChromeDraftEdits
      * template's mark) takes the place of the template's item of its kind, else any cell that may hold it; the items
      * no cell could take are named, so the screen can say what was not kept.
      *
-     * @param  'header'|'footer'  $part
+     * @param  string  $part  anything else is refused
      * @return array{draft: ChromeDraft, left: list<array<array-key, mixed>>}|null null = there is no such template
      */
     public static function template(ChromeDraft $draft, string $part, string $key, SiteFacts $site): ?array
     {
+        if ($part !== 'header' && $part !== 'footer') {
+            return null;
+        }
         $current = Cast::arr($draft->{$part});
         $fitted = $part === 'header' ? TemplateFitter::header($key, $site, $current) : TemplateFitter::footer($key, $site, $current);
         if ($fitted === null) {

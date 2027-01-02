@@ -235,3 +235,21 @@ it('leaves no item of a changed row on no screen, and no row loses its place at 
     $again = ChromeDraftEdits::rowOptions($logo, 'header', 'r0', ['dev' => 'phone']);
     expect($again)->toBeInstanceOf(ChromeDraft::class)->and($again->header['rows'][0]['sticky'])->toBeTrue();
 });
+
+it('refuses a step on a part that is neither the header nor the footer', function (): void {
+    $draft = cdeFooter([[[['id' => 'mail', 't' => 'email']]]]);
+
+    foreach (['notice', 'menu', 'nope'] as $part) {
+        expect(cdeSeen(ChromeDraftEdits::addRow($draft, $part)))->toStartWith('shape')
+            ->and(cdeSeen(ChromeDraftEdits::remove($draft, $part, 'mail')))->toStartWith('shape')
+            ->and(ChromeDraftEdits::template($draft, $part, 'x', new SiteFacts(languages: ['vi'], default: 'vi')))->toBeNull();
+    }
+});
+
+it('reads a part given empty as the website\'s own', function (): void {
+    $stored = ['on' => true, 'texts' => ['vi' => 'Khuyến mãi'], 'until' => '2026-12-31'];
+    $draft = ChromeDraft::of(['notice' => [], 'header' => [], 'footer' => []], 'vi');
+
+    expect($draft)->not->toBeNull()->and($draft->noticeValue($stored))->toBe($stored)
+        ->and($draft->header)->toBeNull()->and($draft->footer)->toBeNull();
+});

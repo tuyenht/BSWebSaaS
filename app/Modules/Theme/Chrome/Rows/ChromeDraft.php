@@ -69,6 +69,7 @@ final readonly class ChromeDraft
      */
     public static function of(array $raw, string $default): ?self
     {
+        $raw = array_filter($raw, static fn (mixed $part): bool => $part !== []);
         foreach (['header', 'footer', 'last_line', 'notice', 'contact', 'menu'] as $part) {
             $value = $raw[$part] ?? null;
             if ($value !== null && ! (in_array($part, RowSources::SETTINGS, true) ? ChromeRows::saved($value) : is_array($value))) {

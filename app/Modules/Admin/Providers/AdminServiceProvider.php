@@ -314,9 +314,10 @@ final class AdminServiceProvider extends ServiceProvider
         });
 
         // The preview frame of the header and footer: per member, over every website (the throttle runs before
-        // the website is resolved), in a count of its own.
+        // the website is resolved), in a count of its own. A support session is signed in as the member, whose
+        // own browser must not use up the count of the staff's preview.
         RateLimiter::for(ChromePreviewController::LIMITER, static fn (Request $request): Limit => Limit::perMinute(ChromePreviewController::PER_MINUTE)
-            ->by(Cast::int($request->user()?->getAuthIdentifier())));
+            ->by(Cast::int($request->user()?->getAuthIdentifier()).(app(SupportSession::class)->active() ? ':support' : '')));
 
         // An open editor's sign of life: per member, over every website (the throttle runs before the
         // website is resolved), in a count of its own that uses up no other limit.
