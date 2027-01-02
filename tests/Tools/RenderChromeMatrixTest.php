@@ -5,7 +5,7 @@
  * made-up websites (tests/Support/ChromeMatrixSites.php) on the test database and writes, through real
  * requests, the home page and one inner page of each with every header template and its paired footer,
  * and with every footer template under one header, so each template is seen on each website. Output goes
- * to CHROME_MATRIX_DIR (default storage/app/chrome-matrix): the pages, their pictures, a copy of the
+ * to CHROME_MATRIX_DIR (default .preview-out/chrome-matrix): the pages, their pictures, a copy of the
  * built css/js and manifest.json; scripts/storefront/chrome-matrix.mjs measures the pages in a browser.
  */
 
@@ -31,7 +31,7 @@ it('renders the header and footer templates on very different websites for the b
     StorefrontCards::pinMediaConfig();
     config(['admin.brand.name' => 'Nền Tảng Thử', 'admin.brand.company_url' => 'https://platform.example', 'signup.trial_ad.enabled' => false]);
 
-    $dir = env('CHROME_MATRIX_DIR', storage_path('app/chrome-matrix'));
+    $dir = env('CHROME_MATRIX_DIR', base_path('.preview-out/chrome-matrix'));
     foreach (['pages', 'media', 'build'] as $sub) {
         File::deleteDirectory($dir.'/'.$sub);
     }

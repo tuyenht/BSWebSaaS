@@ -134,7 +134,7 @@ final class ChromeMatrixSites
     public static function build(string $key, string $dir): array
     {
         $spec = self::spec($key);
-        $host = strtolower($key).'.matrix.test';
+        $host = strtolower($key).'.platform.test';
         $id = StorefrontCards::site($spec['name'], $host);
         if ($spec['everything']) {
             self::trialPlan($id);

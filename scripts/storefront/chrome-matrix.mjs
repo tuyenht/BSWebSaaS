@@ -4,7 +4,7 @@
 //
 //   - the page wider than the window (the widest element is named);
 //   - words cut off, broken over two lines or laid over each other; an element sticking out of its row;
-//   - contrast of every text (4.5:1, large text 3:1) and of icons and button shapes (3:1) against the
+//   - contrast of every text (4.5:1, large text 3:1) and of icons and form fields (3:1) against the
 //     painted ground: the pixels behind it with words and icons hidden, so gradients and photographs count;
 //   - targets under 24 × 24 px (a link inside a sentence is not counted);
 //   - axe, WCAG 2 A and AA rules, on header and footer; a second h1, a duplicate id, an unnamed landmark;
@@ -16,7 +16,7 @@
 // and footer of every template on website F at 1280 and 390, and of every page and width with a fault.
 // What the time budget leaves unmeasured is listed in both files, never dropped silently.
 //
-//   node scripts/storefront/chrome-matrix.mjs [--dir=storage/app/chrome-matrix] [--public=public] [--out=<dir>]
+//   node scripts/storefront/chrome-matrix.mjs [--dir=.preview-out/chrome-matrix] [--public=public] [--out=<dir>]
 //       [--jobs=4] [--minutes=15] [--only=<regex on the file name>] [--widths=1280,1000,390,320] [--port=8249]
 //
 // Needs the `playwright` package: PLAYWRIGHT_DIR names the node_modules folder that holds it when it is not
@@ -29,7 +29,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2);
 const opt = (name, fallback) => (args.find((a) => a.startsWith(`--${name}=`)) ?? `=${fallback}`).split('=').slice(1).join('=');
-const dir = resolve(opt('dir', join(repo, 'storage/app/chrome-matrix')));
+const dir = resolve(opt('dir', join(repo, '.preview-out/chrome-matrix')));
 const publicDir = resolve(opt('public', join(repo, 'public')));
 const out = resolve(opt('out', dir));
 const jobs = Number(opt('jobs', '4'));
@@ -88,7 +88,9 @@ const MEASURE = async () => {
     const box = (e) => e.getBoundingClientRect();
     const name = (e) => e.tagName.toLowerCase() + [...e.classList].slice(0, 3).map((c) => '.' + c).join('');
     const words = (s) => s.trim().replace(/\s+/g, ' ').slice(0, 30);
-    const shown = (e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !e.closest(HIDDEN) && box(e).width > 1 && box(e).height > 1;
+    // the bait field of a form, which no visitor meets: hidden from screen readers, out of the window or cut to nothing
+    const bait = (e) => { const p = e.closest('[aria-hidden="true"]'); return p !== null && p.querySelector('input') !== null; };
+    const shown = (e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !e.closest(HIDDEN) && !bait(e) && box(e).width > 1 && box(e).height > 1;
     const regionOf = (e) => e?.closest?.('footer.sf-rw__foot') ? 'footer' : e?.closest?.('header.sf-rw__head, .sf-rw__notice') ? 'header' : 'page';
     const faults = [];
     const add = (kind, el, detail) => faults.push({ kind, region: regionOf(el), detail });
@@ -123,7 +125,10 @@ const MEASURE = async () => {
                 range.setStart(node, m.index);
                 range.setEnd(node, m.index + m[0].length);
                 const rects = [...range.getClientRects()].filter((r) => r.width > 0);
-                if (rects.length > 1 && rects.at(-1).top - rects[0].top > rects[0].height / 2) { add('broken word', el, `«${words(m[0])}» in ${name(el)}`); }
+                // a word wider than the place it has must break somewhere
+                const place = (() => { let p = el; while (getComputedStyle(p).display === 'inline') { p = p.parentElement; } return box(p).width; })();
+                const long = rects.reduce((n, q) => n + q.width, 0) > place;
+                if (!long && !/[〜～]/.test(m[0]) && rects.length > 1 && rects.at(-1).top - rects[0].top > rects[0].height / 2) { add('broken word', el, `«${words(m[0])}» in ${name(el)}`); }
             }
             for (let p = el; p && p !== region; p = p.parentElement) {
                 const cs = getComputedStyle(p);
@@ -160,6 +165,11 @@ const MEASURE = async () => {
             const r = box(e);
             return r.left < b.left - 1 || r.right > b.right + 1 || r.top < b.top - 1 || r.bottom > b.bottom + 1;
         });
+        const inner = row.querySelector(':scope > *');
+        const pad = inner ? getComputedStyle(inner) : null;
+        const edge = pad ? { left: box(inner).left + parseFloat(pad.paddingLeft), right: box(inner).right - parseFloat(pad.paddingRight) } : null;
+        const over = edge && texts.find((t) => inner.contains(t.el) && !laid(t.el) && t.lines.some((l) => l.left < edge.left - 2 || l.right > edge.right + 2));
+        if (over) { add('out of edge', over.el, `«${words(over.node.textContent)}» passes the edge of ${name(row)}`); }
         if (out) { add('out of row', out, `${name(out)} ${words(out.textContent)} leaves ${name(row)}`); }
     }
 
@@ -203,15 +213,17 @@ const MEASURE = async () => {
         const colour = drawn.fill !== 'none' && !drawn.fill.startsWith('url') ? drawn.fill : drawn.stroke !== 'none' ? drawn.stroke : drawn.color;
         measure.push({ kind: 'icon contrast', region: regionOf(svg), label: `${name(svg)} in ${name(svg.parentElement)} «${words(svg.parentElement.textContent)}»`, colour, opacity: opacity(svg), need: 3, rects: [at(box(svg))] });
     }
-    const clear = (c) => c === 'transparent' || /(,\s*0\)|\/\s*0\))$/.test(c);
-    for (const e of all.filter((x) => x.matches('button, input:not([type="hidden"]), select, textarea, a[class*="btn"], summary[class*="btn"]') && !x.matches(':disabled'))) {
+    const clear = (c) => c === 'transparent' || /^rgba\(.*,\s*0\)$|\/\s*0\)$/.test(c);
+    // A field is told by its edge; what stands inside one shares it. A button that carries words is told by them
+    // (WCAG 1.4.11), and their contrast is measured above. A tick box left as the browser draws it is not judged.
+    for (const e of all.filter((x) => x.matches('input:not([type="hidden"]), select, textarea') && !x.matches(':disabled') && !x.closest('.sf-sfield'))) {
         const cs = getComputedStyle(e);
-        // a button that is an icon alone is told by its icon
+        if (e.matches('[type="checkbox"], [type="radio"]') && cs.appearance !== 'none') { continue; }
         const colours = [];
         if (!clear(cs.backgroundColor)) { colours.push(cs.backgroundColor); }
         if (parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== 'none' && !clear(cs.borderTopColor)) { colours.push(cs.borderTopColor); }
-        if (colours.length === 0 || (e.textContent.trim() === '' && !e.matches('input, select, textarea') && e.querySelector('svg, img'))) { continue; }
-        measure.push({ kind: 'shape contrast', region: regionOf(e), label: `${name(e)} «${words(e.textContent || e.getAttribute('placeholder') || '')}»`, colours, opacity: opacity(e), need: 3, ring: at(box(e)) });
+        if (colours.length === 0) { continue; }
+        measure.push({ kind: 'shape contrast', region: regionOf(e), label: `${name(e)}[${e.getAttribute('name') ?? e.type}]`, colours, opacity: opacity(e), need: 3, ring: at(box(e)) });
     }
 
     return { faults, measure };
@@ -343,6 +355,8 @@ async function measure(page, entry, width, seen) {
         await document.fonts.ready;
     });
     await page.waitForTimeout(100);
+    // a panel that is still fading out would be measured as if a visitor had opened it
+    await page.evaluate(() => Promise.race([Promise.allSettled(document.getAnimations().map((a) => a.finished)), new Promise((ok) => setTimeout(ok, 1500))]));
     const first = await page.evaluate(MEASURE);
     const faults = first.faults;
 
@@ -412,12 +426,10 @@ const started = Date.now();
 const results = [];
 const errors = [];
 let next = 0;
-const browser = await chromium.launch({ args: ['--no-sandbox', '--hide-scrollbars'] }).catch((e) => {
-    console.error(`Chromium did not start: ${e.message}`);
-    process.exit(2);
-});
+// a browser that measures hundreds of pages outgrows its container: each part of the queue gets a fresh one
+const PART = 80;
 
-const worker = async () => {
+const worker = async (browser, until) => {
     const context = await browser.newContext({ bypassCSP: true, reducedMotion: 'reduce', serviceWorkers: 'block' });
     await context.route('**/*', (route) => (route.request().url().startsWith(origin) || route.request().url().startsWith('data:') ? route.continue() : route.abort()));
     const seen = { console: [], failed: [] };
@@ -431,7 +443,7 @@ const worker = async () => {
         page.on('response', (r) => { if (local(r.url()) && r.status() >= 400) { seen.failed.push(`${r.status()} ${r.url()}`); } });
     };
     await open();
-    while (next < queue.length && Date.now() - started < minutes * 60000) {
+    while (next < until && Date.now() - started < minutes * 60000) {
         const { entry, width } = queue[next++];
         try {
             results.push(await measure(page, entry, width, seen));
@@ -444,8 +456,15 @@ const worker = async () => {
     }
     await context.close();
 };
-await Promise.all(Array.from({ length: jobs }, worker));
-await browser.close();
+while (next < queue.length && Date.now() - started < minutes * 60000) {
+    const browser = await chromium.launch({ args: ['--no-sandbox', '--hide-scrollbars'] }).catch((e) => {
+        console.error(`Chromium did not start: ${e.message}`);
+        process.exit(2);
+    });
+    const until = Math.min(queue.length, next + PART);
+    await Promise.all(Array.from({ length: jobs }, () => worker(browser, until)));
+    await browser.close();
+}
 server.close();
 
 const skipped = queue.slice(next).map(({ entry, width }) => ({ file: entry.file, width }));
