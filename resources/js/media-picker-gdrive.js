@@ -1,17 +1,23 @@
 // Picker «Google Drive» pane (board 13). The files are chosen in Google's own window; this island only
-// opens that window, asks the server how the pick stands and brings the chosen files into the library, one
-// at a time. One [data-gd-state] shows at a time: start (with a note when a pick ended without files),
-// wait and list.
+// sends that window to Google, asks the server how the pick stands and brings the chosen files into the
+// library, one at a time. The click on the source's tile has opened the window already (app.js), so the pane
+// begins with waiting. One [data-gd-state] shows at a time: start (with a note when a pick ended without
+// files), wait and list.
 //
 // A pick is known to the server by a code made here, new for every click, kept only in memory and sent in
 // request bodies. Leaving the pane, «Hủy», «Mở lại» and destroy() forget it, stop the timers and drop the
 // requests in flight; an answer that belongs to an earlier pick is ignored.
 //
-// The return page speaks on a BroadcastChannel. That is only a hint to ask now: nothing in the message is
-// read, and the window itself is never asked whether it is closed (Google's pages cut the link).
+// The return page speaks on a BroadcastChannel. That is only a hint to ask now, and once Google has the
+// window it is never asked whether it is closed (Google's pages cut the link). When the files of the pick are
+// here the pane says so there, with the hash of the pick's code, and the return page of that pick closes
+// itself. It says it again to a return page that speaks later. Every tab hears the channel: the code itself
+// is never said on it.
 
 export const WINDOW_NAME = 'bs-drive-pick';
+export const FEATURES = 'popup,width=600,height=720'; // as app.js opens it from the tile
 export const CHANNEL = 'bs-drive-pick';
+const BACK = 'back'; // what the return page says
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 const EVERY = 2000; // between two questions while the tab is seen
 const HIDDEN_EVERY = 8000;
@@ -43,12 +49,23 @@ export function pickCode() {
 // read here, not from the upload pipeline: a shared chunk would cost the uploader one more request
 const csrfToken = () => document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '';
 
+/** The name a pick has on the channel, as the return page knows it. It throws where the page may not hash (plain http). */
+async function markOf(code) {
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+
+    return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 function fill(text, values) {
     return Object.entries(values).reduce((out, [key, value]) => out.replace(':' + key, () => String(value)), String(text));
 }
 
-/** @param {HTMLElement} el the pane's island */
-export function createPickerGdrive(el) {
+/**
+ * @param {HTMLElement} el the pane's island
+ * @param {Window|null} [win] the window the click on the tile opened: null when the browser blocked it, none
+ *                            when the pane came without that click
+ */
+export function createPickerGdrive(el, win) {
     const msgs = JSON.parse(el.dataset.msgs || '{}');
     const labels = JSON.parse(el.dataset.labels || '{}');
     const locale = document.documentElement.lang || 'vi';
@@ -72,6 +89,7 @@ export function createPickerGdrive(el) {
     let rows = [];
     let owed = false; // a file settled since the page was last told
     let channel = null;
+    let mark = null; // the pick whose files are here, by its name on the channel
     let gone = false;
 
     const icon = (name) => el.querySelector(`template[data-icon="${name}"]`)?.content.firstElementChild?.cloneNode(true) ?? null;
@@ -120,6 +138,7 @@ export function createPickerGdrive(el) {
     /** Back to the start, the pick forgotten, with the sentence of what happened (none after «Hủy»). */
     function backToStart(name = null, count = 0) {
         forget();
+        hangUp();
         owed = false;
         rows = [];
         rowsEl.replaceChildren();
@@ -145,14 +164,27 @@ export function createPickerGdrive(el) {
         step = null;
         locked = asking = false;
         busyUntil = fails = pauses = 0;
-        channel?.close();
-        channel = null;
         if (pick) {
             const { code, abort } = pick;
             pick = null;
             abort?.abort();
             // keepalive: it also goes while the page is being left
             send(el.dataset.forgetUrl, { pick: code }, { keepalive: true }).catch(() => {});
+        }
+    }
+
+    function hangUp() {
+        channel?.close();
+        channel = mark = null;
+    }
+
+    /** The files of the pick are here: its return page may close. */
+    async function confirmFiles() {
+        const mine = channel;
+        const name = mine && await markOf(pick.code).catch(() => null);
+        if (name && channel === mine) {
+            mark = name;
+            mine.postMessage(mark);
         }
     }
 
@@ -306,6 +338,7 @@ export function createPickerGdrive(el) {
         rows.forEach(draw);
         headline();
         show('list');
+        confirmFiles();
         later(importNext, 0);
     }
 
@@ -464,16 +497,22 @@ export function createPickerGdrive(el) {
         if (gone || event.detail > 1) {
             return;
         }
-        const code = pickCode();
-        const win = window.open('', WINDOW_NAME, 'popup,width=600,height=720');
-        if (!win) {
-            backToStart('blocked');
+        if (!toGoogle(window.open('', WINDOW_NAME, FEATURES))) {
             startBtn.focus();
-
-            return;
         }
+    }
+
+    /** A new pick in this window, still empty; false when there is none to use. */
+    function toGoogle(win) {
+        if (!win || win.closed) {
+            backToStart(win ? 'cancelled' : 'blocked');
+
+            return false;
+        }
+        const code = pickCode();
         const reopened = pick !== null && state === 'wait';
         forget();
+        hangUp();
         rows = [];
         owed = false;
         rowsEl.replaceChildren();
@@ -488,11 +527,22 @@ export function createPickerGdrive(el) {
         find('wait-hint').textContent = reopened ? labels.reopened : labels.waitHint;
         if (window.BroadcastChannel) {
             channel = new window.BroadcastChannel(CHANNEL);
-            channel.onmessage = hint;
+            channel.onmessage = ({ data }) => {
+                // what another picker confirms is not for this one, and an answer to it would never end
+                if (data !== BACK) {
+                    return;
+                }
+                if (mark) {
+                    channel.postMessage(mark);
+                }
+                hint(true);
+            };
         }
         showNote(null);
         show('wait');
         later(askStatus, EVERY);
+
+        return true;
     }
 
     function submit(code) {
@@ -515,9 +565,9 @@ export function createPickerGdrive(el) {
         form.remove();
     }
 
-    /** A reason to ask now: the return page spoke, the tab came back, or the lock went. */
-    function hint() {
-        if (gone || !pick || !step || document.hidden || (Date.now() < busyUntil && !locked)) {
+    /** A reason to ask now: the return page spoke (it may cover this tab, as on a phone), the tab came back, or the lock went. */
+    function hint(spoken) {
+        if (gone || !pick || !step || (document.hidden && spoken !== true) || (Date.now() < busyUntil && !locked)) {
             return;
         }
         if (step === askStatus || locked) {
@@ -535,6 +585,7 @@ export function createPickerGdrive(el) {
         if (pick) {
             backToStart();
         }
+        hangUp();
     };
     document.addEventListener('visibilitychange', hint);
     window.addEventListener('focus', hint);
@@ -548,6 +599,11 @@ export function createPickerGdrive(el) {
     });
     // Livewire may bring back the pane as an earlier island left it, with a pick that is over
     backToStart();
+    if (win && document.documentElement.hasAttribute(LOCKED)) {
+        win.close(); // behind the lock nothing begins
+    } else if (win !== undefined) {
+        toGoogle(win);
+    }
     if (document.activeElement === document.body) {
         startBtn.focus();
     }
@@ -556,6 +612,7 @@ export function createPickerGdrive(el) {
         destroy() {
             gone = true;
             forget();
+            hangUp();
             lock.disconnect();
             document.removeEventListener('visibilitychange', hint);
             window.removeEventListener('focus', hint);

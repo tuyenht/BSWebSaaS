@@ -4,7 +4,7 @@
 @if (in_array($rwItem['view'], ['theme::partials.drawer-langs', 'theme::partials.drawer-size'], true))
 @include($rwItem['view'], $rwItem['data'])
 @else
-                            <div class="sf-drawer__blk">
+                            <div class="sf-drawer__blk"@isset($rwItem['mark']) data-ch="{{ $rwItem['mark'] }}"@endisset>
 @include($rwItem['view'], $rwItem['data'])
                             </div>
 @endif

@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Http\Middleware;
 
 use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
+use App\Modules\Admin\Http\Controllers\ChromePreviewController;
 use App\Modules\Admin\Support\SupportAccess;
 use App\Modules\Admin\Support\SupportBackLink;
 use App\Modules\Admin\Support\SupportSessions;
@@ -74,8 +75,8 @@ final readonly class EnforceSupportSession
         // so, for the page's own box
         $closed = $why === 'site_inactive' && ($request->hasHeader('X-Livewire') || $request->routeIs('admin.edit-presence.*')) ? [AdminErrorPages::SITE_CLOSED_HEADER => 'closed'] : [];
 
-        // a Livewire update, a JSON caller and the page builder's preview frame cannot follow a redirect to sign in
-        abort_if($request->hasHeader('X-Livewire') || $request->expectsJson() || BuilderPreviewController::handles($request), 403, __('admin.support.ended'), $closed);
+        // a Livewire update, a JSON caller and a preview frame cannot follow a redirect to sign in
+        abort_if($request->hasHeader('X-Livewire') || $request->expectsJson() || BuilderPreviewController::handles($request) || ChromePreviewController::handles($request), 403, __('admin.support.ended'), $closed);
 
         // on the website's platform subdomain the browser is the support desk's: back to the console,
         // which says the session ended; on any other address, this website's sign-in page as before

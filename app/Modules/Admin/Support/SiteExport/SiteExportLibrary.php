@@ -45,7 +45,7 @@ use Throwable;
  *  - Each picture packed is described in the machine's part of the same file too (SiteExportData), and the first
  *    file of an export with the content describes there, without one, those its texts name and it does not hold.
  *  - An export of the library alone that holds none of its pictures is not offered, whatever became of them. An
- *    empty library is: its table says so. So an export that is offered may lack pictures, each named
+ *    empty library is: its read-me says so. So an export that is offered may lack pictures, each named
  *    and counted, but no file of it ends on SILENT_AT_END in a row the store was silent for.
  */
 final readonly class SiteExportLibrary

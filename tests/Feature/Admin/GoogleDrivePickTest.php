@@ -230,6 +230,25 @@ it('sends the member to Google with exactly the parameters of a pick', function 
     expect($start->headers->has('Content-Security-Policy'))->toBeFalse();
 });
 
+it('suggests to Google the address of the member\'s linked Google account, while it is the proved address of their own account', function (array $link, bool $proved, bool $suggested): void {
+    $own = 'gdp.'.bin2hex(random_bytes(6)).'+anh@example.test';
+    $google = ucfirst($own); // the same mailbox, as Google writes it
+    $member = gdpMember(with: ['email' => $own, 'email_verified_at' => $proved ? now() : null]);
+    SocialIdentity::query()->create([...['user_id' => $member->id, 'provider' => 'google', 'sub' => 'gdp-sub', 'email' => $google], ...$link]);
+    $kept = SocialIdentity::query()->get()->toArray();
+
+    $asked = gdpAsked(gdpStart($this, $member, gdpPickCode()));
+    expect($asked['login_hint'] ?? null)->toBe($suggested ? $google : null)
+        ->and($asked['scope'])->toBe('https://www.googleapis.com/auth/drive.file')->and($asked['prompt'])->toBe('consent')
+        ->and(SocialIdentity::query()->get()->toArray())->toBe($kept);
+})->with([
+    'the proved address' => [[], true, true],
+    'an address nobody proved' => [[], false, false],
+    'another address' => [['email' => 'another@example.test'], true, false],
+    'no address kept' => [['email' => null], true, false],
+    'another provider' => [['provider' => 'facebook'], true, false],
+]);
+
 it('asks Google for the same as before for every other purpose', function (string $purpose, array $own): void {
     $url = app(OAuthFlow::class)->authorizeUrl('google', $purpose, 'id', 'https://console.test/oauth/callback', 's');
     parse_str((string) parse_url($url, PHP_URL_QUERY), $asked);
@@ -769,7 +788,9 @@ function gdpTile(User $member): ?Element
 it('opens the Google Drive tile while the source is ready, and that tile alone', function (): void {
     $member = gdpMember();
     $tile = gdpTile($member);
-    expect($tile?->hasAttribute('disabled'))->toBeFalse()->and($tile->getAttribute('wire:click'))->toBe("openPickerSource('gdrive')");
+    expect($tile?->hasAttribute('disabled'))->toBeFalse()->and($tile->getAttribute('wire:click'))->toBe("openPickerSource('gdrive')")
+        // Google's window opens in the click itself, before the click asks the server (.capture)
+        ->and($tile->getAttribute('x-data'))->toBe('pickerDriveTile')->and($tile->getAttribute('x-on:click.capture'))->toBe('open()');
 
     $html = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($member)->test(Library::class)->call('openUpload')->html());
     $shut = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('.mp-srcstrip button[disabled]');
@@ -858,7 +879,9 @@ it('answers the way back with a page that only says whether the files arrived', 
     foreach ([$token, $code, GDP_TOKEN, GDP_CODE, GDP_IDS[0], $member->email] as $hidden) {
         expect((string) $page->getContent())->not->toContain($hidden);
     }
-    expect((string) $page->getContent())->not->toContain('resources/js/app');
+    expect((string) $page->getContent())->not->toContain('resources/js/app')
+        // what the picker says once it holds the files of this very pick, and no other, closes the window
+        ->toContain("var pick = '".($arrived ? hash('sha256', $code) : '')."';");
 })->with(['received' => true, 'not received' => false]);
 
 it('answers a guest with the same page', function (): void {
@@ -869,7 +892,7 @@ it('answers a guest with the same page', function (): void {
 it('says the same when the page of a pick that ended well is loaded again', function (): void {
     $return = 'http://a.test/admin/media/sources/return';
 
-    $this->get($return.'?done=1')->assertOk()->assertSee('Đã nhận ảnh.');
+    $this->get($return.'?done=1')->assertOk()->assertSee('Đã nhận ảnh.')->assertSee("var pick = '';", false);
     $this->get($return)->assertOk()->assertSee('Chưa nhận được ảnh.');
     $this->get($return.'?done=1&token='.str_repeat('x', 48))->assertOk()->assertSee('Chưa nhận được ảnh.');
 });

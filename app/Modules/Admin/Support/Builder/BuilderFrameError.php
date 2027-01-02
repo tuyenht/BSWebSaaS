@@ -15,7 +15,8 @@ use Symfony\Component\HttpFoundation\Response;
  * (BuilderPreviewController for 404 / 413 / 422, AdminErrorPages for what the route's middleware
  * raise: 403, 404, 413, 419, 429, 503, and a fault of ours, 500) answers with the same small page
  * carrying `<meta name="bs-pb-error">` and the preview's own headers and CSP. The nonce the request
- * sent is printed only when well formed.
+ * sent is printed only when well formed. The preview frame of the header and footer
+ * (ChromePreviewController) answers its refusals with the same page.
  */
 final class BuilderFrameError
 {

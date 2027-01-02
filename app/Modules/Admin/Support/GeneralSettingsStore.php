@@ -16,6 +16,7 @@ use App\Modules\Tenancy\Models\SiteProfileTranslation;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Models\Ward;
 use App\Modules\Tenancy\Support\BusinessHours;
+use App\Modules\Tenancy\Support\MainPhone;
 use DateTimeImmutable;
 
 /**
@@ -185,16 +186,7 @@ final class GeneralSettingsStore
             }
             $hours = BusinessHours::of(Cast::string($shared['days'] ?? null), Cast::stringOrNull($shared['opens'] ?? null), Cast::stringOrNull($shared['closes'] ?? null));
             $phone = $orNull($shared['phone'] ?? null);
-            // One number on the screen, compared by its digits ("0915 66 83 83" is "0915668383"). A
-            // hotline of its own is kept; one that was the phone keeps its wording while the phone
-            // stays the same number, and follows the phone once it changes.
-            // "+84 915…" is "0915…": the country code counts as the leading 0, as the phone check does.
-            $digits = static fn (?string $value): string => (string) preg_replace('/\A84/', '0', (string) preg_replace('/\D+/', '', (string) $value));
-            $shownPhone = $text($shown['phone'] ?? null);
-            $shownHotline = $text($shown['hotline'] ?? null);
-            $ownHotline = $shownPhone !== '' && $shownHotline !== '' && $digits($shownHotline) !== $digits($shownPhone);
-            $samePhone = $shownPhone !== '' && $shownHotline !== '' && $digits($phone) === $digits($shownPhone);
-            $hotline = $ownHotline || $samePhone ? $shownHotline : $phone;
+            $hotline = MainPhone::hotline($text($shown['phone'] ?? null), $text($shown['hotline'] ?? null), $phone);
 
             $profile->fill([
                 'brand_name' => $orNull($i18n[$default]['name'] ?? null),

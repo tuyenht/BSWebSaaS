@@ -4,6 +4,7 @@ use App\Modules\Admin\Http\Controllers\AccessRequestController;
 use App\Modules\Admin\Http\Controllers\AiCallExportController;
 use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
+use App\Modules\Admin\Http\Controllers\ChromePreviewController;
 use App\Modules\Admin\Http\Controllers\EditPresenceController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\GoogleDriveImportController;
@@ -571,6 +572,11 @@ Route::prefix(config('admin.prefix', 'admin'))
         // Header, top bar and footer words: the platform's super admins only, on a website through a
         // support session; checked by the component (anyone else gets the no-permission card).
         Route::get('/settings/header-footer', SiteChromeSettings::class)->name('admin.settings.chrome');
+        // Its preview frame: the website's header and footer drawn from the screen's UNSAVED draft, for whoever
+        // may open the screen (checked by the controller); writes nothing, every refusal a small page.
+        Route::post('/settings/header-footer/preview', ChromePreviewController::class)
+            ->middleware('throttle:'.ChromePreviewController::LIMITER)
+            ->name(ChromePreviewController::ROUTE);
         Route::get('/settings/appearance', WebsiteAppearanceSettings::class)->middleware('can:settings.manage')->name('admin.settings.appearance');
         Route::get('/settings/admin-ui', AdminUiSettings::class)->middleware('can:settings.manage')->name('admin.settings.admin-ui');
         Route::get('/settings/languages', LanguageSettings::class)->middleware('can:settings.manage')->name('admin.settings.languages');
@@ -591,7 +597,7 @@ Route::prefix(config('admin.prefix', 'admin'))
         // for the rest of SiteExportAccess, so a member who lacks it reads why.
         Route::get('/settings/backup', DataExport::class)->middleware('can:settings.manage')->name('admin.settings.backup');
         Route::get('/settings/backup/download/{ulid}', SiteExportDownloadController::class)
-            ->where('ulid', '[0-9A-Za-z]{26}')->middleware(['can:settings.manage', 'throttle:10,1'])
+            ->where('ulid', '[0-9A-Za-z]{26}')->middleware(['can:settings.manage', 'throttle:30,1,backup-download'])
             ->name('admin.settings.backup.download');
         // The address format of pages, posts and products. settings.manage, checked by the component
         // itself (no route gate: a member without it gets the board's no-permission card).
