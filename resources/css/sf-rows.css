@@ -314,8 +314,8 @@
     inset-inline: auto 0;
 }
 
-/* On a phone a list beside its button would run off the screen: it opens in the line, and pushes what follows down. */
-@media (max-width: 767.98px) {
+/* On a phone, or with letters so large that a wider screen is one, a list beside its button would run off the screen: it opens in the line, and pushes what follows down. */
+@media (max-width: 767.98px), (max-width: 47.99em) {
     .sf-rw__pop[open] {
         flex: 0 1 100%;
         width: auto;
@@ -331,6 +331,7 @@
     .sf-rw__pop .sf-rw__panel {
         position: static;
         width: auto;
+        min-width: 0;
         max-width: 20rem;
         margin-top: 0.25rem;
     }
@@ -891,5 +892,633 @@
     .sf-rw__to,
     .sf-rw__seal {
         min-height: 2.75rem;
+    }
+}
+
+/*
+ * The header. It has no box of its own, so the row that stays at the top does so for the whole page. A later
+ * row lies under an earlier one: a list opened in a row is never behind the row below it.
+ */
+.sf-header.sf-rw__head {
+    display: contents;
+}
+
+.sf-rw__head > .sf-rw {
+    position: relative;
+    z-index: 51;
+    font-size: 0.875rem;
+    line-height: 1.5;
+}
+
+.sf-rw__head > .sf-rw:nth-child(1) {
+    z-index: 55;
+}
+
+.sf-rw__head > .sf-rw:nth-child(2) {
+    z-index: 54;
+}
+
+.sf-rw__head > .sf-rw:nth-child(3) {
+    z-index: 53;
+}
+
+.sf-rw__head > .sf-rw.sf-rw__stick {
+    position: sticky;
+    top: 0;
+}
+
+/* A large row, or a row with the large logo, is taller than a header without rows. */
+html:has(.sf-rw__stick.sf-rw--l, .sf-rw__stick .sf-rw__logo--l) {
+    scroll-padding-top: 7rem;
+}
+
+html:has(.sf-rw__stick.sf-rw--l, .sf-rw__stick .sf-rw__logo--l):has(.sf-ptoc) {
+    scroll-padding-top: 11rem;
+}
+
+/* A page's bar of links (sf-frame.css) stays under the row that stays; sf-toc.js gives it that row's own height. */
+html:has(.sf-rw__head > .sf-rw__stick) .sf-ptoc {
+    --sf-ptoc-top: 3.5rem;
+}
+
+@media (min-width: 1024px) {
+    html:has(.sf-rw__head:not(.sf-rw__head--mob) > .sf-rw--l.sf-rw__stick) .sf-ptoc {
+        --sf-ptoc-top: 5rem;
+    }
+}
+
+.sf-rw__line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 1.5rem;
+    min-height: 2.75rem;
+    padding-block: 0.5rem;
+}
+
+.sf-rw--s > .sf-rw__line {
+    min-height: 2.25rem;
+    padding-block: 0.125rem;
+}
+
+.sf-rw--l > .sf-rw__line {
+    padding-block: 1.125rem;
+}
+
+.sf-rw__side {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1rem;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.sf-rw__side--m {
+    justify-content: center;
+    margin-inline: auto;
+}
+
+.sf-rw__side--r {
+    justify-content: flex-end;
+    margin-inline-start: auto;
+}
+
+.sf-rw__it {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+/* No line of text around an item, so all of them stand on one middle line; an item some screens hide stays hidden. */
+.sf-rw__it {
+    display: flex;
+}
+
+.sf-rw__it > * {
+    min-width: 0;
+}
+
+/* The middle cell in the true middle: two sides of one width. */
+.sf-rw__mob .sf-rw__line--all {
+    display: grid;
+    grid-template-columns: minmax(min-content, 1fr) auto minmax(min-content, 1fr);
+    gap: 0.5rem;
+}
+
+.sf-rw__line--all > .sf-rw__side--m,
+.sf-rw__line--lg > .sf-rw__side--m,
+.sf-rw__line--xl > .sf-rw__side--m {
+    grid-column: 2;
+}
+
+.sf-rw__line--all > .sf-rw__side--r,
+.sf-rw__line--lg > .sf-rw__side--r,
+.sf-rw__line--xl > .sf-rw__side--r {
+    grid-column: 3;
+}
+
+@media (min-width: 1024px) {
+    .sf-rw__line {
+        flex-wrap: nowrap;
+    }
+
+    .sf-rw__line:is(.sf-rw__line--all, .sf-rw__line--lg) {
+        display: grid;
+        grid-template-columns: minmax(min-content, 1fr) auto minmax(min-content, 1fr);
+    }
+}
+
+@media (min-width: 1280px) {
+    .sf-rw__line.sf-rw__line--xl {
+        display: grid;
+        grid-template-columns: minmax(min-content, 1fr) auto minmax(min-content, 1fr);
+    }
+}
+
+/*
+ * The rows with the logo or the menu, and the phone row in their place below the menu's width. Each of them is
+ * measured against its own letters, a scroll bar taken off: with letters twice as large a screen of 1280px is
+ * a narrow one, and the phone row stays. Without container queries the phone row is the header.
+ */
+.sf-rw__main,
+.sf-rw__mob {
+    container-type: inline-size;
+}
+
+.sf-rw__main > .sf-rw__line {
+    display: none;
+}
+
+.sf-rw__mob .sf-rw__line {
+    min-height: 3.5rem;
+    padding-block: 0.25rem;
+}
+
+/* A button keeps its words whole there: with large letters the logo gives way. */
+.sf-rw__mob .sf-rw__line--all {
+    grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) minmax(min-content, 1fr);
+}
+
+.sf-rw__mob .sf-rw__btn {
+    overflow-wrap: normal;
+}
+
+@container (max-width: 15rem) {
+    .sf-rw__mob .sf-rw__btn {
+        padding-inline: 0.5rem;
+    }
+}
+
+/* A long name takes two lines at most beside the menu button. */
+.sf-rw__mob .sf-rw__name {
+    display: -webkit-box;
+    min-height: 0;
+    overflow: hidden;
+    font-size: 1rem;
+    line-height: 1.5;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+@media (min-width: 1024px) {
+    @container (min-width: 62.9rem) {
+        .sf-rw__head:not(.sf-header--menu-xl) > .sf-rw__main > .sf-rw__line {
+            display: flex;
+        }
+
+        .sf-rw__head:not(.sf-header--menu-xl) > .sf-rw__main > .sf-rw__line:is(.sf-rw__line--all, .sf-rw__line--lg) {
+            display: grid;
+        }
+
+        .sf-rw__head:not(.sf-header--menu-xl) > .sf-rw__mob > .sf-rw__line {
+            display: none;
+        }
+    }
+
+    @container (min-width: 78.9rem) {
+        .sf-rw__head:not(.sf-rw__head--mob) > .sf-rw__main > .sf-rw__line {
+            display: flex;
+        }
+
+        .sf-rw__head:not(.sf-rw__head--mob) > .sf-rw__main > .sf-rw__line:is(.sf-rw__line--all, .sf-rw__line--lg, .sf-rw__line--xl) {
+            display: grid;
+        }
+
+        .sf-rw__head:not(.sf-rw__head--mob) > .sf-rw__mob > .sf-rw__line {
+            display: none;
+        }
+    }
+
+    .sf-header.sf-rw__head .sf-drawer:not([hidden]) {
+        display: block;
+    }
+
+    .sf-header.sf-rw__head .sf-nav--mob {
+        height: auto;
+        overflow: visible;
+        visibility: visible;
+    }
+}
+
+/* Where the phone row stays on a wide screen, so does its menu button; a page without a script hides it (header-noscript). */
+.sf-header.sf-rw__head .sf-burger {
+    display: inline-flex;
+}
+
+/* A link, or a «Thêm», that only the wide or only the narrow screen has room for (RowsHeader::menus). */
+@container (max-width: 78.89rem) {
+    .sf-rw__nav .sf-rw__xl {
+        display: none;
+    }
+}
+
+@container (min-width: 78.9rem) {
+    .sf-rw__nav .sf-rw__lg {
+        display: none;
+    }
+}
+
+/*
+ * A list stands under the middle of its link, which is less than half a list away from the edge of the screen for
+ * the first two links of a line and for the last two: there it starts, or ends, with its link. «Thêm» is the last of
+ * its line: its list opens toward the links before it, and scrolls when it is long. The place of
+ * the link adds no weight (`:where`), so a large panel, below, keeps its own place.
+ */
+.sf-rw__side--l > :first-child > .sf-rw__nav > .sf-nav__list > :where(.sf-nav__item:nth-child(-n + 2)) > .sf-nav__panel,
+.sf-rw__side:first-child > :first-child > .sf-rw__nav > .sf-nav__list > :where(.sf-nav__item:nth-child(-n + 2):nth-last-child(n + 4)) > .sf-nav__panel {
+    inset-inline: 0 auto;
+    transform: none;
+}
+
+.sf-rw__side--r > :last-child > .sf-rw__nav > .sf-nav__list > :where(.sf-nav__item:nth-last-child(-n + 2)) > .sf-nav__panel,
+.sf-rw__side:last-child > :last-child > .sf-rw__nav > .sf-nav__list > :where(.sf-nav__item:nth-child(n + 4):nth-last-child(-n + 2)) > .sf-nav__panel,
+.sf-rw__side .sf-rw__nav > .sf-nav__list > :where(.sf-nav__item.sf-rw__rest) > .sf-nav__panel {
+    inset-inline: auto 0;
+    transform: none;
+}
+
+.sf-rw__rest > .sf-nav__panel > .sf-nav__list {
+    max-height: calc(100vh - 10rem);
+    overflow-y: auto;
+}
+
+/*
+ * A large panel is measured against the whole row, not the list of links, which may stand at either side: a shared
+ * block in the middle of it, columns at the side their menu is on. It hangs right under its link, whatever the
+ * height of the row (no `top`: it keeps the place it has in its item), and the strip along the row between the two
+ * lets the pointer travel to it.
+ */
+.sf-rw__main > .sf-rw__line {
+    position: relative;
+}
+
+.sf-rw__nav {
+    --rw-tall: 2.5rem;
+    --rw-edge: max(2rem, 50% - 38rem);
+}
+
+@media (any-pointer: coarse) {
+    .sf-rw__nav {
+        --rw-tall: max(44px, 2.75rem);
+    }
+}
+
+.sf-rw__nav.sf-nav--desk > .sf-nav__list {
+    position: static;
+}
+
+.sf-rw__side .sf-rw__nav.sf-nav--desk > .sf-nav__list > .sf-nav__item > :is(.sf-nav__panel--mega, .sf-nav__panel--block) {
+    inset: auto 0;
+    align-self: flex-start;
+    margin: calc(var(--rw-tall) + 0.75rem) auto 0;
+    transform: none;
+}
+
+.sf-rw__side--l .sf-rw__nav.sf-nav--desk > .sf-nav__list > .sf-nav__item > .sf-nav__panel--mega {
+    inset-inline: var(--rw-edge) auto;
+}
+
+.sf-rw__side--r .sf-rw__nav.sf-nav--desk > .sf-nav__list > .sf-nav__item > .sf-nav__panel--mega {
+    inset-inline: auto var(--rw-edge);
+}
+
+.sf-rw__nav > .sf-nav__list > .sf-nav__item--parent:hover:has(> :is(.sf-nav__panel--mega, .sf-nav__panel--block))::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    align-self: flex-start;
+    height: 0.75rem;
+    margin-top: var(--rw-tall);
+    background: linear-gradient(transparent, transparent); /* unpainted, Chromium fills a part of it with the colour of a row that stays at the top */
+}
+
+/*
+ * Over the page's first picture: the row takes no room, and its line lies on what follows, as wide as the page, on
+ * a dark veil (RowTones). One that stays while the page scrolls has a thicker one: it then lies on words too.
+ */
+.sf-rw__over {
+    background: none;
+}
+
+.sf-rw__over > .sf-rw__line {
+    max-width: none;
+    padding-inline: max(1rem, 50% - 39rem);
+    background: var(--rw-bg);
+}
+
+.sf-rw__over.sf-rw__stick > .sf-rw__line {
+    background: linear-gradient(180deg, rgb(13 21 38 / 0.95), rgb(34 49 79 / 0.92));
+}
+
+.sf-rw__over:is(.sf-rw__main, .sf-rw__mob) {
+    height: 0;
+}
+
+.sf-rw__head:has(> .sf-rw__over) ~ main > section:first-of-type :is(.hero__content, .page-band__content, .sf-slide__content) {
+    padding-top: 6rem;
+}
+
+@media (min-width: 640px) {
+    .sf-rw__over > .sf-rw__line {
+        padding-inline: max(1.5rem, 50% - 38.5rem);
+    }
+}
+
+@media (min-width: 1024px) {
+    .sf-rw__over {
+        height: 0;
+    }
+
+    .sf-rw__over > .sf-rw__line {
+        padding-inline: max(2rem, 50% - 38rem);
+    }
+
+    .sf-rw__head:has(> .sf-rw__over) ~ main > section:first-of-type :is(.hero__content, .page-band__content, .sf-slide__content) {
+        padding-top: 8rem;
+    }
+}
+
+/* The bar at the foot of a phone carries the call: the header's own steps aside there. */
+@media (max-width: 767.98px) {
+    .sf-rw__calls {
+        display: none;
+    }
+
+    .sf-rw__mob .sf-rw__logo {
+        --rw-logo: 2.25rem;
+    }
+}
+
+/* What was drawn for the dark bar of the plain header takes the row's ink. */
+.sf-header.sf-rw__head .sf-nav--desk.sf-rw__nav {
+    display: flex;
+    align-items: center;
+    margin: 0;
+    padding: 0;
+}
+
+/* The first word of a menu at the left, and the last one of a menu at the right, stand on the edge of the page's column. */
+.sf-header.sf-rw__head .sf-rw__side--l > :first-child > .sf-nav--desk {
+    margin-inline-start: -0.75rem;
+}
+
+.sf-header.sf-rw__head .sf-rw__side--r > :last-child > .sf-nav--desk {
+    margin-inline-end: -0.75rem;
+}
+
+.sf-rw__side :is(.sf-sbtn, .sf-burger, .sf-fs),
+.sf-rw__nav > .sf-nav__list > .sf-nav__item > :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__chev) {
+    background: none;
+    color: inherit;
+}
+
+/* A menu link drawn as a button: the row's own button, so it shows on a row in the website's colour too. */
+.sf-rw__nav > .sf-nav__list > .sf-nav__item > .sf-nav__link--cta {
+    background: var(--rw-btn);
+    box-shadow: inset 0 0 0 1px var(--rw-btn-line, transparent);
+    color: var(--rw-btn-ink);
+}
+
+/* A box drawn in the row's ink, and no ground mixed from it: that would take contrast away from the words in it. */
+.sf-rw__side .sf-burger {
+    background: none;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent);
+}
+
+/* The plain header has this button below 1024px only; in a row it stands wherever it was put. */
+.sf-rw__side .sf-fs {
+    display: inline-flex;
+    min-height: 2.25rem;
+    border-radius: var(--rb, 0.125rem);
+}
+
+@media (min-width: 1024px) {
+    :root[data-fs="l"]:has(.sf-rw__side .sf-fs) {
+        font-size: calc(var(--sf-root, var(--text-base, 1rem)) * 1.125);
+    }
+
+    :root[data-fs="xl"]:has(.sf-rw__side .sf-fs) {
+        font-size: calc(var(--sf-root, var(--text-base, 1rem)) * 1.25);
+    }
+}
+
+.sf-rw__side :is(.sf-sbtn, .sf-burger, .sf-fs):hover,
+.sf-rw__side :is(.sf-sbtn, .sf-burger)[aria-expanded="true"] {
+    background: none;
+    box-shadow: inset 0 0 0 1px currentColor;
+    color: inherit;
+}
+
+/* A link pointed at, or with its list open, is underlined as every link of a row is. */
+.sf-rw__nav:not(.sf-rw__nav--under) > .sf-nav__list > .sf-nav__item:is(.is-open, :hover) > .sf-nav__link:not(.sf-nav__link--cta) {
+    text-decoration: underline;
+    text-underline-offset: 0.3em;
+}
+
+/* The page being read, and the way to it, have the colours of a button on this row: measured, on every one (RowTones). */
+.sf-rw__nav:not(.sf-rw__nav--under) > .sf-nav__list > .sf-nav__item > :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__chev):is([aria-current], .is-trail),
+.sf-rw__nav:not(.sf-rw__nav--under) > .sf-nav__list > .sf-nav__item > .sf-nav__link[aria-current]:not(.sf-nav__link--cta) + .sf-nav__chev {
+    background: var(--rw-btn);
+    box-shadow: inset 0 0 0 1px var(--rw-btn-line, transparent);
+    color: var(--rw-btn-ink);
+}
+
+/* A link and the button of its list are one shape: no line between the two. */
+.sf-rw__nav:not(.sf-rw__nav--under) > .sf-nav__list > .sf-nav__item--parent > :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__chev):is([aria-current], .is-trail, [aria-current] + *) {
+    box-shadow: inset 0 1px var(--rw-btn-line, transparent), inset 0 -1px var(--rw-btn-line, transparent);
+}
+
+.sf-rw .sf-rw__side :is(.sf-sbtn, .sf-burger, .sf-fs, .sf-nav__link, .sf-nav__chev):focus-visible {
+    outline: 2px solid var(--rw-ink);
+    outline-offset: 2px;
+}
+
+.sf-rw__nav--caps > .sf-nav__list > .sf-nav__item > .sf-nav__link {
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+
+/* One pill, also when the item is a link and the button of its list. */
+.sf-rw__nav--pill > .sf-nav__list > .sf-nav__item > .sf-nav__link {
+    border-radius: min(var(--rc, 999px), 1.75rem);
+}
+
+.sf-rw__nav--pill > .sf-nav__list > .sf-nav__item > .sf-nav__link:has(+ .sf-nav__chev) {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+}
+
+.sf-rw__nav--pill > .sf-nav__list > .sf-nav__item > .sf-nav__chev {
+    border-start-end-radius: min(var(--rc, 999px), 1.75rem);
+    border-end-end-radius: min(var(--rc, 999px), 1.75rem);
+}
+
+.sf-rw__nav--under > .sf-nav__list > .sf-nav__item > .sf-nav__link {
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+}
+
+.sf-rw__nav--under > .sf-nav__list > .sf-nav__item > .sf-nav__link:is([aria-current], .is-trail),
+.sf-rw__nav--under > .sf-nav__list > .sf-nav__item:is(.is-open, :hover) > .sf-nav__link {
+    border-bottom-color: currentColor;
+}
+
+.sf-rw__nav--sep > .sf-nav__list > .sf-nav__item + .sf-nav__item {
+    border-inline-start: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+}
+
+.sf-rw__nav--home > .sf-nav__list > .sf-nav__item:first-child > .sf-nav__link > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+.sf-rw__nav--home > .sf-nav__list > .sf-nav__item:first-child .sf-icon {
+    width: 20px;
+    height: 20px;
+}
+
+.sf-rw__sbox {
+    width: 22rem;
+    max-width: 100%;
+}
+
+.sf-rw__sbox--s {
+    width: 15rem;
+}
+
+.sf-rw__sbox--l {
+    width: 30rem;
+}
+
+@media (min-width: 1024px) {
+    .sf-rw__side .sf-rw__sbox {
+        max-width: 34vw;
+    }
+}
+
+/* The phone menu's foot has the colours of the menu, its button those of the website. */
+.sf-rw__drawer {
+    --rw-bg: transparent;
+    --rw-ink: var(--sf-dw-ink);
+    --rw-btn: var(--color-primary);
+    --rw-btn-ink: var(--color-on-primary);
+    --rw-btn-line: var(--sf-dw-ctl, currentColor);
+}
+
+.sf-rw__drawer .sf-rw__sbox {
+    width: auto;
+}
+
+.sf-rw__notice {
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: center;
+}
+
+.sf-rw__notice p {
+    margin: 0;
+    padding-block: 0.5rem;
+    overflow-wrap: break-word;
+}
+
+.sf-rw__notice .sf-rw__link {
+    display: inline;
+    padding-block: 0.25rem;
+}
+
+/* Letters twice as large on a small phone: the button goes under the field, which keeps room for the words. */
+@media (max-width: 14rem) {
+    .sf-rw__sbox .sf-sfield {
+        flex-wrap: wrap;
+        height: auto;
+        padding: 0.25rem;
+        border-radius: var(--rb, 0.75rem);
+    }
+
+    .sf-rw__sbox .sf-sfield__go {
+        flex: 1 1 100%;
+    }
+}
+
+/*
+ * The choice of a product group before the field: the box is wider by that much, and where it cannot be
+ * the choice steps aside, so 160px at least stay for the words.
+ */
+.sf-rw__sbox--cat {
+    container-type: inline-size;
+    width: 30rem;
+}
+
+.sf-rw__sbox--cat.sf-rw__sbox--s {
+    width: 28rem;
+}
+
+.sf-rw__sbox--cat.sf-rw__sbox--l {
+    width: 38rem;
+}
+
+.sf-rw__cat {
+    display: none;
+    flex: 0 1 8rem;
+    min-width: 0;
+    height: 2.75rem;
+    padding: 0;
+    padding-inline-end: 0.25rem;
+    border: 0;
+    border-inline-end: 1px solid #848e9e;
+    border-radius: 0;
+    background: #fff;
+    color: #1f2b4d;
+    font: inherit;
+    font-size: 1rem;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+
+.sf-rw__cat:focus-visible {
+    outline: 2px solid var(--color-primary-text, #b45309);
+    outline-offset: -2px;
+}
+
+@container (min-width: 28rem) {
+    .sf-rw__cat {
+        display: block;
+    }
+
+    .sf-rw__sbox--cat .sf-sfield__in {
+        min-width: 10rem;
+    }
+}
+
+@media (min-width: 1024px) {
+    .sf-rw__side .sf-rw__sbox--cat {
+        max-width: 44vw;
     }
 }

@@ -13,7 +13,7 @@
     <p class="sf-preview" role="note">{{ __(! empty($previewLive) ? 'storefront.preview_band_live' : 'storefront.preview_band') }}</p>
 @endif
 @if (($frame['head'] ?? 'site') !== 'none')
-    @include('theme::partials.header', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
+{{-- The bar of links to the page's sections stands between the header and the first block: the header then lies over no picture. --}}    @include('theme::partials.header', ['menu' => $menu ?? [], 'brand' => $brand ?? null, 'firstBlock' => ($pageContents ?? []) !== [] ? '' : (($band ?? '') !== '' ? $band : $sections)])
 @endif
 @if (($pageContents ?? []) !== [])
 @include('theme::partials.page-contents')

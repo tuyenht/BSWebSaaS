@@ -59,6 +59,19 @@ if (pairs.length && 'IntersectionObserver' in window) {
     mark();
 }
 
+// A page's contents bar sits right under the row of the header that stays, which is as tall as its logo and the
+// visitor's text size make it: its height is read, and a section a link leads to lands below both. The stylesheet's
+// own figures hold without this file.
+const stays = [...document.querySelectorAll('.sf-rw__stick')];
+if (stays.length && nav?.matches('.sf-ptoc') && 'ResizeObserver' in window) {
+    const observer = new ResizeObserver(() => {
+        const height = Math.floor(Math.max(...stays.map((row) => row.getBoundingClientRect().height)));
+        nav.style.setProperty('--sf-ptoc-top', `${height}px`);
+        document.documentElement.style.scrollPaddingTop = `${height + nav.offsetHeight + 24}px`;
+    });
+    [...stays, nav].forEach((row) => observer.observe(row));
+}
+
 // A product bar wider than its box: the arrows (hidden until needed) slide it by most of its width,
 // and a soft fade marks the side that has more. Swiping the bar itself works as it always did.
 if (strip) {

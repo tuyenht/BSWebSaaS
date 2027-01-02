@@ -23,6 +23,14 @@ final class RowTones
     /** The highlight row ("Nổi bật") is the same on every website: an amber that looks like a notice. */
     private const array HOT = ['#fff0c2', '#4a3500'];
 
+    /**
+     * `over`: a header row over the page's first picture. A dark veil, the same on every website: white reads at
+     * 4.5:1 on it over a white picture, which is the worst one (PICTURE_WORST is the veil's palest point there).
+     */
+    private const string VEIL = 'linear-gradient(180deg,rgb(13 21 38/.84),rgb(34 49 79/.74))';
+
+    private const string PICTURE_WORST = '#5c677d';
+
     /** `soft`: the surface with this share of itself, the rest the site's dark colour. */
     private const float SOFT_SURFACE_SHARE = 0.94;
 
@@ -51,6 +59,7 @@ final class RowTones
             'brand', 'second' => [$brand, $onBrand],
             'dark' => [$strong, '#ffffff'],
             'hot' => self::HOT,
+            'over' => [self::PICTURE_WORST, '#ffffff'],
             default => [$surface, $strong],
         };
         $ink = ReadableColor::on($ink, $bg) ?? $ink;
@@ -68,7 +77,9 @@ final class RowTones
     {
         $colours = self::for($tone, $roles);
 
-        return "--rw-bg:{$colours['bg']};--rw-ink:{$colours['ink']};--rw-btn:{$colours['button']};--rw-btn-ink:{$colours['buttonInk']};--rw-btn-line:".($colours['outline'] ?? 'transparent');
+        $ground = $tone === 'over' ? self::VEIL : $colours['bg'];
+
+        return "--rw-bg:{$ground};--rw-ink:{$colours['ink']};--rw-btn:{$colours['button']};--rw-btn-ink:{$colours['buttonInk']};--rw-btn-line:".($colours['outline'] ?? 'transparent');
     }
 
     /**

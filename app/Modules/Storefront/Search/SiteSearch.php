@@ -613,7 +613,7 @@ final class SiteSearch
 
     /**
      * Whether products() gathering for a group over GROUP_READ asked only a part of the matched categories outside it.
-     * A matched category inside the group is not asked about: as in the whole search, its GATHER newest-made products stand for it.
+     * Matched categories inside the group are not asked about: as in the whole search, the GATHER newest-made products of all of them together stand for them.
      *
      * @param  list<int>  $matched
      * @param  array{ids: list<int>, count: int, walk: bool}  $filed
