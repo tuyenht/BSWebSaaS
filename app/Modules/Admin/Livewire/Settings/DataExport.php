@@ -125,23 +125,23 @@ final class DataExport extends Component
         $newest = self::newest();
         $row = $this->row($newest, $time, $export);
         $support = $support->active();
-        // an export of what this member may not take out is told of, and its files are not handed to them
-        $mayGet = ! $support && $newest !== null && in_array($newest->scope, $this->offered(), true);
-        $several = $row['state'] === 'ready' && $newest !== null && $newest->finishedFiles() > 1;
-        $progress = $row['state'] === 'running' && $newest !== null ? self::progress($newest) : null;
+        // an export of what this member may not take out is told of: neither its files nor how much it holds
+        $others = $newest !== null && self::others($newest, $this->offered());
+        $shown = $others ? null : $newest;
+        $several = $row['state'] === 'ready' && $shown !== null && $shown->finishedFiles() > 1;
 
         return self::page([
             'refusal' => null,
             'support' => $support,
-            'notYours' => ! $support && $newest !== null && self::others($newest, $this->offered()),
+            'notYours' => ! $support && $others,
             'scopes' => $this->offered(),
             'row' => $row,
             // the button does what the row says; a support session presses nothing
-            'act' => $support || ($row['act'] === 'download' && ! $mayGet) ? 'none' : $row['act'],
+            'act' => $support || $others ? 'none' : $row['act'],
             'several' => $several,
-            'files' => $several ? self::files($newest, $mayGet) : [],
-            'progress' => $progress,
-            'leftOut' => $row['state'] === 'ready' && $newest !== null ? self::leftOut($newest) : null,
+            'files' => $several ? self::files($shown, ! $support) : [],
+            'progress' => $row['state'] === 'running' && $shown !== null ? self::progress($shown) : null,
+            'leftOut' => $row['state'] === 'ready' && $shown !== null ? self::leftOut($shown) : null,
         ]);
     }
 
@@ -274,7 +274,8 @@ final class DataExport extends Component
         if ($export->isDownloadable()) {
             $when = ['made' => self::when($export->finished_at, $time), 'until' => self::when($export->expires_at, $time)];
             if ($export->finishedFiles() > 1) {
-                return self::state('ready', __('site_export.screen.ready_many'.$for, ['count' => self::number($export->finishedFiles()), ...$when]), 'none');
+                // each file has its own «Tải về»; who sees none of them keeps the row's, with nothing to press (render())
+                return self::state('ready', __('site_export.screen.ready_many'.$for, ['count' => self::number($export->finishedFiles()), ...$when]), $for === '' ? 'none' : 'download');
             }
 
             return self::state('ready', __('site_export.screen.ready'.$for, $when), 'download', $export->ulid);

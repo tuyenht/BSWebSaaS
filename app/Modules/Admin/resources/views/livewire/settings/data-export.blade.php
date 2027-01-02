@@ -28,7 +28,7 @@
         $choices = in_array($scope, $scopes, true) ? $scopes : [$scope, ...$scopes];
         $hint = match ($scope) {
             'media' => __('site_export.screen.'.(count($scopes) > 1 ? 'format_media_hint' : 'format_media_only')),
-            'site' => __('site_export.screen.format_site_hint'),
+            'site' => __('site_export.screen.'.(in_array('content', $scopes, true) ? 'format_site_hint' : 'format_site_only')),
             default => null,
         };
     @endphp
@@ -84,7 +84,7 @@
                         @endif
                     </div>
                     <x-bs-admin::sr-live>{{ $row['says'] }}</x-bs-admin::sr-live>
-                    @if ($progress !== null || ($several && ! $notYours))
+                    @if ($progress !== null || $several)
                         <p id="dx-sub" class="m-0 mt-0.5 max-w-[46rem] text-caption leading-relaxed text-text [overflow-wrap:anywhere]">{{ $progress['says'] ?? __('site_export.screen.many_sub') }}</p>
                     @endif
                     @if ($progress !== null)

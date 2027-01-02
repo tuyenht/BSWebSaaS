@@ -17549,6 +17549,7 @@
     "site_export.screen.format_media_hint": "图片无法做成表格，因此“仅图片库”始终是压缩文件。请选择其他范围以选择格式。",
     "site_export.screen.format_media_only": "图片无法做成表格，因此“仅图片库”始终是压缩文件。",
     "site_export.screen.format_site_hint": "表格无法包含图片，因此“整个网站”始终是压缩文件。请选择“仅内容”以选择格式。",
+    "site_export.screen.format_site_only": "表格无法包含图片，因此“整个网站”始终是压缩文件。",
     "site_export.screen.create": "创建导出",
     "site_export.screen.making": "正在创建…",
     "site_export.screen.download": "下载",

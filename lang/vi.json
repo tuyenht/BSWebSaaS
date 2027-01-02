@@ -17549,6 +17549,7 @@
     "site_export.screen.format_media_hint": "Ảnh không có dạng bảng tính, nên «Chỉ thư viện ảnh» luôn là tệp nén. Chọn phạm vi khác để chọn được định dạng.",
     "site_export.screen.format_media_only": "Ảnh không có dạng bảng tính, nên «Chỉ thư viện ảnh» luôn là tệp nén.",
     "site_export.screen.format_site_hint": "Bảng tính không chứa được ảnh, nên «Toàn bộ website» luôn là tệp nén. Chọn «Chỉ nội dung» để chọn được định dạng.",
+    "site_export.screen.format_site_only": "Bảng tính không chứa được ảnh, nên «Toàn bộ website» luôn là tệp nén.",
     "site_export.screen.create": "Tạo bản xuất",
     "site_export.screen.making": "Đang tạo…",
     "site_export.screen.download": "Tải về",

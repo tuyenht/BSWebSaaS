@@ -17549,6 +17549,7 @@
     "site_export.screen.format_media_hint": "Pictures cannot be a spreadsheet, so «Picture library only» is always a compressed file. Choose another scope to choose the format.",
     "site_export.screen.format_media_only": "Pictures cannot be a spreadsheet, so «Picture library only» is always a compressed file.",
     "site_export.screen.format_site_hint": "A spreadsheet cannot hold pictures, so «The whole website» is always a compressed file. Choose «Content only» to choose the format.",
+    "site_export.screen.format_site_only": "A spreadsheet cannot hold pictures, so «The whole website» is always a compressed file.",
     "site_export.screen.create": "Create an export",
     "site_export.screen.making": "Creating…",
     "site_export.screen.download": "Download",

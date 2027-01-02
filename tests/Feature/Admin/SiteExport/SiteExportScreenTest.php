@@ -644,12 +644,33 @@ it('shows no warning when every picture is in, and keeps the one button for one 
         ->and(dxsScreen($user)['goClass'])->not->toContain('not-data-kept:hidden')->not->toContain('invisible');
 });
 
-it('gives no address of an export the member may not take out', function (): void {
-    $export = dxsLibrary(3);
+it('gives neither an address nor a file of an export the member may not take out', function (int $files): void {
+    $export = dxsLibrary($files);
     $user = dxsMember();
 
-    expect(dxsScreen($user))->toMatchArray(['links' => [], 'scope' => 'media', 'names' => ['Tệp 1/3', 'Tệp 2/3', 'Tệp 3/3']])
-        ->and(dxsScreen($user)['html'])->not->toContain($export->ulid)->toContain('data-not-yours');
+    expect(dxsRow($user))->toMatchArray(['state' => 'ready', 'act' => 'none', 'button' => 'Tải về', 'off' => true])
+        ->and(dxsScreen($user))->toMatchArray(['links' => [], 'scope' => 'media', 'names' => [], 'sub' => ''])
+        ->and(dxsScreen($user)['html'])->not->toContain($export->ulid)->toContain('data-not-yours')
+        // whoever may take it out is given it
+        ->and(dxsScreen(dxsMember(1, DXS_ALL))['html'])->toContain($export->ulid);
+})->with([1, 3]);
+
+it('tells a member who may not take out the export nothing of how much it holds', function (string $status, string $tells): void {
+    dxsExport($status, [
+        'scope' => 'media', 'files' => array_fill(0, 2, ['bytes' => 10, 'pictures' => 1]),
+        'counts' => ['pictures' => 1240, 'pictures_total' => 3860, 'pictures_unread' => 7],
+    ]);
+    $nothing = ['sub' => '', 'bar' => null, 'what' => [], 'leftOut' => ''];
+
+    expect(dxsScreen(dxsMember()))->toMatchArray($nothing)
+        ->and(dxsScreen(dxsMember(1, DXS_ALL))[$tells])->not->toBe($nothing[$tells]);
+})->with([['running', 'bar'], ['queued', 'sub'], ['ready', 'what'], ['ready', 'leftOut']]);
+
+it('advises another scope only to a member who is offered it', function (): void {
+    dxsExport('running', ['scope' => 'site']);
+
+    expect(dxsScreen(dxsMember(1, ['settings.manage', 'media.view']))['hint'])->toBe(__('site_export.screen.format_site_only'))
+        ->and(dxsScreen(dxsMember(1, DXS_ALL))['hint'])->toBe(__('site_export.screen.format_site_hint'));
 });
 
 it('says why «Tải về» of an export of one file does nothing for a member who may not take it out, and only to them', function (): void {

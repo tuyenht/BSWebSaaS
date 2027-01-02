@@ -17549,6 +17549,7 @@
     "site_export.screen.format_media_hint": "画像は表の形式にできないため、「画像ライブラリのみ」は常に圧縮ファイルです。形式を選ぶには、ほかの範囲を選んでください。",
     "site_export.screen.format_media_only": "画像は表の形式にできないため、「画像ライブラリのみ」は常に圧縮ファイルです。",
     "site_export.screen.format_site_hint": "表には画像を入れられないため、「ウェブサイト全体」は常に圧縮ファイルです。形式を選ぶには、「内容のみ」を選んでください。",
+    "site_export.screen.format_site_only": "表には画像を入れられないため、「ウェブサイト全体」は常に圧縮ファイルです。",
     "site_export.screen.create": "書き出しを作成",
     "site_export.screen.making": "作成中…",
     "site_export.screen.download": "ダウンロード",
