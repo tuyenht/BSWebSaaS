@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Signup\Http\Middleware\GuardSignupHost;
 use App\Modules\Storefront\Support\PageCsp;
 use App\Modules\Tenancy\Context\ResolvedHost;
@@ -69,8 +70,9 @@ final readonly class AddSecurityHeaders
         if ($response->headers->get('Referrer-Policy') !== 'no-referrer') {
             $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
         }
-        // The camera is for a website's admin alone («Chụp ảnh» in the library and the picture picker), and
-        // for its own pages only: never for another site's page it frames, the storefront, the console or the sign-up host.
+        // The camera is for a website's admin alone («Chụp ảnh» in the library and the picture picker), for a
+        // person signed in there, and for its own pages only: never for another site's page it frames, its
+        // preview of a storefront page, its sign-in, the storefront, the console or the sign-up host.
         $camera = $this->isSiteAdmin($request) ? '(self)' : '()';
         $response->headers->set('Permissions-Policy', 'geolocation=(), microphone=(), camera='.$camera);
 
@@ -161,10 +163,18 @@ final readonly class AddSecurityHeaders
         return ! $this->isConsole($request) && ! $this->isUnderAdminPrefix($request);
     }
 
-    /** A website's admin, its sign-in included: the browser takes the policy from the first page it loads, and the screens that follow come without another. */
+    /**
+     * A screen of a website's admin, drawn for a signed-in person. The browser takes the policy from the
+     * page it loads, and the screens opened from there come without another; every way through the sign-in
+     * loads a page anew, so the sign-in itself needs none. Reads who the request already found signed in: no query.
+     */
     private function isSiteAdmin(Request $request): bool
     {
-        return ! $this->isConsole($request) && ! SignupHost::matches($request) && $this->isUnderAdminPrefix($request);
+        return Auth::guard()->hasUser()
+            && ! $this->isConsole($request)
+            && ! SignupHost::matches($request)
+            && $this->isUnderAdminPrefix($request)
+            && ! PreviewMode::on();
     }
 
     private function isConsole(Request $request): bool

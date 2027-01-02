@@ -207,17 +207,21 @@ window.bsStagePickerFiles = (files, type = '', append = false) => {
     return list.length;
 };
 
-// Opens the uploader for files just staged. When that fails, only these files leave the staged list (another
-// hand-off may still be on its way) and the promise gives false.
+// Files no uploader will collect leave the staged list, or the next one to open would send them up unasked.
+// Only these: another hand-off may still be on its way.
+function unstage(files) {
+    const left = (window.__pendingPickerFiles ?? []).filter((f) => !files.includes(f));
+    window.__pendingPickerFiles = left.length ? left : null;
+
+    return false;
+}
+
+// Opens the uploader for files just staged. False when it did not open: no answer, or an answer that draws
+// no uploader (the storage is full).
 function openStaged(wire, files) {
     return Promise.resolve(wire.openPickerSource('device')).then(
-        () => true,
-        () => {
-            const left = (window.__pendingPickerFiles ?? []).filter((f) => !files.includes(f));
-            window.__pendingPickerFiles = left.length ? left : null;
-
-            return false;
-        },
+        () => Boolean(wire.$el.querySelector('[data-picker-uploader]')) || unstage(files),
+        () => unstage(files),
     );
 }
 
@@ -245,10 +249,15 @@ document.addEventListener('alpine:init', () => {
     window.Alpine.data('pickerUploader', () => ({
         _uploader: null,
         async init() {
-            const { createPickerUploader } = await import('./media-picker-uploader.js');
-            // The pane may have been torn down during the async import — bail if so.
+            const files = window.__pendingPickerFiles ?? [];
+            const { createPickerUploader } = await import('./media-picker-uploader.js').catch((error) => {
+                unstage(files);
+                throw error;
+            });
             if (this.$el.isConnected) {
                 this._uploader = createPickerUploader(this.$el);
+            } else if (!document.querySelector('[data-picker-uploader]')) {
+                unstage(files); // left during the import, and not opened again since
             }
         },
         destroy() {

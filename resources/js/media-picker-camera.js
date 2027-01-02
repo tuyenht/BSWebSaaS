@@ -9,7 +9,8 @@
 //
 // The camera is never left on: it goes off as soon as a photo is taken («Chụp lại» opens it again) and
 // destroy() stops every track; the island calls that when the picker closes, when the pane is left and
-// before a wire:navigate. It is also off while the locked screen covers the page, and comes back with it.
+// before a wire:navigate. It is also off while nobody sees the page (the locked screen or the «session ended»
+// dialog covers it, another tab is in front), and comes back with it.
 // Each start() is numbered, so a stream that arrives after a newer start (or
 // after destroy) is stopped at once instead of kept.
 //
@@ -18,7 +19,9 @@
 
 const MAX_SHOTS = 8;
 const shots = [];
-const LOCKED = 'data-bs-covered'; // on <html> while the locked screen covers the tab (admin-screen-lock.js)
+// on <html> while the locked screen (admin-screen-lock.js) or the «session ended» dialog (admin-session.js) covers the tab
+const COVERS = ['data-bs-covered', 'data-bs-session-ended'];
+const unseen = () => document.hidden || COVERS.some((name) => document.documentElement.hasAttribute(name));
 const BUSY = new Set(['NotReadableError', 'TrackStartError']); // held by another app, or not ready
 
 function stamp(d) {
@@ -71,7 +74,7 @@ export function createPickerCamera(el, handOff) {
     let request = 0; // numbers each start(); only the newest may keep its stream
     let file = null; // the photo just taken, not used yet
     let fileUrl = null;
-    let locked = false; // the viewfinder was open when the locked screen came up
+    let locked = false; // the viewfinder was open when the page went out of sight
 
     function show(state) {
         const focused = panes.some((p) => p.dataset.camState !== state && p.contains(document.activeElement));
@@ -108,7 +111,7 @@ export function createPickerCamera(el, handOff) {
         stop(); // «Đổi camera» stays off until this camera is on: a second press cannot open a second stream
         show('live');
         const reopened = locked;
-        locked = document.documentElement.hasAttribute(LOCKED);
+        locked = unseen();
         if (locked) {
             return; // opens once the page shows again
         }
@@ -226,19 +229,21 @@ export function createPickerCamera(el, handOff) {
         row.insertBefore(img, addBtn);
     }
     shotsEl.hidden = shots.length === 0;
-    const lock = new window.MutationObserver(() => {
-        const covered = document.documentElement.hasAttribute(LOCKED);
-        if (covered ? !live.closest('[data-cam-state]').hidden && !locked : locked) {
+    const look = () => {
+        if (unseen() ? !live.closest('[data-cam-state]').hidden && !locked : locked) {
             start();
         }
-    });
-    lock.observe(document.documentElement, { attributes: true, attributeFilter: [LOCKED] });
+    };
+    const lock = new window.MutationObserver(look);
+    lock.observe(document.documentElement, { attributes: true, attributeFilter: COVERS });
+    document.addEventListener('visibilitychange', look);
     start();
 
     return {
         destroy() {
             gone = true;
             lock.disconnect();
+            document.removeEventListener('visibilitychange', look);
             request++;
             stop();
             dropPhoto();

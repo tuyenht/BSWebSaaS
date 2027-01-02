@@ -10,6 +10,9 @@ import { JSDOM } from 'jsdom';
 register(
     'data:text/javascript,' +
         encodeURIComponent(`export async function resolve(spec, ctx, next) {
+            if (ctx.parentURL?.endsWith('/resources/js/app.js') && spec === './media-picker-uploader.js') {
+                return { url: 'data:text/javascript,export const createPickerUploader = (el) => globalThis.uploader(el);', shortCircuit: true };
+            }
             return ctx.parentURL?.endsWith('/resources/js/app.js') && spec !== './media-picker-camera.js'
                 ? { url: 'data:text/javascript,', shortCircuit: true } : next(spec, ctx);
         }`),
@@ -317,6 +320,37 @@ test('the camera is off while the locked screen covers the page and comes back w
     assert.equal(d.live(), 0);
 });
 
+test('the camera is off in a tab nobody looks at and behind the «session ended» dialog, and comes back after', async () => {
+    const { d, state, cam } = setup();
+    const ended = async (on) => { document.documentElement.toggleAttribute('data-bs-session-ended', on); await tick(); };
+    const hidden = async (on) => {
+        Object.defineProperty(document, 'hidden', { value: on, configurable: true });
+        document.dispatchEvent(new window.Event('visibilitychange'));
+        await tick();
+    };
+    await tick();
+    for (const away of [hidden, ended]) {
+        assert.equal(d.live(), 1);
+        await away(true);
+        assert.equal(d.live(), 0);
+        await away(false);
+        assert.equal(d.live(), 1);
+        assert.equal(state(), 'live');
+    }
+
+    await hidden(true); // both at once: the camera waits for the last of them
+    await ended(true);
+    await hidden(false);
+    assert.equal(d.live(), 0);
+    await ended(false);
+    assert.equal(d.live(), 1);
+
+    cam.destroy();
+    await hidden(true);
+    await hidden(false);
+    assert.equal(d.live(), 0);
+});
+
 // ── the island in app.js ──────────────────────────────────────────────────────
 
 /** The island as Alpine runs it inside the picker: `shut` comes from the picker root and is watched. */
@@ -327,7 +361,7 @@ function island(openPickerSource = async () => {}) {
     let shut = false;
     const self = parts.pickerCamera();
     self.$el = p.el;
-    self.$wire = { openPickerSource };
+    self.$wire = { openPickerSource, $el: document.body };
     self.$watch = (key, fn) => { assert.equal(key, 'shut'); watchers.push(fn); };
     Object.defineProperty(self, 'shut', { get: () => shut, set: (v) => { shut = v; watchers.forEach((fn) => fn(v)); } });
 
@@ -417,12 +451,61 @@ test('a drop whose uploader does not open takes back only its own files', async 
     const dropped = new File(['y'], 'tha.jpg', { type: 'image/jpeg' });
     const self = parts.pickerQuickUpload();
     let fail;
-    self.$wire = { openPickerSource: () => new Promise((_, rej) => { fail = rej; }) };
+    self.$wire = { openPickerSource: () => new Promise((_, rej) => { fail = rej; }), $el: document.body };
     self.onDrop({ dataTransfer: { files: [dropped] } });
     assert.deepEqual(window.__pendingPickerFiles, [dropped]);
     window.bsStagePickerFiles([other], 'image/', true);
     fail(new Error('offline'));
     await tick();
     assert.deepEqual(window.__pendingPickerFiles, [other]);
+    window.__pendingPickerFiles = null;
+});
+
+test('an answer that draws no uploader (the storage is full) leaves no file behind, and the photo stays to be used again', async () => {
+    device();
+    let draw = () => {};
+    const { self, press, state } = island(async () => draw());
+    await self.init();
+    await tick();
+    press('shoot');
+    press('use');
+    await tick();
+    assert.equal(window.__pendingPickerFiles, null);
+    assert.equal(state(), 'shot');
+
+    draw = () => { document.body.insertAdjacentHTML('beforeend', '<div data-picker-uploader></div>'); };
+    press('use');
+    await tick();
+    assert.equal(window.__pendingPickerFiles.length, 1); // the uploader drawn collects it
+    self.destroy();
+    window.__pendingPickerFiles = null;
+});
+
+test('an uploader left while it loads, or that does not load, leaves no file for the next one to send', async () => {
+    const file = (name) => new File(['x'], name, { type: 'image/jpeg' });
+    const made = [];
+    globalThis.uploader = (el) => { made.push(el); return { destroy() {} }; };
+    const open = () => {
+        document.body.innerHTML = '<div data-picker-uploader></div>';
+        const self = parts.pickerUploader();
+        self.$el = document.querySelector('[data-picker-uploader]');
+
+        return { self, loading: self.init() };
+    };
+    const later = file('sau.jpg');
+
+    window.__pendingPickerFiles = [file('truoc.jpg')];
+    const left = open();
+    document.body.innerHTML = '';
+    window.bsStagePickerFiles([later], 'image/', true); // another hand-off, made meanwhile
+    await left.loading;
+    assert.deepEqual([made.length, window.__pendingPickerFiles], [0, [later]]);
+
+    const first = open(); // left and opened again before the file is in: the second one collects
+    const second = open();
+    await first.loading;
+    assert.deepEqual(window.__pendingPickerFiles, [later]);
+    await second.loading;
+    assert.deepEqual(made, [second.self.$el]);
     window.__pendingPickerFiles = null;
 });
