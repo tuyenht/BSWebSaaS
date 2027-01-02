@@ -12,7 +12,7 @@ beforeEach(fn () => app()->setLocale('vi'));
 it('gives every search form a page may hold a name of its own', function (string $locale): void {
     app()->setLocale($locale);
     $name = static function (array $with): string {
-        preg_match('~role="search" aria-label="([^"]+)"~', view('theme::partials.sf-search-field', ['action' => '/tim-kiem', 'id' => 'q'] + $with)->render(), $found);
+        preg_match('~role="search" aria-label="([^"]+)"~', view('theme::partials.sf-search-field', $with + ['action' => '/tim-kiem', 'id' => 'q'])->render(), $found);
 
         return $found[1] ?? '';
     };
