@@ -120,7 +120,7 @@ function tasLibrary(object $test, array $blocks, array $preset = []): string
 /** A hero block whose heading is $words times «Chữ dài » (11 bytes each), with a library picture when $picture. */
 function tasBigHero(int $words, bool $picture = false): array
 {
-    return ['type' => 'hero', 'props' => ['heading' => str_repeat('Chữ dài ', $words)] + ($picture ? ['image_url' => ['media' => 'hero']] : [])];
+    return ['type' => 'hero', 'props' => ['heading' => str_repeat('Chữ dài ', $words)] + ($picture ? ['image_url' => ['media' => 'hero-1']] : [])];
 }
 
 /** The library's storage total of the current site, as counted. */

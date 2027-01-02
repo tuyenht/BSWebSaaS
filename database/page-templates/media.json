@@ -1,15 +1,6 @@
 {
  "slots": [
   {
-   "slot": "about",
-   "file": "media/about.jpg",
-   "alt": {
-    "vi": ""
-   },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
-  },
-  {
    "slot": "about-header",
    "file": "media/about-header.webp",
    "alt": {
@@ -26,6 +17,123 @@
    },
    "decorative": false,
    "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/32845690/"
+  },
+  {
+   "slot": "acc-desk",
+   "file": "media/acc-desk.webp",
+   "alt": {
+    "vi": "Máy tính cầm tay, bảng số và biểu đồ kế toán trên bàn trắng"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/6779714/"
+  },
+  {
+   "slot": "bay-boats",
+   "file": "media/bay-boats.webp",
+   "alt": {
+    "vi": "Hai du thuyền trên vịnh giữa các đảo đá"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/5041963/"
+  },
+  {
+   "slot": "biz-board",
+   "file": "media/biz-board.webp",
+   "alt": {
+    "vi": "Nhóm làm việc xem tài liệu cạnh bảng giấy lật"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/7793927/"
+  },
+  {
+   "slot": "biz-building",
+   "file": "media/biz-building.webp",
+   "alt": {
+    "vi": "Toà nhà văn phòng mặt kính cong dưới nền trời xanh"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/20843180/"
+  },
+  {
+   "slot": "biz-campus",
+   "file": "media/biz-campus.webp",
+   "alt": {
+    "vi": "Toà nhà văn phòng nhiều tầng bên bãi cỏ và hàng cây"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/38804860/"
+  },
+  {
+   "slot": "biz-facade",
+   "file": "media/biz-facade.webp",
+   "alt": {
+    "vi": "Mặt dựng kính và thép của toà nhà, nhìn chéo lên trời xanh"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/19784799/"
+  },
+  {
+   "slot": "biz-meeting",
+   "file": "media/biz-meeting.webp",
+   "alt": {
+    "vi": "Bốn người mặc vest bàn việc quanh bàn có máy tính bảng"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/36733363/"
+  },
+  {
+   "slot": "biz-office",
+   "file": "media/biz-office.webp",
+   "alt": {
+    "vi": "Văn phòng mở với các nhân viên ngồi làm việc theo hàng"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/31709064/"
+  },
+  {
+   "slot": "biz-team",
+   "file": "media/biz-team.webp",
+   "alt": {
+    "vi": "Nhóm đồng nghiệp trao đổi quanh bàn họp bên cửa kính"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/36733322/"
+  },
+  {
+   "slot": "biz-tower",
+   "file": "media/biz-tower.webp",
+   "alt": {
+    "vi": "Toà nhà văn phòng nhiều tầng có cây xanh ở ban công"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/30254621/"
+  },
+  {
+   "slot": "biz-windows",
+   "file": "media/biz-windows.webp",
+   "alt": {
+    "vi": "Góc toà nhà văn phòng với các ô kính xanh, nhìn từ dưới lên"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/34725803/"
+  },
+  {
+   "slot": "build-engineer",
+   "file": "media/build-engineer.webp",
+   "alt": {
+    "vi": "Kỹ sư mặc áo phản quang cầm mũ bảo hộ tại công trường"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/28196526/"
+  },
+  {
+   "slot": "build-site",
+   "file": "media/build-site.webp",
+   "alt": {
+    "vi": "Hai kỹ sư xem bản vẽ trước dãy nhà đang xây"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/17797264/"
   },
   {
    "slot": "cad-1",
@@ -46,22 +154,22 @@
    "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
   },
   {
-   "slot": "city-hero1",
-   "file": "media/city-hero1.jpg",
+   "slot": "city-tower",
+   "file": "media/city-tower.webp",
    "alt": {
-    "vi": ""
+    "vi": "Khu căn hộ cao tầng sáng đèn lúc chạng vạng"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/34926699/"
   },
   {
-   "slot": "city-hero2",
-   "file": "media/city-hero2.jpg",
+   "slot": "clinic-desk",
+   "file": "media/clinic-desk.webp",
    "alt": {
-    "vi": ""
+    "vi": "Bàn khám với ống nghe, sổ ghi chép và áo blouse trên ghế"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/15195276/"
   },
   {
    "slot": "cnc-1",
@@ -82,6 +190,15 @@
    "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/11951233/"
   },
   {
+   "slot": "code-laptop",
+   "file": "media/code-laptop.webp",
+   "alt": {
+    "vi": "Máy tính xách tay mở mã nguồn trên bàn gỗ"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/34804003/"
+  },
+  {
    "slot": "contact-header",
    "file": "media/contact-header.webp",
    "alt": {
@@ -91,31 +208,175 @@
    "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/18709802/"
   },
   {
-   "slot": "elder",
-   "file": "media/elder.jpg",
+   "slot": "court-tennis",
+   "file": "media/court-tennis.webp",
    "alt": {
-    "vi": ""
+    "vi": "Sân quần vợt ngoài trời giữa hàng cây"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/8607504/"
   },
   {
-   "slot": "ev2",
-   "file": "media/ev2.jpg",
+   "slot": "court-top",
+   "file": "media/court-top.webp",
    "alt": {
-    "vi": ""
+    "vi": "Dãy sân chơi màu xanh nhìn từ trên cao"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/29821186/"
   },
   {
-   "slot": "event",
-   "file": "media/event.jpg",
+   "slot": "dental-room",
+   "file": "media/dental-room.webp",
    "alt": {
-    "vi": ""
+    "vi": "Phòng khám răng với ghế và đèn khám"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/6812480/"
+  },
+  {
+   "slot": "dish-broken-rice",
+   "file": "media/dish-broken-rice.webp",
+   "alt": {
+    "vi": "Đĩa cơm tấm với chả, bì, dưa leo và đồ chua"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/9229675/"
+  },
+  {
+   "slot": "dish-feast",
+   "file": "media/dish-feast.webp",
+   "alt": {
+    "vi": "Bàn tiệc nhiều món Việt nhìn từ trên xuống"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/19141515/"
+  },
+  {
+   "slot": "dish-home",
+   "file": "media/dish-home.webp",
+   "alt": {
+    "vi": "Bữa cơm với canh rau, thịt luộc và nước chấm"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/37686801/"
+  },
+  {
+   "slot": "dish-mushroom",
+   "file": "media/dish-mushroom.webp",
+   "alt": {
+    "vi": "Đĩa bún khô phủ nấm bên các món ăn kèm"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/18807992/"
+  },
+  {
+   "slot": "dish-noodle-rolls",
+   "file": "media/dish-noodle-rolls.webp",
+   "alt": {
+    "vi": "Bát bún với trứng ốp la, thịt bò và chả giò"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/2059151/"
+  },
+  {
+   "slot": "dish-noodle-veg",
+   "file": "media/dish-noodle-veg.webp",
+   "alt": {
+    "vi": "Bát bún với rau củ và rau thơm"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/98874/"
+  },
+  {
+   "slot": "dish-pho",
+   "file": "media/dish-pho.webp",
+   "alt": {
+    "vi": "Tô phở bò nhiều hành và rau thơm"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/6646022/"
+  },
+  {
+   "slot": "dish-ribs",
+   "file": "media/dish-ribs.webp",
+   "alt": {
+    "vi": "Món thịt sốt giữa bàn với cơm trắng và bún"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/29144275/"
+  },
+  {
+   "slot": "dish-tray",
+   "file": "media/dish-tray.webp",
+   "alt": {
+    "vi": "Nhiều bát đĩa món Việt xếp kín bàn"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/11837281/"
+  },
+  {
+   "slot": "edu-class",
+   "file": "media/edu-class.webp",
+   "alt": {
+    "vi": "Hai học viên ghi chép trong lớp học có bảng trắng"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/9158761/"
+  },
+  {
+   "slot": "elder-smile",
+   "file": "media/elder-smile.webp",
+   "alt": {
+    "vi": "Một phụ nữ lớn tuổi mỉm cười cầm tách trà bên lò sưởi"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/6873926/"
+  },
+  {
+   "slot": "ev-charge",
+   "file": "media/ev-charge.webp",
+   "alt": {
+    "vi": "Ô tô điện trắng đang cắm sạc"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/34800675/"
+  },
+  {
+   "slot": "event-hall",
+   "file": "media/event-hall.webp",
+   "alt": {
+    "vi": "Khán giả ngồi kín hội trường dưới ánh đèn sân khấu xanh"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/22669860/"
+  },
+  {
+   "slot": "event-lights",
+   "file": "media/event-lights.webp",
+   "alt": {
+    "vi": "Đám đông dưới ánh đèn sân khấu xanh"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/2019327/"
+  },
+  {
+   "slot": "event-room",
+   "file": "media/event-room.webp",
+   "alt": {
+    "vi": "Hội trường đông người nhìn từ hàng ghế cuối"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/35064539/"
+  },
+  {
+   "slot": "event-talk",
+   "file": "media/event-talk.webp",
+   "alt": {
+    "vi": "Người nói chuyện trên sân khấu nhỏ trước nhóm khách ngồi nghe"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/29708279/"
   },
   {
    "slot": "factory-1",
@@ -136,103 +397,76 @@
    "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/34207364/"
   },
   {
-   "slot": "farm",
-   "file": "media/farm.jpg",
+   "slot": "farm-bungalows",
+   "file": "media/farm-bungalows.webp",
    "alt": {
-    "vi": ""
+    "vi": "Dãy nhà nghỉ mái lá trên đồi giữa mây núi"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/6872758/"
   },
   {
-   "slot": "food-hero1",
-   "file": "media/food-hero1.jpg",
+   "slot": "farm-gold",
+   "file": "media/farm-gold.webp",
    "alt": {
-    "vi": ""
+    "vi": "Ruộng bậc thang mùa lúa chín vàng"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/6129020/"
   },
   {
-   "slot": "food-hero2",
-   "file": "media/food-hero2.jpg",
+   "slot": "farm-hut",
+   "file": "media/farm-hut.webp",
    "alt": {
-    "vi": ""
+    "vi": "Nhà gỗ bên ruộng lúa dưới chân núi"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/24374153/"
   },
   {
-   "slot": "g1",
-   "file": "media/g1.jpg",
+   "slot": "farm-stilt",
+   "file": "media/farm-stilt.webp",
    "alt": {
-    "vi": ""
+    "vi": "Nhà sàn mái lá bên ruộng lúa non"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/37967186/"
   },
   {
-   "slot": "g2",
-   "file": "media/g2.jpg",
+   "slot": "farm-terrace",
+   "file": "media/farm-terrace.webp",
    "alt": {
-    "vi": ""
+    "vi": "Ruộng bậc thang xanh với một chòi nhỏ"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/235648/"
   },
   {
-   "slot": "g3",
-   "file": "media/g3.jpg",
+   "slot": "farm-valley",
+   "file": "media/farm-valley.webp",
    "alt": {
-    "vi": ""
+    "vi": "Thung lũng ruộng bậc thang lúc hoàng hôn"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/2132118/"
   },
   {
-   "slot": "g4",
-   "file": "media/g4.jpg",
+   "slot": "garage-lift",
+   "file": "media/garage-lift.webp",
    "alt": {
-    "vi": ""
+    "vi": "Ô tô trên cầu nâng trong xưởng sửa chữa"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/8986130/"
   },
   {
-   "slot": "g5",
-   "file": "media/g5.jpg",
+   "slot": "gym-room",
+   "file": "media/gym-room.webp",
    "alt": {
-    "vi": ""
+    "vi": "Phòng tập với ghế tập và dàn tạ tay cạnh cửa kính lớn"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
-  },
-  {
-   "slot": "g6",
-   "file": "media/g6.jpg",
-   "alt": {
-    "vi": ""
-   },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
-  },
-  {
-   "slot": "header",
-   "file": "media/header.jpg",
-   "alt": {
-    "vi": ""
-   },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
-  },
-  {
-   "slot": "hero",
-   "file": "media/hero.jpg",
-   "alt": {
-    "vi": ""
-   },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/29149073/"
   },
   {
    "slot": "hero-1",
@@ -262,6 +496,105 @@
    "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/31004832/"
   },
   {
+   "slot": "home-empty",
+   "file": "media/home-empty.webp",
+   "alt": {
+    "vi": "Phòng khách trống sàn gỗ, cạnh bếp và cầu thang"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/15062161/"
+  },
+  {
+   "slot": "home-kitchen",
+   "file": "media/home-kitchen.webp",
+   "alt": {
+    "vi": "Bếp có đảo đá trắng nhìn ra vườn"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/39383733/"
+  },
+  {
+   "slot": "home-open",
+   "file": "media/home-open.webp",
+   "alt": {
+    "vi": "Phòng khách thông bếp với đèn trần tròn và cây xanh"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/34622752/"
+  },
+  {
+   "slot": "home-sink",
+   "file": "media/home-sink.webp",
+   "alt": {
+    "vi": "Góc bếp nhìn ra phòng ăn có đèn mây"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/19916702/"
+  },
+  {
+   "slot": "home-sofa",
+   "file": "media/home-sofa.webp",
+   "alt": {
+    "vi": "Phòng khách với sofa dài bên cửa sổ lớn"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/7533848/"
+  },
+  {
+   "slot": "home-studio",
+   "file": "media/home-studio.webp",
+   "alt": {
+    "vi": "Căn hộ một phòng có bếp, sofa và ti vi"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/41380025/"
+  },
+  {
+   "slot": "home-white",
+   "file": "media/home-white.webp",
+   "alt": {
+    "vi": "Căn hộ nhỏ màu trắng với bàn ăn và ghế gỗ"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/6890400/"
+  },
+  {
+   "slot": "hotel-pool-palm",
+   "file": "media/hotel-pool-palm.webp",
+   "alt": {
+    "vi": "Hồ bơi bên bờ biển giữa hàng cọ"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/34552034/"
+  },
+  {
+   "slot": "hotel-pool-sea",
+   "file": "media/hotel-pool-sea.webp",
+   "alt": {
+    "vi": "Hồ bơi vô cực nhìn ra biển và núi"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/29702290/"
+  },
+  {
+   "slot": "hotel-room",
+   "file": "media/hotel-room.webp",
+   "alt": {
+    "vi": "Phòng ngủ khách sạn có ban công nhìn ra biển"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/24807130/"
+  },
+  {
+   "slot": "hotel-terrace",
+   "file": "media/hotel-terrace.webp",
+   "alt": {
+    "vi": "Hồ bơi trên sân thượng nhìn ra biển"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/30615183/"
+  },
+  {
    "slot": "inspect-1",
    "file": "media/inspect-1.webp",
    "alt": {
@@ -269,6 +602,42 @@
    },
    "decorative": false,
    "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/36003972/"
+  },
+  {
+   "slot": "kids-blocks",
+   "file": "media/kids-blocks.webp",
+   "alt": {
+    "vi": "Các bé xếp khối gỗ nhiều màu, nhìn từ trên xuống"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/8535193/"
+  },
+  {
+   "slot": "kids-play",
+   "file": "media/kids-play.webp",
+   "alt": {
+    "vi": "Cô giáo và các bé chơi xếp hình trên thảm xanh"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/8535190/"
+  },
+  {
+   "slot": "kids-room",
+   "file": "media/kids-room.webp",
+   "alt": {
+    "vi": "Hai bé ngồi chơi khối gỗ trong phòng sáng"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/8612970/"
+  },
+  {
+   "slot": "kids-train",
+   "file": "media/kids-train.webp",
+   "alt": {
+    "vi": "Các bé chơi bóng và tàu gỗ cùng cô"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/8422260/"
   },
   {
    "slot": "l1",
@@ -325,76 +694,58 @@
    "license": "Logo mẫu vẽ bằng mã riêng cho kho mẫu — thay bằng logo đối tác thật (đã được đồng ý dùng tên)"
   },
   {
-   "slot": "m1",
-   "file": "media/m1.jpg",
+   "slot": "mug-clay",
+   "file": "media/mug-clay.webp",
    "alt": {
-    "vi": ""
+    "vi": "Cốc đất nung nhiều kiểu trên bàn"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/18702614/"
   },
   {
-   "slot": "m2",
-   "file": "media/m2.jpg",
+   "slot": "mug-dots",
+   "file": "media/mug-dots.webp",
    "alt": {
-    "vi": ""
+    "vi": "Chiếc cốc gốm trắng chấm đen"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/18688172/"
   },
   {
-   "slot": "m3",
-   "file": "media/m3.jpg",
+   "slot": "mug-painted",
+   "file": "media/mug-painted.webp",
    "alt": {
-    "vi": ""
+    "vi": "Cốc gốm vẽ hoa lá"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/15900133/"
   },
   {
-   "slot": "m4",
-   "file": "media/m4.jpg",
+   "slot": "mug-shelf",
+   "file": "media/mug-shelf.webp",
    "alt": {
-    "vi": ""
+    "vi": "Dãy cốc gốm xếp trên kệ"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/6611187/"
   },
   {
-   "slot": "m5",
-   "file": "media/m5.jpg",
+   "slot": "mug-stack",
+   "file": "media/mug-stack.webp",
    "alt": {
-    "vi": ""
+    "vi": "Cốc và bát gốm trắng làm tay trên bàn gỗ"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/6611426/"
   },
   {
-   "slot": "m6",
-   "file": "media/m6.jpg",
+   "slot": "mug-top",
+   "file": "media/mug-top.webp",
    "alt": {
-    "vi": ""
+    "vi": "Bộ cốc chén gốm nhìn từ trên xuống"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
-  },
-  {
-   "slot": "m7",
-   "file": "media/m7.jpg",
-   "alt": {
-    "vi": ""
-   },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
-  },
-  {
-   "slot": "m8",
-   "file": "media/m8.jpg",
-   "alt": {
-    "vi": ""
-   },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/6611429/"
   },
   {
    "slot": "n-new-materials",
@@ -404,15 +755,6 @@
    },
    "decorative": false,
    "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/15508177/"
-  },
-  {
-   "slot": "office",
-   "file": "media/office.jpg",
-   "alt": {
-    "vi": ""
-   },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
   },
   {
    "slot": "p-cnc-milled",
@@ -451,22 +793,22 @@
    "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/3862129/"
   },
   {
-   "slot": "pet",
-   "file": "media/pet.jpg",
+   "slot": "pet-groom",
+   "file": "media/pet-groom.webp",
    "alt": {
-    "vi": ""
+    "vi": "Chải lông cho một chú mèo trắng"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/6816855/"
   },
   {
-   "slot": "poster",
-   "file": "media/poster.jpg",
+   "slot": "port",
+   "file": "media/port.webp",
    "alt": {
-    "vi": ""
+    "vi": "Bãi xếp công-ten-nơ và cần cẩu ở cảng, nhìn từ trên cao"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/24244230/"
   },
   {
    "slot": "pr-headlamp-jig",
@@ -478,202 +820,193 @@
    "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/18471551/"
   },
   {
-   "slot": "r1",
-   "file": "media/r1.jpg",
+   "slot": "rest-room",
+   "file": "media/rest-room.webp",
    "alt": {
-    "vi": ""
+    "vi": "Không gian nhà hàng với bàn ghế gỗ và ánh đèn vàng"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/11794317/"
   },
   {
-   "slot": "r2",
-   "file": "media/r2.jpg",
+   "slot": "rest-table",
+   "file": "media/rest-table.webp",
    "alt": {
-    "vi": ""
+    "vi": "Bàn ăn bày sẵn ly rượu trong nhà hàng ấm cúng"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/32738698/"
   },
   {
-   "slot": "r3",
-   "file": "media/r3.jpg",
+   "slot": "shop-boutique",
+   "file": "media/shop-boutique.webp",
    "alt": {
-    "vi": ""
+    "vi": "Cửa hàng thời trang nhỏ với quần áo và giày trên kệ"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/5531541/"
   },
   {
-   "slot": "r4",
-   "file": "media/r4.jpg",
+   "slot": "shop-jars",
+   "file": "media/shop-jars.webp",
    "alt": {
-    "vi": ""
+    "vi": "Kệ gỗ bày hũ thuỷ tinh và khăn trong cửa hàng"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/3735216/"
   },
   {
-   "slot": "r5",
-   "file": "media/r5.jpg",
+   "slot": "shop-shelf",
+   "file": "media/shop-shelf.webp",
    "alt": {
-    "vi": ""
+    "vi": "Góc cửa hàng có kệ gỗ bày bát, túi xách và quần áo"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/7618822/"
   },
   {
-   "slot": "r6",
-   "file": "media/r6.jpg",
+   "slot": "solar-roof",
+   "file": "media/solar-roof.webp",
    "alt": {
-    "vi": ""
+    "vi": "Nhà phố có tấm pin mặt trời trên mái dưới trời xanh"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/20159469/"
   },
   {
-   "slot": "re3",
-   "file": "media/re3.jpg",
+   "slot": "spa-bed",
+   "file": "media/spa-bed.webp",
    "alt": {
-    "vi": ""
+    "vi": "Giường trị liệu với khăn cuộn và nến"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/35884502/"
   },
   {
-   "slot": "s2",
-   "file": "media/s2.jpg",
+   "slot": "spa-candles",
+   "file": "media/spa-candles.webp",
    "alt": {
-    "vi": ""
+    "vi": "Nến, khăn trắng và hoa sứ trên nền tối"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/1926811/"
   },
   {
-   "slot": "sea-hero",
-   "file": "media/sea-hero.jpg",
+   "slot": "spa-room",
+   "file": "media/spa-room.webp",
    "alt": {
-    "vi": ""
+    "vi": "Góc phòng trị liệu với tường xanh, cây cảnh và tủ gỗ"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/36837604/"
   },
   {
-   "slot": "sl-about",
-   "file": "media/sl-about.jpg",
+   "slot": "spa-towels",
+   "file": "media/spa-towels.webp",
    "alt": {
-    "vi": ""
+    "vi": "Khăn cuộn, hoa và hương thơm trên bàn"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/208504/"
   },
   {
-   "slot": "sl-g1",
-   "file": "media/sl-g1.jpg",
+   "slot": "tool-box",
+   "file": "media/tool-box.webp",
    "alt": {
-    "vi": ""
+    "vi": "Hộp đồ nghề, máy khoan và hộp ốc vít"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/4792489/"
   },
   {
-   "slot": "sl-g2",
-   "file": "media/sl-g2.jpg",
+   "slot": "veg-crate",
+   "file": "media/veg-crate.webp",
    "alt": {
-    "vi": ""
+    "vi": "Thùng gỗ đựng cà chua và ớt xanh mới hái"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/33438410/"
   },
   {
-   "slot": "sl-g3",
-   "file": "media/sl-g3.jpg",
+   "slot": "veg-farmer",
+   "file": "media/veg-farmer.webp",
    "alt": {
-    "vi": ""
+    "vi": "Người làm vườn bưng giỏ rau củ mới hái"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/4975353/"
   },
   {
-   "slot": "sl-g4",
-   "file": "media/sl-g4.jpg",
+   "slot": "veg-garden",
+   "file": "media/veg-garden.webp",
    "alt": {
-    "vi": ""
+    "vi": "Thùng rau củ vừa thu hoạch giữa vườn"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/5503195/"
   },
   {
-   "slot": "sl-g5",
-   "file": "media/sl-g5.jpg",
+   "slot": "warehouse",
+   "file": "media/warehouse.webp",
    "alt": {
-    "vi": ""
+    "vi": "Lối đi giữa hai dãy kệ kho chất đầy thùng hàng"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/4483610/"
   },
   {
-   "slot": "sl-g6",
-   "file": "media/sl-g6.jpg",
+   "slot": "wed-bouquet",
+   "file": "media/wed-bouquet.webp",
    "alt": {
-    "vi": ""
+    "vi": "Cô dâu chú rể cầm bó hoa cưới"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/2959192/"
   },
   {
-   "slot": "sl-s1",
-   "file": "media/sl-s1.jpg",
+   "slot": "wed-hands",
+   "file": "media/wed-hands.webp",
    "alt": {
-    "vi": ""
+    "vi": "Hai bàn tay đeo nhẫn đặt trên bó hoa hồng"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/36375256/"
   },
   {
-   "slot": "sl-s2",
-   "file": "media/sl-s2.jpg",
+   "slot": "wed-ring",
+   "file": "media/wed-ring.webp",
    "alt": {
-    "vi": ""
+    "vi": "Hai bàn tay nắm nhau, nhẫn cưới trên tay cô dâu"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/12116667/"
   },
   {
-   "slot": "sl-s3",
-   "file": "media/sl-s3.jpg",
+   "slot": "wed-roses",
+   "file": "media/wed-roses.webp",
    "alt": {
-    "vi": ""
+    "vi": "Cô dâu chú rể đeo nhẫn bên bó hồng trắng"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/13662186/"
   },
   {
-   "slot": "solar",
-   "file": "media/solar.jpg",
+   "slot": "wed-seated",
+   "file": "media/wed-seated.webp",
    "alt": {
-    "vi": ""
+    "vi": "Cô dâu cầm hoa trắng ngồi cạnh chú rể ngoài trời"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/33790895/"
   },
   {
-   "slot": "space",
-   "file": "media/space.jpg",
+   "slot": "wed-wild",
+   "file": "media/wed-wild.webp",
    "alt": {
-    "vi": ""
+    "vi": "Bàn tay cặp đôi cầm bó hoa dại"
    },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
-  },
-  {
-   "slot": "svc",
-   "file": "media/svc.jpg",
-   "alt": {
-    "vi": ""
-   },
-   "decorative": true,
-   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/29601972/"
   },
   {
    "slot": "weld-2",
