@@ -973,7 +973,10 @@
                     @enderror
                 </div>
             @elseif ($pkStep === 'wait')
-                <div class="ac-al" data-k="info" role="note"><x-bs-admin::icon name="ri-fingerprint" class="mt-0.5 {{ $glyph }}" /><span>{{ $pkWaiting ? $t('pk_wait') : $t('pk_wait_closed') }}</span></div>
+                {{-- a browser that could not make one may have opened no dialog to close: its own line says so --}}
+                @if ($pkError !== 'failed')
+                    <div class="ac-al" data-k="info" role="note"><x-bs-admin::icon name="ri-fingerprint" class="mt-0.5 {{ $glyph }}" /><span>{{ $pkWaiting ? $t('pk_wait') : $t('pk_wait_closed') }}</span></div>
+                @endif
                 @if ($pkError !== '')
                     <p class="ac-err" id="ac-pk-err"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $t('pk_err_'.$pkError) }}</p>
                 @endif
