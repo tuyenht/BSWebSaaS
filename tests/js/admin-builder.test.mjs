@@ -3261,6 +3261,51 @@ test('the form not drawn yet: the mark waits a few frames for it, then gives up'
     assert.equal(await markHint(panel, 1, { text: 'Dịch vụ', img: '' }), null);
 });
 
+test('the form still on its way from the server: the mark waits for the redraw that brings it', async (t) => {
+    const { w, panel } = panelDom(t);
+    const form = panel.firstElementChild;
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.$wire = { $id: 'ed', locale: 'vi', title: 'Trang', blocks: [{ type: 'cta' }, { type: 'hero' }] };
+    b.$nextTick = (f) => f();
+    b.$refs = {};
+    b.forms = { redrawn() {} };
+    const frames = (n) => new Promise((r) => (n === 0 ? r() : w.requestAnimationFrame(() => frames(n - 1).then(r))));
+    let chosen = true;
+    for (const left of [false, true]) {
+        form.remove();
+        const later = markHint(panel, 1, { text: 'Dịch vụ', img: '' }, () => chosen);
+        await frames(40);
+        b.changed();
+        await frames(40);
+        assert.equal(w.document.querySelector('.pb-hit'), null, 'a redraw without the form: it waits on');
+        panel.append(form);
+        chosen = !left;
+        b.changed();
+        assert.equal((await later)?.tagName ?? null, left ? null : 'LABEL', left ? 'another block is chosen by then' : 'its form came');
+    }
+});
+
+test('a press on words or a picture of the chosen block keeps it chosen; one on a bare part lets it go', async (t) => {
+    const { w } = panelDom(t);
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.$wire = { $id: 'ed', locale: 'vi', title: 'Trang', blocks: [{ type: 'cta' }, { type: 'hero' }] };
+    b.$nextTick = (f) => f();
+    b.$refs = {};
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.count = 2;
+    b.shown = 'a';
+    b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
+    const click = (hint) => b.message({ origin: ORIGIN, source: win, data: { type: 'select', nonce, i: 1, kb: false, ...(hint && { hint }) } });
+    const seen = [{ text: 'Dịch vụ', img: '' }, { text: 'Dịch vụ', img: '' }, { text: '', img: 'team-222222222222.webp' }, null, null].map((hint) => {
+        click(hint);
+
+        return b.sel;
+    });
+    assert.deepEqual(seen, [1, 1, 1, null, 1]);
+    await new Promise((r) => w.requestAnimationFrame(r));
+});
+
 test('the builder marks a field for a pointer\'s click on the page only; a keyboard pick keeps its focus and marks nothing', async (t) => {
     const { w, d } = panelDom(t);
     const b = builder({ preview: '/p', say: {}, lib: {} });

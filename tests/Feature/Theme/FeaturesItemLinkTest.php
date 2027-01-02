@@ -168,7 +168,9 @@ describe('the builder', function (): void {
                 // the card's form is drawn in the builder's right panel (board 07: none under the editor's rows)
                 ->call('openBuilder')->assertSet('builderOpen', true)
                 ->assertSeeHtml('id="pb-btn-act-0-props-items-0-url"')
-                ->assertSee('Khi bấm nút “Phay & Tiện CNC”')
+                // the words are a title, not a button: no link is needed
+                ->assertSee('Khi bấm vào “Phay & Tiện CNC”')
+                ->assertSee('Không bắt buộc.')
                 ->assertDontSeeHtml('wire:model="blocks.0.props.items.0.url"')
                 ->call('setButtonKind', '0.props.items.0.url', 'page')
                 ->call('pickButtonPage', '0.props.items.0.url', $post->ulid)
