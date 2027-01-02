@@ -228,7 +228,7 @@ final readonly class GoogleDriveImportController
     {
         $started = hrtime(true);
         $file = $this->described($ticket, $place, $id);
-        if (! GoogleDriveFiles::isLarge($file) || ($file['size'] !== null && $part * GoogleDriveFiles::PART >= $file['size'])) {
+        if (! GoogleDriveFiles::isLarge($file)) {
             throw new MediaRejectedException('file_invalid');
         }
 

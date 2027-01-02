@@ -36,8 +36,11 @@ final readonly class GoogleDriveFiles
     /** The types the browser makes smaller: EXT there. */
     public const array SHRINKABLE = ['image/jpeg', 'image/png', 'image/webp'];
 
-    /** How much of a large picture part() gives at once, in bytes: what one request holds in memory. */
-    public const int PART = 8 * 1024 * 1024;
+    /**
+     * How much of a large picture part() gives at once, in bytes. Small enough for the system to take the whole
+     * answer at once, so that a browser that reads slowly does not keep a worker, and to arrive in time on a slow line.
+     */
+    public const int PART = 2 * 1024 * 1024;
 
     /** The longest name kept, in characters: that of the column it goes in. */
     private const int NAME_MAX = 255;

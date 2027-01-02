@@ -349,8 +349,9 @@ export function createPickerGdrive(el, win) {
         rows = data.files.map((f) => {
             const pdf = f.mime === 'application/pdf';
             const row = { index: f.index, name: f.name || fill(labels.nth, { n: f.index + 1 }), pdf, size: f.size, from: null, st: 'wait', msg: '', retry: false, job: null, el: null };
-            if (f.large && shrinking()) {
-                row.job = { name: row.name, type: f.mime, folder: pick.folder, parts: [], whole: null };
+            if (shrinking()) {
+                row.job = jobOf(f, row);
+                row.ask = f.error === 'fetch_failed';
             }
             // a picture field takes no PDF, like its «Ảnh trong máy»
             const error = pdf && el.dataset.picturesOnly ? 'unsupported_type' : f.error ?? (!row.job && f.size > maxBytes ? 'too_large' : null);
@@ -379,7 +380,10 @@ export function createPickerGdrive(el, win) {
         }
         row.st = 'run';
         draw(row);
-        let answer = row.job ? await smaller(row) : undefined;
+        let answer = row.ask ? await learn(row) : undefined;
+        if (answer === undefined && row.job) {
+            answer = await smaller(row);
+        }
         if (answer === undefined) {
             if (row.job) {
                 row.job = null; // it comes as it is, also at a second try
@@ -427,6 +431,30 @@ export function createPickerGdrive(el, win) {
             });
         }
         later(importNext, 0);
+    }
+
+    /** What making a picture of the list smaller needs and has so far; null for a file that comes as it is. */
+    function jobOf(f, { name }) {
+        return f.large ? { name, type: f.mime, folder: pick.folder, parts: [], whole: null } : null;
+    }
+
+    /**
+     * Asks once more about a file Google could not be asked about when the list was made: it may be a large picture.
+     * An answer that holds up the row, as call() gives it, or undefined to go on with the file.
+     */
+    async function learn(row) {
+        const answer = await call(el.dataset.filesUrl, {});
+        if (!answer || answer.kind === 'locked' || answer.kind === 'busy') {
+            return answer;
+        }
+        row.ask = false;
+        const f = answer.kind === 'ok' && answer.status === 200 && Array.isArray(answer.data.files) ? answer.data.files.find((said) => said.index === row.index) : null;
+        if (f && !f.error) {
+            Object.assign(row, { name: f.name || row.name, size: f.size });
+            row.job = jobOf(f, row);
+        }
+
+        return undefined; // what is wrong with the file, or with the pick, its import says
     }
 
     /** A large picture made smaller and sent up: an answer as call() gives it, or undefined when it is to come as it is. */

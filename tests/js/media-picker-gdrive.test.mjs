@@ -208,6 +208,27 @@ test('a large picture is fetched in parts, made smaller and sent up into the fol
     assert.equal(sent('forget').length, 1);
 });
 
+test('a file Google did not describe at first is asked about once more, and a large one is made smaller', async () => {
+    ready({ name: null, size: null, error: 'fetch_failed' }, { name: null, size: null, error: 'fetch_failed' });
+    answers.files.push(reply(429, { reason: 'busy' }, { 'Retry-After': '2' }), files(large, { size: null, error: 'fetch_failed' }), files({}, {}));
+    answers.picture = [cut(jpeg(5 * MB)), cut(jpeg(5 * MB)), cut(jpeg(5 * MB))];
+    answers.import = [ok()];
+    await go();
+    assert.deepEqual([rows().map((r) => r[1]), asked()], [['Đang chờ', 'Đang chờ'], []]);
+    await pass(2000);
+    await run(12);
+    assert.deepEqual([rows().map((r) => r[1]), asked(), wentUp()], [['Xong', 'Xong'], [[0, 0], [0, 1], [0, 2]], SENT]);
+    assert.deepEqual([rows()[0][0], sent('import').map((c) => c.body.index), sent('files').length], ['ảnh 1.jpg', [1], 4]);
+});
+
+test('with the switch off a file without a description goes straight to its import', async () => {
+    q('[data-rz]').click();
+    ready({ name: null, size: null, error: 'fetch_failed' });
+    answers.import = [ok()];
+    await go();
+    assert.deepEqual([rows()[0][1], sent('files').length, asked()], ['Xong', 1, []]);
+});
+
 test('a picture that storage lost on the way can be tried again, and comes whole the second time', async () => {
     ready(large);
     answers.picture = Array.from({ length: 6 }, () => cut(jpeg(5 * MB)));

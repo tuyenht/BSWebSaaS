@@ -1014,8 +1014,8 @@ it('has the numbers and types of the browser that makes pictures smaller', funct
 });
 
 it('gives a large picture in parts that make it whole, and keeps nothing', function (): void {
-    $bytes = gdiPng(random_bytes(17 * GDI_MB));
-    $asked = gdiGoogle([[], ['bytes' => $bytes]]);
+    $bytes = gdiPng(random_bytes(5 * GDI_MB));
+    $asked = gdiGoogle([[], ['bytes' => $bytes, 'sides' => [4000, 3000]]]);
     $member = gdiMember();
     $code = gdiPick($member, 2);
     $got = '';
@@ -1028,7 +1028,7 @@ it('gives a large picture in parts that make it whole, and keeps nothing', funct
     }
 
     expect($got === $bytes)->toBeTrue()
-        ->and(array_column($asked->getArrayCopy(), 'range'))->toBe(['', 'bytes=0-8388607', 'bytes=8388608-16777215', 'bytes=16777216-25165823'])
+        ->and(array_column($asked->getArrayCopy(), 'range'))->toBe(['', 'bytes=0-2097151', 'bytes=2097152-4194303', 'bytes=4194304-6291455'])
         ->and(array_unique(array_column($asked->getArrayCopy(), 'token')))->toBe(['Bearer '.GDI_TOKEN])
         ->and($asked[1]['url'])->toBe('https://www.googleapis.com/drive/v3/files/'.gdiId(1).'?alt=media&supportsAllDrives=true')
         ->and($asked[1]['seconds'])->toBeGreaterThan(10.0)->toBeLessThanOrEqual(20.0);
@@ -1046,19 +1046,26 @@ it('gives parts of large pictures alone', function (array $file): void {
     'a picture over 50 MB' => [['size' => (string) (50 * GDI_MB + 1)]], 'one that may not be downloaded' => [['sides' => [4000, 3000], 'canDownload' => false]],
 ]);
 
-it('asks Google for no part that the picture cannot have', function (mixed $index, mixed $part, ?string $size): void {
-    $asked = gdiGoogle([['size' => $size, 'sides' => [4000, 3000]]]);
+it('asks Google for no part that the picture cannot have', function (mixed $index, mixed $part): void {
+    $asked = gdiGoogle([['sides' => [4000, 3000]]]);
     $member = gdiMember();
     gdiPost($this, $member, 'picture', ['pick' => gdiPick($member, 1), 'index' => $index, 'part' => $part])->assertUnprocessable()->assertJsonPath('reason', 'file_invalid');
 
     expect(implode('', array_column($asked->getArrayCopy(), 'range')))->toBe('');
 })->with([
-    'past the end' => [0, 2, (string) (16 * GDI_MB)], 'past the heaviest picture' => [0, 7, null], 'a huge number' => [0, PHP_INT_MAX, null], 'below zero' => [0, -1, null],
-    'text' => [0, '0', null], 'a list' => [0, [0], null], 'none' => [0, null, null], 'a file that was not chosen' => [1, 0, null], 'a file named by text' => ['0', 0, null],
+    'past the heaviest picture' => [0, 25], 'a huge number' => [0, PHP_INT_MAX], 'below zero' => [0, -1],
+    'text' => [0, '0'], 'a list' => [0, [0]], 'none' => [0, null], 'a file that was not chosen' => [1, 0], 'a file named by text' => ['0', 0],
 ]);
 
+it('gives the part after the end Google first told of a picture that grew since', function (): void {
+    gdiGoogle([['sides' => [4000, 3000], 'size' => (string) (2 * GDI_MB), 'given' => fn () => gdiPart('x', 2 * GDI_MB, 2 * GDI_MB + 1)]]);
+    $member = gdiMember();
+
+    gdiPost($this, $member, 'picture', ['pick' => gdiPick($member, 1), 'index' => 0, 'part' => 1])->assertOk()->assertHeader('X-Picture-Size', (string) (2 * GDI_MB + 1));
+});
+
 it('answers with a part only when it is the one asked for', function (Closure $given, string $reason): void {
-    gdiGoogle([['sides' => [4000, 3000], 'size' => (string) (12 * GDI_MB), 'given' => $given]]);
+    gdiGoogle([['sides' => [4000, 3000], 'size' => (string) (3 * GDI_MB), 'given' => $given]]);
     $member = gdiMember();
     $code = gdiPick($member, 1);
     gdiPost($this, $member, 'picture', ['pick' => $code, 'index' => 0, 'part' => 1])->assertUnprocessable()->assertJsonPath('reason', $reason);
@@ -1068,14 +1075,14 @@ it('answers with a part only when it is the one asked for', function (Closure $g
     app(ImportSlots::class)->run(1, $member->id, fn (): bool => true);
     gdiAssertNothingKept();
 })->with([
-    'the whole file' => [fn () => Http::response(str_repeat('x', 12 * GDI_MB)), 'fetch_failed'],
+    'the whole file' => [fn () => Http::response(str_repeat('x', 3 * GDI_MB)), 'fetch_failed'],
     'a small whole file' => [fn () => Http::response('x'), 'fetch_failed'],
-    'another part' => [fn () => gdiPart(str_repeat('x', 4 * GDI_MB), 0, 12 * GDI_MB), 'fetch_failed'],
-    'less than the part' => [fn () => gdiPart('x', 8 * GDI_MB, 12 * GDI_MB), 'fetch_failed'],
-    'more than the part' => [fn () => gdiPart(str_repeat('x', 8 * GDI_MB + 1), 8 * GDI_MB, 17 * GDI_MB), 'fetch_failed'],
-    'nothing' => [fn () => gdiPart('', 8 * GDI_MB, 8 * GDI_MB), 'fetch_failed'],
-    'no word of which part' => [fn () => Http::response(str_repeat('x', 4 * GDI_MB), 206), 'fetch_failed'],
-    'a whole that grew too heavy' => [fn () => gdiPart(str_repeat('x', 8 * GDI_MB), 8 * GDI_MB, 51 * GDI_MB), 'too_large'],
+    'another part' => [fn () => gdiPart(str_repeat('x', GDI_MB), 0, 3 * GDI_MB), 'fetch_failed'],
+    'less than the part' => [fn () => gdiPart('x', 2 * GDI_MB, 3 * GDI_MB), 'fetch_failed'],
+    'more than the part' => [fn () => gdiPart(str_repeat('x', 2 * GDI_MB + 1), 2 * GDI_MB, 5 * GDI_MB), 'fetch_failed'],
+    'nothing' => [fn () => gdiPart('', 2 * GDI_MB, 2 * GDI_MB), 'fetch_failed'],
+    'no word of which part' => [fn () => Http::response(str_repeat('x', GDI_MB), 206), 'fetch_failed'],
+    'a whole that grew too heavy' => [fn () => gdiPart(str_repeat('x', 2 * GDI_MB), 2 * GDI_MB, 51 * GDI_MB), 'too_large'],
     'past the end' => [gdiRefusalLater(416), 'fetch_failed'],
     'a dead token' => [gdiRefusalLater(401), 'pick_expired'],
     'no right to download' => [gdiRefusalLater(403, 'cannotDownloadFile'), 'no_download'],
