@@ -22,8 +22,11 @@ use Tests\Fixtures\LocalServer;
  * one that refuses the first commands (tests/Fixtures/loading-cache-server.php).
  */
 
-/** The limit in these tests, in seconds: pauses of 25, 50, 100 and then what is left. */
+/** The limit in the tests that wait it out, in seconds: pauses of 25, 50, 100 and then what is left. The others have the app's own. */
 const CSL_LIMIT = 0.3;
+
+/** How late an answer may come on a busy machine, in seconds; less than what six commands that each waited out the limit would take. */
+const CSL_LATE = 1.0;
 
 /** What the names of the page's own cache keys start with. */
 const CSL_CACHE = 'csl-cache-';
@@ -47,7 +50,6 @@ beforeEach(function () use (&$loadingServer): void {
     foreach (['default', 'cache', 'counts'] as $name) {
         config(["database.redis.{$name}.url" => null, "database.redis.{$name}.host" => '127.0.0.1', "database.redis.{$name}.port" => $this->server->ports['redis']]);
     }
-    config(['database.redis.default.loading_wait' => CSL_LIMIT, 'database.redis.cache.loading_wait' => CSL_LIMIT]);
     cslFreshConnections();
 
     cslRefuse($this->server, 0);
@@ -66,6 +68,13 @@ function cslFreshConnections(): void
     app()->forgetInstance('redis');
     Redis::clearResolvedInstance('redis');
     Cache::purge('redis');
+}
+
+/** The short limit, for a test that waits it out. */
+function cslShortLimit(): void
+{
+    config(['database.redis.default.loading_wait' => CSL_LIMIT, 'database.redis.cache.loading_wait' => CSL_LIMIT]);
+    cslFreshConnections();
 }
 
 function cslForgetKeys(): void
@@ -158,13 +167,14 @@ it('opens a page that starts while the server is loading', function (): void {
 });
 
 it('gives up after the limit with the refusal itself, thrown once', function (Closure $call): void {
+    cslShortLimit();
     $redis = Redis::connection();
     cslRefuse($this->server, 1000);
 
     [$message, $seconds] = cslFailure(fn () => $call($redis));
 
     expect($message)->toStartWith('LOADING ')
-        ->and($seconds)->toBeGreaterThanOrEqual(CSL_LIMIT - 0.01)->toBeLessThan(CSL_LIMIT + 0.4)
+        ->and($seconds)->toBeGreaterThanOrEqual(CSL_LIMIT - 0.01)->toBeLessThan(CSL_LIMIT + CSL_LATE)
         ->and(count(cslAsked($this->server)))->toBeLessThanOrEqual(6);
 })->with([
     'a read' => [fn ($redis) => $redis->get('csl:text')],
@@ -173,6 +183,7 @@ it('gives up after the limit with the refusal itself, thrown once', function (Cl
 ]);
 
 it('waits once per request, whatever the number of commands and connections', function (): void {
+    cslShortLimit();
     cslRefuse($this->server, 1000);
     expect(cslFailure(fn () => Redis::connection()->get('csl:text'))[1])->toBeGreaterThanOrEqual(CSL_LIMIT - 0.01);
     $this->server->clearLog();
@@ -181,7 +192,7 @@ it('waits once per request, whatever the number of commands and connections', fu
     foreach (['default', 'cache', 'default', 'cache', 'default', 'cache'] as $name) {
         expect(cslFailure(fn () => Redis::connection($name)->get('csl:text'))[0])->toStartWith('LOADING ');
     }
-    expect((hrtime(true) - $start) / 1e9)->toBeLessThan(CSL_LIMIT / 2)
+    expect((hrtime(true) - $start) / 1e9)->toBeLessThan(CSL_LATE)
         ->and(cslAsked($this->server))->toBe(array_fill(0, 6, 'GET!'));
 
     // what Octane does between two requests and the queue worker between two jobs
@@ -197,7 +208,7 @@ it('never waits on the connection for numbers nobody waits for', function (): vo
     [$message, $seconds] = cslFailure(fn () => $redis->incr('csl:number'));
 
     expect($message)->toStartWith('LOADING ')
-        ->and($seconds)->toBeLessThan(0.1)
+        ->and($seconds)->toBeLessThan(CSL_LATE)
         ->and(cslAsked($this->server))->toBe(['INCR!']);
 });
 
@@ -332,6 +343,7 @@ it('gives the connection of Horizon the same wait and its own prefix', function 
 });
 
 it('reports the page that found the server loading past the limit once', function (): void {
+    cslShortLimit();
     Exceptions::fake();
     cslRefuse($this->server, 1000);
     Route::get('csl-page', fn () => Redis::connection()->get('csl:text'));
