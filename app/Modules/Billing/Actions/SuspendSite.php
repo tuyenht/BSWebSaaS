@@ -26,8 +26,10 @@ use Throwable;
  * may do it is the caller's check (Admin\Livewire\Platform\Sites\StatusDialog).
  *
  * A website whose plan ended while it was suspended is back on the free plan, and nobody judged it then: opening
- * it, by open() or by undoing its suspension, asks TrialSiteGuard first. Refused, it stays suspended and nothing
- * is written. Allowed, it opens as a free trial, which may use the customer's trial up: open() answers Opened and
+ * it, by open() or by undoing its suspension, asks TrialSiteGuard first. Refused, open() ends the suspension all
+ * the same and the website is paused, as it would have been had its plan ended while it was open
+ * (TrialSiteGuard::fallBack()): a plan can be paid for a paused website, which opens it, and for no suspended one.
+ * undo() leaves it suspended then, and writes nothing. Allowed, it opens as a free trial, which may use the customer's trial up: open() answers Opened and
  * names no record, so nothing offers to undo it. The customer's row is locked before the website's, as
  * ResumeIdleSite does.
  *
@@ -36,7 +38,7 @@ use Throwable;
  * paused as idle the same night (PauseIdleTrialSites). PauseReason::visitBefore() takes that moment for no visit.
  *
  * Every other change answers the ulid of its audit row, which undo() takes to reverse that change and no other;
- * null when nothing was changed, the refusal when the trial's rules kept it suspended. What fails after the commit
+ * null when nothing was changed, the refusal when the trial's rules kept it closed. What fails after the commit
  * is reported, and the change still counts as made.
  */
 final readonly class SuspendSite
@@ -60,7 +62,7 @@ final readonly class SuspendSite
 
     /**
      * Opens a suspended website again; the ulid of the record, null when it is not suspended, Opened when it opened
-     * by the trial's rules, OverLimit, TrialUsed or Unchecked when they keep it suspended.
+     * by the trial's rules, OverLimit, TrialUsed or Unchecked when they refused it and it is paused now.
      */
     public function open(int $siteId, User $staff, string $reason): string|ResumeOutcome|null
     {
@@ -69,13 +71,12 @@ final readonly class SuspendSite
         $record = $this->change(function () use ($siteId, $staff, $meta, &$trial): ?string {
             $trial = $this->guard->judgeSuspended($siteId);
 
-            return ResumeOutcome::refusedBy($trial) === null ? $this->toOpen($siteId, $staff, $meta, idleDaysAnew: true) : null;
+            return $trial === null || ResumeOutcome::refusedBy($trial) === null
+                ? $this->toOpen($siteId, $staff, $meta, idleDaysAnew: true)
+                : $this->toPaused($siteId, $staff, $meta, $trial['trial']);
         });
-        if ($record === null) {
-            return ResumeOutcome::refusedBy($trial);
-        }
 
-        return $trial === null ? $record : ResumeOutcome::Opened;
+        return $record === null || $trial === null ? $record : ResumeOutcome::refusedBy($trial) ?? ResumeOutcome::Opened;
     }
 
     /**
@@ -141,6 +142,23 @@ final readonly class SuspendSite
         return DB::update("update sites set status = 'active'".($idleDaysAnew ? ', last_admin_seen_at = now()' : '')." where id = ? and status = 'suspended' and deleted_at is null", [$siteId]) === 1
             ? $this->record(self::OPENED, $siteId, $staff, ['from' => 'suspended', 'to' => 'active', ...$meta])
             : null;
+    }
+
+    /**
+     * Ends the suspension of a website the trial's rules refuse ($refusal, TrialSiteGuard's) and pauses it: what
+     * the staff member did goes on record first, then the pause with its reason.
+     *
+     * @param  array<string, mixed>  $meta
+     */
+    private function toPaused(int $siteId, User $staff, array $meta, string $refusal): ?string
+    {
+        if (DB::select("select s.id from sites s where s.id = ? and s.status = 'suspended' and s.deleted_at is null for no key update of s", [$siteId]) === []) {
+            return null;
+        }
+        $record = $this->record(self::OPENED, $siteId, $staff, ['from' => 'suspended', 'to' => 'paused', ...$meta]);
+        $this->guard->pause($siteId, $refusal, from: 'suspended');
+
+        return $record;
     }
 
     /** @param  array<string, mixed>  $meta */

@@ -65,7 +65,7 @@ use stdClass;
  * limit is asked first then, as its answer names what is in the way. Every other website that falls back or is
  * signed in to is judged by the limit and the claim alone.
  *
- * pause() is what a refusal leads to for an open website: `paused`, audited (billing.site.paused_unpaid,
+ * pause() is what a refusal leads to for an open website, and for one staff end the suspension of: `paused`, audited (billing.site.paused_unpaid,
  * naming `system`) in the same transaction and announced to the storefront. A paused website opens again
  * through ResumeIdleSite (judged again here) or a paid plan put on it (ReopenPaidSites).
  */
@@ -228,15 +228,15 @@ final readonly class TrialSiteGuard
     /**
      * Pauses open website $siteId after a refusal ($reason, one of judge()'s), audited with $meta beside
      * the reason; whether it was paused (a website no longer in status $from is left as it is). $from is
-     * `active`, or `provisioning` for a website made but never opened (the sign-up's first website, judged
-     * before it opens).
+     * `active`, `provisioning` for a website made but never opened (the sign-up's first website, judged
+     * before it opens), or `suspended` for one refused when staff end its suspension (SuspendSite).
      *
      * @param  array<string, mixed>  $meta
      */
     public function pause(int $siteId, string $reason, array $meta = [], string $from = 'active'): bool
     {
-        if (! in_array($from, ['active', 'provisioning'], true)) {
-            throw new InvalidArgumentException("A website is paused from active or provisioning, not {$from}.");
+        if (! in_array($from, ['active', 'provisioning', 'suspended'], true)) {
+            throw new InvalidArgumentException("A website is paused from active, provisioning or suspended, not {$from}.");
         }
         if (DB::update("update sites set status = 'paused' where id = ? and status = ?", [$siteId, $from]) !== 1) {
             return false;

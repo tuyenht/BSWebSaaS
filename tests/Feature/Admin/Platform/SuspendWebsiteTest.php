@@ -12,6 +12,7 @@ use App\Modules\Billing\Actions\SuspendSite;
 use App\Modules\Billing\Support\ResumeOutcome;
 use App\Modules\Billing\Support\TrialClaimKind;
 use App\Modules\Billing\Support\TrialClaims;
+use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -225,7 +226,7 @@ it('suspends an open website with the reason and who gave it on record, and touc
     $dialog = suspDialog($staff, 'suspend', [1])
         ->assertSet('isOpen', true)
         ->assertSee('Tạm ngưng website “Tiệm bánh An”?')
-        ->assertSee('Khách không vào được website, dữ liệu giữ nguyên. Mở lại bất cứ lúc nào.')
+        ->assertSee('Khách không vào được website, dữ liệu giữ nguyên. Mở lại bất cứ lúc nào; nếu gói của website hết trong lúc tạm ngưng thì mở lại theo luật dùng thử.')
         ->assertSeeHtml('placeholder="Quá hạn thanh toán 45 ngày"')
         ->set('reason', '  Quá hạn thanh toán 45 ngày  ')
         ->call('submit')
@@ -369,7 +370,7 @@ it('says it is done when only what follows the change failed', function (): void
 
 // ── a plan that ended while the website was suspended ──────────────────────────────────────────
 
-it('keeps a website suspended when its plan ended meanwhile and the trial\'s rules allow no other trial, and says so', function (Closure $given, ResumeOutcome $answer, string $said): void {
+it('pauses a website whose plan ended while it was suspended when the trial\'s rules refuse it, and says so', function (Closure $given, string $why, string $said): void {
     $staff = suspStaff();
     app(SuspendSite::class)->suspend(1, $staff, 'Quá hạn');
     suspPlan('cancelled', now());
@@ -385,19 +386,23 @@ it('keeps a website suspended when its plan ended meanwhile and the trial\'s rul
         ->assertSet('isOpen', false)->assertSet('toast', $said)->assertSet('toastTone', 'error')->assertSet('undoable', [])
         ->assertSet('blocked', '')->assertDispatched(ReopenDialog::CHANGED);
 
-    expect(app(SuspendSite::class)->open(1, $staff, 'Khách gọi'))->toBe($answer)
-        ->and(suspSite('status'))->toBe('suspended')->and(suspSite('last_admin_seen_at'))->toBe($seen)
-        ->and(suspRecords())->toHaveCount(1)                                      // the suspension alone
-        ->and(app(SuspendSite::class)->reasonOf(1))->toBe('Quá hạn')
+    // as when its plan ends while it is open: a plan paid for opens a paused website, and no suspended one takes an order
+    $pause = AuditLog::query()->where('action', TrialSiteGuard::AUDIT)->sole();
+    $ended = suspRecords()[1];
+    expect(suspSite('status'))->toBe('paused')->and(suspSite('last_admin_seen_at'))->toBe($seen)
+        ->and(suspRecords())->toHaveCount(2)->and($ended->actor_id)->toBe($staff->id)
+        ->and($ended->meta)->toMatchArray(['from' => 'suspended', 'to' => 'paused', 'reason' => 'Khách gọi'])
+        ->and($pause->meta['reason'])->toBe($why)->and($pause->id)->toBeGreaterThan($ended->id)
+        ->and(app(SuspendSite::class)->reasonOf(1))->toBeNull()
         ->and(DB::connection('pgsql_admin')->table('trial_claims')->count())->toBe($claims)
-        ->and(in_array(['warning', ['site_id' => 1]], $logged, true))->toBe($answer === ResumeOutcome::Unchecked);
+        ->and(in_array(['warning', ['site_id' => 1]], $logged, true))->toBe($why === TrialSiteGuard::UNCHECKED);
 })->with([
-    'another trial open' => [fn () => suspOtherTrial(), ResumeOutcome::OverLimit, '“Tiệm bánh An” vẫn tạm ngưng: website hiện không có gói trả phí, mà luật dùng thử chưa cho khách này mở thêm website dùng thử. Khách chọn gói trả phí cho website này thì mở lại được.'],
-    'the owner\'s trial used' => [fn () => suspTrialUsed(), ResumeOutcome::TrialUsed, '“Tiệm bánh An” vẫn tạm ngưng: website hiện không có gói trả phí, mà luật dùng thử chưa cho khách này mở thêm website dùng thử. Khách chọn gói trả phí cho website này thì mở lại được.'],
+    'another trial open' => [fn () => suspOtherTrial(), TrialSiteGuard::OVER_LIMIT, '“Tiệm bánh An” đã hết tạm ngưng nhưng chưa mở lại được: website không có gói trả phí, mà luật dùng thử chưa cho mở. Website chuyển sang tạm dừng, khách mua gói trả phí cho website này thì website tự mở lại.'],
+    'the owner\'s trial used' => [fn () => suspTrialUsed(), TrialSiteGuard::CLAIMED, '“Tiệm bánh An” đã hết tạm ngưng nhưng chưa mở lại được: website không có gói trả phí, mà luật dùng thử chưa cho mở. Website chuyển sang tạm dừng, khách mua gói trả phí cho website này thì website tự mở lại.'],
     'the claims cannot be read' => [function (): void {
         suspTrialUsed();
         config(['billing.trial_claim_keys.current' => ['version' => 0, 'key' => '']]);
-    }, ResumeOutcome::Unchecked, '“Tiệm bánh An” vẫn tạm ngưng: chưa kiểm tra được khách này còn lượt dùng thử hay không. Thử lại sau ít phút. Vẫn chưa được thì báo bộ phận kỹ thuật.'],
+    }, TrialSiteGuard::UNCHECKED, '“Tiệm bánh An” đã hết tạm ngưng nhưng chưa mở lại được: chưa kiểm tra được khách này còn lượt dùng thử hay không, nên website chuyển sang tạm dừng. Thử mở lại sau ít phút. Vẫn chưa được thì báo bộ phận kỹ thuật.'],
 ]);
 
 it('judges only a website whose plan ended while it was suspended, or whose suspension is not on record', function (bool $onRecord, ?string $plan, int $minutesAgo, bool $otherTrial, string $ends): void {
@@ -411,17 +416,17 @@ it('judges only a website whose plan ended while it was suspended, or whose susp
     }
 
     $answer = app(SuspendSite::class)->open(1, $staff, 'Khách gọi');
-    expect(suspSite('status'))->toBe($ends === 'kept' ? 'suspended' : 'active');
+    expect(suspSite('status'))->toBe($ends === 'refused' ? 'paused' : 'active');
     // opened by the trial's rules, which may have used the trial up: no record to undo it by
-    $ends === 'as it was' ? expect($answer)->toBeString() : expect($answer)->toBe($ends === 'kept' ? ResumeOutcome::OverLimit : ResumeOutcome::Opened);
+    $ends === 'as it was' ? expect($answer)->toBeString() : expect($answer)->toBe($ends === 'refused' ? ResumeOutcome::OverLimit : ResumeOutcome::Opened);
 })->with([
     'ended meanwhile, room for a trial' => [true, 'cancelled', 0, false, 'as a trial'],
-    'ended meanwhile unpaid, another trial open' => [true, 'expired', 0, true, 'kept'],
+    'ended meanwhile unpaid, another trial open' => [true, 'expired', 0, true, 'refused'],
     'still paid' => [true, 'active', 0, true, 'as it was'],
     'past due' => [true, 'past_due', 0, true, 'as it was'],
     'ended twenty minutes before the suspension' => [true, 'cancelled', 20, true, 'as it was'],
     'never had a plan' => [true, null, 0, true, 'as it was'],
-    'suspension not on record' => [false, 'cancelled', 1800, true, 'kept'],
+    'suspension not on record' => [false, 'cancelled', 1800, true, 'refused'],
     'suspension not on record, never had a plan' => [false, null, 0, true, 'as it was'],
 ]);
 
@@ -435,7 +440,7 @@ it('lets one of two websites suspended together open when the plans of both ende
 
     expect(app(SuspendSite::class)->open(2, $staff, 'Khách gọi'))->toBe(ResumeOutcome::Opened)
         ->and(app(SuspendSite::class)->open(1, $staff, 'Khách gọi'))->toBe(ResumeOutcome::OverLimit)
-        ->and([suspSite('status'), suspSite('status', 2)])->toBe(['suspended', 'active']);
+        ->and([suspSite('status'), suspSite('status', 2)])->toBe(['paused', 'active']);
 });
 
 it('counts a suspended free website that opens as it was among the open ones', function (): void {
@@ -452,7 +457,7 @@ it('counts a suspended free website that opens as it was among the open ones', f
 
 it('says beforehand that a website opens by the trial\'s rules, and offers no undo once it did', function (): void {
     $staff = suspStaff();
-    $says = 'Website đang tạm dừng hoặc đã hết gói trả phí thì mở lại theo luật dùng thử';
+    $says = 'Website đang tạm dừng hoặc không có gói trả phí có thể chưa mở lại được theo luật dùng thử';
     app(SuspendSite::class)->suspend(1, $staff, 'Quá hạn');
     suspDialog($staff, 'resume', [1])->assertSet('byTrial', false)->assertDontSee($says);
     suspPlan('cancelled', now());
@@ -499,7 +504,7 @@ it('suspends several websites, each in a transaction of its own and in the order
     });
 
     suspDialog(suspStaff(), 'suspend', [$third, 1, 2])
-        ->assertSee('Tạm ngưng 3 website?')->assertSee('Khách không vào được website nào trong số này, dữ liệu giữ nguyên. Mở lại bất cứ lúc nào.')
+        ->assertSee('Tạm ngưng 3 website?')->assertSee('Khách không vào được website nào trong số này, dữ liệu giữ nguyên. Mở lại bất cứ lúc nào; nếu gói của website hết trong lúc tạm ngưng thì mở lại theo luật dùng thử.')
         ->assertSee('Tiệm bánh An · Nha khoa Bình · Quán Ba')->assertSee('Tạm ngưng 3 website')
         ->set('reason', 'Quá hạn')->call('submit')
         ->assertSet('toast', 'Đã tạm ngưng 3 website.');
@@ -528,7 +533,7 @@ it('opens a mixed selection each by its own rule', function (): void {
 
     suspDialog(suspStaff(), 'resume', [1, 2, $held])
         ->assertSee('Mở lại 3 website?')
-        ->assertSee('Website đang tạm dừng hoặc đã hết gói trả phí thì mở lại theo luật dùng thử: vẫn giữ nguyên, không mở lại, nếu khách đang mở một website dùng thử khác.')
+        ->assertSee('Website đang tạm dừng hoặc không có gói trả phí có thể chưa mở lại được theo luật dùng thử, ví dụ khi khách đang mở một website dùng thử khác.')
         ->set('reason', 'Khách đã thanh toán đủ')->call('submit')
         ->assertSet('toast', 'Đã mở lại 2 website. Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở. Bấm «Mở lại» ở từng website để xem lý do.')
         // opening a trial may use it up, which no undo gives back: none is offered
@@ -539,7 +544,7 @@ it('opens a mixed selection each by its own rule', function (): void {
         ->and(array_map(fn (AuditLog $row): int => $row->site_id, suspRecords()))->toBe([2]);
 });
 
-it('opens the others when the trial\'s rules keep one of them suspended', function (): void {
+it('opens the others when the trial\'s rules refuse one of them', function (): void {
     $staff = suspStaff();
     foreach ([1, 2] as $id) {
         app(SuspendSite::class)->suspend($id, $staff, 'Quá hạn');
@@ -550,7 +555,7 @@ it('opens the others when the trial\'s rules keep one of them suspended', functi
     suspDialog($staff, 'resume', [1, 2])->set('reason', 'Khách gọi')->call('submit')
         ->assertSet('toast', 'Đã mở lại 1 website. Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở. Bấm «Mở lại» ở từng website để xem lý do.')
         ->assertCount('undoable', 1);
-    expect(suspSite('status'))->toBe('suspended')->and(suspSite('status', 2))->toBe('active');
+    expect(suspSite('status'))->toBe('paused')->and(suspSite('status', 2))->toBe('active');
 });
 
 it('hands a single paused trial to its own dialog, which judges the trial first', function (): void {
@@ -796,6 +801,7 @@ it('says it in each language, with every value filled in', function (string $loc
     suspSet(['status' => 'active'], $third);
     $free = DB::connection('pgsql_admin')->table('plans')->where('key', 'su-free')->value('id');
     DB::connection('pgsql_admin')->table('tenants')->where('id', suspSite('tenant_id', 2))->update(['plan_id' => $free]);
+    $html .= suspDialog($staff, 'resume', [2])->html();
     $refused = suspDialog($staff, 'resume', [2])->set('reason', 'x')->call('submit')->assertSet('toast', __('admin.psites.st_resume_refused', ['name' => 'Nha khoa Bình']));
     $html .= $refused->html().__('admin.psites.st_resume_unchecked', ['name' => 'x']).__('admin.psites.st_left_trial', ['n' => 1]);
     $html .= suspDialog($staff, 'resume', [2])->html().suspDialog($staff, 'suspend', [1])->html().Livewire::actingAs($staff)->test(Detail::class, ['ulid' => suspSite('ulid', 2)])->html();

@@ -32,7 +32,7 @@ use Throwable;
  *    still in the status the dialog opened on is changed; the others are counted in the message.
  *  - Among websites to open, one paused as a free trial opens by the trial's rules (ResumeIdleSite), which may
  *    keep it paused. Alone it has its own dialog (ReopenDialog), which says why beforehand. A suspended one whose
- *    paid plan ended meanwhile is held to the same rules (SuspendSite), which may keep it suspended. The dialog
+ *    plan ended meanwhile is held to the same rules (SuspendSite), and is paused when they refuse it. The dialog
  *    says so beforehand when one of its websites is such a one ($byTrial).
  *  - Those that failed stay in the dialog with the reason, for another try. At the end the message offers
  *    «Hoàn tác»: exactly the changes made here, each only while nothing changed the website since. None is
@@ -58,7 +58,7 @@ class StatusDialog extends Component
     #[Locked]
     public array $sites = [];
 
-    /** Whether one of $sites, to open again, opens only by the trial's rules: paused, or its plan ended while suspended. */
+    /** Whether one of the websites to open again opened only by the trial's rules when the dialog came up: paused, or its plan ended while suspended. */
     #[Locked]
     public bool $byTrial = false;
 
@@ -82,11 +82,11 @@ class StatusDialog extends Component
     #[Locked]
     public int $changed = 0;
 
-    /** How many websites the trial's rules kept paused or suspended. */
+    /** How many websites the trial's rules did not let open. */
     #[Locked]
     public int $kept = 0;
 
-    /** Why the trial's rules kept the last one suspended: 'refused', or 'unchecked' when that cannot be told now. */
+    /** Why the trial's rules did not let the last suspended one open: 'refused', or 'unchecked' when that cannot be told now. */
     #[Locked]
     public string $blocked = '';
 
@@ -194,7 +194,6 @@ class StatusDialog extends Component
         }
 
         $this->sites = $failed;
-        $this->byTrial = $this->opensByTrial();
         $this->failure = 'failed';
         // the button that was pressed lost the focus while it worked: what went wrong takes it
         $this->js("document.getElementById('wn-status-fail')?.focus()");
@@ -289,7 +288,7 @@ class StatusDialog extends Component
             $this->kept++;
             $this->blocked = $record === ResumeOutcome::Unchecked ? 'unchecked' : 'refused';
             if ($record === ResumeOutcome::Unchecked) {
-                Log::warning('A suspended website was not opened: its trial claim cannot be checked without the claim key', ['site_id' => $id]);
+                Log::warning('A suspended website was paused, not opened: its trial claim cannot be checked without the claim key', ['site_id' => $id]);
             }
         } else {
             $this->done[] = ['ulid' => $site['ulid'], 'record' => $record];

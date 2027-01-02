@@ -326,7 +326,7 @@ it('judges a website whose plan expired while staff had it suspended once they o
     expect(fgExpire())->toBe(1)->and(fgStatuses()[1])->toBe('suspended')->and(fgClaims())->toBe([]);
 
     expect(app(SuspendSite::class)->open(1, $staff, 'Khách gọi'))->toBe($room ? ResumeOutcome::Opened : ResumeOutcome::OverLimit)
-        ->and(fgStatuses()[1])->toBe($room ? 'active' : 'suspended')
+        ->and(fgStatuses()[1])->toBe($room ? 'active' : 'paused')
         ->and(fgClaims())->toBe($room ? [['kind' => 'email', 'site' => 1, 'verified' => true]] : []);
 })->with(['another trial open' => false, 'room' => true]);
 
