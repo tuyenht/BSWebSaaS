@@ -159,3 +159,20 @@ it('finds nothing to change in a menu whose codes alone were saved', function ()
     [, $output] = ContentPacks::run();
     expect(ContentPacks::verdict($output, 'menu:primary'))->toBe('unchanged');
 });
+
+it('takes the exact group in the trash before a shown one that is only alike', function (): void {
+    $link = 'https://doi-tac.example/nhom';
+    packMenuReload(fn (array $items): array => [$items[0], packMenuGroup('Hỗ trợ', 'moi'), packMenuGroup('Khác', 'cu', $link)]);
+    $codes = packMenuCodes();
+    $editor = menuEditor($this->siteId);
+    // two groups of one name: the one with «cu» goes to the trash, the one with «moi» stays
+    packMenu(function (Menu $menu) use ($editor): void {
+        $old = packMenuRow($menu, 'Khác');
+        $old->translationFor('vi')->update(['label' => 'Hỗ trợ']);
+        app(DeleteMenuItem::class)->handle($editor, $old);
+    });
+
+    packMenuReload(fn (array $items): array => [$items[0], packMenuGroup('Hỗ trợ', 'cu', $link)], ['menu:primary']);
+
+    expect(packMenuCodes()['Hỗ trợ'])->toBe($codes['Khác']);
+});

@@ -128,11 +128,9 @@ trait EditsMenuTree
         $new = MenuGroupMatch::describe($now, array_keys(array_filter($now, static fn (MenuItem $row): bool => $row->parent_id === null)));
         $metas = array_map(static fn (MenuItem $row): mixed => $row->meta, $before);
         $saved = MenuGroupCodes::saved(array_replace(array_intersect_key($metas, $held), $metas));   // the shown groups hold theirs first
-        $codes = [];
-        foreach ([array_intersect_key($saved, $held), array_diff_key($saved, $held)] as $given) {
-            $pairs = MenuGroupMatch::pairs(MenuGroupMatch::describe($before, array_keys($given)), array_diff_key($new, $codes));
-            $codes += array_map(static fn (int $was): string => $given[$was], $pairs);
-        }
+        // shown and trashed groups in one pass: a weak likeness to a shown one must not beat an exact one in the trash
+        $pairs = MenuGroupMatch::pairs(MenuGroupMatch::describe($before, array_keys($saved)), $new);
+        $codes = array_map(static fn (int $was): string => $saved[$was], $pairs);
         $this->writeCodes($site, $menuId, $codes);
         $this->codeNewGroups($menuId, $codes);
 
