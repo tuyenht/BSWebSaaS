@@ -212,10 +212,10 @@ final readonly class RowsView
         return new self($this->data, [...$this->brand, 'logos' => ['logo' => $logo, 'logo_dark' => $logo]], $this->roles, $this->locale, $this->places, $this->menus, $this->languages, $this->issuer);
     }
 
-    /** The company's main number, null when it has none that can be dialled. */
+    /** The company's main number, never a further one in its place; null when it has none that can be dialled. */
     public function mainNumber(): ?string
     {
-        return $this->numbers()[0]['number'] ?? null;
+        return RowItems::phones([['number' => $this->brand['hotline'] ?? null], ['number' => $this->brand['phone'] ?? null]])[0]['number'] ?? null;
     }
 
     /**

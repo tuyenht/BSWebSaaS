@@ -90,7 +90,9 @@ it('prints the logo of a website without rows straight on the dark ground, as it
 });
 
 it('shows the logo alone without a number, and the name without a logo', function (): void {
-    expect(pfrMini(pfrOwn(), true, ['name' => 'Xưởng Mẫu']))->toContain('>Xưởng Mẫu<')->not->toContain('tel:')->not->toContain('sf-rw__btn');
+    expect(pfrMini(pfrOwn(), true, ['name' => 'Xưởng Mẫu']))->toContain('>Xưởng Mẫu<')->not->toContain('tel:')->not->toContain('sf-rw__btn')
+        // a further number is never offered as the company's own
+        ->and(pfrMini(pfrOwn(), true, ['name' => 'Xưởng Mẫu', 'more_phones' => [['key' => 'kho', 'number' => '0901 000 009', 'label' => 'Kho']]]))->not->toContain('tel:');
 });
 
 it('knows whether the website’s header offers the text size', function (): void {
