@@ -339,8 +339,9 @@ document.addEventListener('livewire:navigating', dropDriveWindow);
 window.addEventListener('pagehide', dropDriveWindow);
 document.addEventListener('livewire:init', () => {
     // An admin screen that runs in such a window (signed in again there) gives the name up, or the next pick, here or
-    // in another tab, would take it for Google's window, and close it or send it away. An error page keeps the name:
-    // «Mở lại» then uses its window again.
+    // in another tab, would take it for Google's window, and close it or send it away. Every page that runs Livewire
+    // does, the sign-in and the lock included; the page Google returns to and an error page without the admin frame
+    // keep it, and «Mở lại» then uses that window again.
     if (window.name === 'bs-drive-pick') {
         window.name = '';
     }

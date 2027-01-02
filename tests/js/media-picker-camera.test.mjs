@@ -693,11 +693,11 @@ test('the files of one picker never reach the picker of another part of the page
 test('a camera whose code does not load says so in place of its buttons', async () => {
     const d = device();
     const { self, el } = island();
-    el.dataset.unloaded = 'Tải lại trang';
+    el.dataset.unloaded = 'Tải lại <b>trang</b>';
     notServed[0] = 1;
     await assert.rejects(self.init());
     notServed[0] = 0;
-    assert.equal(el.innerHTML, '<p class="m-0 text-body text-text" role="alert">Tải lại trang</p>');
+    assert.equal(el.innerHTML, '<p class="m-0 text-body text-text" role="alert">Tải lại &lt;b&gt;trang&lt;/b&gt;</p>');
     assert.equal(d.tracks.length, 0);
     self.destroy();
     document.body.removeAttribute('data-picker-root');

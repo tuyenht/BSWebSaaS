@@ -1,5 +1,5 @@
 // The upload list under the "Thiết bị của tôi" dropzone (design board 13): one row per file with
-// its state (a percentage while it runs, «Xong» with its size and pixels, «Chưa tải được» with the
+// its state (a percentage while it runs, «Đang thu nhỏ» while its picture is made smaller, «Xong» with its size and pixels, «Chưa tải được» with the
 // reason in plain words), «Thử lại» on the failures a second try can fix, × to stop or drop a row,
 // and the summary line above the list with «Ẩn tệp đã xong». Kept apart from Uppy so the rules can
 // be tested on their own (tests/js/media-upload-rows.test.mjs).
@@ -108,7 +108,9 @@ export function createUploadList(o) {
 
     function head() {
         if (!o.headEl) return;
-        if (statusEl) statusEl.textContent = summary(rows.values(), o.labels);
+        // a live region: the same words are not written again
+        const line = summary(rows.values(), o.labels);
+        if (statusEl && statusEl.textContent !== line) statusEl.textContent = line;
         if (clearEl) clearEl.hidden = ![...rows.values()].some((r) => r.st === 'done');
     }
 
@@ -142,6 +144,7 @@ export function createUploadList(o) {
         el.className = 'mp-up';
         el.dataset.st = r.st;
         el.dataset.upId = id;
+        if (r.shrinking) el.dataset.rz = '';
 
         const th = doc.createElement('span');
         th.className = 'mp-upth';
@@ -165,11 +168,11 @@ export function createUploadList(o) {
         st.className = 'mp-ups';
         const stIcon = iconEl(r.st === 'err' ? 'failed' : r.st === 'done' ? 'done' : 'running');
         if (stIcon) st.append(stIcon);
-        st.append(doc.createTextNode(r.st === 'err' ? o.labels.failed : r.st === 'done' ? o.labels.done : r.pct + '%'));
+        st.append(doc.createTextNode(r.st === 'err' ? o.labels.failed : r.st === 'done' ? o.labels.done : r.shrinking ? o.labels.shrinking : r.pct + '%'));
         top.append(nm, st);
         main.append(top);
 
-        if (r.st === 'run') {
+        if (r.st === 'run' && !r.shrinking) {
             const bar = doc.createElement('div');
             bar.className = 'mp-upbar';
             bar.setAttribute('role', 'progressbar');
@@ -186,10 +189,15 @@ export function createUploadList(o) {
             p.className = 'mp-upmsg';
             p.textContent = r.msg;
             main.append(p);
-        } else {
+        } else if (r.st === 'done') {
             const p = doc.createElement('p');
             p.className = 'mp-upmeta';
-            p.textContent = fill(r.w && r.h ? fill(fill(o.labels.meta, 'w', r.w), 'h', r.h) : o.labels.metaNoDim, 'size', fmtSize(r.size, locale));
+            const sized = Boolean(r.w && r.h);
+            let text = r.from
+                ? fill(sized ? o.labels.metaShrunk : o.labels.metaShrunkNoDim, 'from', fmtSize(r.from, locale))
+                : sized ? o.labels.meta : o.labels.metaNoDim;
+            if (sized) text = fill(fill(text, 'w', r.w), 'h', r.h);
+            p.textContent = fill(text, 'size', fmtSize(r.size, locale));
             main.append(p);
         }
 
@@ -240,12 +248,12 @@ export function createUploadList(o) {
             // the same file picked again after it left Uppy comes back under the same id: its old row goes
             const old = rows.get(id);
             if (old) drop(old);
-            rows.set(id, { st: 'run', code: null, msg: '', name: String(name || ''), size: Number(size) || 0, pct: 0, w: 0, h: 0, sent: false, el: null });
+            rows.set(id, { st: 'run', code: null, msg: '', name: String(name || ''), size: Number(size) || 0, pct: 0, w: 0, h: 0, from: 0, shrinking: false, sent: false, el: null });
             draw(id);
         },
         progress(id, pct) {
             const r = rows.get(id);
-            if (!r || r.st !== 'run') return;
+            if (!r || r.st !== 'run' || r.shrinking) return;
             const p = Math.max(0, Math.min(100, Math.round(pct)));
             if (r.el) {
                 // only the moving parts: redrawing the whole row on every tick would steal focus from ×
@@ -258,6 +266,13 @@ export function createUploadList(o) {
                 if (st && st.lastChild) st.lastChild.textContent = p + '%';
             }
         },
+        /** The picture is being made smaller before it goes up, or that is over. */
+        shrinking(id, on) {
+            const r = rows.get(id);
+            if (!r || r.st !== 'run' || r.shrinking === on) return;
+            r.shrinking = on;
+            draw(id);
+        },
         /** The bytes are in storage and the file is being recorded: it can no longer be stopped. */
         sent(id) {
             const r = rows.get(id);
@@ -265,17 +280,20 @@ export function createUploadList(o) {
             r.sent = true;
             draw(id);
         },
-        /** The file sent may be a smaller copy of the one picked: the row then tells its name and size. */
-        done(id, { width = 0, height = 0, name = '', size = 0 } = {}) {
+        /**
+         * The file sent may be a smaller copy of the one picked: the row then tells its name and size,
+         * and `from`, the size as picked.
+         */
+        done(id, { width = 0, height = 0, name = '', size = 0, from = 0 } = {}) {
             const r = rows.get(id);
             if (!r) return;
-            Object.assign(r, { name: name || r.name, size: size || r.size, st: 'done', code: null, msg: '', pct: 100, w: Number(width) || 0, h: Number(height) || 0 });
+            Object.assign(r, { name: name || r.name, size: size || r.size, st: 'done', code: null, msg: '', pct: 100, shrinking: false, from: Number(from) || 0, w: Number(width) || 0, h: Number(height) || 0 });
             draw(id);
         },
         fail(id, code, serverMessage = '') {
             const r = rows.get(id);
             if (!r) return;
-            Object.assign(r, { st: 'err', code, msg: messageFor(code, { msgs: o.msgs, size: r.size, serverMessage, locale }) });
+            Object.assign(r, { st: 'err', shrinking: false, code, msg: messageFor(code, { msgs: o.msgs, size: r.size, serverMessage, locale }) });
             draw(id);
         },
         /** A retried file comes back under a new id: the row keeps its place and starts again. */
@@ -283,7 +301,7 @@ export function createUploadList(o) {
             const r = rows.get(oldId);
             if (!r) return;
             rows.delete(oldId);
-            Object.assign(r, { st: 'run', code: null, msg: '', pct: 0, sent: false });
+            Object.assign(r, { st: 'run', code: null, msg: '', pct: 0, shrinking: false, from: 0, sent: false });
             rows.set(newId, r);
             draw(newId);
         },
