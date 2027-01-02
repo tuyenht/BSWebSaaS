@@ -308,7 +308,7 @@ it('follows the tabs only where the page draws them', function (bool $posts): vo
         expect(str_contains(bptTab($c, 'look'), $layout))->toBe(! $posts);
 
         $c->call('setBlockChoice', 0, 'mobile', 'swipe');
-        expect($c->get('blocks.0.props'))->toMatchArray(['layout' => 'grid', 'columns' => $posts ? 'auto' : '4', 'mobile' => 'swipe', 'show_category' => true, 'show_excerpt' => true])
+        expect($c->get('blocks.0.props'))->toMatchArray(['layout' => 'grid', 'columns' => $posts ? '3' : '4', 'mobile' => 'swipe', 'show_category' => true, 'show_excerpt' => true])
             ->and(str_contains(bptTab($c, 'look'), $layout))->toBe(! $posts);
     });
 })->with(['two sub-categories with posts' => [true], 'sub-categories with none' => [false]]);
