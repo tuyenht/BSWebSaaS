@@ -13,7 +13,9 @@
     $sfCallHref = \App\Modules\Shared\Support\SafeLink::tel($brand['phone'] ?? null);
     $rwNotice = $headerRows['notice'];
     // the page that opens with a large picture has the last row, and the phone row, over it
-    $rwOver = $headerRows['over'] !== null && \App\Modules\Theme\Chrome\StorefrontChrome::opensWithPicture($leadBlock ?? null, $firstBlock ?? $band ?? '') ? $headerRows['over'] : null;
+    // (a list page has a band of its own: its texts, not a printed block)
+    $rwFirst = $firstBlock ?? (is_string($band ?? null) ? $band : '');
+    $rwOver = $headerRows['over'] !== null && \App\Modules\Theme\Chrome\StorefrontChrome::opensWithPicture($leadBlock ?? null, $rwFirst) ? $headerRows['over'] : null;
     $rwRows = $rwOver === null ? $headerRows['rows'] : [...array_slice($headerRows['rows'], 0, -1), $rwOver['row']];
     $rwPhone = $rwOver === null ? $headerRows['phone'] : $rwOver['phone'];
 @endphp

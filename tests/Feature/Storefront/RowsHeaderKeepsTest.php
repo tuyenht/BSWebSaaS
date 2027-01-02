@@ -177,8 +177,21 @@ it('counts a link that only opens a large panel in the width of the menu, and ke
     $html = rkHeader(rkSaved(RK_ROWS), $menu)['rows'];
 
     expect($html)->toContain('sf-rw__rest')->toContain('Khối 1')->toContain('Khối 2')->toContain('Khối 3')->toContain('href="/muc-7"');
-    // more of them than any screen has room for: the menu is never left on two lines
-    expect(rkHeader(rkSaved(RK_ROWS), array_map($panel, range(1, 9)))['printed']['narrow'])->toBeTrue();
+});
+
+it('keeps large panels within reach of a wide screen that has no room for the menu: the phone menu does not list them', function (): void {
+    $panel = static fn (int $n): array => rkLink('Nhóm sản phẩm lớn '.$n, '#', ['panel' => new HtmlString('<p>Khối '.$n.'</p>')]);
+    ['printed' => $printed, 'rows' => $html] = rkHeader(rkSaved(RK_ROWS), [...array_map($panel, range(1, 9)), ...rkMenu(2)]);
+    expect($printed['narrow'])->toBeFalse()->and($printed['wide'])->toBeTrue()
+        ->and($html)->toContain('Khối 1')->toContain('Khối 9')->toMatch('~sf-rw__rest.*href="/muc-2"~s');
+    // panels alone: no «Thêm» with nothing in it
+    expect(rkHeader(rkSaved(RK_ROWS), array_map($panel, range(1, 9)))['rows'])->toContain('Khối 9')->not->toContain('sf-rw__rest');
+});
+
+it('shows the phone row at every width when no row has the logo or the menu', function (): void {
+    expect(rkHeader(rkSaved([['cells' => [[['t' => 'search']], [], []]]]), rkMenu(3))['printed']['narrow'])->toBeTrue()
+        ->and(rkHeader(rkSaved([]), rkMenu(3))['printed']['narrow'])->toBeTrue()
+        ->and(rkHeader(rkSaved(RK_ROWS), rkMenu(3))['printed']['narrow'])->toBeFalse();
 });
 
 it('prints a heading that moved under «Thêm» as words, its links below it', function (): void {

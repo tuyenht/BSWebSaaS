@@ -511,6 +511,25 @@ it('lays the last row and the phone row over the picture a page opens with, and 
     }
 });
 
+it('lies over nothing on a list of cards or beside the columns of a slider', function (): void {
+    $site = rhSite('danh-sach.platform.test');
+    rhProducts($site['id']);
+    rhSave($site['id'], ['header' => rhHeader([['sticky' => true, 'over' => true, 'cells' => [[['t' => 'logo']], [], [['t' => 'nav']]]]])]);
+    $picture = app(Tenancy::class)->enter($site['id'], function (): int {
+        Taxonomy::query()->whereNull('parent_id')->whereHas('translations', fn ($q) => $q->where('name', 'Sản phẩm'))->firstOrFail()->update(['list_template' => 'grid-project']);
+
+        return StorefrontCards::media('bia', 1600, 900)->id;
+    });
+    expect((string) $this->get('http://'.$site['host'].'/san-pham')->assertOk()->getContent())
+        ->toContain('sf-rw__head')->toContain('sf-list--')->not->toContain('sf-rw__over');
+
+    $slider = ['slides' => [['heading' => 'Một', 'image_url' => $picture], ['heading' => 'Hai', 'image_url' => $picture]]];
+    rhBody($site['id'], [['type' => 'hero_slider', 'props' => $slider]]);
+    expect(rhTop($site['host']))->toContain('sf-rw__over');
+    rhBody($site['id'], [['type' => 'hero_slider', 'props' => ['cat_from' => 'cats', ...$slider]]]);
+    expect((string) $this->get('http://'.$site['host'].'/lien-he-mau')->getContent())->toContain('<div class="sf-hs ')->not->toContain('sf-rw__over');
+});
+
 it('follows the frame of a page: over the photo above a side column, never over a bar of links, and gone with its styles', function (): void {
     $site = rhSite('khung.platform.test');
     rhSave($site['id'], ['header' => rhHeader([['sticky' => true, 'over' => true, 'cells' => [[['t' => 'logo']], [], [['t' => 'nav']]]]])]);
@@ -647,6 +666,10 @@ it('lets a visitor keep the search to a product group, and holds that choice on 
 
     rhSave($site['id'], $box(false));
     expect(rhChoice($site['host'], '/lien-he-mau'))->toBeNull();
+
+    // the phone menu is too narrow for it: the box alone
+    rhSave($site['id'], ['header' => rhHeader([['cells' => [[['t' => 'logo']], [], []]]], drawer: [['t' => 'sbox', 'cat' => true]])]);
+    expect(rhChoice($site['host'], '/lien-he-mau'))->toBeNull()->and(rhTop($site['host']))->toContain('id="sf-search-drawer"');
 });
 
 it('reads the product groups once for the phone menu, the list and the search box', function (): void {

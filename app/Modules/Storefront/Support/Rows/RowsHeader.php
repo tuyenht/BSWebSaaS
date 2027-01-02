@@ -100,7 +100,7 @@ final readonly class RowsHeader
 
     /**
      * `wide`: the menu needs a screen of 1280px, and the phone row stays up to there; `narrow`: it has no room
-     * there either, and the phone row stays at every width. `over`: the last row and the phone row as they are
+     * there either, or no row has the logo or the menu, and the phone row stays at every width. `over`: the last row and the phone row as they are
      * drawn over the page's first picture (null = the saved header asks for no such row). `drawerLanguages`:
      * the phone menu lists the languages the way it does on a website without rows. `size`: the text size is offered
      * somewhere, so a page opens in the one the visitor chose.
@@ -154,7 +154,7 @@ final readonly class RowsHeader
             'drawer' => $drawer,
             'drawerLanguages' => in_array('theme::partials.drawer-langs', array_column($drawer, 'view'), true),
             'wide' => $from !== 'lg',
-            'narrow' => $from === null && $phone !== null,
+            'narrow' => $phone !== null && ($from === null || ! in_array(true, array_column($printed, 'main'), true)),
             'over' => $over,
             'sticky' => in_array(true, array_column($all, 'sticky'), true),
             'opens' => $opens,
@@ -317,6 +317,10 @@ final readonly class RowsHeader
                     default => ($room - $widths[1]) / 2 - self::GAP - $widths[$index],
                 };
                 $cut[$screen] = self::fit($data, $left);
+                if ($cut[$screen] === null && $screen === 'xl') {
+                    // the phone menu lists no large panel: a wide screen keeps the panels' links, on a second line if need be
+                    $cut[$screen] = self::onlyPanels($data);
+                }
                 $fits[$screen] = $cut[$screen] !== null;
                 $wide[$screen][$index] += $cut[$screen] === null ? 0 : self::menuWidth($cut[$screen], $data);
             }
@@ -366,6 +370,45 @@ final readonly class RowsHeader
      */
     private static function fit(array $data, float $room): ?array
     {
+        $links = self::links($data);
+        if (self::menuWidth($links, $data) <= $room) {
+            return $links;
+        }
+        for ($keep = count($links) - 1; $keep >= 0; $keep--) {
+            [$row, $rest] = self::split($links, $keep);
+            if (count($row) < self::LINKS) {
+                break;
+            }
+            if ($rest !== [] && self::menuWidth($cut = [...$row, self::more($rest)], $data) <= $room) {
+                return $cut;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * A menu with no room for its first links, when some of them only open a large panel: those, with all
+     * others under «Thêm»; null = the menu has no such link.
+     *
+     * @param  array<string, mixed>  $data  the menu item's (see nav())
+     * @return list<array<string, mixed>>|null
+     */
+    private static function onlyPanels(array $data): ?array
+    {
+        [$row, $rest] = self::split(self::links($data), 0);
+
+        return $row === [] ? null : ($rest === [] ? $row : [...$row, self::more($rest)]);
+    }
+
+    /**
+     * The links of the menu a computer shows.
+     *
+     * @param  array<string, mixed>  $data  the menu item's (see nav())
+     * @return list<array<string, mixed>>
+     */
+    private static function links(array $data): array
+    {
         $links = [];
         foreach (Cast::arr($data['rwMenu'] ?? null) as $link) {
             $link = Cast::arr($link);
@@ -373,29 +416,38 @@ final readonly class RowsHeader
                 $links[] = $link;
             }
         }
-        if (self::menuWidth($links, $data) <= $room) {
-            return $links;
-        }
-        for ($keep = count($links) - 1; $keep >= 0; $keep--) {
-            $row = $rest = [];
-            foreach ($links as $at => $link) {
-                if ($at < $keep || (($link['url'] ?? '#') === '#' && empty($link['children']))) {
-                    $row[] = $link;
-                } else {
-                    // in the list a heading without a page is words, never a link that leads nowhere
-                    $rest[] = ($link['url'] ?? '#') === '#' ? [...$link, 'heading' => true] : $link;
-                }
-            }
-            if (count($row) < self::LINKS) {
-                break;
-            }
-            $row[] = ['label' => Cast::string(__('storefront.fc_more')), 'url' => '#', 'children' => $rest, 'row_class' => 'sf-rw__rest'];
-            if ($rest !== [] && self::menuWidth($row, $data) <= $room) {
-                return $row;
+
+        return $links;
+    }
+
+    /**
+     * The first links and every one that is nothing but its large panel; then those for the list under «Thêm».
+     *
+     * @param  list<array<string, mixed>>  $links
+     * @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>}
+     */
+    private static function split(array $links, int $keep): array
+    {
+        $row = $rest = [];
+        foreach ($links as $at => $link) {
+            if ($at < $keep || (($link['url'] ?? '#') === '#' && empty($link['children']))) {
+                $row[] = $link;
+            } else {
+                // in the list a heading without a page is words, never a link that leads nowhere
+                $rest[] = ($link['url'] ?? '#') === '#' ? [...$link, 'heading' => true] : $link;
             }
         }
 
-        return null;
+        return [$row, $rest];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rest
+     * @return array<string, mixed>
+     */
+    private static function more(array $rest): array
+    {
+        return ['label' => Cast::string(__('storefront.fc_more')), 'url' => '#', 'children' => $rest, 'row_class' => 'sf-rw__rest'];
     }
 
     /**

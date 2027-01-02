@@ -778,14 +778,17 @@ final class StorefrontChrome
 
     /**
      * Whether a page opens with a large picture, so a header row may lie over it: its first block is a band
-     * that draws one (a hero, a slider, a title band) and its picture is there.
+     * that draws one (a hero, a slider, a title band) and its picture is there. Not a slider with a list or
+     * photos beside it (.sf-hs): the row would cover them (as PageFrame::liesUnder()).
      *
      * @param  string|null  $lead  the type of the page's first block
      * @param  string  $html  that block as it is printed, with what follows it
      */
     public static function opensWithPicture(?string $lead, string $html): bool
     {
-        return in_array($lead, ['hero', 'hero_slider', 'page_header'], true) && str_contains((string) strstr($html, '</section>', true), '<img');
+        $first = in_array($lead, ['hero', 'hero_slider', 'page_header'], true) ? (string) strstr($html, '</section>', true) : '';
+
+        return str_contains($first, '<img') && ! str_contains($first, '<div class="sf-hs ');
     }
 
     /**
