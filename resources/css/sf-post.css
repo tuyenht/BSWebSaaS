@@ -125,6 +125,10 @@
     min-width: 0;
 }
 
+.post-band__media {
+    border-radius: var(--rl, 1rem);
+}
+
 .post-band__img {
     display: block;
     width: 100%;
@@ -159,6 +163,11 @@
     max-width: 80rem;
     margin: 0 auto;
     padding-inline: 1rem;
+}
+
+/* Its corners are the photo's, for when the photo cannot be loaded and the frame shows its tint (sf-nopic). */
+.post-cover__frame {
+    border-radius: 0 0 var(--rb, 0.5rem) var(--rb, 0.5rem);
 }
 
 .post-cover__img {
@@ -204,6 +213,10 @@
     padding-inline: 0;
 }
 
+.post-cover--hero .post-cover__frame {
+    border-radius: 0;
+}
+
 .post-cover--hero .post-cover__img {
     aspect-ratio: 4 / 3;
     border-radius: 0;
@@ -220,18 +233,9 @@
     }
 }
 
-/* The hero look with no cover: the frame of the photo it would hold, in the soft brand tint, a picture glyph in the middle. */
+/* The hero look with no cover: the frame of the photo it would hold, drawn as a picture that is not there (sf-nopic). */
 .post-cover__empty {
-    display: flex;
-    align-items: center;
-    justify-content: center;
     aspect-ratio: 4 / 3;
-    background: color-mix(in srgb, var(--color-primary) 16%, var(--color-surface));
-    color: var(--color-primary-text);
-}
-
-.post-cover__empty .sf-icon {
-    opacity: 0.55;
 }
 
 @media (min-width: 768px) {

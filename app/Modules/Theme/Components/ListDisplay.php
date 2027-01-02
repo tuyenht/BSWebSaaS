@@ -32,7 +32,8 @@ final class ListDisplay
     public const int MIN_SECONDS = 3;
 
     /**
-     * What `auto` means for each kind of list: columns across on a wide screen; `fit` = the most
+     * What `auto` means for each kind of list: columns across on a wide screen (a grid may take another
+     * number when this one leaves one card alone in the last row: gridColumns()); `fit` = the most
      * items a grid holds before `auto` turns it into a slider (the product kinds hold two rows
      * instead: see plan()); `seconds` = rotation of a slider;
      * `arrows` = the arrows' own default; `advance` = what `auto` moves by (a whole view unless the
@@ -261,10 +262,12 @@ final class ListDisplay
             $kind === 'news' && ! $tabs => '4',
             $type === 'features' && $kind !== null => match (true) {
                 $items <= 2 => '2',
-                $items % 4 === 0 => '4',
+                self::fourAcross($items) => '4',
                 default => '3',
             },
-            default => 'auto',
+            $kind === null => 'auto',
+            // `auto` may take another number for a short last row
+            default => (string) self::AUTO[$kind]['columns'],
         };
         $mobile = match (true) {
             $kind === null => 'auto',
@@ -352,14 +355,15 @@ final class ListDisplay
         $auto = self::AUTO[$kind];
         $count = min($found, $limit);
 
-        $columns = SectionProps::choice($props, 'columns', SectionProps::LIST_DISPLAY['columns']['options']);
-        $columns = $columns === 'auto' ? $auto['columns'] : (int) $columns;
+        $chosen = SectionProps::choice($props, 'columns', SectionProps::LIST_DISPLAY['columns']['options']);
+        $columns = $chosen === 'auto' ? $auto['columns'] : (int) $chosen;
 
-        // A product grid holds two rows of whatever columns it resolved to before it becomes a slider.
-        $fit = $auto['fit'] ?? 2 * $columns;
         $layout = SectionProps::choice($props, 'layout', SectionProps::LIST_DISPLAY['layout']['options']);
         if ($layout === 'auto') {
-            $layout = $count > $fit ? 'slider' : 'grid';
+            $layout = $count > self::fit($kind, $props) ? 'slider' : 'grid';
+        }
+        if ($chosen === 'auto' && $layout === 'grid') {
+            $columns = self::gridColumns($kind, $count);
         }
 
         // Partner logos are a slider on a phone (PHONE_LOGOS in view, rotating) whatever the wide layout is;
@@ -413,7 +417,53 @@ final class ListDisplay
             'shown' => $shown,
             'scrolls' => $layout === 'slider' || $layout === 'slider_small' || $mobile === 'slider',
             'bar' => $bar,
-            'class' => sprintf('sf-rail__list sf-rail__list--%s sf-rail__list--c%d sf-rail__list--m-%s', $layout, $columns, $mobile),
+            'class' => sprintf('sf-rail__list sf-rail__list--%s sf-rail__list--c%d sf-rail__list--m-%s', $layout, $columns, $mobile)
+                .($kind === 'partners' && $layout === 'grid' && self::tabletLogos($count, $columns) === 4 ? ' sf-rail__list--t4' : ''),
         ];
+    }
+
+    /**
+     * The most items a list with the layout `auto` keeps as a grid: a product grid holds two rows of its columns.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function fit(string $kind, array $props): int
+    {
+        $columns = SectionProps::choice($props, 'columns', SectionProps::LIST_DISPLAY['columns']['options']);
+
+        return self::AUTO[$kind]['fit'] ?? 2 * ($columns === 'auto' ? self::AUTO[$kind]['columns'] : (int) $columns);
+    }
+
+    /**
+     * The columns of a grid whose block leaves them to `auto`. Partner logos follow how many there are. The
+     * other kinds keep their own number unless it leaves one card alone in the last row and another number does
+     * not: three and four stand in for each other; the long words of a quote or a branch take two instead.
+     */
+    private static function gridColumns(string $kind, int $count): int
+    {
+        if ($kind === 'partners') {
+            return match (true) {
+                $count > 0 && $count < 6 => $count,
+                $count === 0, $count === 6, $count > 10 => 6,
+                default => $count < 9 ? 4 : 5,
+            };
+        }
+
+        $own = self::AUTO[$kind]['columns'];
+        $other = in_array($kind, ['testimonial', 'branches'], true) ? 2 : 7 - $own;
+
+        return $count > $own && $count % $own === 1 && $count % $other !== 1 ? $other : $own;
+    }
+
+    /** Whether a features grid (two and three items aside) stands four across: whole rows of four, or three would leave one alone. */
+    public static function fourAcross(int $count): bool
+    {
+        return $count % 4 === 0 || ($count > 3 && $count % 3 === 1 && $count % 4 !== 1);
+    }
+
+    /** Partner logos side by side on a tablet, in a grid (sf-rail.css): four for four or eight where a computer shows that many, else three. */
+    public static function tabletLogos(int $count, int $columns): int
+    {
+        return in_array($count, [4, 8], true) && $columns >= 4 ? 4 : 3;
     }
 }

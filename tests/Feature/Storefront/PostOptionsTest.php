@@ -52,8 +52,8 @@ it('leads a «hero» post with its cover at full width above the band, and keeps
         // above the band, drawn once, never lazy (it is the first screen's main picture)
         ->and(strpos($hero, 'post-cover--hero'))->toBeLessThan(strpos($hero, 'class="post-band'))
         ->and(substr_count($hero, 'class="post-cover__img'))->toBe(1);
-    preg_match('#<figure class="post-cover post-cover--hero">\s*<img[^>]*>#', $hero, $img);
-    expect($img[0] ?? '')->not->toContain('loading="lazy"')->toContain('sizes="100vw"');
+    preg_match('#<figure class="post-cover post-cover--hero">\s*<div class="post-cover__frame">\s*<img[^>]*>#', $hero, $img);
+    expect($img[0] ?? '')->toContain('post-cover__img')->not->toContain('loading="lazy"')->toContain('sizes="100vw"');
 });
 
 it('draws a «wide» post with no side column: the contents stay above the text', function (): void {
