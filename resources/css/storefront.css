@@ -2267,12 +2267,12 @@ html.sf-menu-open {
 }
 
 @media (hover: hover) {
-    .sf-nav--mob :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__sublink):not([aria-current="page"]):hover::after {
+    .sf-nav--mob :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__sublink):where(a, button):not([aria-current="page"]):hover::after {
         background: var(--sf-dw-track);
     }
 }
 
-.sf-nav--mob :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__sublink):active::after {
+.sf-nav--mob :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__sublink):where(a, button):active::after {
     background: var(--sf-dw-tap);
 }
 
