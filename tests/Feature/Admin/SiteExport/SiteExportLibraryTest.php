@@ -595,6 +595,17 @@ it('offers the content though the one picture of the library is silent, and no l
     }
 })->with([[SiteExport::SITE, SiteExport::READY], [SiteExport::MEDIA, SiteExport::FAILED]]);
 
+it('offers no library without a picture, whatever became of those it has, and wherever they lie', function (array $pictures): void {
+    selLimits($this->folder, ['maxBytes' => 1_000_000, 'roomBytes' => 100_000]);
+    foreach ($pictures as $n => $kind) {
+        selPicture("{$kind}-{$n}.png", $kind === 'to' ? 950_000 : 1_000, stored: $kind !== 'mat');
+    }
+    selPress(selMember());
+    selWork();
+
+    expect(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('reading')->and(Storage::disk('exports')->allFiles())->toBe([]);
+})->with(['lost' => [['mat']], 'two lost' => [['mat', 'mat']], 'too big' => [['to']], 'two too big' => [['to', 'to']], 'lost, too big' => [['mat', 'to']], 'too big, lost' => [['to', 'mat']]]);
+
 it('offers no library without a picture either when a slow one fills the first file and the store lost the rest', function (): void {
     selLimits($this->folder, ['lateSeconds' => 1, 'pictureSeconds' => 1]);
     selPicture('cham-1.png');

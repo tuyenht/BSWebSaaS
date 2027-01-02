@@ -204,9 +204,9 @@ final readonly class SiteExportLibrary
         if ($mute > 0 && (! $lastTry || $silent >= self::SILENT_AT_END)) {
             throw new SiteExportStopped(SiteExportStopped::READING, 'The store gave no answer for some of the pictures.');
         }
-        // a store without one of many pictures is the wrong one; and nobody is offered a library without a picture because the store was silent
+        // a store without one of many pictures is the wrong one; and nobody is offered a library without a picture, whatever became of those it has
         $alone = $export->scope === SiteExport::MEDIA;
-        $lost = $mute + ($export->counts['pictures_unread'] ?? 0);   // those of the files before, whatever came between
+        $lost = $unread + ($export->counts['pictures_unread'] ?? 0);   // with those of the files before
         if ($packed === 0 && $before === 0 && ($unread >= self::SILENT || ($alone && $last && $lost > 0))) {
             throw new SiteExportStopped(SiteExportStopped::READING, 'The store gave none of the pictures.');
         }
