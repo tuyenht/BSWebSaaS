@@ -24,6 +24,10 @@ export function shrinkSwitch(el) {
         off[on() ? 'add' : 'delete'](host);
         show();
     });
+    if (switchEl) {
+        switchEl.disabled = false; // drawn shut: a press before this code is in would be lost
+        switchEl.removeAttribute('aria-disabled');
+    }
     show();
 
     return on;

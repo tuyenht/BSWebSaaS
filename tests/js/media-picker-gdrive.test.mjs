@@ -30,7 +30,7 @@ const source = readFileSync(new URL('../../app/Modules/Admin/resources/views/par
     .replace(/@php[\s\S]*?@endphp/g, '')
     .replace(/@foreach \((\[[^\]]*\]) as [^)]*\)[\s\S]*?@endforeach/, (_, map) =>
         [...map.matchAll(/'(\w+)' =>/g)].map((m) => `<template data-icon="${m[1]}"><svg></svg></template>`).join(''))
-    .replace(/@include\('admin::partials.media-picker-shrink-switch'\)/, '<div class="mp-rz"><button type="button" role="switch" aria-checked="true" data-rz></button></div>')
+    .replace(/@include\('admin::partials.media-picker-shrink-switch'\)/, '<div class="mp-rz"><button type="button" role="switch" aria-checked="true" data-rz disabled aria-disabled="true"></button></div>')
     .replace(/\{\{[\s\S]*?\}\}/g, '')
     .replace(/<x-bs-admin::icon[^>]*\/>/g, '<svg></svg>');
 
@@ -206,6 +206,17 @@ test('a large picture is fetched in parts, made smaller and sent up into the fol
     assert.equal(q('.mp-upmeta').textContent, 'từ 5,0 MB còn 1,0 MB');
     assert.deepEqual(events, [['media-uploaded', { failed: 0 }]]);
     assert.equal(sent('forget').length, 1);
+});
+
+test('a picture that storage lost on the way can be tried again, and comes whole the second time', async () => {
+    ready(large);
+    answers.picture = Array.from({ length: 6 }, () => cut(jpeg(5 * MB)));
+    upAnswers['/register'] = [{ ok: false, ...reply(422, { reason: 'upload_missing', message: 'mất' }) }];
+    await go();
+    assert.deepEqual([rows()[0][1], sent('forget').length], ['Chưa thêm được', 0]);
+    q('.mp-upx.rt').click();
+    await run(12);
+    assert.deepEqual([rows(), wentUp()], [[['ảnh 1.jpg', 'Xong']], [...SENT, ...SENT]]);
 });
 
 test('without direct storage the smaller picture goes through the server', async () => {

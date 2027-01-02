@@ -1454,6 +1454,7 @@ it('draws «Tự thu nhỏ ảnh lớn» on, between the drop zone and the uploa
 
         expect($switch?->getAttribute('role'))->toBe('switch')
             ->and($switch?->getAttribute('aria-checked'))->toBe('true')
+            ->and($switch?->hasAttribute('disabled'))->toBeTrue() // until the uploader's code hears a press
             ->and($switch?->hasAttribute('wire:click'))->toBeFalse()
             ->and(trim((string) $switch?->textContent))->toBe('Tự thu nhỏ ảnh lớn')
             ->and($switch?->getAttribute('aria-describedby'))->toBe('mp-rz-note')
