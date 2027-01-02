@@ -90,7 +90,7 @@
                     @if ($progress !== null)
                         <div role="progressbar" aria-label="{{ $progress['bar'] }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $progress['percent'] }}"
                              class="mt-1.5 h-1.5 overflow-hidden rounded-sm bg-border">
-                            <div class="h-full rounded-sm bg-accent" style="width: {{ $progress['percent'] }}%"></div>
+                            <div class="h-full rounded-sm bg-primary-text" style="width: {{ $progress['percent'] }}%"></div>
                         </div>
                     @endif
                     @if ($busy)
