@@ -91,8 +91,12 @@ it('leaves out the header and the footer of a blank page, never the content', fu
         ->not->toContain('sf-page-end');
 });
 
-it('draws every header and footer the editor offers differently from the website’s own', function () use ($features): void {
-    $site = pageFrameSite(null, [$features]);
+it('draws every header and footer the editor offers differently from the website’s own', function () use ($hero, $features): void {
+    // a header lies only over a picture that is there
+    $site = pageFrameSite(null, [], '/rieng', function (Entry $page) use ($hero, $features): void {
+        $hero['props']['image_url'] = StorefrontCards::media('bia', 1600, 900)->id;
+        $page->translations()->firstOrFail()->update(['body' => ['blocks' => [$hero, $features]]]);
+    });
     $clean = static fn (string $html): string => (string) preg_replace(['~nonce="[^"]*"~', '~name="_token" value="[^"]*"~'], '', $html);
     $own = $clean(pageFrameHtml());
     expect(PageFrame::drawn('head'))->toContain('site')->and(PageFrame::drawn('foot'))->toContain('site');

@@ -23,11 +23,13 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Chrome\FloatingContact;
 use App\Modules\Theme\Chrome\Rows\ChromeNotice;
 use App\Modules\Theme\Chrome\Rows\ChromeRows;
+use App\Modules\Theme\Chrome\Rows\FrameRows;
 use App\Modules\Theme\Chrome\SitePlaces;
 use App\Modules\Theme\Chrome\SiteVerification;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Chrome\TrialNotices;
 use App\Modules\Theme\Chrome\WebAnalytics;
+use App\Modules\Theme\Rendering\PageFrame;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use App\Modules\Theme\Theming\ThemeResolver;
 use Carbon\CarbonImmutable;
@@ -59,10 +61,13 @@ final readonly class PageChrome
      *
      * @param  string  $requestPath  the prefixed path of the page, for the menus' active state
      * @param  list<array{hreflang: string, href: string}>  $hreflang
+     * @param  array{head: string, foot: string, ...}  $frame  the page's own frame (EntryPage::frameOf): a small header or footer stands in for the website's, and nothing only the website's would print is read
      * @return array<string, mixed>
      */
-    public function for(string $locale, string $default, string $requestPath, array $hreflang): array
+    public function for(string $locale, string $default, string $requestPath, array $hreflang, array $frame = PageFrame::SITE): array
     {
+        $miniHead = $frame['head'] === 'mini';
+        $miniFoot = $frame['foot'] === 'mini';
         /** @var list<string> $mapHosts */
         $mapHosts = config('cms.map_hosts', []);
         $headerRaw = $this->settings->get('storefront', 'header');
@@ -73,6 +78,16 @@ final readonly class PageChrome
         $footerRows = $footer === null ? null : ChromeRows::footer($footerRaw, $locale, $default);
         // The header in the same way, with the notice above it: a page kept in a cache ends with the notice's last day.
         $headerRows = ChromeRows::header($headerRaw, $locale, $default);
+        $ownHeader = $headerRows;
+        if ($miniFoot) {
+            $footerRows = FrameRows::footer($footerRows, $locale, $default);
+        }
+        if ($headerRows !== null && $frame['head'] === 'over') {
+            $headerRows = FrameRows::over($headerRows);
+        }
+        if ($miniHead) {
+            $headerRows = null; // made below, once the company's number is known
+        }
         $zone = SiteTime::zoneFrom($this->settings->get('general', 'timezone'));
         $notice = $headerRows === null ? null : ChromeNotice::of($this->settings->get('storefront', 'notice'), $locale, $default, CarbonImmutable::now($zone)->format('Y-m-d'));
         if ($notice?->until !== null) {
@@ -103,13 +118,19 @@ final readonly class PageChrome
             $footer === null => $rowsNeeds->menus === [] ? null : 'footer',
             default => $footerRows !== null && $rowsNeeds->menus === [] ? null : $footer['region'],
         };
-        $menus = $this->nav->resolveMany(
-            $linksRegion === null ? ['primary', 'handheld'] : ['primary', 'handheld', $linksRegion],
-            $locale, $default, $requestPath, $brand ?? [],
-        );
+        $regions = match (true) {
+            ! $miniHead => ['primary', 'handheld'],
+            // a small header has no menu, but the footer may list the main one's links
+            $frame['foot'] === 'site' && ($footer === null || ($footer['columns_fallback'] ?? null) === 'primary') => ['primary'],
+            default => [],
+        };
+        if ($linksRegion !== null) {
+            $regions[] = $linksRegion;
+        }
+        $menus = $regions === [] ? [] : $this->nav->resolveMany($regions, $locale, $default, $requestPath, $brand ?? []);
 
         // The phone menu's product tab (null: no tab). Read only when the header has a phone menu to put it in.
-        $hasDrawer = ($menus['handheld'] ?? []) !== [] || ($menus['primary'] ?? []) !== [];
+        $hasDrawer = ! $miniHead && (($menus['handheld'] ?? []) !== [] || ($menus['primary'] ?? []) !== []);
         $wantsTab = $header !== null && $header['drawer_products'] && $hasDrawer;
         $drawerProducts = $wantsTab ? app(DrawerProducts::class)->tree($locale, $default, $requestPath) : null;
         // The same groups, read once for both, where a row of the header lists them or offers them beside its search box.
@@ -133,7 +154,7 @@ final readonly class PageChrome
         $languages = StorefrontChrome::languages($hreflang, $locale, $this->siteLocale->public(), fn (string $to): string => $this->paths->publicUrl('/', $to));
         // The contact page for the header's quote button, which stands there only while no menu is assigned:
         // looked up only then (null: not looked up; '': no such page in this language, the button calls the site's phone).
-        $headerQuote = $header !== null && ! $hasDrawer
+        $headerQuote = $header !== null && ! $hasDrawer && ! $miniHead
             ? (string) app(ProductDetail::class)->quoteLink($locale, ContactPageSetting::ulid($this->settings->get(ContactPageSetting::GROUP, ContactPageSetting::KEY)))
             : null;
         // null = off or no channel to show.
@@ -146,14 +167,20 @@ final readonly class PageChrome
         $search = StorefrontChrome::searchOn($headerRaw) ? $this->paths->searchUrl($locale) : null;
         // The rows ready to print; null = this website's header or footer is not made of rows.
         $printedRows = $printedHeader = null;
-        if ($headerRows !== null || $footerRows !== null) {
+        if ($headerRows !== null || $footerRows !== null || $miniHead) {
             $roles = app(ThemeResolver::class)->cssVariables();
             $view = new RowsView(
                 RowsData::load($rowsNeeds, $locale), $brand ?? [], $roles, $locale,
                 SitePlaces::of($footerRaw, $brand, 'allhq', $locale, $default, $mapHosts), $footer === null && $linksRegion !== null ? $menus[$linksRegion] ?? [] : $footerMenu, $languages, $footer['license_issuer'] ?? null,
             );
-            $printedRows = $footerRows === null ? null : $view->footer($footerRows);
-            $printedHeader = $headerRows === null ? null : (new RowsHeader(
+            $printedRows = $footerRows === null ? null : $view->footer($footerRows) + ['mini' => $miniFoot];
+            if ($miniHead) {
+                // without a setting of its own the header is the plain one, which stays at the top
+                $small = FrameRows::header($ownHeader, $header === null || $header['sticky'], $view->mainNumber());
+                $printedHeader = ['size' => ($header['text_size'] ?? false) === true || ($ownHeader !== null && FrameRows::sizes($ownHeader))]
+                    + (new RowsHeader($ownHeader === null ? $view->withOneLogo() : $view, $roles, home: $homeUrl))->print($small, null);
+            }
+            $printedHeader = $headerRows === null ? $printedHeader : (new RowsHeader(
                 $view, $roles, $menus['primary'] ?? [], $hasDrawer, $homeUrl, $search, $groups,
                 $headerQuote === '' ? null : $headerQuote,
                 array_column(array_filter($floatingContact['buttons'] ?? [], static fn (array $button): bool => empty($button['pending'])), 'key'),
@@ -174,7 +201,7 @@ final readonly class PageChrome
             'header' => $header,
             'headerRows' => $printedHeader,
             // The notice bar above the header, in the page's language (read with the header's setting; null = none, or the rows above have their own).
-            'noticeBar' => $headerRows !== null ? null : StorefrontChrome::notice($this->settings->get('storefront', 'notice'), $locale),
+            'noticeBar' => $printedHeader !== null ? null : StorefrontChrome::notice($this->settings->get('storefront', 'notice'), $locale),
             'drawerProducts' => $drawerProducts,
             'headerQuote' => $headerQuote,
             'footer' => $footer,
@@ -204,7 +231,7 @@ final readonly class PageChrome
             // The scripts the main menu's large panels need (a shared block with a slider, a video…), as the
             // flags the head reads; every page path passes the chrome on, and a page adds its own to them.
             // Only the header bar draws large panels (the plain header lists the menu as links). The footer's blocks and map add theirs.
-        ] + ($header !== null ? StorefrontChrome::panelScripts($menus['primary'] ?? []) : []) + ($printedRows['scripts'] ?? []);
+        ] + ($header !== null && ! $miniHead ? StorefrontChrome::panelScripts($menus['primary'] ?? []) : []) + ($printedRows['scripts'] ?? []);
     }
 
     /**

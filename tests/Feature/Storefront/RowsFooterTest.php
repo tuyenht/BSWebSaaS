@@ -221,7 +221,7 @@ it('draws each item from what the website has', function (): void {
         ->toContain('--rw-dc:minmax(0,2fr) repeat(3,minmax(0,1fr));--rw-tc:repeat(2,minmax(0,1fr));--rw-da:start;--rw-ta:start')
         ->toContain('sf-rw__logo--s')->toContain('Giới thiệu ngắn.')
         ->toContain('Mã số doanh nghiệp: 0100000001 do Sở Thử Nghiệm cấp ngày')
-        ->toContain('Điện thoại: <a class="sf-rw__inline" href="tel:0901234567">0901 234 567</a>')
+        ->toContain('Điện thoại: <a class="sf-rw__inline" href="tel:0901234567" dir="ltr">0901 234 567</a>')
         ->toContain('Sản phẩm</span></h2><ul class="sf-rw__links sf-rw__links--two"')
         ->toContain('sf-rw__links--arrow')
         ->toContain('Liên hệ &lt;b&gt;')
@@ -303,7 +303,7 @@ it('tells the head office from the branches, and gives it the main number', func
     $office = $card('hq');
     expect(substr_count($office, 'class="sf-rw__place-name"'))->toBe(1)
         ->and($office)->toContain('<p class="sf-rw__place-name">Trụ sở chính</p><p>Số 1 Đường Thử, TP Hà Nội</p>')
-        ->toContain('href="tel:0901234567">0901 234 567</a>');
+        ->toContain('href="tel:0901234567" dir="ltr">0901 234 567</a>');
 
     $branches = $card('all');
     expect(substr_count($branches, 'class="sf-rw__place-name"'))->toBe(3)

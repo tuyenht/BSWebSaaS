@@ -120,7 +120,7 @@ export function bsPasskeyFirst(lifetime) {
                 return; // the session may be over: a call nobody asked for would take the page away while they type
             }
             let turn = ++this.turn;
-            const since = this.offeredAt = Date.now();
+            this.offeredAt = Date.now();
             try {
                 if (!(await canOffer())) {
                     return; // offeredAt stays: a browser that cannot is asked again only much later
@@ -140,6 +140,7 @@ export function bsPasskeyFirst(lifetime) {
                     }
                     return;
                 }
+                const since = Date.now(); // the browser's own time only, not the server's before it
                 const answer = await this.ask(got.options, 'conditional');
                 if (turn !== this.turn) {
                     return;
@@ -149,6 +150,10 @@ export function bsPasskeyFirst(lifetime) {
                     turn = this.begin();
                     await this.verify(answer.response, turn);
                 } else if (Date.now() - since > 1000) {
+                    if (answer.error === 'failed') {
+                        this.pk.tried = true;
+                        this.pk.msg = 'cancel'; // they picked a passkey and it came to nothing: said like the button's
+                    }
                     this.offer(); // closed by the person; one the browser refuses at once waits for the next focus
                 }
             } catch {

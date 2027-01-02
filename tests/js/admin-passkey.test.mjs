@@ -164,7 +164,11 @@ test('the card hands the answer back, and drops the answer of a prompt it aborte
 
     const failing = part(browser({ create: async () => { throw err('SecurityError'); } }));
     await failing.p.create(OPTIONS);
-    assert.deepEqual(failing.sent, [['failed', 'cancel']]);
+    assert.deepEqual(failing.sent, [['failed', 'failed']]);
+
+    const closed = part(browser({ create: async () => { throw err('NotAllowedError'); } }));
+    await closed.p.create(OPTIONS);
+    assert.deepEqual(closed.sent, [['failed', 'cancel']]);
 
     let release;
     const slow = part(browser({ create: (arg) => new Promise((resolve, reject) => {
@@ -300,9 +304,38 @@ test('the offer makes the passkey from the options at hand, else goes on through
     await new Promise((r) => setTimeout(r, 0));
     assert.deepEqual(failed.sent, [['offerBegin'], ['offerFailed', 'cancel']]);
 
+    const unable = stepPart(browser({ create: async () => { throw err('SecurityError'); } }));
+    unable.p.init();
+    unable.p.offer();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(unable.sent, [['offerBegin'], ['offerFailed', 'failed']]);
+
     const spent = stepPart(browser(), { offerOptions: '' });
     spent.p.offer();
     assert.deepEqual(spent.sent, [['offerCreate']]);
+});
+
+test('a passkey the device made but nobody can write down goes to the server as an empty answer', async () => {
+    // a password manager's stand-in object: toJSON() throws, and the fields to build it from are missing
+    const broken = { toJSON: () => { throw err('TypeError'); }, response: {} };
+    const w = browser({ create: async () => broken, get: async () => broken });
+    assert.deepEqual(await m.createPasskey(OPTIONS, { w }), { ok: true, response: '{}', discoverable: null });
+    assert.deepEqual(await m.getPasskey('{"challenge":"AQID"}', { w }), { ok: false, error: 'failed' });
+    const silent = browser({ create: async () => ({ toJSON: () => undefined }) });
+    assert.equal((await m.createPasskey(OPTIONS, { w: silent })).response, '{}');
+
+    const offered = stepPart(w);
+    offered.p.init();
+    offered.p.offer();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(offered.sent, [['offerBegin'], ['offerCreated', '{}', null]]);
+});
+
+test('a sign-in answer nobody can write down is a failed prompt, never an empty answer to check', async () => {
+    for (const toJSON of [() => undefined, () => { throw err('TypeError'); }]) {
+        const result = await m.getPasskey(REQUEST, { w: browser({ get: async () => ({ toJSON, response: {} }) }) });
+        assert.deepEqual(result, { ok: false, error: 'failed' });
+    }
 });
 
 test('the step forgets an unknown passkey only where the browser can, and redraws once a lock is over', async () => {
