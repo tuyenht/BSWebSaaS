@@ -17437,7 +17437,7 @@
     "site_export.file.readme_library_none": "此文件不包含图片库中的任何图片、视频或文档。",
     "site_export.file.readme_same_name": "网站内容通过网址引用图片。这里的图片文件名与该网址的末尾相同；少数重名的图片在名称末尾加了代码，表格中列出每张图片的网址。",
     "site_export.file.readme_library_unread": "未能放入此文件的项目：:unread 个；原因见表格“library-:n.csv”的“状态”列。",
-    "site_export.file.readme_library_left_out": "此次导出不包含：图片库回收站中的项目，以及导出开始后添加到图片库的项目。",
+    "site_export.file.readme_library_left_out": "此次导出不包含：导出过程中位于图片库回收站的项目，以及导出开始后添加到图片库的项目。",
     "site_export.error.disk": "服务器暂时没有足够空间生成文件。",
     "site_export.error.size": "网站内容超出一个文件的容量。仅包含表格的格式要小得多。",
     "site_export.error.time": "未能在限定时间内生成文件。仅包含表格的格式生成得更快。",

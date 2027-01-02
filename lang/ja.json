@@ -17437,7 +17437,7 @@
     "site_export.file.readme_library_none": "このファイルには、ライブラリーの画像、動画、文書は入っていません。",
     "site_export.file.readme_same_name": "ウェブサイトの内容は画像を URL で指定しています。ここの画像ファイルの名前は、その URL の末尾と同じです。同じ名前が重なった一部の画像には末尾にコードが付き、各画像の URL は表に記載されています。",
     "site_export.file.readme_library_unread": "このファイルに入れられなかった項目: :unread 件。理由は表「library-:n.csv」の「状態」の列にあります。",
-    "site_export.file.readme_library_left_out": "この書き出しに含まれないもの: ライブラリーのゴミ箱の項目と、書き出しの開始後にライブラリーへ追加された項目。",
+    "site_export.file.readme_library_left_out": "この書き出しに含まれないもの: 書き出しの作成中にライブラリーのゴミ箱にあった項目と、書き出しの開始後にライブラリーへ追加された項目。",
     "site_export.error.disk": "サーバーの空き容量が一時的に不足しています。",
     "site_export.error.size": "ウェブサイトの内容が1つのファイルに収まりません。表のみの形式なら、ずっと小さくなります。",
     "site_export.error.time": "制限時間内にファイルを作成できませんでした。表のみの形式なら、より早く作成できます。",

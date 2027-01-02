@@ -11,11 +11,14 @@ use App\Modules\Media\Support\MediaKey;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
+use Aws\Exception\AwsException;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Database\Query\JoinClause;
+use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Psr\Http\Message\StreamInterface;
 use stdClass;
 use Throwable;
 
@@ -34,12 +37,13 @@ use Throwable;
  *  - A picture the store does not have, or that no file can hold, is named in the table with that state and
  *    counted, and the export goes on.
  *  - One the store gives no answer for, or not whole, is asked for once more at once. A run that is still
- *    without it at its end stops, to be made again (MakeSiteExport); only the last try names and counts it.
+ *    without it at its end stops, to be made again (MakeSiteExport); only the last try names and counts it. The
+ *    same holds for one that takes too long in a file of its own. So one odd picture never keeps a website from
+ *    its export, wherever it lies in the library.
  *  - A store that is down is another matter. Any try stops after SILENT pictures in a row without an answer. The
- *    last one stops too when it ends on SILENT_AT_END of them, those the file before ended on included,
- *    when it got no picture from a silent store and others are still to come, and when the whole library gave none.
- *    So an export that is offered may lack pictures, each named and counted, but never ends on SILENT_AT_END in
- *    a row the store was silent for.
+ *    last one stops too when it ends on SILENT_AT_END of them, those the file before ended on included, and when
+ *    an export of the library alone would hold none. So an export that is offered may lack pictures, each named
+ *    and counted, but no file of it ends on SILENT_AT_END in a row the store was silent for.
  */
 final readonly class SiteExportLibrary
 {
@@ -200,8 +204,9 @@ final readonly class SiteExportLibrary
         if ($mute > 0 && (! $lastTry || $silent >= self::SILENT_AT_END)) {
             throw new SiteExportStopped(SiteExportStopped::READING, 'The store gave no answer for some of the pictures.');
         }
-        // a run that got nothing from a silent store is no step forward; and a store without one of many pictures is the wrong one
-        if ($packed === 0 && (($mute > 0 && $silent > 0 && (! $last || $before === 0)) || ($before === 0 && $unread >= self::SILENT))) {
+        // a store without one of many pictures is the wrong one; and nobody is offered a library without a picture because the store was silent
+        $alone = $export->scope === SiteExport::MEDIA;
+        if ($packed === 0 && $before === 0 && ($unread >= self::SILENT || ($alone && $last && $mute + $silent > 0))) {
             throw new SiteExportStopped(SiteExportStopped::READING, 'The store gave none of the pictures.');
         }
 
@@ -250,9 +255,13 @@ final readonly class SiteExportLibrary
         }
         $stream = null;
         try {
-            $stream = $disk->readStream($key);
+            $stream = $this->open($disk, $key, $file);
             if (! is_resource($stream)) {
-                return [$disk->exists($key) ? self::UNREAD : self::MISSING, $known];
+                return [match (true) {
+                    $file->isLate() => self::LATE,
+                    $disk->exists($key) => self::UNREAD,
+                    default => self::MISSING,
+                }, $known];
             }
             $bytes = $file->receive($stream);
             if (! is_int($bytes)) {
@@ -270,6 +279,31 @@ final readonly class SiteExportLibrary
                 fclose($stream);
             }
         }
+    }
+
+    /**
+     * The picture as the store gives it. The real store answers once all of it has come, so how long that may take
+     * is said beforehand; what it had sent by then is let go. take() asks again itself.
+     *
+     * @return resource|null
+     */
+    private function open(Filesystem $disk, string $key, SiteExportFile $file)
+    {
+        if (! $disk instanceof AwsS3V3Adapter) {
+            return $disk->readStream($key);
+        }
+        try {
+            $body = $disk->getClient()->getObject([
+                'Bucket' => Cast::string($disk->getConfig()['bucket'] ?? null),
+                'Key' => $disk->path($key),
+                '@retries' => 0,
+                '@http' => ['timeout' => $file->secondsForPicture()],   // beside the limits of the disk
+            ])->get('Body');
+        } catch (AwsException) {
+            return null;
+        }
+
+        return $body instanceof StreamInterface ? $body->detach() : null;
     }
 
     /** Where a picture lies in the archive: its folders of the library, then the name its address ends with. */

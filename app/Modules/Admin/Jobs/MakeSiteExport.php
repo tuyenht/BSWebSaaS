@@ -33,8 +33,9 @@ use Throwable;
  *  - A run goes on, and ends the export, only while the export stands at the very try of the very file it
  *    makes ($file, $attempt; SiteExport::isAt()): one handed out twice does nothing, and the late word that
  *    a worker died ends no other run.
- *  - A file with pictures is tried again, RETRIES times at most, when the store or the time failed it and when
- *    its worker was killed (a release stops the workers): hours of finished files would go with it.
+ *  - A file with pictures is tried again, RETRIES times at most, when the store, the time or something nobody
+ *    foresaw (the database gone for a moment) failed it, and when its worker was killed (a release stops the
+ *    workers): hours of finished files would go with it.
  *  - It runs beside the steps AI writes (WritePostStep), on the connection whose retry_after is longer than
  *    $timeout. One export of the whole platform at a time, so the other workers stay with AI: one that finds
  *    another running is queued anew for later, WAIT_SECONDS at most, then fails with a sentence.
@@ -206,8 +207,8 @@ final class MakeSiteExport implements ShouldQueue
             }
         } catch (Throwable $e) {
             report($e);
-            // these another moment may not have; anything else would only fail again
-            $passes = $e instanceof SiteExportStopped && in_array($e->reason, [SiteExportStopped::STORAGE, SiteExportStopped::READING, SiteExportStopped::TIME], true);
+            // another moment may not have it; no room on the disk, too large or too many would only fail again
+            $passes = ! $e instanceof SiteExportStopped || in_array($e->reason, [SiteExportStopped::STORAGE, SiteExportStopped::READING, SiteExportStopped::TIME], true);
             if (! $passes || ! $this->tryAgain($tenancy, $export)) {
                 $this->fail($tenancy, $outcome, $e instanceof SiteExportStopped ? $e->reason : SiteExportOutcome::FAULT, $first);
             }

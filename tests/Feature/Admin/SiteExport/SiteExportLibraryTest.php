@@ -19,7 +19,13 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaKey;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use Aws\CommandInterface;
+use Aws\Exception\AwsException;
+use Aws\MockHandler;
+use Aws\Result;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Queue\MaxAttemptsExceededException;
@@ -511,7 +517,7 @@ it('leaves a picture that takes too long to a file of its own', function (): voi
 
 it('offers nothing when the store of the pictures is down: two more tries, then the export and its files go', function (int $files): void {
     selLimits($this->folder, ['pictureBytes' => 1]);
-    foreach (range(1, $files + 2) as $n) {
+    foreach (range(1, $files + 3) as $n) {
         selPicture("anh-{$n}.png");
     }
     selPress(selMember());
@@ -520,9 +526,7 @@ it('offers nothing when the store of the pictures is down: two more tries, then 
     }
     expect(Storage::disk('exports')->allFiles())->toHaveCount($files);
     selStore(fn (): mixed => null, fn () => throw new RuntimeException('no answer'));
-    if ($files > 0) {
-        selLimits($this->folder, ['pictureSeconds' => 0]);   // the run is over before the store answered once
-    }
+    selLimits($this->folder);
 
     foreach ([1, 2] as $try) {
         selRun(selNext());
@@ -535,6 +539,85 @@ it('offers nothing when the store of the pictures is down: two more tries, then 
         ->and(Storage::disk('exports')->allFiles())->toBe([])->and(File::allFiles($this->folder))->toBe([])
         ->and(Queue::pushed(MakeSiteExport::class))->toHaveCount($files + 3);
 })->with(['at the first file' => [0], 'at the second' => [1], 'at the third' => [2]]);
+
+it('fails a store that is silent for so long that each file is over after one picture, at the third of them', function (): void {
+    selLimits($this->folder, ['pictureSeconds' => 0]);
+    foreach (['co-1.png', 'im-1.png', 'im-2.png', 'im-3.png', 'im-4.png'] as $name) {
+        selPicture($name);
+    }
+    selSilent(['im-']);
+    selPress(selMember());
+
+    expect(selWork())->toBe(1 + 3 * 3)->and(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('reading')
+        ->and(Storage::disk('exports')->allFiles())->toBe([]);
+});
+
+it('offers the library without the one picture that takes too long, wherever that lies', function (array $names): void {
+    selLimits($this->folder, ['lateSeconds' => 1, 'pictureSeconds' => 1]);
+    foreach ($names as $name) {
+        selPicture($name);
+    }
+    selStore(function (string $key, FilesystemAdapter $real) {
+        if (str_contains($key, 'cham')) {
+            usleep(1_050_000);
+        }
+
+        return $real->readStream($key);
+    });
+    selPress(selMember());
+    selWork();
+
+    expect(selLast()->status)->toBe(SiteExport::READY)->and(selLast()->counts)->toMatchArray(['pictures' => 2, 'pictures_total' => 3, 'pictures_unread' => 1])
+        ->and(selAllPictures())->toBe(['thu-vien/mot-1.png', 'thu-vien/hai-1.png']);
+})->with(['the first' => [['cham-1.png', 'mot-1.png', 'hai-1.png']], 'in the middle' => [['mot-1.png', 'cham-1.png', 'hai-1.png']]]);
+
+it('offers the library without a silent picture that begins a file, though the next one fits none', function (): void {
+    selLimits($this->folder, ['maxBytes' => 1_000_000, 'roomBytes' => 100_000, 'pictureBytes' => 150_000]);
+    foreach (['mot-1.png' => 100_000, 'hai-1.png' => 100_000, 'im-1.png' => 100_000, 'to-1.png' => 2_000_000, 'ba-1.png' => 100_000] as $name => $bytes) {
+        selPicture($name, $bytes);
+    }
+    selSilent(['im-']);
+    selPress(selMember());
+
+    expect(selWork())->toBe(5)->and(selLast()->status)->toBe(SiteExport::READY)->and(selLast()->counts)->toMatchArray(['pictures' => 3, 'pictures_unread' => 2])
+        ->and(selAllPictures())->toBe(['thu-vien/mot-1.png', 'thu-vien/hai-1.png', 'thu-vien/ba-1.png']);
+});
+
+it('offers the content though the one picture of the library is silent, and no library without a picture', function (string $scope, string $status): void {
+    selPicture('im-1.png');
+    selSilent(['im-']);
+    selPress(selMember(), $scope);
+
+    expect(selWork())->toBe(3)->and(selLast()->status)->toBe($status)->and(selLast()->error_code)->toBe($status === SiteExport::READY ? null : 'reading');
+    if ($status === SiteExport::READY) {
+        expect(selLast()->counts)->toMatchArray(['pictures' => 0, 'pictures_total' => 1, 'pictures_unread' => 1])
+            ->and(array_column(selTable(selZip()), 'Trạng thái'))->toBe(['Chưa đọc được từ kho lưu trữ']);
+    }
+})->with([[SiteExport::SITE, SiteExport::READY], [SiteExport::MEDIA, SiteExport::FAILED]]);
+
+it('tells the real store how long a picture may take, and leaves one that took longer to the next file', function (): void {
+    selLimits($this->folder, ['lateSeconds' => 1]);
+    selPicture('mot-1.png', 5);
+    selPicture('hai-1.png', 5);
+    $limits = [];
+    $gives = static function (string $bytes, int $wait = 0) use (&$limits): Closure {
+        return static function (CommandInterface $command) use ($bytes, $wait, &$limits): Result {
+            $limits[] = [$command->getName(), $command['@http']['timeout'] ?? null, $command['@http']['connect_timeout'] ?? null];
+            usleep($wait);
+
+            return $wait > 0 ? throw new AwsException('cURL error 28', $command) : new Result(['Body' => Utils::streamFor($bytes)]);
+        };
+    };
+    Storage::set(MediaKey::disk(), Storage::build([
+        'driver' => 's3', 'key' => 'k', 'secret' => 's', 'region' => 'auto', 'bucket' => 'b', 'endpoint' => 'https://r2.example.test', 'http' => ['connect_timeout' => 3],
+        'throw' => false, 'handler' => new MockHandler([$gives('mmmmm'), $gives('', 1_050_000), $gives('hhhhh')]),
+    ]));
+    selPress(selMember());
+
+    expect(selWork())->toBe(2)->and(selLast()->status)->toBe(SiteExport::READY)->and(array_column(selLast()->files ?? [], 'pictures'))->toBe([1, 1])
+        ->and(selAllPictures())->toBe(['thu-vien/mot-1.png', 'thu-vien/hai-1.png'])
+        ->and($limits)->toBe([['GetObject', 1.0, 3], ['GetObject', 1.0, 3], ['GetObject', 1.0, 3]]);
+});
 
 it('stops after twenty pictures in a row without an answer, not after as many the store says it does not have', function (): void {
     selPicture('co-ab12.png');
@@ -589,6 +672,30 @@ it('makes a file again when the private store refused it, and keeps the content 
     selRun(selNext());
     expect(selLast(2)->status)->toBe(SiteExport::FAILED)->and(selLast(2)->error_code)->toBe('time');
 });
+
+it('makes a file again after a fault of the database that lasted a moment', function (Closure $arm): void {
+    $second = selSecond($this->folder);
+    $struck = false;
+    $arm(function () use (&$struck): void {
+        if (! $struck) {
+            $struck = true;
+            throw new RuntimeException('server closed the connection unexpectedly');
+        }
+    });
+    selRun($second);
+    expect($struck)->toBeTrue()->and(selLast()->status)->toBe(SiteExport::QUEUED)->and([selNext()->file, selNext()->attempt])->toBe([2, 2])
+        ->and(Storage::disk('exports')->allFiles())->not->toBeEmpty();
+
+    selRun(selNext());
+    expect(selLast()->status)->toBe(SiteExport::READY)->and(selAllPictures())->toBe(['thu-vien/mot-ab12.png', 'thu-vien/hai-cd34.png']);
+})->with([
+    'while the file is filled' => [function (Closure $strike): void {
+        DB::listen(fn (QueryExecuted $query) => str_contains($query->sql, 'over (partition') ? $strike() : null);
+    }],
+    'as the export is marked as ready' => [function (Closure $strike): void {
+        SiteExport::updating(fn (SiteExport $export) => $export->status === SiteExport::READY ? $strike() : null);
+    }],
+]);
 
 it('makes a file again that ran out of its time', function (): void {
     $second = selSecond($this->folder);
