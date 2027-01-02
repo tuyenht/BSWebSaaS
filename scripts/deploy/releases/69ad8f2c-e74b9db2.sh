@@ -21,8 +21,10 @@
 #   The run that rewrites the addresses of a website (ReflowPermalinks, #2711, #2716) gets one number more in its job, which starts at 0 in a
 #   job the old code left behind. The place of a run is kept in the database in the same form as before: a run under way at the switch goes on from
 #   its last finished part, and the two codes hold the same lock of the website, so they never write side by side. Should all three tries of
-#   its job fall in the switch, the run starts again where it stood when somebody opens the screen of the addresses in the settings.
-#   Steps 0 and 8 say how many websites have a run under way; neither stops for it.
+#   its job fall in the switch, the run starts again where it stood when somebody opens the screen of the addresses in the settings
+#   once its last progress is 15 minutes old.
+#   Steps 0 and 8 say how many websites have a run that has begun; neither stops for it. A change saved a moment ago, whose run has not
+#   made its first step, is not in that number.
 # Cache. The counters of the ceilings keep their names, their numbers and their windows (#2726): what is counted at the switch goes on counting.
 #   New are the places long waits share (#2704), locks under «waiting-place:» that end by themselves: 30 seconds to a little over a minute after a
 #   request that was cut off at the reload. Work on the queue takes none. No other form in the cache changes, and no page of a website does.
@@ -42,18 +44,19 @@
 # What visitors get: no page of a website looks or reads differently.
 #
 # What the people of a website get:
-#   - «Khối dùng chung» has a second tab, «Vị trí đặt», for who may manage the settings (#2705): which shared blocks the whole website shows in
+#   - «Khối dùng chung» has a second tab, «Vị trí đặt», for who may manage the blocks and the settings, on a plan with shared blocks (#2705): which shared blocks the whole website shows in
 #     each place around the lists, the posts and the products, one language at a time. A save is in the activity log. Nothing that is
 #     placed today changes by the release;
 #   - «Giao diện trang quản trị» in the settings is called «Giao diện mặc định cho thành viên» (#2705); the choices stay;
 #   - a video in a text is a card in the editor (#2719): pressed, it opens «Sửa video» with its options, «Lưu thay đổi» and «Xóa video»;
 #   - what is pasted, dropped or typed as source into a writing area shows at once what a post can have (#2725): headings, lists,
 #     tables and links stay, Word's too, and so do the words of any other tag;
-#   - the second step of the sign-in shows its line about the code while the step is still to be passed (#2715);
+#   - the second step of the sign-in shows its line about the code while the step is still to be passed, and goes back to the sign-in page when
+#     the first step has run out (#2715);
 #   - the sign-in does not wait for the mail that confirms an address: it arrives a moment later (#2720). Six an hour for an account, as before.
 #     One that could not be sent after three tries is in the activity log, «Không gửi được thư xác minh email»;
-#   - translations, title suggestions, the test of a webhook, test mails, a picture by its address and the reading of an old website share a
-#     number of places (#2704, #2721). With none free the page says that the system is busy, and nothing is
+#   - translations, title suggestions, the test of a webhook, test mails, a picture by its address (and the reading of an old website, which
+#     belongs to the Claude Code connection, switched off) share a number of places (#2704, #2721). With none free the page says that the system is busy, and nothing is
 #     charged; a webhook test counts as one of the website's tests of that minute;
 #   - a call to another service that a page waits for ends within its own time and says so in plain words (#2721);
 #   - a translation that meets the month's last AI words in use says that they are in use elsewhere (#2714);
@@ -80,6 +83,10 @@
 #   - a mail with the link that confirms an address that still waits in the queue ends among the failed jobs: the older code does not know
 #     its class. Nobody gets that mail, and no line of the activity log says so. Whoever waits for it signs in again and gets another, sent
 #     by the older code; the one that failed stays counted in the six of its hour;
+#   - any other mail of the queue that a background worker takes up between the files changing back and the end of the rollback (a code of the
+#     sign-in, a link to a new password, an invitation, a notice of a form) may end among the failed jobs as well: the way mails are sent
+#     has files of its own in this release. Who waits for a code or a link asks for it again; the failed jobs are read after the rollback,
+#     a notice of a form is sent again from there (the message of the visitor itself is kept in «Liên hệ»);
 #   - a run that rewrites addresses goes on from where it stood: the older code reads the same place in the database, and leaves the added
 #     number of a waiting job aside. What was moved stays, redirects included;
 #   - posts saved meanwhile stay as they are and are shown the same: a video is stored in the same form, its address may carry its start
@@ -91,8 +98,8 @@
 #   - «Nhật ký hoạt động» names the two new kinds of line «Thao tác khác»;
 #   - an admin page opened under this release is loaded again before it is used, after saving.
 #   While the files change back and until the reload, the files this release adds are gone from the disk. An error can then come, on a worker
-#   that had not used them, from: a sign-in with an address not yet confirmed, «Quên mật khẩu», the public sign-up, a translation by AI,
-#   a picture by its address, the test buttons, an export of contacts, «Khối dùng chung» and the editors. After the reload it works.
+#   that had not used them, from: a sign-in with an address not yet confirmed, «Quên mật khẩu» and the page behind its link, the two invitation
+#   pages, «Không phải tôi», a translation by AI, adding a domain, a picture by its address, the test buttons, an export of contacts, «Khối dùng chung» and the editors. After the reload it works.
 #   The build is made anew within that time. Should that fail, the run stops there: run "rollback" again at once.
 #   The pages kept at the edge are dropped, as at every release. The rollback leaves the server's own software and its limits as they are.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons. What the releases before this one add, and what is
@@ -314,7 +321,7 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
         note "Từ bước 5 tới lúc nạp lại ở bước 7 (22 đến 52 giây ở các bản trước) mã cũ và mã mới chạy cạnh nhau. Người xem website không bị ảnh hưởng. Trong quản trị, chèn video và dịch bằng AI có thể báo lỗi, khi đó chưa lưu gì. Vài giây ngay trước lúc nạp lại, trang soạn bài, trang sửa sản phẩm và «Khối dùng chung» có thể báo lỗi; mở lại sau bước 7 là được. Lúc nạp lại: các trang chờ khoảng hai giây, có khi tám giây hoặc hơn; việc còn cần hơn khoảng năm giây có thể bị ngắt, làm lại là được"
         note "!! Từ bước 5 tới khi bước 7 xong, đừng ai lưu gì trong quản trị"
         note "Ngay sau lúc nạp lại, việc nền dừng để chờ việc đang chạy xong (thường vài giây, tối đa 100 giây) rồi chạy tiếp: thư gửi lúc đó, kể cả thư có mã đăng nhập, tới chậm chừng ấy"
-        note "Nếu lùi: thư xác minh email còn đang chờ gửi thì không tới, người đó đăng nhập lại để nhận thư khác. Khối đã chọn ở «Vị trí đặt» vẫn hiện trên website nhưng không còn màn hình để đổi: bỏ chọn trước khi lùi nếu không muốn giữ. Từ lúc tệp đổi về tới lúc nạp lại, vài trang quản trị, «Quên mật khẩu» và trang đăng ký có thể báo lỗi; nạp lại xong thì mở lại là được. Bước dựng giao diện nằm trong khoảng đó: nếu hỏng thì chạy «rollback» lại ngay"
+        note "Nếu lùi: thư xác minh email còn đang chờ gửi thì không tới, người đó đăng nhập lại để nhận thư khác; thư khác gửi đúng lúc đang lùi (mã đăng nhập, liên kết đặt lại mật khẩu, lời mời, báo có liên hệ mới) cũng có thể không tới, cần thì xin lại. Khối đã chọn ở «Vị trí đặt» vẫn hiện trên website nhưng không còn màn hình để đổi: bỏ chọn trước khi lùi nếu không muốn giữ. Từ lúc tệp đổi về tới lúc nạp lại, vài trang quản trị, «Quên mật khẩu», trang đặt lại mật khẩu, trang nhận lời mời và trang «Không phải tôi» có thể báo lỗi; nạp lại xong thì mở lại là được. Bước dựng giao diện nằm trong khoảng đó: nếu hỏng thì chạy «rollback» lại ngay"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
     fi
@@ -407,7 +414,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     n=$(rel_horizon_running)
     expect "Horizon đang chạy sau khi khởi động lại" "$n" "1"
     s=$(q "$REL_RUNS_SQL") || s='không đọc được'
-    note "số website đang đổi đường dẫn dở lúc này (khác 0: việc đó đang tự chạy tiếp; vài phút sau vẫn còn thì mở màn đường dẫn trong Cài đặt của website đó, hoặc nhắn AI): $s"
+    note "số website có việc đổi đường dẫn đã bắt đầu mà chưa xong lúc này (khác 0: việc đó đang tự chạy tiếp; quá 15 phút không nhúc nhích thì mở màn đường dẫn trong Cài đặt của website đó, hoặc nhắn AI): $s"
     # From the end of step 3 on: the workers of the old code still run while the files change in step 5. The engine writes
     # that moment in the machine's own time, without a zone; failed_at is UTC without a zone, and so is the moment asked here
     u=
@@ -481,7 +488,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       1. trong cửa sổ ẩn danh, đăng nhập bằng email và mật khẩu đúng ở trang quản trị của website, qua cả bước mã xác nhận nếu có: nhập đúng mã thì câu mời nhập mã không còn và vào được. Mở một bài nháp, sửa một chữ, lưu, tải lại trang: chữ mới còn đó"
     echo "       2. trong bài nháp đó: chèn một video YouTube, khung soạn thảo hiện một thẻ. Bấm vào thẻ: «Sửa video» mở ra; đổi một lựa chọn, bấm «Lưu thay đổi», lưu bài, tải lại trang: lựa chọn còn đó. Bấm «Xóa» trên thẻ: thẻ mất, chữ quanh nó còn nguyên (mới ở bản này)"
     echo "       3. cũng trong bài nháp: dán một đoạn từ Word có tiêu đề, danh sách, bảng và liên kết. Lưu rồi tải lại trang: nội dung như lúc vừa dán (mới ở bản này)"
-    echo "       4. bằng tài khoản Chủ website: «Khối dùng chung» › thẻ «Vị trí đặt»: hiện hai nhóm «Danh sách & bài viết» và «Trang sản phẩm». Chỉ xem, không lưu: lưu là đổi trang khách đang xem (mới ở bản này)"
+    echo "       4. bằng tài khoản Chủ website, ở website mà gói có khối dùng chung: «Khối dùng chung» › thẻ «Vị trí đặt»: hiện hai nhóm «Danh sách & bài viết» và «Trang sản phẩm» (website chưa có khối nào thì hiện «Chưa có khối nào để đặt»: cũng là đúng). Chỉ xem, không lưu: lưu là đổi trang khách đang xem (mới ở bản này)"
     echo "       5. Cài đặt: có mục «Giao diện mặc định cho thành viên», mở ra thấy lựa chọn đang dùng như trước (đổi tên ở bản này)"
     echo "       6. Cài đặt, phần email: gửi một thư thử tới hộp thư của chính mình: màn hình trả lời trong vòng nửa phút và thư tới"
     echo "       7. trong bài nháp: chọn ảnh bằng liên kết của một ảnh có sẵn trên mạng, bấm «Tải xem trước»: ảnh hiện ra"
@@ -499,10 +506,11 @@ release_rollback() { # after the engine has put 69ad8f2c back
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
     note "Cơ sở dữ liệu không đổi. Bài đã lưu và đường dẫn đã đổi giữ nguyên."
     note "!! Thư xác minh địa chỉ email còn đang chờ gửi thì không tới nữa, nằm trong danh sách việc nền bị lỗi (VerifyEmailLinkNotification). Ai đang chờ thư đó thì đăng nhập lại để nhận thư khác."
+    note "!! Thư khác được gửi trong lúc lùi (mã đăng nhập, liên kết đặt lại mật khẩu, lời mời, báo có liên hệ mới) cũng có thể nằm trong danh sách việc nền bị lỗi. Ai chờ mã hay liên kết thì xin lại; nhắn AI xem danh sách đó để gửi lại thư báo liên hệ."
     note "!! Khối đã chọn ở «Khối dùng chung» › «Vị trí đặt» vẫn hiện trên website, nhưng không còn màn hình để đổi. Cần bỏ một khối thì nhắn AI."
     s=$(q "$REL_RUNS_SQL") || s='không đọc được'
-    note "Số website đang đổi đường dẫn dở lúc này (khác 0: việc đó tự chạy tiếp; vài phút sau vẫn còn thì mở màn đường dẫn trong Cài đặt của website đó): $s"
-    note "Từ lúc tệp đổi về tới lúc nạp lại vừa rồi, trang soạn bài, «Khối dùng chung», «Quên mật khẩu», trang đăng ký, dịch bằng AI và các nút gửi thử có thể đã báo lỗi: làm lại là được."
+    note "Số website có việc đổi đường dẫn đã bắt đầu mà chưa xong lúc này (khác 0: việc đó tự chạy tiếp; quá 15 phút không nhúc nhích thì mở màn đường dẫn trong Cài đặt của website đó): $s"
+    note "Từ lúc tệp đổi về tới lúc nạp lại vừa rồi, trang soạn bài, «Khối dùng chung», «Quên mật khẩu», trang đặt lại mật khẩu, trang nhận lời mời, trang «Không phải tôi», dịch bằng AI và các nút gửi thử có thể đã báo lỗi: làm lại là được."
     note "Ai đang mở sẵn trang quản trị thì lưu rồi tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút. Muốn lùi xa hơn 69ad8f2c thì đọc đầu tệp khai báo của bản đó trước (d3d69941-69ad8f2c.sh)."
     note "Lên lại: chạy dòng tmux với $forward."
