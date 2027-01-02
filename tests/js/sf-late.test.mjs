@@ -142,6 +142,21 @@ test('the address bar of a phone that hides does not take the header in and out'
     assert.ok(before);
 });
 
+test('at the end of a short page the header is there, also once the address bar of a phone is gone', async () => {
+    for (const bar of [56, 100]) {
+        for (const room of [2, bar - 10, bar, bar + 2, bar + 10, bar * 2, bar * 3]) {
+            const p = await page({ room });
+            p.to(0);
+            assert.ok(!p.shown(), `away at the top, ${bar} ${room}`);
+            p.keep(1000);
+            p.window.innerHeight = 1000 + bar;
+            p.window.dispatchEvent(new p.window.Event('resize'));
+            p.to(Math.max(0, room - bar));
+            assert.ok(p.has('on') && p.shown(), `there at the end, ${bar} ${room}`);
+        }
+    }
+});
+
 test('a page opened far down has its header at once, without a slide', async () => {
     const p = await page({ scrollY: 2000 });
     p.size(5000);
@@ -159,7 +174,9 @@ test('a section a link leads to lands below the header: the page knows its heigh
 
 test('it stands above the page on paper, shows for the keyboard and not for a click, and the plain header over a picture takes no room', () => {
     assert.match(css, /@media print \{\s*\.sf-late--on \{\s*position: static;\s*translate: none !important;/);
-    assert.match(css, /\.sf-late--on:is\(\.sf-late--in, :has\(:focus-visible\)/);
+    assert.match(css, /\.sf-late--on \{\s*position: fixed;[^}]*translate: 0 calc\(-100% - 4px\);/);
+    assert.match(css, /\.sf-late--on:is\(\.sf-late--in, :has\(:focus-visible\), :has\(> header > :is\(\.sf-drawer, \.sf-spanel\):not\(\[hidden\]\)\)\) \{\s*translate: none;/);
+    assert.match(css, /\.sf-late--on:not\(\.sf-late--in, :has\(:focus-visible\)\) ~ \.sf-ptoc \{\s*top: 0;/);
     assert.doesNotMatch(css, /\.sf-late[^{]*:focus-within/);
     assert.match(css, /\.sf-over:has\(> \.site-header\) \{[^}]*height: 0;/);
 });
