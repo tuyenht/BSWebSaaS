@@ -780,6 +780,17 @@ it('says the offer’s prompt ended without a passkey, and lets the member try a
     expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(1);
 });
 
+it('says an offered passkey was not kept when its answer is empty, and keeps none', function (): void {
+    [$user, $secret] = s2Member(true);
+    s2Stage($user);
+
+    Livewire::test(TwoFactorChallenge::class)->set('code', totpCode((string) $secret))->call('verify')->assertSet('phase', 'offer')
+        ->call('offerBegin')->call('offerCreated', '{}')
+        ->assertSet('phase', 'offer')->assertSet('offerError', 'refused')->assertSee(__('auth.step2_offer_refused'));
+
+    expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
+});
+
 it('says an offered passkey was not kept when the account got another password or its answer came too late', function (bool $late): void {
     [$user, $secret] = s2Member(true);
     s2Stage($user);

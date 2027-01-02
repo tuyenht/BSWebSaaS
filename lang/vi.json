@@ -11014,7 +11014,7 @@
     "admin.account.pk_wait_closed": "Trình duyệt đã đóng hộp thoại tạo khóa.",
     "admin.account.pk_err_cancel": "Bạn đã hủy, hoặc để quá lâu chưa xác nhận trên máy. Bấm «Thử lại» khi sẵn sàng.",
     "admin.account.pk_err_failed": "Trình duyệt không tạo được khóa trên máy này. Bấm «Thử lại», hoặc thêm khóa bằng trình duyệt hay máy khác.",
-    "admin.account.pk_err_refused": "Máy đã tạo khóa nhưng hệ thống chưa lưu được, có thể do đã quá thời gian chờ. Bấm «Thử lại» rồi nhập lại mật khẩu.",
+    "admin.account.pk_err_refused": "Máy đã tạo khóa nhưng hệ thống chưa lưu được, có thể do đã quá thời gian chờ. Bấm «Thử lại» rồi nhập lại mật khẩu. Vẫn không được thì thêm khóa bằng trình duyệt hay máy khác.",
     "admin.account.pk_err_exists": "Máy hoặc trình quản lý mật khẩu này đã có khóa cho địa chỉ này rồi, không cần thêm lần nữa. Muốn dùng máy khác thì bấm «Thử lại» rồi chọn máy đó.",
     "admin.account.pk_retry": "Thử lại",
     "admin.account.pk_waiting": "Đang chờ máy xác nhận…",

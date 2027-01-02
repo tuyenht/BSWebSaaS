@@ -124,7 +124,7 @@ export function errorKind(error) {
  */
 function madeJson(cred) {
     try {
-        return credentialJson(cred);
+        return credentialJson(cred) ?? '{}';
     } catch {
         return '{}';
     }

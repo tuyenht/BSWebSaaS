@@ -11014,7 +11014,7 @@
     "admin.account.pk_wait_closed": "浏览器已关闭创建通行密钥的对话框。",
     "admin.account.pk_err_cancel": "您已取消，或在设备上确认的时间过长。准备好后请按「重试」。",
     "admin.account.pk_err_failed": "浏览器未能在本设备上创建通行密钥。请按「重试」，或使用其他浏览器或设备添加。",
-    "admin.account.pk_err_refused": "设备已创建通行密钥，但系统未能保存，可能是等待时间过长。请按「重试」并重新输入密码。",
+    "admin.account.pk_err_refused": "设备已创建通行密钥，但系统未能保存，可能是等待时间过长。请按「重试」并重新输入密码。如仍不行，请使用其他浏览器或设备添加。",
     "admin.account.pk_err_exists": "此设备或密码管理器已有此地址的通行密钥，无需再次添加。如需使用其他设备，请按「重试」并选择该设备。",
     "admin.account.pk_retry": "重试",
     "admin.account.pk_waiting": "正在等待设备确认…",

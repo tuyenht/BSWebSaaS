@@ -267,6 +267,15 @@ it('goes back to the password when the prompt\'s options ran out, and an answer 
     expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
 });
 
+it('says a passkey was not kept when its answer is empty, and keeps none', function (): void {
+    $user = apkMember();
+
+    apkOnSite(fn () => apkPage($user)->call('openPasskeyAdd')->set('confirmPassword', 'old-password-123')->call('passkeyOptions')
+        ->call('passkeyCreated', '{}')->assertSet('pkError', 'refused')->assertSee(__('admin.account.pk_err_refused')));
+
+    expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
+});
+
 it('closes the browser\'s prompt when the dialog closes while it waits', function (): void {
     $user = apkMember();
 

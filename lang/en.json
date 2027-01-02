@@ -11014,7 +11014,7 @@
     "admin.account.pk_wait_closed": "The browser closed its passkey dialog.",
     "admin.account.pk_err_cancel": "You cancelled, or waited too long to confirm on the device. Press \"Try again\" when you are ready.",
     "admin.account.pk_err_failed": "The browser could not make a passkey on this device. Press \"Try again\", or add one from another browser or device.",
-    "admin.account.pk_err_refused": "Your device made the passkey, but we could not save it, perhaps because it took too long. Press \"Try again\" and enter your password again.",
+    "admin.account.pk_err_refused": "Your device made the passkey, but we could not save it, perhaps because it took too long. Press \"Try again\" and enter your password again. If that does not help, add one from another browser or device.",
     "admin.account.pk_err_exists": "This device or password manager already has a passkey for this address; there is no need to add it again. To use another device, press \"Try again\" and choose that device.",
     "admin.account.pk_retry": "Try again",
     "admin.account.pk_waiting": "Waiting for the device…",
