@@ -769,7 +769,7 @@ it('says the offer’s prompt ended without a passkey, and lets the member try a
         ->assertNoRedirect();
 
     // the browser's own failure is not the member's cancel
-    $page->call('offerBegin')->call('offerFailed', 'failed')
+    $page->call('offerBegin')->call('offerFailed', 'something-else')->assertSet('offerError', 'failed')
         ->assertSee(__('auth.step2_offer_failed'))
         ->assertDontSee(__('auth.step2_offer_error'))
         ->assertSeeHtml("\$dispatch('step2-offer-create')");

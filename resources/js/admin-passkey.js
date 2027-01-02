@@ -201,7 +201,7 @@ export function bsPasskey() {
             if (result.ok) {
                 this.$wire.passkeyCreated(result.response, result.discoverable);
             } else {
-                this.$wire.passkeyFailed(result.error === 'exists' ? 'exists' : 'cancel');
+                this.$wire.passkeyFailed(result.error);
             }
         },
         abort() {

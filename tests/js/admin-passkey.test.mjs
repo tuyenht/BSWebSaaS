@@ -164,7 +164,11 @@ test('the card hands the answer back, and drops the answer of a prompt it aborte
 
     const failing = part(browser({ create: async () => { throw err('SecurityError'); } }));
     await failing.p.create(OPTIONS);
-    assert.deepEqual(failing.sent, [['failed', 'cancel']]);
+    assert.deepEqual(failing.sent, [['failed', 'failed']]);
+
+    const closed = part(browser({ create: async () => { throw err('NotAllowedError'); } }));
+    await closed.p.create(OPTIONS);
+    assert.deepEqual(closed.sent, [['failed', 'cancel']]);
 
     let release;
     const slow = part(browser({ create: (arg) => new Promise((resolve, reject) => {
@@ -299,6 +303,12 @@ test('the offer makes the passkey from the options at hand, else goes on through
     failed.p.offer();
     await new Promise((r) => setTimeout(r, 0));
     assert.deepEqual(failed.sent, [['offerBegin'], ['offerFailed', 'cancel']]);
+
+    const unable = stepPart(browser({ create: async () => { throw err('SecurityError'); } }));
+    unable.p.init();
+    unable.p.offer();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(unable.sent, [['offerBegin'], ['offerFailed', 'failed']]);
 
     const spent = stepPart(browser(), { offerOptions: '' });
     spent.p.offer();
