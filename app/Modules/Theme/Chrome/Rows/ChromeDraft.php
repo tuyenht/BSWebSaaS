@@ -7,6 +7,7 @@ namespace App\Modules\Theme\Chrome\Rows;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Support\AppLinks;
+use App\Modules\Tenancy\Support\MainPhone;
 use App\Modules\Tenancy\Support\MorePhones;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 
@@ -32,6 +33,9 @@ final readonly class ChromeDraft
 
     /** The contact lines with words of their own in each language. */
     private const array CONTACT_TEXTS = ['phone_label', 'address_line', 'description'];
+
+    /** A save of any of these writes the main number too, as phone and hotline: a website that had one of the two has both from then on. */
+    private const array SAVED_WITH_NUMBER = ['phone' => true, 'email' => true, 'address_line' => true, 'description' => true];
 
     /**
      * @param  array<string, mixed>|null  $header  what RowsParser::header() made of it
@@ -130,14 +134,20 @@ final readonly class ChromeDraft
         return $this->footer === null && $line === null ? $stored : [...$footer, ...$line ?? []];
     }
 
-    /** `storefront.notice` as it would be. */
+    /** `storefront.notice` as it would be: the switch and a language's words stay as stored where they are not given. */
     public function noticeValue(mixed $stored): mixed
     {
         if ($this->notice === null) {
             return $stored;
         }
 
-        return RowsParser::notice([...$this->notice, 'texts' => [...Cast::arr(Cast::arr($stored)['texts'] ?? null), ...Cast::arr($this->notice['texts'] ?? null)]], $this->default)['value'];
+        $stored = Cast::arr($stored);
+
+        return RowsParser::notice([
+            ...$this->notice,
+            'on' => is_bool($this->notice['on'] ?? null) ? $this->notice['on'] : ($stored['on'] ?? null) === true,
+            'texts' => [...Cast::arr($stored['texts'] ?? null), ...Cast::arr($this->notice['texts'] ?? null)],
+        ], $this->default)['value'];
     }
 
     /**
@@ -153,6 +163,11 @@ final readonly class ChromeDraft
             return $brand;
         }
         $changed = array_intersect_key($this->contact, ['phone' => true, 'email' => true]);
+        if (array_intersect_key($this->contact, self::SAVED_WITH_NUMBER) !== []) {
+            $shown = static fn (string $field): string => trim(Cast::string($brand[$field] ?? null));
+            $changed['phone'] ??= $shown('phone') !== '' ? $shown('phone') : $shown('hotline');
+            $changed['hotline'] = MainPhone::hotline($shown('phone'), $shown('hotline'), Cast::string($changed['phone'])) ?? '';
+        }
         foreach (self::CONTACT_TEXTS as $field) {
             $words = Cast::arr($this->contact[$field] ?? null);
             $shared = $locale !== $this->default && ($brand[$field] ?? null) === ($inDefault[$field] ?? null);
@@ -199,7 +214,8 @@ final readonly class ChromeDraft
             foreach (array_slice(Cast::arr($raw[$field] ?? null), 0, RowOptions::LANGUAGES, true) as $locale => $text) {
                 if (is_string($text) && preg_match(RowOptions::LOCALE_PATTERN, (string) $locale) === 1) {
                     // no control character, and none that turns the direction of the words after it
-                    $texts[$locale] = trim((string) preg_replace('/(?!\n)\p{Cc}|[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', mb_substr($text, 0, self::MAX_CONTACT_TEXT)));
+                    $text = trim((string) preg_replace('/(?!\n)\p{Cc}|[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', PlainText::breaks(mb_substr($text, 0, self::MAX_CONTACT_TEXT))));
+                    $texts[$locale] = PlainText::hasVisible($text) ? $text : '';
                 }
             }
             if ($texts !== []) {

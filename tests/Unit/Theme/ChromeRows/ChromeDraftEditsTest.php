@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Theme\Chrome\Rows\ChromeDraft;
 use App\Modules\Theme\Chrome\Rows\ChromeDraftEdits;
+use App\Modules\Theme\Chrome\Rows\ChromeRows;
 use App\Modules\Theme\Chrome\Rows\RowOptions;
 use App\Modules\Theme\Chrome\Rows\RowsCheck;
 use App\Modules\Theme\Chrome\Rows\RowsProblem;
@@ -97,6 +98,39 @@ it('moves an item to its place in another row, in its own cell and into the phon
         ->and($draft->toArray())->toBe($before);
 });
 
+it('shows an item on the screens of the row it is moved into, never on none', function (): void {
+    $button = static fn (string $dev): array => [...cdeButton('b'), 'dev' => $dev];
+    $dev = static fn (ChromeDraft|RowsProblem $done): string => preg_match('/"id":"b"[^}]*?"dev":"(\w+)"/', (string) json_encode($done->header), $m) === 1 ? $m[1] : 'all';
+    // r0 has the logo, so phones have the phone row in its place; r1 is on every screen
+    $draft = static fn (string $screens): ChromeDraft => cdeHeader([[[['id' => 'logo', 't' => 'logo']], [], []], [[$button($screens)], [], []]]);
+
+    expect($dev($draft('desk')))->toBe('desk')
+        ->and($dev(ChromeDraftEdits::move($draft('desk'), 'header', 'b', 'phone', 2)))->toBe('all')
+        ->and($dev(ChromeDraftEdits::move($draft('phone'), 'header', 'b', 'r0', 2)))->toBe('all')
+        // where a screen of its own shows it, it keeps its choice
+        ->and($dev(ChromeDraftEdits::move($draft('desk'), 'header', 'b', 'r0', 2)))->toBe('desk')
+        ->and($dev(ChromeDraftEdits::move($draft('phone'), 'header', 'b', 'phone', 2)))->toBe('phone')
+        ->and($dev(ChromeDraftEdits::move($draft('phone'), 'header', 'b', 'r1', 2)))->toBe('phone')
+        ->and($dev(ChromeDraftEdits::add(cdeHeader([]), 'header', 'phone', 2, array_diff_key($button('desk'), ['id' => true]))))->toBe('all');
+});
+
+it('keeps an item of the website’s own on a screen when a template gives it a place', function (): void {
+    $site = new SiteFacts(languages: ['vi'], default: 'vi', menus: ['g1'], contactPage: '01HZZZZZZZZZZZZZZZZZZZZZZZ');
+    // no template has a row for phones but the phone row, and their top rows are for computers
+    $own = cdeHeader([[[['id' => 'hours', 't' => 'hours', 'dev' => 'phone'], ['id' => 'mail', 't' => 'email', 'dev' => 'phone'], ['id' => 'where', 't' => 'address', 'dev' => 'phone']], [], []]]);
+    foreach (array_keys(RowTemplates::headers()) as $key) {
+        ['draft' => $draft] = ChromeDraftEdits::template($own, 'header', (string) $key, $site);
+        $drawn = ChromeRows::header($draft->header, 'vi', 'vi');
+        $lost = [];
+        foreach ([...$drawn->rows, $drawn->phoneRow] as $row) {
+            foreach (array_merge(...$row->cells) as $item) {
+                RowOptions::meet($row->dev, $item->dev) || $lost[] = "{$key}: {$item->id}";
+            }
+        }
+        expect($lost)->toBe([]);
+    }
+});
+
 it('shows a button on phones with the words it has on computers, and hands them over when the first one goes', function (): void {
     $draft = cdeHeader([[[cdeButton('b1')], [], [cdeButton('b2', 'Gọi ngay'), ['id' => 'cats', 't' => 'cats']]]]);
     $both = ChromeDraftEdits::toPhone($draft, 'b1');
@@ -126,6 +160,20 @@ it('changes how a row looks: one row stays at the top, only the last lies over t
         ->and(cdeSeen(ChromeDraftEdits::rowOptions($draft, 'header', 'r0', ['cells' => []])))->toBe('unknown_field')
         ->and(ChromeDraftEdits::rowOptions($draft, 'header', 'phone', ['bg' => 'dark'])->header['phone_row']['bg'])->toBe('dark')
         ->and(cdeSeen(ChromeDraftEdits::rowOptions($draft, 'header', 'phone', ['sticky' => true])))->toBe('unknown_field');
+});
+
+it('says so when a row for phones alone is asked to stay at the top, and leaves the one that does', function (): void {
+    $draft = ChromeDraftEdits::rowOptions(cdeHeader([[[], [], []], [[], [], []], [[['id' => 'logo', 't' => 'logo']], [], []]]), 'header', 'r0', ['sticky' => true]);
+    $phones = ChromeDraftEdits::rowOptions($draft, 'header', 'r1', ['dev' => 'phone']);
+
+    expect(cdeSeen(ChromeDraftEdits::rowOptions($phones, 'header', 'r1', ['sticky' => true])))->toBe('misplaced')
+        ->and(ChromeDraftEdits::rowOptions($phones, 'header', 'r1', ['sticky' => true])->path)->toBe('rows.1.sticky')
+        ->and($phones->header['rows'][0]['sticky'])->toBeTrue()
+        ->and(cdeSeen(ChromeDraftEdits::addRow(cdeHeader([]), 'header', ['sticky' => true, 'dev' => 'phone'])))->toBe('misplaced')
+        // on every screen again it can, and a row with the logo is never for phones alone
+        ->and(ChromeDraftEdits::rowOptions($phones, 'header', 'r1', ['sticky' => true, 'dev' => 'all'])->header['rows'][1]['sticky'])->toBeTrue()
+        ->and(ChromeDraftEdits::rowOptions($draft, 'header', 'r2', ['sticky' => true, 'dev' => 'phone'])->header['rows'][2]['sticky'])->toBeTrue()
+        ->and(ChromeDraftEdits::rowOptions($draft, 'header', 'r0', ['sticky' => false])->header['rows'][0])->not->toHaveKey('sticky');
 });
 
 it('sets the number of columns and loses nothing of those taken away', function (): void {

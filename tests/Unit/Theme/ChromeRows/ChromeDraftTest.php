@@ -47,6 +47,13 @@ it('lies over the stored values, each part alone, and is nothing where nothing w
         ->and(ChromeDraft::of(['notice' => ['on' => true, 'texts' => ['vi' => 'Mới', 'en' => '']]], 'vi')->noticeValue(['on' => false, 'texts' => ['vi' => 'Cũ', 'en' => 'Old', 'ko' => '옛']])['texts'])->toEqual(['vi' => 'Mới', 'ko' => '옛']);
 });
 
+it('leaves the notice switched as it is stored where the draft does not say', function (bool $stored, mixed $given, bool $on): void {
+    $draft = ChromeDraft::of(['notice' => ['texts' => ['vi' => 'Mới'], ...($given === null ? [] : ['on' => $given])]], 'vi');
+
+    expect($draft->noticeValue(['on' => $stored, 'texts' => ['vi' => 'Cũ']]))->toBe(['on' => $on, 'texts' => ['vi' => 'Mới']])
+        ->and($draft->noticeValue(null)['on'])->toBe($given === true);
+})->with([[true, null, true], [false, null, false], [true, false, false], [false, true, true], [true, 'x', true]]);
+
 it('shows the changed contact lines, in a language without words of its own those of the default one', function (): void {
     $draft = ChromeDraft::of(['contact' => [
         'phone' => '0900 111 222', 'email' => '', 'address_line' => ['vi' => "Số 2\u{202E}"], 'description' => ['en' => 'New'],
@@ -55,7 +62,7 @@ it('shows the changed contact lines, in a language without words of its own thos
     $vi = ['name' => 'A', 'phone' => '1', 'email' => 'a@b.vn', 'address_line' => 'Số 1', 'province' => 'Huế', 'address' => 'Số 1, Huế', 'description' => 'Cũ', 'apps' => ['app_store' => 'https://apps.apple.com/a']];
 
     expect($draft->identity($vi, 'vi'))->toEqual([
-        'name' => 'A', 'phone' => '0900 111 222', 'address_line' => 'Số 2', 'province' => 'Huế', 'address' => 'Số 2, Huế', 'description' => 'Cũ',
+        'name' => 'A', 'phone' => '0900 111 222', 'hotline' => '0900 111 222', 'address_line' => 'Số 2', 'province' => 'Huế', 'address' => 'Số 2, Huế', 'description' => 'Cũ',
         'more_phones' => [['key' => 'kd', 'number' => '0900 333 444', 'label' => 'Kinh doanh']],
     ])
         ->and($draft->identity($vi, 'en', $vi))->toMatchArray(['address' => 'Số 2, Huế', 'description' => 'New'])

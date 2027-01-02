@@ -52,7 +52,7 @@ final readonly class RowsView
      * @param  array<array-key, mixed>  $menus  the footer menu's groups of links
      * @param  list<array<string, mixed>>  $languages  StorefrontChrome::languages()
      * @param  string|null  $issuer  who issued the licence, for a profile that does not say
-     * @param  bool  $marked  each row, cell and item names its place (RowMark): the admin's preview of a draft, never a visitor's page
+     * @param  bool  $marked  each row, cell and item names its place (RowMark): the admin's preview of a draft, never a visitor's page; nothing of it is kept in the cache
      */
     public function __construct(
         private RowsData $data,
@@ -394,7 +394,7 @@ final readonly class RowsView
         foreach (['app_store' => 'App Store', 'google_play' => 'Google Play'] as $store => $name) {
             $href = self::text($links[$store] ?? null);
             if ($href !== null) {
-                $apps[] = ['name' => $name, 'href' => $href, 'qr' => $this->codes[$href] ??= AppQr::svg($href)];
+                $apps[] = ['name' => $name, 'href' => $href, 'qr' => $this->codes[$href] ??= AppQr::svg($href, keep: ! $this->marked)];
             }
         }
 

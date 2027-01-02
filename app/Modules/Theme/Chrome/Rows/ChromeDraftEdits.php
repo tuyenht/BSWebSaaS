@@ -39,9 +39,10 @@ final class ChromeDraftEdits
         }
         $rows = self::rows($value);
         $cells = array_fill(0, $part === 'header' ? RowOptions::HEADER_CELLS : max(1, min($columns, RowOptions::FOOTER_COLUMNS + 1)), []);
-        array_splice($rows, max(0, min($at ?? count($rows), count($rows))), 0, [[...self::options($options), 'id' => self::freeId($value, 'r'), 'cells' => $cells]]);
+        $at = max(0, min($at ?? count($rows), count($rows)));
+        array_splice($rows, $at, 0, [[...self::options($options), 'id' => self::freeId($value, 'r'), 'cells' => $cells]]);
 
-        return self::settled($draft, $part, [...$value, 'rows' => $rows]);
+        return self::sticking(self::settled($draft, $part, [...$value, 'rows' => $rows]), $part, $at, $options);
     }
 
     /** @param  'header'|'footer'  $part */
@@ -107,7 +108,20 @@ final class ChromeDraftEdits
         }
         $rows[$at] = [...$rows[$at], ...$options];
 
-        return self::settled($draft, $part, [...$value, 'rows' => $rows]);
+        return self::sticking(self::settled($draft, $part, [...$value, 'rows' => $rows]), $part, $at, $options);
+    }
+
+    /**
+     * Refuses to keep a row at the top that cannot stay there (one for phones alone): the parser leaves the choice
+     * out without a word, and the row that had it would have lost it for nothing.
+     *
+     * @param  array<string, mixed>  $options  those that were asked for
+     */
+    private static function sticking(ChromeDraft|RowsProblem $done, string $part, int $at, array $options): ChromeDraft|RowsProblem
+    {
+        $asked = ($options['sticky'] ?? false) === true && $done instanceof ChromeDraft;
+
+        return $asked && (self::rows(Cast::arr($done->{$part}))[$at]['sticky'] ?? false) !== true ? new RowsProblem(RowsFault::Misplaced, "rows.{$at}.sticky") : $done;
     }
 
     /** The number of columns of a footer row. What stood in the columns taken away goes to the last one left. */
@@ -142,7 +156,8 @@ final class ChromeDraftEdits
     }
 
     /**
-     * An item to another cell, or to another place in its own: `$at` counts the items without it.
+     * An item to another cell, or to another place in its own: `$at` counts the items without it. One kept for
+     * screens the row is not on is shown on all of the row's.
      *
      * @param  'header'|'footer'  $part
      */
@@ -245,8 +260,8 @@ final class ChromeDraftEdits
         $gives = array_key_first($same) ?? array_key_first($alike);
         if ($gives !== null) {
             // whatever shared the words of the template's item now shows those of the website's own
-            $done = self::settled($draft, $part, self::eachCell($value, static fn (array $cell): array => array_map(static fn (array $one): array => match (true) {
-                $one['id'] === $gives => $item,
+            $done = self::settled($draft, $part, self::eachCell($value, static fn (array $cell, string $row): array => array_map(static fn (array $one): array => match (true) {
+                $one['id'] === $gives => self::seen($value, $part, $row, $item),
                 ($one['ref'] ?? null) === $gives => [...$one, 'ref' => $item['id']],
                 default => $one,
             }, $cell)));
@@ -281,6 +296,7 @@ final class ChromeDraftEdits
         if ($type !== null && ! in_array($item['sty'] ?? null, $type->styles($place), true)) {
             unset($item['sty']);   // a look this place does not have
         }
+        $item = self::seen($value, $part, $row, $item);
         $found = false;
         $next = self::eachCell($value, static function (array $items, string $in, int $number) use ($row, $cell, $item, $at, &$found): array {
             if ($in === $row && $number === $cell) {
@@ -292,6 +308,29 @@ final class ChromeDraftEdits
         });
 
         return $found ? self::settled($draft, $part, $next) : new RowsProblem(RowsFault::Gone, "{$part}.{$row}.{$cell}");
+    }
+
+    /**
+     * The item as it goes into this row: without its choice of screens when no screen would show it there.
+     *
+     * @param  'header'|'footer'  $part
+     * @param  array<array-key, mixed>  $value
+     * @param  array<array-key, mixed>  $item
+     * @return array<array-key, mixed>
+     */
+    private static function seen(array $value, string $part, string $row, array $item): array
+    {
+        // the phone menu shows whatever is in it
+        $screens = self::place($value, $part, $row) === RowPlace::PhoneRow ? 'phone' : RowOptions::SCREENS[0];
+        foreach (self::rows($value) as $one) {
+            if (($one['id'] ?? null) === $row) {
+                // the phone row stands in for a header row with the logo or the menu, the one brought in now too
+                $main = $part === 'header' && array_intersect([ItemType::Logo->value, ItemType::Nav->value], Cast::strings(array_column([...array_merge(...self::cells($one)), $item], 't'))) !== [];
+                $screens = $main ? 'desk' : Cast::string($one['dev'] ?? null, RowOptions::SCREENS[0]);
+            }
+        }
+
+        return RowOptions::meet($screens, Cast::string($item['dev'] ?? null, RowOptions::SCREENS[0])) ? $item : array_diff_key($item, ['dev' => true]);
     }
 
     /**

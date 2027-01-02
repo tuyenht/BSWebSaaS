@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Http\Controllers\ChromePreviewController;
+use App\Modules\Admin\Support\Settings\ContactDetails;
+use App\Modules\Admin\Support\Settings\SetContactDetails;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
@@ -12,14 +14,19 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
+use App\Modules\Tenancy\Models\SiteProfileTranslation;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\Rows\ChromeDraft;
 use App\Modules\Theme\Chrome\StorefrontCsp;
+use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Foundation\Vite;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\HtmlString;
@@ -174,6 +181,13 @@ it('draws what is not saved over a website that has saved none of it, and change
     seedHomepage(1);
     cpvProfile(1, 'Xưởng Mẫu', '0901 234 567');
     $admin = cpvUser();
+    $kept = [];
+    Event::listen(KeyWritten::class, static function (KeyWritten $event) use (&$kept): void {
+        $kept[] = $event->key;
+    });
+    // the limiter counts every preview: what this empty one leaves in the cache is all a draft may leave
+    cpvPost($admin, [])->assertOk();
+    $counted = array_values(array_unique($kept));
     $count = static function (): array {
         $db = DB::connection('pgsql_admin');
         $out = [];
@@ -187,17 +201,75 @@ it('draws what is not saved over a website that has saved none of it, and change
     };
     $visitor = (string) test()->get('http://a.test/')->assertOk()->getContent();
     $before = $count();
+    $kept = [];
 
     $drawn = cpvChrome(cpvPost($admin, [
-        'header' => cpvHeader(), 'footer' => cpvFooter([['id' => 'd', 't' => 'email']]), 'last_line' => ['copyright' => ['holder' => 'Công ty Nháp']],
-        'notice' => ['on' => true, 'texts' => ['vi' => 'Chưa lưu']], 'contact' => ['phone' => '0999 888 777'],
+        'header' => cpvHeader([['id' => 'get', 't' => 'app']]), 'footer' => cpvFooter([['id' => 'd', 't' => 'email'], ['id' => 'app', 't' => 'app']]), 'last_line' => ['copyright' => ['holder' => 'Công ty Nháp']],
+        'notice' => ['on' => true, 'texts' => ['vi' => 'Chưa lưu']],
+        'contact' => ['phone' => '0999 888 777', 'app_store' => 'https://apps.apple.com/vn/app/nhap/id1', 'google_play' => 'https://play.google.com/store/apps/details?id=vn.nhap'],
     ], ['cover' => '1']));
 
     expect($drawn)->toContain('Chưa lưu')->toContain('Công ty Nháp')->toContain('tel:0999888777')->not->toContain('0901')
-        ->and($count())->toBe($before);
+        ->and(mb_substr_count($drawn, '<svg class="sf-rw__qr"'))->toBe(4)
+        ->and($count())->toBe($before)
+        ->and($counted)->not->toBe([])
+        ->and(array_values(array_diff($kept, $counted)))->toBe([]);
     cpvFresh();
     expect((string) test()->get('http://a.test/')->assertOk()->getContent())->toBe($visitor);
 });
+
+it('shows the contact lines of a draft as the pages have them once it is saved', function (array $profile, array $contact): void {
+    $admin = cpvUser();
+    cpvIn(1, function () use ($profile): void {
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['enabled' => true, 'is_public' => true, 'is_default' => false]);
+        $row = SiteProfile::query()->updateOrCreate([], ['brand_name' => 'Xưởng Mẫu', 'phone' => null, 'hotline' => null, 'email' => 'cu@mau.test', ...$profile]);
+        SiteProfileTranslation::query()->updateOrCreate(['site_profile_id' => $row->id, 'locale' => 'vi'], ['address_line' => 'Số 1', 'short_description' => 'Cũ', 'phone_label' => 'Tổng đài']);
+        SiteProfileTranslation::query()->updateOrCreate(['site_profile_id' => $row->id, 'locale' => 'en'], ['address_line' => 'No. 1']);
+    });
+    // each language in a request of its own
+    $shown = static function (string $locale): array {
+        cpvFresh();
+
+        return cpvIn(1, fn (): array => (array) app(SiteIdentity::class)->for($locale));
+    };
+    $lines = static function (array $identity): array {
+        $identity = array_intersect_key($identity, array_flip(['phone', 'hotline', 'phone_label', 'more_phones', 'email', 'address_line', 'address', 'description', 'apps']));
+        ksort($identity);
+
+        return $identity;
+    };
+    $draft = ChromeDraft::of(['contact' => $contact], 'vi');
+    $vi = $shown('vi');
+    $drafted = ['vi' => $lines((array) $draft->identity($vi, 'vi')), 'en' => $lines((array) $draft->identity($shown('en'), 'en', $vi))];
+
+    $this->actingAs($admin);
+    cpvIn(1, fn () => app(SetContactDetails::class)->handle($contact, ContactDetails::fingerprint(app(ContactDetails::class)->read())));
+
+    expect($drafted)->toEqual(['vi' => $lines($shown('vi')), 'en' => $lines($shown('en'))]);
+})->with([
+    'one number kept twice' => [['phone' => '0901 111 111', 'hotline' => '0901 111 111'], ['phone' => '0909 999 999']],
+    'a hotline alone' => [['hotline' => '0901 111 111'], ['phone' => '0909 999 999']],
+    'a phone alone' => [['phone' => '0901 111 111'], ['phone' => '0909 999 999']],
+    'no number' => [[], ['phone' => '0909 999 999']],
+    'a hotline of its own' => [['phone' => '0901 111 111', 'hotline' => '1900 1234'], ['phone' => '0909 999 999']],
+    'the same number, written in another way' => [['phone' => '0901 111 111', 'hotline' => '0901.111.111'], ['phone' => '+84 901 111 111']],
+    'the number emptied' => [['phone' => '0901 111 111', 'hotline' => '0901 111 111'], ['phone' => '']],
+    'the number emptied beside a hotline of its own' => [['phone' => '0901 111 111', 'hotline' => '1900 1234'], ['phone' => '']],
+    'an email beside a hotline alone' => [['hotline' => '0901 111 111'], ['email' => 'moi@mau.test']],
+    'an app beside a hotline alone' => [['hotline' => '0901 111 111'], ['google_play' => 'https://play.google.com/store/apps/details?id=vn.mau']],
+    'every other line' => [['phone' => '0901 111 111', 'hotline' => '0901 111 111'], [
+        'email' => 'moi@mau.test', 'phone_label' => ['vi' => 'Bán hàng'], 'address_line' => ['vi' => 'Số 2'], 'description' => ['vi' => "Dòng một\r\nBa\tbốn", 'en' => 'New'],
+        'more_phones' => [['key' => 'kd', 'number' => '0902 222 222', 'label' => ['vi' => 'Kinh doanh']]], 'app_store' => 'https://apps.apple.com/vn/app/mau/id1',
+    ]],
+    'the other lines emptied' => [['phone' => '0901 111 111'], ['email' => '', 'phone_label' => ['vi' => ''], 'address_line' => ['en' => ''], 'description' => ['vi' => "\u{200B}"]]],
+]);
+
+it('prints the number of a draft in place of the one the website has as its phone and its hotline', function (array $numbers): void {
+    cpvIn(1, fn () => SiteProfile::query()->updateOrCreate([], ['brand_name' => 'Xưởng Mẫu', ...$numbers]));
+
+    expect(cpvChrome(cpvPost(cpvUser(), ['header' => cpvHeader(), 'contact' => ['phone' => '0909 999 999']])))
+        ->toContain('tel:0909999999')->not->toContain('0901');
+})->with(['both' => [['phone' => '0901 111 111', 'hotline' => '0901 111 111']], 'the hotline alone' => [['phone' => null, 'hotline' => '0901 111 111']]]);
 
 it('lies over the picture only in a preview that asks for one', function (): void {
     $header = cpvHeader();
@@ -271,6 +343,19 @@ it('lets a super admin in through a support session, as a member who may change 
     cpvPost(null, ['header' => cpvHeader()], headers: $agent)->assertStatus($code);
 })->with([['super_admin', ['settings.manage'], 200], ['support', ['settings.manage'], 403], ['super_admin', ['entries.view'], 403]]);
 
+it('ends a support session that is over with the frame’s own page, which cannot follow a redirect', function (): void {
+    Notification::fake();
+    Mail::fake();
+    $staff = cpvUser(sites: []);
+    $agent = ['User-Agent' => 'Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0'];
+    $token = app(SupportSignIn::class)->issue($staff, Site::query()->findOrFail(1), cpvUser(super: false), 'Khách nhờ', 15, $agent['User-Agent']);
+    test()->get('http://a.test/admin/support/enter?token='.$token, $agent)->assertStatus(303);
+    $this->travel(16)->minutes();
+
+    cpvRefused(cpvPost(null, ['header' => cpvHeader()], headers: $agent), 403);
+    $this->assertGuest();
+});
+
 it('refuses what is too long before reading it, what is no draft, a malformed nonce and a language the website does not have on', function (): void {
     $admin = cpvUser();
     $good = ['header' => cpvHeader()];
@@ -300,9 +385,17 @@ it('answers 429 past the most previews a minute, each member counted apart', fun
 
 it('draws a footer full of blocks and links for as many queries as one of each', function (): void {
     cpvProfile(1, 'Xưởng Mẫu', '0901 234 567');
+    foreach (range(1, 6) as $i) {
+        seedHomepage(1, "Trang {$i}", "/trang-{$i}");
+    }
     [$blocks, $pages] = cpvIn(1, fn (): array => [
-        array_map(fn (int $i): string => ContentBlock::query()->create(['key' => "khoi{$i}", 'name' => "khoi{$i}", 'status' => 'published'])->refresh()->ulid, range(1, 3)),
-        array_map(fn (int $i): string => Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()])->refresh()->ulid, range(1, 6)),
+        array_map(function (int $i): string {
+            $block = ContentBlock::query()->create(['key' => "khoi{$i}", 'name' => "khoi{$i}", 'region' => 'inline', 'status' => 'published'])->refresh();
+            ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => [['type' => 'cta', 'props' => ['heading' => "Khối số {$i}"]]]]]);
+
+            return $block->ulid;
+        }, range(1, 3)),
+        Entry::query()->orderBy('id')->pluck('ulid')->all(),
     ]);
     $draft = static fn (int $b, int $p): array => ['header' => cpvHeader(), 'footer' => cpvFooter(
         array_map(static fn (int $i): array => ['id' => "b{$i}", 't' => 'block', 'pick' => $blocks[$i]], range(0, $b - 1)),
@@ -311,7 +404,14 @@ it('draws a footer full of blocks and links for as many queries as one of each',
     $admin = cpvUser();
     cpvPost($admin, $draft(1, 1))->assertOk();
     $one = countQueries(fn () => cpvPost($admin, $draft(1, 1))->assertOk());
-    $many = countQueries(fn () => cpvPost($admin, $draft(3, 6))->assertOk());
+    $drawn = null;
+    $many = countQueries(function () use (&$drawn, $admin, $draft): void {
+        $drawn = cpvPost($admin, $draft(3, 6))->assertOk();
+    });
+
+    // counted with every block and every page found: one that is not there costs nothing
+    expect(cpvChrome($drawn))->toContain('Khối số 1')->toContain('Khối số 2')->toContain('Khối số 3')
+        ->toContain('/trang-1"')->toContain('/trang-2"')->toContain('/trang-3"')->toContain('/trang-4"')->toContain('/trang-5"')->toContain('/trang-6"');
 
     expect($many)->toBe($one, "{$many} queries")->and($one)->toBeGreaterThan(5)->toBeLessThanOrEqual(10);
 });
