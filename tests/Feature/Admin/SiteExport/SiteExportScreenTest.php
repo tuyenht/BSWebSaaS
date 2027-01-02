@@ -492,6 +492,17 @@ it('locks the format where only an archive is made, says why, and words the note
         ->set('scope', 'content')->assertSet('format', 'archive'));
 });
 
+it('advises another scope only to who has one', function (): void {
+    expect(dxsScreen(dxsMember(1, ['settings.manage', 'media.view']))['html'])
+        ->toContain(__('site_export.screen.format_media_only'))->not->toContain('Chọn phạm vi khác');
+});
+
+it('says of a first file without pictures that it holds the content', function (): void {
+    dxsExport('ready', ['scope' => 'site', 'files' => [['bytes' => 2048, 'pictures' => 0], ['bytes' => 2048, 'pictures' => 4]]]);
+
+    expect(dxsScreen(dxsMember(1, DXS_ALL))['what'])->toBe(['Nội dung · '.Bytes::size(2048, 'vi'), 'Ảnh · '.Bytes::size(2048, 'vi')]);
+});
+
 it('starts the export with the chosen scope', function (string $scope): void {
     $user = dxsMember(1, DXS_ALL);
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(DataExport::class)->set('scope', $scope)->call('createExport')

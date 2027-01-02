@@ -27,7 +27,7 @@
         // the scope of an export this member is not offered is still the one shown
         $choices = in_array($scope, $scopes, true) ? $scopes : [$scope, ...$scopes];
         $hint = match ($scope) {
-            'media' => __('site_export.screen.format_media_hint'),
+            'media' => __('site_export.screen.'.(count($scopes) > 1 ? 'format_media_hint' : 'format_media_only')),
             'site' => __('site_export.screen.format_site_hint'),
             default => null,
         };

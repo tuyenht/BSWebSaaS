@@ -183,7 +183,11 @@ final class DataExport extends Component
     {
         $files = $export->files ?? [];
         $total = self::number(count($files));
-        $first = $export->scope === SiteExport::SITE ? 'holds_site' : 'holds_library';
+        $first = match (true) {
+            $export->scope !== SiteExport::SITE => 'holds_library',
+            ($files[0]['pictures'] ?? 0) === 0 => 'holds_content',
+            default => 'holds_site',
+        };
         $list = [];
         foreach ($files as $at => $file) {
             $numbers = ['n' => self::number($at + 1), 'total' => $total];
