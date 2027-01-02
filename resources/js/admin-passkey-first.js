@@ -149,6 +149,9 @@ export function bsPasskeyFirst(lifetime) {
                     turn = this.begin();
                     await this.verify(answer.response, turn);
                 } else if (Date.now() - since > 1000) {
+                    if (answer.error === 'failed') {
+                        this.pk.msg = 'cancel'; // they picked a passkey and it came to nothing: said like the button's
+                    }
                     this.offer(); // closed by the person; one the browser refuses at once waits for the next focus
                 }
             } catch {

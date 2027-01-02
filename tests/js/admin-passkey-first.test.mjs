@@ -318,6 +318,27 @@ test('does not ask again by itself when the browser refuses the offer at once', 
     assert.equal(gets.length, 2);
 });
 
+test('says so when the passkey picked came to an answer nobody can write down, in the field and at the button', async (t) => {
+    const broken = { toJSON: () => undefined };
+    const el = card();
+    el.init();
+    await wait();
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now + 5_000);
+    gets[0].answer(broken);
+    await wait();
+    assert.equal(el.pk.msg, 'cancel');
+    assert.deepEqual([gets.length, gets[1].kind], [2, 'conditional']);
+
+    el.start();
+    await wait();
+    assert.equal(el.pk.msg, '');
+    gets.at(-1).answer(broken);
+    await wait();
+    assert.deepEqual([el.pk.msg, el.pk.busy], ['cancel', false]);
+    assert.ok(!names().some((name) => name.startsWith('verify')));
+});
+
 test('hands the bot check\'s answer over with the passkey, waiting for it', async () => {
     const input = { value: '' };
     box = { querySelector: () => input };
