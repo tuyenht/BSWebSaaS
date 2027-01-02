@@ -5,6 +5,7 @@ namespace App\Modules\Admin\Livewire\Platform\Sites;
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Sites\SitePermissions;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\ResumeIdleSite;
 use App\Modules\Billing\Actions\SuspendSite;
 use App\Modules\Billing\Support\ResumeOutcome;
@@ -34,7 +35,8 @@ use Throwable;
  *    keep it paused. Alone it has its own dialog (ReopenDialog), which says why beforehand. A suspended one whose
  *    plan ended meanwhile is held to the same rules (SuspendSite), and is paused when they refuse it. The dialog
  *    says so beforehand when one of its websites is such a one ($byTrial).
- *  - Those that failed stay in the dialog with the reason, for another try. At the end the message offers
+ *  - Those that failed stay in the dialog with the reason, for another try; the alert says what became of the
+ *    others. At the end, or once the dialog is closed after such a try (dismissed()), the message offers
  *    «Hoàn tác»: exactly the changes made here, each only while nothing changed the website since. None is
  *    offered once a trial was opened, which may have used the trial up.
  *  - However it ends, the page is told (ReopenDialog::CHANGED) and reads its websites again.
@@ -82,9 +84,9 @@ class StatusDialog extends Component
     #[Locked]
     public int $changed = 0;
 
-    /** How many websites the trial's rules did not let open. */
+    /** @var list<string> the names of the websites the trial's rules did not let open: each is paused now */
     #[Locked]
-    public int $kept = 0;
+    public array $kept = [];
 
     /** Why the trial's rules did not let the last suspended one open: 'refused', or 'unchecked' when that cannot be told now. */
     #[Locked]
@@ -177,7 +179,7 @@ class StatusDialog extends Component
             return;
         }
 
-        $made = count($this->done) + $this->trials;
+        $ended = $this->ended();
         $failed = [];
         foreach ($this->sites as $site) {
             try {
@@ -197,9 +199,24 @@ class StatusDialog extends Component
         $this->failure = 'failed';
         // the button that was pressed lost the focus while it worked: what went wrong takes it
         $this->js("document.getElementById('wn-status-fail')?.focus()");
-        if (count($this->done) + $this->trials > $made) {
+        if ($this->ended() > $ended) {
             $this->dispatch(ReopenDialog::CHANGED);
         }
+    }
+
+    /**
+     * The browser closed the dialog. After a try that failed for some websites only, the message says what became of
+     * all of them and offers «Hoàn tác» for those changed; otherwise nothing changed and there is nothing to say.
+     */
+    public function dismissed(): void
+    {
+        $this->staff();
+        if ($this->failure === '' || $this->ended() === 0) {
+            $this->skipRender();
+
+            return;
+        }
+        $this->finish(null, count($this->sites));
     }
 
     /** «Hoàn tác» of the message shown: each website it changed goes back, unless it changed since. */
@@ -273,7 +290,7 @@ class StatusDialog extends Component
             return;
         }
         if ($site['status'] === 'paused') {
-            $this->openTrial($site['ulid'], $id, $staff);
+            $this->openTrial($site, $id, $staff);
 
             return;
         }
@@ -285,7 +302,7 @@ class StatusDialog extends Component
         } elseif ($record === ResumeOutcome::Opened) {
             $this->trials++;
         } elseif ($record instanceof ResumeOutcome) {
-            $this->kept++;
+            $this->kept[] = $site['name'];
             $this->blocked = $record === ResumeOutcome::Unchecked ? 'unchecked' : 'refused';
             if ($record === ResumeOutcome::Unchecked) {
                 Log::warning('A suspended website was paused, not opened: its trial claim cannot be checked without the claim key', ['site_id' => $id]);
@@ -295,19 +312,25 @@ class StatusDialog extends Component
         }
     }
 
-    /** Opens a paused free trial as its own dialog does; refused, it stays paused. */
-    private function openTrial(string $ulid, int $id, User $staff): void
+    /**
+     * Opens a paused free trial as its own dialog does; refused, it stays paused.
+     *
+     * @param  array{ulid: string, name: string, status: string}  $site
+     */
+    private function openTrial(array $site, int $id, User $staff): void
     {
+        $record = null;
         try {
-            $outcome = app(ResumeIdleSite::class)->reopenForStaff($id, $staff, $this->reason);
+            $outcome = app(ResumeIdleSite::class)->reopenForStaff($id, $staff, $this->reason, $record);
         } catch (Throwable $e) {
-            // what follows the commit may fail once the website is open, and somebody else may have changed it
-            // meanwhile: who did is not known, only that it is paused no more
-            if ($this->statusOf($ulid) === 'paused') {
+            // what follows the commit (the caches, the queue) may fail once the website is open: its record is there
+            // then. Without one, somebody else may have changed it meanwhile
+            $opened = $record !== null && AuditLog::query()->where('ulid', $record)->exists();
+            if (! $opened && $this->statusOf($site['ulid']) === 'paused') {
                 throw $e;
             }
             report($e);
-            $outcome = ResumeOutcome::NotPaused;
+            $outcome = $opened ? ResumeOutcome::Opened : ResumeOutcome::NotPaused;
         }
         if ($outcome === ResumeOutcome::Unchecked) {
             // the operator's to set right, as when an owner signs in
@@ -316,8 +339,14 @@ class StatusDialog extends Component
         match ($outcome) {
             ResumeOutcome::Opened => $this->trials++,
             ResumeOutcome::AlreadyOpen, ResumeOutcome::NotPaused => $this->changed++,
-            default => $this->kept++,
+            default => $this->kept[] = $site['name'],
         };
+    }
+
+    /** How many websites are dealt with so far: changed, opened, refused or left as somebody else changed them. */
+    private function ended(): int
+    {
+        return count($this->done) + $this->trials + $this->changed + count($this->kept);
     }
 
     /** $byTrial of the websites in $sites. */
@@ -349,9 +378,10 @@ class StatusDialog extends Component
 
     /**
      * Closes the dialog, empties it, says how it ended and has the page read its websites again. $status: what
-     * the one website asked for is now, when it was not changed (null: it is gone).
+     * the one website asked for is now, when it was not changed (null: it is gone). $failed: how many are left as
+     * they were by an error.
      */
-    private function finish(?string $status): void
+    private function finish(?string $status, int $failed = 0): void
     {
         $suspend = $this->mode === self::SUSPEND;
         $made = count($this->done) + $this->trials;
@@ -362,20 +392,21 @@ class StatusDialog extends Component
         $text = match (true) {
             $blocked !== '' => self::text($blocked === 'unchecked' ? 'st_resume_unchecked' : 'st_resume_refused', ['name' => $name]),
             $made === 0 && $name !== '' => self::unchanged($suspend, $status, $name),
-            $made === 0 && $this->changed + $this->kept < 2 => self::text('notfound_title'),
+            $made === 0 && $this->changed + count($this->kept) + $failed < 2 => self::text('notfound_title'),
             $name !== '' => self::text($suspend ? 'st_suspend_done' : 'reopen_done', ['name' => $name]),
             default => implode(' ', array_filter([
                 $made === 0
                     ? self::text($suspend ? 'st_suspend_none' : 'st_resume_none')
                     : self::text($suspend ? 'st_suspend_done_n' : 'st_resume_done_n', ['n' => self::number($made)]),
                 $this->changed > 0 ? self::text('st_left_changed', ['n' => self::number($this->changed)]) : '',
-                $this->kept > 0 ? self::text('st_left_trial', ['n' => self::number($this->kept)]) : '',
+                $this->kept !== [] ? self::text('st_left_paused', ['n' => self::number(count($this->kept))]) : '',
+                $failed > 0 ? self::text('st_undo_failed', ['n' => self::number($failed)]) : '',
             ])),
         };
 
         $this->resetExcept('toastSeq');
         $this->say($text, match (true) {
-            $blocked !== '' => 'error',
+            $blocked !== '' || $failed > 0 => 'error',
             default => $made === 0 ? 'info' : 'success',
         });
         $this->undoable = $undoable;

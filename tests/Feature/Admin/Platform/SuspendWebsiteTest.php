@@ -194,7 +194,7 @@ it('checks the right inside each method, and answers no support session', functi
     $dialog->boot();                                                             // answered without a support session
     $request->session()->put('support_session', ['member_id' => $staff->getKey(), 'staff_id' => 99, 'site_id' => 1, 'expires_at' => now()->addHour()->getTimestamp()]);
     expect(fn () => $dialog->{$method}(...$args))->toThrow(HttpException::class);
-})->with(['boot' => ['boot', []], 'open' => ['open', ['suspend', ['x']]], 'submit' => ['submit', []], 'undo' => ['undo', []], 'dismissToast' => ['dismissToast', [1]]]);
+})->with(['boot' => ['boot', []], 'open' => ['open', ['suspend', ['x']]], 'submit' => ['submit', []], 'undo' => ['undo', []], 'dismissed' => ['dismissed', []], 'dismissToast' => ['dismissToast', [1]]]);
 
 it('is not there on a website\'s own address', function (): void {
     $staff = suspStaff();
@@ -547,7 +547,7 @@ it('opens a mixed selection each by its own rule', function (): void {
         ->assertSee('Mở lại 3 website?')
         ->assertSee('Website đang tạm dừng hoặc không có gói trả phí có thể chưa mở lại được theo luật dùng thử, ví dụ khi khách đang mở một website dùng thử khác. Khi đó website ở trạng thái tạm dừng.')
         ->set('reason', 'Khách đã thanh toán đủ')->call('submit')
-        ->assertSet('toast', 'Đã mở lại 2 website. Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở. Bấm «Mở lại» ở từng website để xem lý do.')
+        ->assertSet('toast', 'Đã mở lại 2 website. Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở, đang ở trạng thái tạm dừng. Bấm «Mở lại» ở từng website để xem lý do.')
         // opening a trial may use it up, which no undo gives back: none is offered
         ->assertSet('undoable', [])->assertDontSee('Hoàn tác');
 
@@ -565,7 +565,7 @@ it('opens the others when the trial\'s rules refuse one of them', function (): v
     suspOtherTrial();
 
     suspDialog($staff, 'resume', [1, 2])->set('reason', 'Khách gọi')->call('submit')
-        ->assertSet('toast', 'Đã mở lại 1 website. Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở. Bấm «Mở lại» ở từng website để xem lý do.')
+        ->assertSet('toast', 'Đã mở lại 1 website. Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở, đang ở trạng thái tạm dừng. Bấm «Mở lại» ở từng website để xem lý do.')
         ->assertCount('undoable', 1);
     expect(suspSite('status'))->toBe('paused')->and(suspSite('status', 2))->toBe('active');
 });
@@ -602,6 +602,75 @@ it('names the websites that failed, and the next try takes only those', function
     Audit::swap($real);
     $dialog->call('submit')->assertSet('isOpen', false)->assertSet('toast', 'Đã tạm ngưng 3 website.')->assertCount('undoable', 3);
     expect(suspRecords())->toHaveCount(3);
+});
+
+it('says what became of every website when one of them failed, in the dialog and once it is closed', function (bool $anotherOpens): void {
+    $staff = suspStaff();
+    $ids = $anotherOpens ? [1, 2, suspMore('Quán Ba')] : [1, 2];
+    foreach ($ids as $id) {
+        app(SuspendSite::class)->suspend($id, $staff, 'Quá hạn');
+    }
+    suspPlan('cancelled', now());
+    suspOtherTrial();                                                            // the trial's rules refuse website 1, which is paused now
+    suspAuditDown(only: 2);
+
+    $dialog = suspDialog($staff, 'resume', $ids)->set('reason', 'Khách gọi')->call('submit')
+        ->assertSet('isOpen', true)->assertSee('Mở lại website “Nha khoa Bình”?')
+        ->assertDispatched(ReopenDialog::CHANGED)
+        ->assertSee('Chưa mở vì luật dùng thử chưa cho mở, đang ở trạng thái tạm dừng: Tiệm bánh An.')
+        ->assertSee('Chưa mở lại được. Website vẫn đang tạm ngưng');
+    expect([suspSite('status'), suspSite('status', 2)])->toBe(['paused', 'suspended']);
+
+    // «Huỷ», ✕ and Escape close it in the browser, which then says so
+    $dialog->set('isOpen', false)->call('dismissed')->assertDispatched(ReopenDialog::CHANGED)
+        ->assertSet('toast', ($anotherOpens ? 'Đã mở lại 1 website.' : 'Không mở lại website nào.')
+            .' Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở, đang ở trạng thái tạm dừng. Bấm «Mở lại» ở từng website để xem lý do. 1 website gặp lỗi và vẫn như cũ.')
+        ->assertSet('toastTone', 'error')->assertSet('sites', [])->assertCount('undoable', $anotherOpens ? 1 : 0);
+    if ($anotherOpens) {
+        $dialog->assertSee('Hoàn tác')->call('undo')->assertSet('toast', 'Đã hoàn tác: 1 website lại tạm ngưng như trước.');
+        expect(suspSite('status', $ids[2]))->toBe('suspended');
+    }
+})->with(['and another opened' => [true], 'and none opened' => [false]]);
+
+it('says nothing when it is closed before anything changed', function (): void {
+    $staff = suspStaff();
+    $paused = suspMore('Bốn mùa', 'paused');
+    suspDialog($staff, 'suspend', [1, $paused])->assertSet('changed', 1)->set('isOpen', false)->call('dismissed')
+        ->assertSet('toast', '')->assertNotDispatched(ReopenDialog::CHANGED);
+
+    suspAuditDown();
+    suspDialog($staff, 'suspend', [1, 2])->set('reason', 'Quá hạn')->call('submit')->assertSet('failure', 'failed')
+        ->set('isOpen', false)->call('dismissed')->assertSet('toast', '')->assertNotDispatched(ReopenDialog::CHANGED);
+    expect(suspSite('status'))->toBe('active')->and(suspSite('status', 2))->toBe('active');
+});
+
+it('counts a paused trial it opened as its own change when only what follows the change failed', function (): void {
+    suspSet(['status' => 'paused']);
+    suspSet(['status' => 'suspended'], 2);
+    $staff = suspStaff();
+    Event::listen(PublicSiteChanged::class, fn () => throw new RuntimeException('queue down'));
+
+    // opening a trial may use it up, which no undo gives back: none is offered
+    suspDialog($staff, 'resume', [1, 2])->set('reason', 'Khách gọi')->call('submit')
+        ->assertSet('isOpen', false)->assertSet('toast', 'Đã mở lại 2 website.')->assertSet('undoable', []);
+
+    expect(suspSite('status'))->toBe('active')->and(suspSite('status', 2))->toBe('active')
+        ->and(AuditLog::query()->where('action', ResumeIdleSite::AUDIT)->sole()->actor_id)->toBe($staff->id);
+});
+
+it('does not take for its own a paused trial somebody else opened while its try failed', function (): void {
+    suspSet(['status' => 'paused']);
+    suspSet(['status' => 'suspended'], 2);
+    $dialog = suspDialog(suspStaff(), 'resume', [1, 2])->set('reason', 'Khách gọi');
+    expect(app(ResumeIdleSite::class)->attempt(1))->toBe(ResumeOutcome::Opened);
+    DB::listen(function ($query): void {
+        if (str_starts_with($query->sql, "update sites set status = 'active'") && $query->bindings === [1]) {
+            throw new RuntimeException('connection lost');
+        }
+    });
+
+    $dialog->call('submit')->assertSet('toast', 'Đã mở lại 1 website. Giữ nguyên 1 website vì trạng thái đã khác trước.')->assertCount('undoable', 1);
+    expect(AuditLog::query()->where('action', ResumeIdleSite::AUDIT)->count())->toBe(1);
 });
 
 it('takes websites by ulid only, and at most a page of them', function (): void {
@@ -815,10 +884,11 @@ it('says it in each language, with every value filled in', function (string $loc
     DB::connection('pgsql_admin')->table('tenants')->where('id', suspSite('tenant_id', 2))->update(['plan_id' => $free]);
     $html .= suspDialog($staff, 'resume', [2])->html();
     $refused = suspDialog($staff, 'resume', [2])->set('reason', 'x')->call('submit')->assertSet('toast', __('admin.psites.st_resume_refused', ['name' => 'Nha khoa Bình']));
-    $html .= $refused->html().__('admin.psites.st_resume_unchecked', ['name' => 'x']).__('admin.psites.st_left_trial', ['n' => 1]);
+    $html .= $refused->html().__('admin.psites.st_resume_unchecked', ['name' => 'x']).__('admin.psites.st_left_trial', ['n' => 1])
+        .__('admin.psites.st_left_paused', ['n' => 1]).__('admin.psites.st_left_paused_names', ['names' => 'x']);
     $html .= suspDialog($staff, 'resume', [2])->html().suspDialog($staff, 'suspend', [1])->html().Livewire::actingAs($staff)->test(Detail::class, ['ulid' => suspSite('ulid', 2)])->html();
 
-    expect(strip_tags($html))->not->toContain('admin.psites.')->not->toContain('admin.undo')->not->toMatch('/:(n|name|why|ph|done)\b/')
+    expect(strip_tags($html))->not->toContain('admin.psites.')->not->toContain('admin.undo')->not->toMatch('/:(n|name|names|why|ph|done)\b/')
         ->and(__('admin.audit.act.billing.site.suspended'))->not->toStartWith('admin.')
         ->and(__('admin.audit.act.billing.site.unsuspended'))->not->toStartWith('admin.');
 })->with(['vi', 'en', 'ja', 'zh']);

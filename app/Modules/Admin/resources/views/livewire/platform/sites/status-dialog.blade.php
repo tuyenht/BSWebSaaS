@@ -21,21 +21,25 @@
         $many => __($suspend ? 'admin.psites.st_suspend_ok_n' : 'admin.psites.st_resume_ok_n', ['n' => $num]),
         default => __($suspend ? 'admin.psites.st_suspend_ok' : 'admin.psites.reopen_ok'),
     };
-    // after a try that did some of them: what is done, then what is not
+    // after a try that did some of them: what is done, what was left and what is paused now, then what failed
     $made = count($done) + $trials;
     $failed = match (true) {
         ! $many && $onlyPaused => __('admin.psites.reopen_failed'),
         ! $many => __($suspend ? 'admin.psites.st_suspend_failed' : 'admin.psites.st_resume_failed'),
         default => __($suspend ? 'admin.psites.st_suspend_failed_n' : 'admin.psites.st_resume_failed_n', ['n' => $num]),
     };
-    if ($made > 0) {
-        $failed = __($suspend ? 'admin.psites.st_suspend_done_n' : 'admin.psites.st_resume_done_n', ['n' => Number::format($made, locale: app()->getLocale())]).' '.$failed;
-    }
+    $failed = implode(' ', array_filter([
+        $made > 0 ? __($suspend ? 'admin.psites.st_suspend_done_n' : 'admin.psites.st_resume_done_n', ['n' => Number::format($made, locale: app()->getLocale())]) : '',
+        $changed > 0 ? __('admin.psites.st_left_changed', ['n' => Number::format($changed, locale: app()->getLocale())]) : '',
+        $kept !== [] ? __('admin.psites.st_left_paused_names', ['names' => implode(' · ', $kept)]) : '',
+        $failed,
+    ]));
 @endphp
 {{-- One dialog for the website list and the website page. A page opens it with $dispatch('open-site-status', { mode, ulids }).
-     While it works it does not close, so its answer is always seen. --}}
+     While it works it does not close, so its answer is always seen. Closed after a try that failed for some
+     websites only, it says what became of the others (dismissed()). --}}
 <div x-data x-on:open-site-status.window="$wire.open($event.detail.mode, $event.detail.ulids)">
-    <x-bs-admin::modal model="isOpen" size="form" describedby="wn-status-d" wire:loading.attr="aria-busy" wire:target="submit"
+    <x-bs-admin::modal model="isOpen" size="form" dismiss="dismissed" describedby="wn-status-d" wire:loading.attr="aria-busy" wire:target="submit"
         :title="$title" :close-label="__('admin.psites.reopen_close')">
         @if ($sites !== [])
             <p id="wn-status-d" class="m-0 text-body text-text">
