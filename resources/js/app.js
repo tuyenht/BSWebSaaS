@@ -296,10 +296,50 @@ document.addEventListener('alpine:init', () => {
     }));
 });
 
-// Picker «Google Drive» pane: loaded only when the pane renders. Leaving the pane removes it (destroy);
+// Google's window for the picker's «Google Drive»: the click on its tile opens it, empty, before anything else,
+// or the browser blocks it. The pane the server then draws takes it over and sends it to Google. Without such a
+// pane (the server refused, no connection, the picker closed or the page left meanwhile) it closes again.
+let driveWindow; // null: the browser blocked it; undefined: none waits for a pane
+function dropDriveWindow() {
+    driveWindow?.close();
+    driveWindow = undefined;
+}
+document.addEventListener('livewire:navigating', dropDriveWindow);
+window.addEventListener('pagehide', dropDriveWindow);
+document.addEventListener('livewire:init', () => {
+    window.Livewire.interceptAction(({ action, onFinish }) => {
+        // a second click the guards dropped (admin-click-guard.js) ends at once and says nothing of the first
+        if (action.name === 'openPickerSource' && action.params?.[0] === 'gdrive' && !action.isCancelled()) {
+            onFinish(() => {
+                if (!document.querySelector('[data-picker-gdrive]')) {
+                    dropDriveWindow();
+                }
+            });
+        }
+    });
+});
+
+// Picker «Google Drive» tile and pane. The pane is loaded only when it renders. Leaving it removes it (destroy);
 // the picker dialog's ✕, «Hủy», Escape and backdrop only hide it (`shut`, the library page has none), and
 // that ends the pick too, as does a wire:navigate.
 document.addEventListener('alpine:init', () => {
+    window.Alpine.data('pickerDriveTile', () => ({
+        init() {
+            if (this.$el.closest('[data-picker-root]')) {
+                this.$watch('shut', (shut) => {
+                    if (shut) {
+                        dropDriveWindow();
+                    }
+                });
+            }
+        },
+        open() {
+            if (driveWindow === undefined) {
+                // name and size as media-picker-gdrive.js has them: not imported, it would come with every page
+                driveWindow = window.open('', 'bs-drive-pick', 'popup,width=600,height=720');
+            }
+        },
+    }));
     window.Alpine.data('pickerGdrive', () => ({
         _pane: null,
         _off: null,
@@ -313,13 +353,19 @@ document.addEventListener('alpine:init', () => {
                     }
                 });
             }
-            const { createPickerGdrive } = await import('./media-picker-gdrive.js');
+            const { createPickerGdrive } = await import('./media-picker-gdrive.js').catch((error) => {
+                dropDriveWindow();
+                throw error;
+            });
             // the pane may have been removed, or the picker closed, during the import
             if (this.$el.isConnected && !this.shut && this._off) {
-                this._pane = createPickerGdrive(this.$el);
+                const win = driveWindow;
+                driveWindow = undefined;
+                this._pane = createPickerGdrive(this.$el, win);
             }
         },
         destroy() {
+            dropDriveWindow();
             if (this._off) {
                 document.removeEventListener('livewire:navigating', this._off);
                 this._off = null;

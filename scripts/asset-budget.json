@@ -133,7 +133,7 @@
       "css": 3372
     },
     "resources/js/app.js": {
-      "js": 45902,
+      "js": 46569,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -303,7 +303,7 @@
       "css": 0
     },
     "resources/js/media-picker-gdrive.js": {
-      "js": 3866,
+      "js": 4153,
       "css": 0
     },
     "resources/js/media-picker-uploader.js": {

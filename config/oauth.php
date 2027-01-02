@@ -12,7 +12,7 @@ return [
      * 'connect' links an account to the signed-in member and 'signup' begins a new customer on the
      * sign-up host; both use the scopes of 'login'.
      * 'drive_pick' (Google) lets a member choose pictures in their Google Drive for the media library, with
-     * a Google project and a start of its own (Admin\Support\Media\PictureSources): 'supports', what the shared
+     * a Google client and a start of its own (Admin\Support\Media\PictureSources): 'supports', what the shared
      * start and the sign-up page may begin, leaves it out.
      *
      * A purpose with no scopes of its own takes those of 'login', and one with no 'purpose_params' takes
