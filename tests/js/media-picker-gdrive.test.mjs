@@ -102,7 +102,8 @@ beforeEach(() => {
     Object.assign(el.dataset, { startUrl: '/sources/drive', statusUrl: '/sources/status', filesUrl: '/sources/files', importUrl: '/sources/import', forgetUrl: '/sources/forget', msgs: JSON.stringify(msgs), labels: JSON.stringify(labels) });
     pane = createPickerGdrive(el);
 });
-afterEach(() => { pane.destroy(); mock.timers.reset(); });
+const islands = []; // an island left alive would close the next test's window in its stead
+afterEach(() => { pane.destroy(); islands.splice(0).forEach((i) => i.destroy?.()); mock.timers.reset(); });
 
 const files = (...list) => reply(200, { files: list.map((f, index) => ({ index, name: `ảnh ${index + 1}.jpg`, size: 2097152, mime: 'image/jpeg', ...f })) });
 const ready = (...list) => { answers.status = [reply(200, { state: 'ready', count: list.length })]; answers.files = [files(...list)]; };
@@ -597,6 +598,7 @@ function island(name, $el) {
     const self = parts[name]();
     self.$el = $el;
     self.$watch = (key, fn) => { assert.equal(key, 'shut'); watchers.push(fn); };
+    islands.push(self);
     Object.defineProperty(self, 'shut', { get: () => shut, set: (v) => { shut = v; watchers.forEach((fn) => fn(v)); } });
 
     return self;
@@ -728,6 +730,28 @@ test('a pane the server does not open closes the window, and the tile can be pre
     end(false);
     assert.equal(popup.closed, false); // another source's answer says nothing of it
     button.shut = true;
+});
+
+test('a page that runs in the window of an earlier pick gives its name up before it opens another', () => {
+    const open = window.open;
+    const names = [];
+    window.open = (...args) => { names.push(window.name); return open(...args); };
+    try {
+        popup = fresh();
+        window.name = WINDOW_NAME;
+        tile().open();
+        window.dispatchEvent(new window.Event('pagehide'));
+        window.name = WINDOW_NAME;
+        popup = fresh();
+        document.body.append(el);
+        press('start');
+        window.name = 'khac';
+        press('reopen');
+        assert.deepEqual(names, ['', '', 'khac']);
+    } finally {
+        window.open = open;
+        window.name = '';
+    }
 });
 
 test('a picker closed or a page left before the pane is there closes the window', async () => {

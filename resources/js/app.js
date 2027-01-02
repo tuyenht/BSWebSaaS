@@ -338,6 +338,10 @@ document.addEventListener('alpine:init', () => {
         open() {
             // a busy tile asks nothing more of the server (admin-click-guard.js), so no answer would close this window
             if (this.$el.getAttribute('aria-busy') !== 'true' && (driveWindow === undefined || driveWindow?.closed)) {
+                // an admin page opened in Google's window (signed in again there) would be given itself, and closed
+                if (window.name === 'bs-drive-pick') {
+                    window.name = '';
+                }
                 // name and size as media-picker-gdrive.js has them: not imported, it would come with every page
                 driveWindow = window.open('', 'bs-drive-pick', 'popup,width=600,height=720');
             }
