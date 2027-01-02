@@ -284,16 +284,23 @@ document.addEventListener('alpine:init', () => {
         _uploader: null,
         async init() {
             const files = window.__pendingPickerFiles ?? [];
+            const letGo = () => unstage(files.filter((f) => !opening?.files.includes(f))); // a call on its way keeps its own
+            if (this.$el.closest('[data-picker-root]')) { // closed before the code is in: the next picker may open first
+                this.$watch('shut', (shut) => {
+                    if (shut) {
+                        letGo();
+                    }
+                });
+            }
             const { createPickerUploader } = await import('./media-picker-uploader.js').catch((error) => {
-                unstage(files);
+                letGo();
                 throw error;
             });
             if (this.$el.isConnected && !this.shut) {
                 this._uploader = createPickerUploader(this.$el);
                 collect = this._uploader.collect;
             } else if (![...document.querySelectorAll('[data-picker-uploader]')].some((pane) => pane !== this.$el)) {
-                // left or closed during the import, and not opened again since; a call on its way keeps its own
-                unstage(files.filter((f) => !opening?.files.includes(f)));
+                letGo(); // left during the import, and not opened again since
             }
         },
         destroy() {
