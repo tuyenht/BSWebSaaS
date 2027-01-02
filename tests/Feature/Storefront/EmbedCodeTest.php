@@ -173,7 +173,7 @@ it('touches no other website: its pages keep no code and the strict policy, byte
     // today's policy, written out: a site without the code must never get a different one
     expect(ecCsp($response))->toBe(
         "default-src 'self'; img-src 'self' https://files.baoson.net data:; media-src 'self' https://files.baoson.net; style-src 'self' 'unsafe-inline'; "
-        ."script-src 'self' ".StorefrontChrome::textSizeBootHash().' '.StorefrontChrome::consentBarBootHash().' https://challenges.cloudflare.com https://static.cloudflareinsights.com; '
+        ."script-src 'self' ".StorefrontChrome::textSizeBootHash().' '.StorefrontChrome::consentBarBootHash().' https://challenges.cloudflare.com https://static.cloudflareinsights.com '.StorefrontChrome::lateHeaderBootHash().'; '
         ."connect-src 'self' https://cloudflareinsights.com; frame-src https://www.google.com https://challenges.cloudflare.com https://www.youtube-nocookie.com https://player.vimeo.com; "
         ."font-src 'self'; base-uri 'self'; form-action 'self'"
     )->and(ecCsp($response))->toBe(StorefrontCsp::header());
