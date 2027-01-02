@@ -13,8 +13,9 @@ use Throwable;
 
 /**
  * Where a website's exports are kept for their KEEP_HOURS: the private disk `exports` (filesystems.php,
- * never served by the public media Worker), under `exports/{site ulid}/{export ulid}`. The key names
- * nothing of the website, and the object is written as a download, never a page.
+ * never served by the public media Worker), under `exports/{site ulid}/{export ulid}`, and `-{n}` after it for
+ * the second file of an export and each further one. The key names nothing of the website, and the object
+ * is written as a download, never a page.
  */
 final class SiteExportStorage
 {
@@ -39,13 +40,35 @@ final class SiteExportStorage
         return Storage::disk(self::DISK);
     }
 
-    public static function key(string $siteUlid, string $exportUlid): string
+    /** @param  int  $file  which file of the export, from 1 */
+    public static function key(string $siteUlid, string $exportUlid, int $file = 1): string
     {
         if (preg_match('/\A[0-9A-Za-z]{26}\z/', $siteUlid) !== 1 || preg_match('/\A[0-9A-Za-z]{26}\z/', $exportUlid) !== 1) {
             throw new LogicException('An export key is made of two ulids.');
         }
 
-        return 'exports/'.$siteUlid.'/'.$exportUlid;
+        return self::ofFile('exports/'.$siteUlid.'/'.$exportUlid, $file);
+    }
+
+    /** The key of file $file of the export whose first file is under $first (site_exports.storage_key). */
+    public static function ofFile(string $first, int $file): string
+    {
+        if ($file < 1) {
+            throw new LogicException('The files of an export are numbered from 1.');
+        }
+
+        return $file === 1 ? $first : $first.'-'.$file;
+    }
+
+    /** Delete files 1 to $last of the export whose first file is under $first; whether all of them are gone now. */
+    public static function deleteFiles(string $first, int $last): bool
+    {
+        $gone = true;
+        foreach (range(1, max(1, $last)) as $file) {
+            $gone = self::delete(self::ofFile($first, $file)) && $gone;
+        }
+
+        return $gone;
     }
 
     /** Put the file at $path under $key, read as a stream, never whole into memory. */

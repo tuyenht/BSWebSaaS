@@ -75,9 +75,25 @@ final class SiteExportContent
     ) {}
 
     /**
+     * The whole file of an export of the content: everything, and the read-me that says so.
+     *
      * @return array<string, int> items by kind
      */
     public function write(int $siteId, string $format, string $locale, SiteExportFile $file): array
+    {
+        ['counts' => $counts, 'unread' => $unread] = $this->gather($siteId, $format, $locale, $file);
+        $lines = $this->about($siteId, $locale, $format === SiteExport::ARCHIVE, $counts, $unread, [self::word('readme_pictures', $locale)]);
+        $file->text(self::word('readme_name', $locale).'.txt', self::readme($lines));
+
+        return $counts;
+    }
+
+    /**
+     * Everything but the read-me.
+     *
+     * @return array{counts: array<string, int>, unread: bool} items by kind; whether a block could not be read
+     */
+    public function gather(int $siteId, string $format, string $locale, SiteExportFile $file): array
     {
         $texts = $format === SiteExport::ARCHIVE;
         $counts = [];
@@ -90,9 +106,8 @@ final class SiteExportContent
         $file->row($this->table('categories', $locale), $this->head('categories', $locale));
         $counts['categories'] = $this->categories($siteId, $locale, $file);
         $this->sharedBlocks($siteId, $locale, $texts, $file, $unread);
-        $file->text(self::word('readme_name', $locale).'.txt', "\u{FEFF}".$this->readme($siteId, $locale, $texts, $counts, $unread));
 
-        return $counts;
+        return ['counts' => $counts, 'unread' => $unread];
     }
 
     private function items(int $siteId, string $kind, string $locale, bool $texts, SiteExportFile $file, bool &$unread): int
@@ -452,22 +467,38 @@ final class SiteExportContent
         return array_map(static fn (string $column): string => self::word('col_'.$column, $locale), $columns);
     }
 
-    /** @param array<string, int> $counts */
-    private function readme(int $siteId, string $locale, bool $texts, array $counts, bool $unread): string
+    /**
+     * The lines of the read-me of a file that holds the content.
+     *
+     * @param  array<string, int>  $counts
+     * @param  list<string>  $pictures  what it says of the pictures
+     * @param  string  $title  what the whole export is
+     * @return list<string>
+     */
+    public function about(int $siteId, string $locale, bool $texts, array $counts, bool $unread, array $pictures, string $title = 'readme_title'): array
     {
-        $made = $this->tenancy->enter($siteId, fn (): string => $this->time->now()->format('Y-m-d H:i'));
-
-        return implode("\r\n", [
-            self::word('readme_title', $locale, ['time' => $made]),
+        return [
+            self::word($title, $locale, ['time' => $this->madeAt($siteId)]),
             '',
             self::word('readme_counts', $locale, $counts),
             self::word('readme_tables', $locale),
             self::word($texts ? 'readme_texts' : 'readme_no_texts', $locale),
-            self::word('readme_pictures', $locale),
+            ...$pictures,
             ...$unread ? [self::word('readme_unread', $locale)] : [],
             self::word('readme_left_out', $locale),
-            '',
-        ]);
+        ];
+    }
+
+    /** @param  list<string>  $lines */
+    public static function readme(array $lines): string
+    {
+        return "\u{FEFF}".implode("\r\n", [...$lines, '']);
+    }
+
+    /** Now, in the website's time zone. */
+    public function madeAt(int $siteId): string
+    {
+        return $this->tenancy->enter($siteId, fn (): string => $this->time->now()->format('Y-m-d H:i'));
     }
 
     private static function page(string $locale, string $title, string $html): string
@@ -488,8 +519,12 @@ final class SiteExportContent
         return $name === '' ? '_' : $name;
     }
 
-    /** @param array<string, int|string> $replace */
-    private static function word(string $key, string $locale, array $replace = []): string
+    /**
+     * A word or a line of the file, in its language.
+     *
+     * @param  array<string, int|string>  $replace
+     */
+    public static function word(string $key, string $locale, array $replace = []): string
     {
         return Cast::string(__('site_export.file.'.$key, $replace, $locale));
     }

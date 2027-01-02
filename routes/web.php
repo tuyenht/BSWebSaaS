@@ -597,7 +597,7 @@ Route::prefix(config('admin.prefix', 'admin'))
         // for the rest of SiteExportAccess, so a member who lacks it reads why.
         Route::get('/settings/backup', DataExport::class)->middleware('can:settings.manage')->name('admin.settings.backup');
         Route::get('/settings/backup/download/{ulid}', SiteExportDownloadController::class)
-            ->where('ulid', '[0-9A-Za-z]{26}')->middleware(['can:settings.manage', 'throttle:10,1'])
+            ->where('ulid', '[0-9A-Za-z]{26}')->middleware(['can:settings.manage', 'throttle:30,1,backup-download'])
             ->name('admin.settings.backup.download');
         // The address format of pages, posts and products. settings.manage, checked by the component
         // itself (no route gate: a member without it gets the board's no-permission card).
