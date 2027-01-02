@@ -217,7 +217,7 @@ body {
 }
 
 /* A word longer than a phone is wide (a long compound word, a model code, very large letters) breaks instead of
-   widening the page. */
+   widening the page. A block whose columns or buttons grow with their longest word asks for `anywhere` itself. */
 main {
     overflow-wrap: break-word;
 }

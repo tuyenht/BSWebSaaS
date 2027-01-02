@@ -15,6 +15,7 @@
     margin-inline: auto;
     padding: 3rem 1.5rem;
     align-items: center;
+    overflow-wrap: anywhere; /* its column may be narrower than a long word */
 }
 
 @media (min-width: 768px) {

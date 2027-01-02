@@ -85,6 +85,7 @@
     border-radius: var(--rb, 0.5rem);
     background: var(--color-surface);
     color: var(--color-text);
+    overflow-wrap: anywhere;
 }
 
 .sf-empty-state__icon {
@@ -106,7 +107,6 @@
     font-weight: 700;
     line-height: 1.4;
     text-wrap: balance;
-    overflow-wrap: break-word;
 }
 
 .sf-empty-state__text {

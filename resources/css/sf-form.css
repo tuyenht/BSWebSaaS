@@ -11,6 +11,7 @@
     max-width: 80rem;
     margin-inline: auto;
     padding: 3rem 1.5rem;
+    overflow-wrap: anywhere;
 }
 
 @media (min-width: 1024px) {
