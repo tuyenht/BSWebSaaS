@@ -26,24 +26,34 @@ final readonly class SiteExportOutcome
 
     /** @var list<string> every code the screen and the mail have a sentence for (`site_export.error.*`) */
     public const array CODES = [
-        SiteExportStopped::DISK, SiteExportStopped::SIZE, SiteExportStopped::TIME, SiteExportStopped::STORAGE,
+        SiteExportStopped::DISK, SiteExportStopped::SIZE, SiteExportStopped::TIME, SiteExportStopped::STORAGE, SiteExportStopped::TOO_MANY,
         self::FAULT, self::BUSY, self::RIGHT,
     ];
 
     public function __construct(private Tenancy $tenancy) {}
 
+    /** Why an export of $scope failed, in words; only one of the content may be told of its lighter format. */
+    public static function sentence(string $code, string $scope): string
+    {
+        $own = $scope !== SiteExport::CONTENT && in_array($code, [SiteExportStopped::SIZE, SiteExportStopped::TIME], true);
+
+        return __('site_export.error.'.$code.($own ? '_library' : ''));
+    }
+
     /**
-     * Its file is in the private store and offered from now on.
+     * Its file is in the private store and offered from now on; with $files, all its files are.
      *
      * @param  array<string, int>  $counts
+     * @param  list<array{bytes: int, pictures: int}>|null  $files
      * @return bool false: the export ended otherwise meanwhile, and the file is nobody's
      */
-    public function ready(int $siteId, int $exportId, int $bytes, array $counts, ?string $screenUrl): bool
+    public function ready(int $siteId, int $exportId, int $bytes, array $counts, ?string $screenUrl, ?array $files = null): bool
     {
         return $this->end($siteId, $exportId, [SiteExport::RUNNING], [
             'status' => SiteExport::READY,
             'bytes' => $bytes,
             'counts' => $counts,
+            'files' => $files,
             'expires_at' => now()->addHours(SiteExportStorage::KEEP_HOURS),
         ], 'settings.content_export.finished', ['bytes' => $bytes, ...$counts], $screenUrl);
     }
@@ -70,11 +80,11 @@ final readonly class SiteExportOutcome
                 return false;
             }
             $export->update([...$change, 'finished_at' => now()]);
-            Audit::record($action, ['auditable_type' => SiteExport::class, 'auditable_id' => $export->id, 'meta' => $meta]);
+            Audit::record($action, ['auditable_type' => SiteExport::class, 'auditable_id' => $export->id, 'meta' => ['scope' => $export->scope, ...$meta]]);
 
             $asker = $export->requested_by === null ? null : User::query()->find($export->requested_by);
             if ($asker !== null && ! $asker->hasNoAddress()) {
-                (new SiteExportNotification($siteId, $export->error_code, $export->expires_at?->toIso8601String(), $screenUrl))
+                (new SiteExportNotification($siteId, $export->error_code, $export->expires_at?->toIso8601String(), $screenUrl, $export->scope))
                     ->locale($asker->preferredLocale() ?? $export->locale)
                     ->tellAfterCommit($asker);
             }

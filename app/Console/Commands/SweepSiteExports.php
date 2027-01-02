@@ -17,12 +17,13 @@ use Throwable;
  * Website by website, what an export (MakeSiteExport) leaves behind:
  *
  *  - one no job ends any more (its queue was lost) is marked failed: running for RUNNING_MINUTES, or
- *    waiting for WAITING_MINUTES, each longer than its job allows itself;
- *  - a file past its time, and the object of a failed export, are deleted: the object first, outside any
- *    transaction, then the key on the row, so a key is never lost while its object may still exist. An
- *    offered export stays as «expired», still counted for its day.
+ *    waiting for WAITING_MINUTES, since its last sign of work, each longer than its job allows itself;
+ *  - the files of an export past its time, or of a failed one, are deleted: the objects first, outside any
+ *    transaction, then the key on the row, so a key is never lost while an object may still exist. The one
+ *    after the last finished file is deleted too: it may have been on its way. An offered export stays as
+ *    «expired», still counted for its day.
  *
- * An object that could not be deleted keeps its key for the next run. A website with nothing to do costs one
+ * An export with an object that could not be deleted keeps its key for the next run. A website with nothing to do costs one
  * read through site_exports_sweep_idx. A website that fails is reported; the others go on and the command
  * then fails. Scheduled hourly.
  */
@@ -78,7 +79,7 @@ final class SweepSiteExports extends Command
                 ->where(fn ($open) => $open->whereNotNull('storage_key')->orWhereIn('status', [SiteExport::QUEUED, SiteExport::RUNNING]))
                 ->orderBy('id')
                 ->limit(self::CHUNK)
-                ->get(['id', 'status', 'storage_key', 'requested_at', 'started_at', 'expires_at']));
+                ->get(['id', 'status', 'storage_key', 'requested_at', 'started_at', 'worked_at', 'files', 'expires_at']));
             foreach ($rows as $export) {
                 $after = $export->id;
                 if ($this->isLost($export)) {
@@ -92,7 +93,7 @@ final class SweepSiteExports extends Command
                 if ($export->storage_key === null) {
                     continue;
                 }
-                if (! SiteExportStorage::delete($export->storage_key)) {
+                if (! SiteExportStorage::deleteFiles($export->storage_key, $export->files === null ? 1 : $export->finishedFiles() + 1)) {
                     $kept++;
 
                     continue;
@@ -109,9 +110,11 @@ final class SweepSiteExports extends Command
 
     private function isLost(SiteExport $export): bool
     {
+        $worked = $export->worked_at ?? $export->started_at;
+
         return match ($export->status) {
-            SiteExport::RUNNING => $export->started_at === null || $export->started_at->lt(now()->subMinutes(self::RUNNING_MINUTES)),
-            SiteExport::QUEUED => $export->requested_at->lt(now()->subMinutes(self::WAITING_MINUTES)),
+            SiteExport::RUNNING => $worked === null || $worked->lt(now()->subMinutes(self::RUNNING_MINUTES)),
+            SiteExport::QUEUED => ($worked ?? $export->requested_at)->lt(now()->subMinutes(self::WAITING_MINUTES)),
             default => false,
         };
     }

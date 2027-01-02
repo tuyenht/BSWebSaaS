@@ -22,6 +22,9 @@ final class SiteExportStopped extends RuntimeException
     /** The file could not be written, or not be put in the private store. */
     public const string STORAGE = 'storage';
 
+    /** The library needs more files than one export may be. */
+    public const string TOO_MANY = 'too_many';
+
     public function __construct(public readonly string $reason, string $message = '', ?Throwable $previous = null)
     {
         parent::__construct($message === '' ? 'The export stopped: '.$reason : $message, 0, $previous);
