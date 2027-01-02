@@ -127,7 +127,7 @@ final class FormComponent implements Component
                 'keep_months' => CvKeepingPeriod::of($field) === null ? null : $cvMonths,
             ])->all() ?? [],
             'branchMap' => SectionProps::choice($props, 'map_source', SectionProps::MAP_SOURCES) === 'branches'
-                ? app(BranchMap::class)->places($locale)
+                ? app(BranchMap::class)->forForm($locale, $props)
                 : [],
             'callLink' => BranchMap::callLink(),
             'callLine' => BranchMap::callLine(),

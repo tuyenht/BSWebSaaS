@@ -561,7 +561,7 @@ final readonly class MarkdownWriter
                 $words = self::text((string) $picture->getAttribute('alt'));
                 if ($words === '') {
                     // a card leaves its photo unnamed because its heading says what it is
-                    $words = self::text(self::words($picture->closest('.sf-card')?->querySelector(self::HEADINGS)));
+                    $words = self::text(self::words($picture->closest('.sf-card, .sf-catlist__item')?->querySelector(self::HEADINGS)));
                 }
 
                 return '!['.$words.']('.$url.')';

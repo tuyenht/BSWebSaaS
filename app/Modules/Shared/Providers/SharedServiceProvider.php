@@ -38,6 +38,7 @@ use Illuminate\Contracts\View\Factory as ViewFactory;
 use Illuminate\Mail\Markdown;
 use Illuminate\Redis\RedisManager;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Translation\Translator;
 
 /**
  * Binds the shared services that more than one module resolves, so each one is registered where it
@@ -124,6 +125,18 @@ final class SharedServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // A website may write its content in a language the product has no words of its own in (config/locales.php
+        // `content` lists more languages than lang/ has files): those words are then the fallback language's. Laravel
+        // falls back only for its PHP files, and would print the key itself. The translator turns this off while it
+        // runs, so a key that no language has still comes back as it is, and has() still answers for one language.
+        $this->callAfterResolving('translator', function (Translator $translator): void {
+            $translator->handleMissingKeysUsing(static function (string $key, array $replace, ?string $locale, bool $fallback) use ($translator): string {
+                $line = $fallback ? $translator->get($key, [], $translator->getFallback()) : $key;
+
+                return is_string($line) ? $line : $key;
+            });
+        });
+
         if ($this->app->runningInConsole()) {
             // `ai:eval <task>`: compares AI models on a job's fixed samples (Shared\Ai\AiGateway::probe)
             // `bot-check:rates`: how the background bot check would have judged the last days

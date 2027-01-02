@@ -12,6 +12,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Storefront\Models\ContactClickDaily;
 use App\Modules\Storefront\Tracking\SiteIntegration;
+use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\DB;
@@ -214,7 +215,8 @@ return function (Preview $preview): void {
                 SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'footer'], ['value' => [
                     'about' => ['vi' => 'Gia công cơ khí chính xác.'], 'copyright' => ['start_year' => 2019], 'credit' => ['label' => 'Bảo Sơn'],
                     'factories' => [
-                        ['key' => 'nha-may-1', 'title' => ['vi' => 'NHÀ MÁY 1'], 'address' => ['vi' => 'Xuân Sơn, Sơn Tây'], 'area_m2' => 2000, 'approximate' => true],
+                        ['key' => 'nha-may-1', 'title' => ['vi' => 'NHÀ MÁY 1'], 'address' => ['vi' => app(SiteIdentity::class)->for('vi')['address'] ?? 'Xuân Sơn, Sơn Tây'],   // the head office's: the row reminds of it
+                            'area_m2' => 2000, 'approximate' => true],
                         ['key' => 'nha-may-2', 'title' => ['vi' => 'NHÀ MÁY 2']],
                     ],
                 ]]);

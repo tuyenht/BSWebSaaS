@@ -15,6 +15,7 @@ use App\Modules\Theme\Chrome\Rows\ChromeItem;
 use App\Modules\Theme\Chrome\Rows\ChromeRow;
 use App\Modules\Theme\Chrome\Rows\ChromeRows;
 use App\Modules\Theme\Chrome\Rows\ItemType;
+use App\Modules\Theme\Chrome\SitePlaces;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Components\ButtonLink;
 use DateTimeImmutable;
@@ -25,9 +26,10 @@ use DateTimeImmutable;
  * the website has nothing for is left out, then an empty cell, then an empty row, so a visitor never
  * meets a gap. Pure: everything is given to it (RowsData has looked up what the items point at).
  *
+ * @phpstan-import-type Place from SitePlaces
+ *
  * @phpstan-type PrintedItem array{view: string, dev: string, data: array<string, mixed>}
  * @phpstan-type PrintedCell array{dev: string, span: bool, strip: bool, items: list<PrintedItem>}
- * @phpstan-type Place array{key: string|null, title: string, full_name: string|null, locality: string|null, area: int|null, name: string|null, address: string|null, phone: string|null, map_url: string|null, map_query: string|null, lat: float|null, lng: float|null, approximate: bool, image_media_id: int|null}
  * @phpstan-type PrintedRow array{style: string, dark: bool, height: string, dev: string, titles: string, layout: string, bar: bool, cells: list<PrintedCell>}
  */
 final readonly class RowsView
@@ -41,7 +43,7 @@ final readonly class RowsView
     /**
      * @param  array<string, mixed>  $brand  the business identity with its images, in the page's language
      * @param  array<string, string>  $roles  the website's colours (ThemeResolver::cssVariables)
-     * @param  list<Place>  $branches  StorefrontChrome::branches()
+     * @param  list<Place>  $places  SitePlaces::of('allhq')
      * @param  array<array-key, mixed>  $menus  the footer menu's groups of links
      * @param  list<array<string, mixed>>  $languages  StorefrontChrome::languages()
      * @param  string|null  $issuer  who issued the licence, for a profile that does not say
@@ -51,7 +53,7 @@ final readonly class RowsView
         private array $brand,
         private array $roles,
         private string $locale,
-        private array $branches = [],
+        private array $places = [],
         private array $menus = [],
         private array $languages = [],
         private ?string $issuer = null,
@@ -310,19 +312,14 @@ final readonly class RowsView
      */
     private function picked(ChromeItem $item): array
     {
-        $address = self::text($this->brand['address'] ?? null);
-        $office = $address === null ? [] : [[
-            'key' => null, 'title' => self::text($this->brand['address_label'] ?? null) ?? Cast::string(__('storefront.head_office')), 'full_name' => null, 'locality' => null, 'area' => null, 'name' => null,
-            'address' => $address, 'phone' => $this->numbers()[0]['number'] ?? null, 'map_url' => null, 'map_query' => $address,
-            'lat' => null, 'lng' => null, 'approximate' => false, 'image_media_id' => null,
-        ]];
-
-        return match ($item->pick) {
-            'hq' => $office,
-            'allhq' => [...$office, ...$this->branches],
-            'all' => $this->branches,
-            default => array_values(array_filter($this->branches, static fn (array $branch): bool => $branch['key'] === $item->pick)),
+        $places = match ($item->pick) {
+            'allhq' => $this->places,
+            'all' => array_filter($this->places, static fn (array $place): bool => $place['key'] !== SitePlaces::HEAD_OFFICE),
+            default => array_filter($this->places, static fn (array $place): bool => $place['key'] === $item->pick),
         };
+
+        // the headquarters are reached by the main number
+        return array_map(fn (array $place): array => $place['key'] === SitePlaces::HEAD_OFFICE ? [...$place, 'phone' => $this->numbers()[0]['number'] ?? null] : $place, array_values($places));
     }
 
     /** @return array<string, mixed>|null the map with its chooser; a place nobody can find on a map is not in it */
