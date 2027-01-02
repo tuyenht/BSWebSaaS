@@ -1452,6 +1452,20 @@ html:has(.sf-rw__head > .sf-rw__stick) .sf-ptoc {
     padding-block: 0.25rem;
 }
 
+/* Letters twice as large on a small phone: the button goes under the field, which keeps room for the words. */
+@media (max-width: 14rem) {
+    .sf-rw__sbox .sf-sfield {
+        flex-wrap: wrap;
+        height: auto;
+        padding: 0.25rem;
+        border-radius: var(--rb, 0.75rem);
+    }
+
+    .sf-rw__sbox .sf-sfield__go {
+        flex: 1 1 100%;
+    }
+}
+
 /*
  * The choice of a product group before the field: the box is wider by that much, and where it cannot be
  * the choice steps aside, so 160px at least stay for the words.
@@ -1474,9 +1488,10 @@ html:has(.sf-rw__head > .sf-rw__stick) .sf-ptoc {
     flex: 0 1 8rem;
     min-width: 0;
     height: 2.75rem;
-    padding: 0 0.25rem 0 0;
+    padding: 0;
+    padding-inline-end: 0.25rem;
     border: 0;
-    border-right: 1px solid #c9cfdd;
+    border-inline-end: 1px solid #848e9e;
     border-radius: 0;
     background: #fff;
     color: #1f2b4d;
