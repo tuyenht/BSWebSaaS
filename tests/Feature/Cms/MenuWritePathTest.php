@@ -1,12 +1,17 @@
 <?php
 
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Cms\Actions\Menus\ApplyMenuDraft;
 use App\Modules\Cms\Actions\Menus\AssignMenu;
 use App\Modules\Cms\Actions\Menus\DeleteMenu;
 use App\Modules\Cms\Actions\Menus\DeleteMenuItem;
+use App\Modules\Cms\Actions\Menus\DuplicateMenu;
+use App\Modules\Cms\Actions\Menus\DuplicateMenuItem;
 use App\Modules\Cms\Actions\Menus\MoveMenuItem;
+use App\Modules\Cms\Actions\Menus\RestoreMenuItem;
 use App\Modules\Cms\Actions\Menus\SaveMenu;
 use App\Modules\Cms\Actions\Menus\SaveMenuItem;
+use App\Modules\Cms\Actions\Menus\SetMenuAutoAdd;
 use App\Modules\Cms\Data\MenuItemData;
 use App\Modules\Cms\Exceptions\MenuChangeRejectedException;
 use App\Modules\Cms\Models\ContentBlock;
@@ -15,7 +20,9 @@ use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Navigation\MenuGroupCodes;
 use App\Modules\Cms\Navigation\MenuResolver;
+use App\Modules\Cms\Navigation\MenuVersion;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -342,4 +349,303 @@ it('does not reach another site', function (): void {
     $foreignMenu = app(Tenancy::class)->enter(2, fn () => newMenu()->ulid);
 
     inSiteOne(fn () => expect(Menu::query()->where('ulid', $foreignMenu)->exists())->toBeFalse());
+});
+
+// ---- the codes of the top-level rows, by which a footer names a group of links ----------------
+
+/** A row as menus held them before the codes: written without the write path, so with none. */
+function uncodedRow(Menu $menu, string $label, ?MenuItem $parent = null, ?int $position = null): MenuItem
+{
+    $position ??= MenuItem::query()->where('menu_id', $menu->id)->where('parent_id', $parent?->id)->count();
+    $item = MenuItem::query()->create(['menu_id' => $menu->id, 'parent_id' => $parent?->id, 'position' => $position,
+        'link_type' => 'url', 'url' => '/'.$position, 'meta' => []]);
+    $item->translations()->create(['locale' => 'vi', 'label' => $label]);
+
+    return $item->fresh() ?? $item;
+}
+
+/** An older menu with the top-level rows A, B, C, and A1 under A. @return array{0: Menu, 1: array<string, MenuItem>} */
+function uncodedMenu(): array
+{
+    $menu = newMenu();
+    $rows = [];
+    foreach (['A', 'B', 'C'] as $label) {
+        $rows[$label] = uncodedRow($menu, $label);
+    }
+    $rows['A1'] = uncodedRow($menu, 'A1', $rows['A']);
+
+    return [$menu, $rows];
+}
+
+/** What is saved as the code of each live row, by its label. @return array<string, string|null> */
+function savedCodes(Menu $menu): array
+{
+    return MenuItem::query()->with('translations')->where('menu_id', $menu->id)->orderBy('position')->orderBy('id')->get()
+        ->mapWithKeys(fn (MenuItem $item): array => [(string) $item->translationFor('vi')?->label => $item->meta['code'] ?? null])->all();
+}
+
+/** What the website reads as the code of each top-level row, by its label. @return array<string, string> */
+function readCodes(Menu $menu): array
+{
+    $rows = MenuItem::query()->with('translations')->where('menu_id', $menu->id)->whereNull('parent_id')->orderBy('position')->orderBy('id')->get()->keyBy('id');
+    $out = [];
+    foreach (MenuGroupCodes::of($rows->map(fn (MenuItem $item): array => $item->meta)->all()) as $id => $code) {
+        $out[(string) $rows[$id]->translationFor('vi')?->label] = $code;
+    }
+
+    return $out;
+}
+
+/**
+ * The draft the screen would send of the menu as it is: its version and its tree, top-level rows in $order.
+ *
+ * @param  list<string>|null  $order  ulids of the top-level rows
+ * @return array{version: string, tree: list<array{key: string, parent: string|null}>}
+ */
+function draftOf(Menu $menu, ?array $order = null): array
+{
+    [$items, $labels] = app(ApplyMenuDraft::class)->read($menu->id);
+    $sorted = $items->sortBy([['position', 'asc'], ['id', 'asc']]);
+    $tree = [];
+    foreach ($order ?? $sorted->whereNull('parent_id')->pluck('ulid')->all() as $ulid) {
+        $tree[] = ['key' => $ulid, 'parent' => null];
+        foreach ($sorted->where('parent_id', $sorted->firstWhere('ulid', $ulid)?->id) as $child) {
+            $tree[] = ['key' => $child->ulid, 'parent' => $ulid];
+        }
+    }
+
+    return ['version' => MenuVersion::of($menu->fresh() ?? $menu, $items, $labels), 'tree' => $tree];
+}
+
+it('writes down the codes the footer reads before a row moves, comes or goes', function (Closure $change, array $codes, int $next): void {
+    inSiteOne(function () use ($change, $codes, $next): void {
+        [$menu, $rows] = uncodedMenu();
+        expect(readCodes($menu))->toBe(['A' => 'g1', 'B' => 'g2', 'C' => 'g3'])->and(savedCodes($menu))->each->toBeNull();
+
+        $change($menu, $rows);
+
+        expect(array_filter(savedCodes($menu)))->toBe($codes)
+            ->and(readCodes($menu))->toBe($codes)
+            ->and($menu->fresh()?->meta['next_group'] ?? null)->toBe($next);
+    });
+})->with([
+    'a row moved up' => [fn (Menu $menu, array $rows) => app(MoveMenuItem::class)->handle(test()->editor, $rows['C'], null, 0),
+        ['C' => 'g3', 'A' => 'g1', 'B' => 'g2'], 4],
+    'a sub-row moved to the top' => [fn (Menu $menu, array $rows) => app(MoveMenuItem::class)->handle(test()->editor, $rows['A1'], null, 0),
+        ['A1' => 'g4', 'A' => 'g1', 'B' => 'g2', 'C' => 'g3'], 5],
+    'a row removed' => [fn (Menu $menu, array $rows) => app(DeleteMenuItem::class)->handle(test()->editor, $rows['A']),
+        ['B' => 'g2', 'C' => 'g3'], 4],
+    'a row added' => [fn (Menu $menu, array $rows) => addItem($menu, homeLink('D')),
+        ['A' => 'g1', 'B' => 'g2', 'C' => 'g3', 'D' => 'g4'], 5],
+    'a row copied' => [fn (Menu $menu, array $rows) => app(DuplicateMenuItem::class)->handle(test()->editor, $menu, $rows['A']),
+        ['A' => 'g1', 'A (bản sao)' => 'g4', 'B' => 'g2', 'C' => 'g3'], 5],
+    'a whole draft' => [fn (Menu $menu, array $rows) => app(ApplyMenuDraft::class)->handle(test()->editor, $menu, [
+        'version' => draftOf($menu)['version'],
+        'tree' => [['key' => $rows['C']->ulid, 'parent' => null], ['key' => 'new:1', 'parent' => null], ['key' => $rows['B']->ulid, 'parent' => null]],
+        'creates' => [['key' => 'new:1', 'link' => ['type' => 'url', 'url' => '/moi'], 'labels' => ['vi' => 'Mới']]],
+        'removes' => [$rows['A']->ulid, $rows['A1']->ulid],
+    ]), ['C' => 'g3', 'Mới' => 'g4', 'B' => 'g2'], 5],
+]);
+
+it('writes down the codes of a menu a published page joins', function (): void {
+    inSiteOne(function (): void {
+        [$menu] = uncodedMenu();
+        app(SetMenuAutoAdd::class)->handle(test()->editor, $menu, true);
+        Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
+
+        expect(array_values(array_filter(savedCodes($menu))))->toBe(['g1', 'g2', 'g3', 'g4'])
+            ->and($menu->fresh()?->meta)->toEqual(['auto_add_pages' => true, 'next_group' => 5]);
+    });
+});
+
+it('keeps every group’s code when rows are reordered, hidden and renamed', function (): void {
+    inSiteOne(function (): void {
+        [$menu, $rows] = uncodedMenu();
+
+        app(ApplyMenuDraft::class)->handle(test()->editor, $menu, [...draftOf($menu, [$rows['C']->ulid, $rows['A']->ulid, $rows['B']->ulid]), 'updates' => [
+            ['key' => $rows['A']->ulid, 'options' => ['hidden' => true]],
+            ['key' => $rows['B']->ulid, 'labels' => ['vi' => 'B mới'], 'options' => ['device' => 'phone']],
+        ]]);
+
+        expect(readCodes($menu))->toBe(['C' => 'g3', 'A' => 'g1', 'B mới' => 'g2'])
+            ->and($rows['A']->fresh()?->meta)->toEqual(['code' => 'g1', 'hidden' => true]);
+
+        // shown again: nothing of the earlier options is left, the code is
+        app(ApplyMenuDraft::class)->handle(test()->editor, $menu, [...draftOf($menu), 'updates' => [['key' => $rows['A']->ulid, 'options' => []]]]);
+        expect($rows['A']->fresh()?->meta)->toBe(['code' => 'g1']);
+    });
+});
+
+it('keeps the code of a row edited from a copy read before the code was written', function (): void {
+    inSiteOne(function (): void {
+        [$menu, $rows] = uncodedMenu();
+
+        $saved = app(SaveMenuItem::class)->handle(test()->editor, $menu, $rows['B'], new MenuItemData(linkType: 'url', url: '/b', newTab: true));
+        expect($saved->meta)->toEqual(['code' => 'g2', 'target' => '_blank']);
+
+        $early = $rows['C'];   // read before its code was saved
+        app(SaveMenuItem::class)->handle(test()->editor, $menu, $early, new MenuItemData(linkType: 'url', url: '/c'));
+        expect(readCodes($menu))->toBe(['A' => 'g1', 'B' => 'g2', 'C' => 'g3'])
+            ->and($rows['C']->fresh()?->meta)->toBe(['code' => 'g3']);
+    });
+});
+
+it('never gives a deleted group’s code to a new one, nor after the trash is emptied', function (): void {
+    inSiteOne(function (): void {
+        [$menu, $rows] = uncodedMenu();
+
+        app(DeleteMenuItem::class)->handle(test()->editor, $rows['C']);
+        addItem($menu, homeLink('D'));
+        expect(savedCodes($menu)['D'])->toBe('g4');
+
+        app(DeleteMenuItem::class)->handle(test()->editor, MenuItem::query()->where('menu_id', $menu->id)->where('meta->code', 'g4')->firstOrFail());
+        MenuItem::onlyTrashed()->where('menu_id', $menu->id)->where('site_id', 1)->forceDelete();
+        addItem($menu, homeLink('E'));
+
+        expect(readCodes($menu))->toBe(['A' => 'g1', 'B' => 'g2', 'E' => 'g5'])
+            ->and($menu->fresh()?->meta)->toBe(['next_group' => 6]);
+    });
+});
+
+it('gives a copied row a code of its own, and the rows copied with it none', function (): void {
+    inSiteOne(function (): void {
+        [$menu, $rows] = uncodedMenu();
+        app(MoveMenuItem::class)->handle(test()->editor, $rows['B'], $rows['A'], 0);   // B keeps g2 under A
+
+        app(DuplicateMenuItem::class)->handle(test()->editor, $menu, $rows['A']);
+
+        expect(readCodes($menu))->toBe(['A' => 'g1', 'A (bản sao)' => 'g4', 'C' => 'g3'])
+            ->and(MenuItem::query()->where('menu_id', $menu->id)->where('meta->code', 'g2')->pluck('id')->all())->toBe([$rows['B']->id]);
+    });
+});
+
+it('keeps the codes and the next number in a menu copied for another language', function (): void {
+    inSiteOne(function (): void {
+        [$menu, $rows] = uncodedMenu();
+        app(DeleteMenuItem::class)->handle(test()->editor, $rows['A']);
+        addItem($menu, homeLink('D'));
+
+        $copy = app(DuplicateMenu::class)->handle(test()->editor, $menu);
+
+        expect(savedCodes($copy))->toBe(['B' => 'g2', 'C' => 'g3', 'D' => 'g4'])
+            ->and($copy->fresh()?->meta)->toBe(['next_group' => 5]);
+
+        addItem($copy, homeLink('E'));
+        expect(readCodes($copy)['E'])->toBe('g5')
+            ->and(readCodes($menu))->toBe(['B' => 'g2', 'C' => 'g3', 'D' => 'g4']);
+
+        // one copied before its rows had codes reads the same ones as the original
+        [$older] = uncodedMenu();
+        expect(readCodes(app(DuplicateMenu::class)->handle(test()->editor, $older)))->toBe(readCodes($older));
+    });
+});
+
+it('gives a restored group its code back, and a new one when another row holds it', function (): void {
+    inSiteOne(function (): void {
+        [$menu, $rows] = uncodedMenu();
+        app(DeleteMenuItem::class)->handle(test()->editor, $rows['A']);
+        app(RestoreMenuItem::class)->handle(test()->editor, $rows['A']);
+        expect(readCodes($menu))->toBe(['A' => 'g1', 'B' => 'g2', 'C' => 'g3']);
+
+        // a row that came without the write path, and reads as the group in the trash
+        app(DeleteMenuItem::class)->handle(test()->editor, $rows['A']);
+        uncodedRow($menu, 'X', position: -1);
+        expect(readCodes($menu))->toBe(['X' => 'g1', 'B' => 'g2', 'C' => 'g3']);
+
+        // back above X: the code stays with the row the footer shows now
+        app(RestoreMenuItem::class)->handle(test()->editor, $rows['A']);
+        expect(readCodes($menu))->toBe(['A' => 'g4', 'X' => 'g1', 'B' => 'g2', 'C' => 'g3'])
+            ->and(savedCodes($menu))->toMatchArray(['A' => 'g4', 'X' => 'g1']);
+    });
+});
+
+it('gives a group moved under another its code back when it returns to the top', function (): void {
+    inSiteOne(function (): void {
+        [$menu, $rows] = uncodedMenu();
+
+        app(MoveMenuItem::class)->handle(test()->editor, $rows['B'], $rows['A'], 0);
+        addItem($menu, homeLink('D'));
+        expect(readCodes($menu))->toBe(['A' => 'g1', 'C' => 'g3', 'D' => 'g4']);
+
+        app(MoveMenuItem::class)->handle(test()->editor, $rows['B'], null, 0);
+        expect(readCodes($menu))->toBe(['B' => 'g2', 'A' => 'g1', 'C' => 'g3', 'D' => 'g4']);
+    });
+});
+
+it('does not refuse the first save of an older menu as stale, nor the one right after it', function (): void {
+    inSiteOne(function (): void {
+        [$menu, $rows] = uncodedMenu();
+        $draft = draftOf($menu);
+
+        $first = app(ApplyMenuDraft::class)->handle(test()->editor, $menu, $draft);
+        expect($first['version'])->toBe(draftOf($menu)['version'])->not->toBe($draft['version']);
+
+        // the same copy of the menu and the token the save answered
+        app(ApplyMenuDraft::class)->handle(test()->editor, $menu, ['version' => $first['version'], 'tree' => $draft['tree']]);
+        expect(draftOf($menu)['version'])->toBe($first['version']);   // nothing left to write
+
+        [$other, $others] = uncodedMenu();
+        app(DuplicateMenuItem::class)->handle(test()->editor, $other, $others['A'], draftOf($other)['version']);
+        expect(readCodes($other))->toHaveCount(4);
+    });
+});
+
+it('writes no code when the change is refused or nobody changes the menu', function (): void {
+    $actor = menuManager();
+
+    inSiteOne(function () use ($actor): void {
+        [$menu, $rows] = uncodedMenu();
+        app(AssignMenu::class)->handle($actor, 'primary', 'vi', $menu);
+
+        $stale = [...draftOf($menu), 'version' => 'older'];
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        app(MenuResolver::class)->resolve('primary', 'vi', 'vi');
+        expect(menuRefusal(fn () => app(ApplyMenuDraft::class)->handle(test()->editor, $menu, $stale)))->toBe('draft_stale')
+            ->and(menuRefusal(fn () => app(MoveMenuItem::class)->handle(test()->editor, $rows['A'], $rows['A1'], 0)))->toBe('parent_invalid');
+        $sent = array_column(DB::getQueryLog(), 'query');
+        DB::disableQueryLog();
+
+        // none was sent at all: a refusal takes back what was written before it, which the rows alone would not show
+        expect($sent)->not->toBeEmpty()
+            ->and(array_filter($sent, fn (string $sql): bool => preg_match('/^\s*(insert|update|delete)\b/i', $sql) === 1))->toBe([])
+            ->and(savedCodes($menu))->each->toBeNull()
+            ->and($menu->fresh()?->meta)->toBe([]);
+    });
+});
+
+it('turns auto-add on and off without losing the next number, even from a copy of the menu read earlier', function (): void {
+    inSiteOne(function (): void {
+        [$menu] = uncodedMenu();
+        $early = $menu->fresh() ?? $menu;
+        addItem($menu, homeLink('D'));
+
+        app(SetMenuAutoAdd::class)->handle(test()->editor, $early, true);
+        expect($menu->fresh()?->meta)->toEqual(['auto_add_pages' => true, 'next_group' => 5]);
+
+        app(SetMenuAutoAdd::class)->handle(test()->editor, $menu, false);
+        expect($menu->fresh()?->meta)->toBe(['next_group' => 5]);
+    });
+});
+
+it('writes the codes of a menu in the same number of queries however many rows it has', function (): void {
+    $queries = fn (int $rows): int => inSiteOne(function () use ($rows): int {
+        $menu = newMenu('Menu '.$rows);
+        for ($i = 0; $i < $rows; $i++) {
+            uncodedRow($menu, 'Mục '.$i);
+        }
+        $draft = draftOf($menu);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        app(ApplyMenuDraft::class)->handle(test()->editor, $menu, $draft);
+        $count = count(DB::getQueryLog());
+        DB::disableQueryLog();
+        expect(array_filter(savedCodes($menu)))->toHaveCount($rows);
+
+        return $count;
+    });
+
+    $queries(1);   // what is read once per process is read here
+    $few = $queries(3);
+    expect($queries(60))->toBe($few);
 });

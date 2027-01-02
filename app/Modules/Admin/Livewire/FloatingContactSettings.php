@@ -22,7 +22,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\BranchMap;
 use App\Modules\Theme\Chrome\ContactIcons;
 use App\Modules\Theme\Chrome\FloatingContact;
-use App\Modules\Theme\Chrome\StorefrontChrome;
+use App\Modules\Theme\Chrome\SitePlaces;
 use App\Modules\Theme\Theming\ThemeResolver;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\DB;
@@ -671,15 +671,18 @@ final class FloatingContactSettings extends Component
     /**
      * The directions link of the site's first branch or factory that has one, read as the footer and the branch
      * map read them (titled items, the allowed map hosts): its own map link, else a route planner to its
-     * coordinates or map search text; '' when none has any.
+     * coordinates or map search text. The head office comes last, for a site whose list has none; '' when it has no
+     * street either. A link longer than a channel may hold (FloatingContact::MAX_VALUE) is passed over.
+     *
+     * @param  array<array-key, mixed>  $brand  SiteIdentity::for() in the default language
      */
-    private function firstBranchMapLink(): string
+    private function firstBranchMapLink(array $brand): string
     {
         $locale = app(SiteLocale::class)->default();
         /** @var list<string> $mapHosts */
         $mapHosts = config('cms.map_hosts', []);
-        $branches = StorefrontChrome::branches(app(SettingsRepository::class)->get('storefront', 'footer'), $locale, $locale, $mapHosts);
-        foreach ($branches as $branch) {
+        $footer = app(SettingsRepository::class)->get('storefront', 'footer');
+        foreach ([...SitePlaces::of($footer, $brand, 'all', $locale, $locale, $mapHosts), ...SitePlaces::of($footer, $brand, 'hq', $locale, $locale)] as $branch) {
             $candidate = $branch['map_url'] ?? (BranchMap::urls(['map_query' => $branch['map_query'], 'lat' => $branch['lat'], 'lng' => $branch['lng'], 'approximate' => $branch['approximate']], $locale)['dir'] ?? null);
             $link = FloatingContact::clean(FloatingContact::CHANNELS['maps']['type'], $candidate);
             if ($link !== null) {
@@ -724,7 +727,7 @@ final class FloatingContactSettings extends Component
                 'phone' => $phone,
                 'zalo' => $zalo,
                 'email' => $email,
-                'maps' => $this->firstBranchMapLink(),
+                'maps' => $this->firstBranchMapLink($brand),
                 default => '',
             };
             $this->channels[] = $row;

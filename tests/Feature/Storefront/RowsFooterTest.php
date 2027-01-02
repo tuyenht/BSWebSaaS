@@ -292,6 +292,33 @@ it('shows every branch, one under another beside other cells', function (): void
     expect(rfFooter($site['host']))->toContain('<p class="sf-rw__place-name">Cửa hàng Mẫu</p>')->not->toContain('Trụ sở chính');
 });
 
+it('tells the head office from the branches, and gives it the main number', function (): void {
+    $site = rfSite('tru-so.platform.test');
+    $card = function (string $pick) use ($site): string {
+        rfSave($site['id'], [rfRow([[['t' => 'branch', 'pick' => $pick]]])]);
+
+        return rfFooter($site['host']);
+    };
+
+    $office = $card('hq');
+    expect(substr_count($office, 'class="sf-rw__place-name"'))->toBe(1)
+        ->and($office)->toContain('<p class="sf-rw__place-name">Trụ sở chính</p><p>Số 1 Đường Thử, TP Hà Nội</p>')
+        ->toContain('href="tel:0901234567">0901 234 567</a>');
+
+    $branches = $card('all');
+    expect(substr_count($branches, 'class="sf-rw__place-name"'))->toBe(3)
+        ->and($branches)->not->toContain('Trụ sở chính')->not->toContain('href="tel:0901234567"');
+});
+
+it('offers no map of a head office whose address is a province alone', function (): void {
+    $site = rfSite('mot-tinh.platform.test', rich: false);
+    app(Tenancy::class)->enter($site['id'], fn () => SiteSetting::query()->where(['group_name' => 'general', 'key' => 'brand'])->firstOrFail()
+        ->update(['value' => ['name' => 'Cửa hàng Nhỏ', 'address' => 'Tỉnh Thử', 'province' => 'Tỉnh Thử']]));
+    rfSave($site['id'], [rfRow([[['t' => 'branch', 'pick' => 'hq']]]), rfRow([[['t' => 'map', 'pick' => 'hq']]])]);
+
+    expect(rfFooter($site['host']))->toContain('<p>Tỉnh Thử</p>')->not->toContain('sf-rw__map')->not->toContain('Xem bản đồ');
+});
+
 it('keeps a footer with two hundred places light enough to send with every page', function (): void {
     $site = rfSite('hai-tram.platform.test');
     // addresses as unlike one another as real ones, since equal texts weigh nothing once packed

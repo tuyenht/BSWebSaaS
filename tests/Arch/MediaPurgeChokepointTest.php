@@ -61,7 +61,7 @@ const MEDIA_LIFECYCLE_OTHER_MODELS = [
     ],
     'app/Modules/Provisioning/ContentPack/Applier.php' => [
         'removeSection: SiteSetting->delete' => 'a permalink setting', 'removeSection: $section->delete' => 'a content section',
-        'entry: $entry->restore' => 'an entry staff put in the trash', 'menu: MenuItem->forceDelete' => 'menu items of a menu it rebuilds',
+        'entry: $entry->restore' => 'an entry staff put in the trash',
     ],
 ];
 
