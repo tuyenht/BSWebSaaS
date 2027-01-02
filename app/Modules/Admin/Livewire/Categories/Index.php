@@ -418,7 +418,7 @@ final class Index extends Component
             'closed' => $found !== null && ($found['root'] === null ? app(SectionWrites::class)->productCategoriesClosed() : app(SectionWrites::class)->closed($found['key'])),
             'label' => $found['label'] ?? '',
             'bases' => $bases,
-            'layouts' => TemplateCatalog::names(TemplateCatalog::ROLE_LIST, $found !== null && $found['root'] === null ? TemplateCatalog::KIND_PRODUCT : TemplateCatalog::KIND_POST),
+            'layouts' => TemplateCatalog::offeredLists($found !== null && $found['root'] === null ? TemplateCatalog::KIND_PRODUCT : TemplateCatalog::KIND_POST),
             'detailLayouts' => $this->detailLayouts($found === null || $found['root'] !== null),
             'role' => RoleLabel::topOf($actor),
             'limitNames' => $limits === null ? null : $this->namesOf($limits, $main),

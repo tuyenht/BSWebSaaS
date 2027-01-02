@@ -1,0 +1,219 @@
+<?php
+
+use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Models\TaxonomyTranslation;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteProfile;
+use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Rendering\TemplateCatalog;
+use Carbon\CarbonImmutable;
+use Tests\Fixtures\StorefrontCards;
+
+/*
+ * The list layouts that are not a card grid: rows with a small photo (list-photo), two columns of
+ * large photos (grid-large) and product rows with a price column (list-price). Each draws the same
+ * list page as the card grids around its own rows. Prices and stock are only what the website shows.
+ */
+
+beforeEach(function (): void {
+    StorefrontCards::reset();
+    StorefrontCards::pinMediaConfig();
+});
+
+/**
+ * A website whose news category and catalog have the given list layouts: $posts news posts (the
+ * first without a photo) and three products: reduced with stock and specifications, plain, and one
+ * with no price.
+ */
+function lookSite(?string $news = 'list-photo', ?string $catalog = 'list-price', int $posts = 5, string $name = 'Xưởng Mẫu', string $host = 'mau.platform.test'): int
+{
+    $siteId = StorefrontCards::site($name, $host);
+    app(Tenancy::class)->enter($siteId, function () use ($news, $catalog, $posts, $name): void {
+        $photo = StorefrontCards::media('anh-'.md5($name), 960, 720);
+        $category = StorefrontCards::news();
+        $category->update(['list_template' => $news]);
+        $at = fn (int $day): CarbonImmutable => CarbonImmutable::parse('2026-10-01 08:00', 'UTC')->addDays($day);
+        for ($n = 1; $n <= $posts; $n++) {
+            StorefrontCards::post($category, "{$name} bài {$n}", "bai-{$n}", $at($n), excerpt: "Tóm tắt {$n}.", cover: $n === 5 ? null : $photo);
+        }
+
+        $shop = StorefrontCards::category('Sản phẩm', 'san-pham', null, $catalog, vocabulary: 'product_cat');
+        StorefrontCards::catalog($shop);
+        $table = '<table><tbody><tr><td>Vật liệu</td><td>SKD11</td></tr><tr><td>Kích thước</td><td>Ø40 × 120</td></tr><tr><td>Xuất xứ</td><td>Thử nghiệm</td></tr></tbody></table>';
+        $sale = StorefrontCards::product("{$name} trục", 'truc', $shop, $photo, $at(3), 'Mô tả trục.');
+        $sale->update(['sku' => 'TR-01', 'price' => 3900000, 'sale_price' => 3480000, 'stock' => 4]);
+        $sale->translations()->firstOrFail()->update(['description' => $table]);
+        StorefrontCards::product("{$name} bạc", 'bac', $shop, null, $at(2))->update(['price' => 185000]);
+        StorefrontCards::product("{$name} khớp", 'khop', $shop, $photo, $at(1));
+    });
+
+    // a selling website: prices and stock are shown
+    lookSettings($siteId, 'commerce');
+
+    return $siteId;
+}
+
+function lookGet(string $path, string $host = 'mau.platform.test'): string
+{
+    app()->forgetScopedInstances();
+    foreach (app('router')->getRoutes() as $route) {
+        $route->flushController();
+    }
+
+    return (string) test()->get("http://{$host}{$path}")->assertOk()->getContent();
+}
+
+/** The list's own part of the page. */
+function lookMain(string $html): string
+{
+    preg_match('#<main\b.*?</main>#s', $html, $found);
+
+    return $found[0] ?? '';
+}
+
+function lookSettings(int $siteId, string $mode, array $display = []): void
+{
+    app(Tenancy::class)->enter($siteId, function () use ($mode, $display): void {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'mode'], ['value' => ['value' => $mode]]);
+        if ($display !== []) {
+            SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => CatalogMode::DISPLAY], ['value' => $display]);
+        }
+    });
+    // settings already read in this process are not what the next request reads
+    app()->forgetScopedInstances();
+}
+
+it('draws the news list the category chose', function (string $layout, string $look, string $frame): void {
+    lookSite($layout);
+    $html = lookGet('/tin-tuc');
+    $main = lookMain($html);
+
+    expect($main)->toContain('<ul class="sf-catlist sf-catlist--'.$look.'">')
+        ->toContain('sf-card__frame--'.$frame)
+        ->toContain('<a class="sf-catlist__link" href="')
+        ->toContain('<p class="sf-catlist__sum">Tóm tắt 5.</p>')
+        ->toContain('<time datetime="2026-10-06">')
+        // the news list's own search box stays; no card grid and no wide first card
+        ->toContain('sf-list-search')
+        ->not->toContain('sf-card--featured')
+        ->not->toContain('sf-grid')
+        ->and(substr_count($main, '<h2 class="sf-catlist__title">'))->toBe(5)
+        ->and(substr_count($main, '<h1'))->toBe(1)
+        // the newest has no photo: its frame is kept, and the next photo is the one of high priority
+        ->and(substr_count($main, ' sf-nopic"'))->toBe(1)
+        ->and(substr_count($main, 'fetchpriority="high"'))->toBe(1)
+        ->and(substr_count($main, 'loading="lazy"'))->toBe(3)
+        ->and($html)->toContain('sf-catlist');
+})->with([
+    'rows with a small photo' => ['list-photo', 'photo', '4x3'],
+    'two columns of large photos' => ['grid-large', 'large', '8x5'],
+]);
+
+it('says a news category with no posts is empty, as the news list does', function (string $layout): void {
+    lookSite($layout, posts: 0);
+
+    expect(lookMain(lookGet('/tin-tuc')))->toContain('sf-empty-state')->not->toContain('sf-catlist');
+})->with(['list-photo', 'grid-large']);
+
+it('shows code, text, two specification rows, prices and stock of each product', function (): void {
+    lookSite();
+    $main = lookMain(lookGet('/san-pham'));
+
+    expect($main)->toContain('<ul class="sf-catlist sf-catlist--price">')
+        ->toContain('<p class="sf-catlist__meta">Mã TR-01</p>')
+        ->toContain('<div><dt>Vật liệu</dt><dd>SKD11</dd></div>')
+        ->toContain('<div><dt>Kích thước</dt><dd>Ø40 × 120</dd></div>')
+        ->not->toContain('Xuất xứ')
+        ->toContain("<p class=\"sf-catlist__price\">3.480.000\u{00A0}₫ <s class=\"sf-catlist__was\"><span class=\"sr-only\">Giá gốc </span>3.900.000\u{00A0}₫</s></p>")
+        ->toContain("<p class=\"sf-catlist__price\">185.000\u{00A0}₫</p>")
+        ->toContain('<p class="sf-catlist__stock">')
+        ->and(substr_count($main, '<dl '))->toBe(1)
+        ->and(substr_count($main, '<p class="sf-catlist__meta">'))->toBe(1)
+        ->and(substr_count($main, 'Giá theo yêu cầu'))->toBe(1);
+});
+
+it('prints no price anywhere on a website that hides prices', function (string $mode, array $display): void {
+    $site = lookSite();
+    lookSettings($site, $mode, $display);
+    $html = lookGet('/san-pham');
+
+    expect($html)->toContain('sf-catlist--price')
+        ->not->toContain('₫')
+        ->not->toContain('3.480.000')
+        ->not->toContain('3480000')
+        ->not->toContain('185000')
+        ->not->toContain('185.000')
+        ->not->toContain('sf-catlist__price')
+        ->and(substr_count($html, 'Giá theo yêu cầu'))->toBe(3);
+})->with([
+    'a presenting website' => ['brochure', ['reference_price' => false]],
+]);
+
+it('says nothing about the price of a product where the website offers no way to ask', function (): void {
+    $site = lookSite();
+    app(Tenancy::class)->enter($site, function (): void {
+        SiteProfile::query()->firstOrFail()->update(['hotline' => null, 'phone' => null, 'social_links' => []]);
+        SiteSetting::query()->where('group_name', 'catalog')->where('key', 'contact_page')->delete();
+    });
+    $main = lookMain(lookGet('/san-pham'));
+    $page = lookGet('/khop');
+
+    // the same answer as the product's own page
+    expect($main)->not->toContain('Giá theo yêu cầu')
+        ->and($page)->not->toContain('Giá theo yêu cầu');
+});
+
+it('says there are no products in an empty product category', function (): void {
+    $site = lookSite();
+    app(Tenancy::class)->enter($site, fn () => Product::query()->toBase()->update(['status' => 'draft']));
+
+    expect(lookMain(lookGet('/san-pham')))->toContain('Chưa có sản phẩm nào.')->not->toContain('sf-catlist');
+});
+
+it('falls back to the plain list for a layout of another kind', function (): void {
+    lookSite('list-price', 'list-photo');
+
+    expect(lookMain(lookGet('/tin-tuc')))->toContain('category__list')->not->toContain('sf-catlist')
+        ->and(lookMain(lookGet('/san-pham')))->toContain('category__list')->not->toContain('sf-catlist');
+});
+
+it('offers each kind its layouts in the order of the picker', function (): void {
+    expect(TemplateCatalog::offeredLists(TemplateCatalog::KIND_POST))->toBe(['grid-news', 'list-photo', 'grid-large', 'grid-project', 'grid-job', 'grid-capability', 'grid-product', 'category'])
+        ->and(TemplateCatalog::offeredLists(TemplateCatalog::KIND_PRODUCT))->toBe(['grid-product', 'list-price', 'category']);
+});
+
+it('names the new layouts in every language of the panel', function (string $locale): void {
+    $words = json_decode((string) file_get_contents(lang_path($locale.'.json')), true);
+
+    expect($words)->toHaveKeys(['categories.ui_layout_list-photo', 'categories.ui_layout_grid-large', 'categories.ui_layout_list-price']);
+})->with(['vi', 'en', 'ja', 'zh']);
+
+it('reads the same number of times for few rows and for many', function (string $path): void {
+    $count = function (int $rows) use ($path): int {
+        StorefrontCards::reset();
+        $site = lookSite(posts: $rows);
+        app(Tenancy::class)->enter($site, function () use ($rows): void {
+            $photo = StorefrontCards::media('them', 960, 720);
+            $shop = Taxonomy::query()->findOrFail(TaxonomyTranslation::query()->where('slug', 'san-pham')->value('taxonomy_id'));
+            for ($n = 4; $n <= $rows; $n++) {
+                StorefrontCards::product("Món {$n}", "mon-{$n}", $shop, $photo)->update(['price' => 1000 * $n]);
+            }
+        });
+        lookGet($path);
+
+        return countQueries(fn () => lookGet($path));
+    };
+
+    expect($count(12))->toBe($count(3));
+})->with(['/tin-tuc', '/san-pham']);
+
+it('keeps two websites apart', function (): void {
+    lookSite();
+    lookSite(name: 'Nhà Khác', host: 'khac.platform.test');
+
+    expect(lookMain(lookGet('/tin-tuc', 'khac.platform.test')))->toContain('Nhà Khác bài 1')->not->toContain('Xưởng Mẫu')
+        ->and(lookMain(lookGet('/san-pham', 'khac.platform.test')))->toContain('Nhà Khác trục')->not->toContain('Xưởng Mẫu')
+        ->and(lookMain(lookGet('/san-pham')))->toContain('Xưởng Mẫu trục')->not->toContain('Nhà Khác');
+});

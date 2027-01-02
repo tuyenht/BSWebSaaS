@@ -1063,7 +1063,7 @@ it('offers only the layouts that can render a post as the detail layout of a pos
     $detail = json_decode($found[1] ?? '[]', true);
 
     expect($detail)->toBe(['capability', 'job', 'post', 'project'])
-        ->and($html)->toContain('"layouts":["category"');
+        ->and($html)->toContain('"layouts":["grid-news"');
 });
 
 it('offers a product section every layout as the detail layout', function (): void {

@@ -48,9 +48,10 @@ final class TemplateCatalog
     public const string SET_JOB = 'job';
 
     /**
-     * @var array<string, array{role: string, kinds: list<string>, cards: string|null, set: string|null}>
+     * @var array<string, array{role: string, kinds: list<string>, cards: string|null, set: string|null, detailed?: bool}>
      *
-     * `cards` is how a list layout loads its cards (null: a plain list of titles).
+     * `cards` is how a list layout loads its cards (null: a plain list of titles). `detailed`: a product
+     * list that also shows each product's code and specification rows.
      */
     private const array ENTRIES = [
         'category' => ['role' => self::ROLE_LIST, 'kinds' => [self::KIND_POST, self::KIND_PRODUCT], 'cards' => null, 'set' => null],
@@ -59,6 +60,9 @@ final class TemplateCatalog
         'grid-job' => ['role' => self::ROLE_LIST, 'kinds' => [self::KIND_POST], 'cards' => 'news', 'set' => self::SET_JOB],
         'grid-capability' => ['role' => self::ROLE_LIST, 'kinds' => [self::KIND_POST], 'cards' => 'project', 'set' => null],
         'grid-product' => ['role' => self::ROLE_LIST, 'kinds' => [self::KIND_POST, self::KIND_PRODUCT], 'cards' => 'product', 'set' => null],
+        'list-photo' => ['role' => self::ROLE_LIST, 'kinds' => [self::KIND_POST], 'cards' => 'news', 'set' => null],
+        'grid-large' => ['role' => self::ROLE_LIST, 'kinds' => [self::KIND_POST], 'cards' => 'news', 'set' => null],
+        'list-price' => ['role' => self::ROLE_LIST, 'kinds' => [self::KIND_PRODUCT], 'cards' => 'product', 'set' => null, 'detailed' => true],
         'post' => ['role' => self::ROLE_POST, 'kinds' => [self::KIND_POST], 'cards' => null, 'set' => null],
         'project' => ['role' => self::ROLE_POST, 'kinds' => [self::KIND_POST], 'cards' => null, 'set' => null],
         'capability' => ['role' => self::ROLE_POST, 'kinds' => [self::KIND_POST], 'cards' => null, 'set' => null],
@@ -68,6 +72,9 @@ final class TemplateCatalog
         'page' => ['role' => self::ROLE_PAGE, 'kinds' => [], 'cards' => null, 'set' => null],
         self::PAGE_TOC => ['role' => self::ROLE_PAGE, 'kinds' => [], 'cards' => null, 'set' => null],
     ];
+
+    /** The order a category's list picker offers the list layouts in. */
+    private const array LIST_ORDER = ['grid-news', 'list-photo', 'grid-large', 'grid-project', 'grid-job', 'grid-capability', 'grid-product', 'list-price', 'category'];
 
     /** The kind of category a vocabulary holds. */
     public static function kindOf(string $vocabulary): string
@@ -134,6 +141,24 @@ final class TemplateCatalog
         sort($names);
 
         return $names;
+    }
+
+    /**
+     * The list layouts of a kind as the category picker offers them: names() in the picker's order.
+     *
+     * @return list<string>
+     */
+    public static function offeredLists(string $kind): array
+    {
+        $names = self::names(self::ROLE_LIST, $kind);
+
+        return [...array_values(array_intersect(self::LIST_ORDER, $names)), ...array_values(array_diff($names, self::LIST_ORDER))];
+    }
+
+    /** Whether a product list layout shows each product's code and specification rows. */
+    public static function detailed(?string $name): bool
+    {
+        return $name !== null && (self::ENTRIES[$name]['detailed'] ?? false);
     }
 
     /** How a list layout loads its cards: news, project, product — null for a plain list. */

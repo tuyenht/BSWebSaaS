@@ -49,6 +49,9 @@ final readonly class ListPage
     /** A card photo's default width (cards show about 408px wide). */
     private const int CARD_WIDTH = 640;
 
+    /** The specification rows a product list shows for each product. */
+    private const int ROW_SPECS = 2;
+
     public function __construct(
         private PathBuilder $paths,
         private MediaUrlResolver $media,
@@ -287,12 +290,13 @@ final readonly class ListPage
      * Product cards: the first photo (with its master width for srcset) and the primary category's
      * name as the label. `offer` (the price and stock the site shows, CatalogMode::offer) is there only
      * when there is something to show; a caller that prints neither passes $offers false and need not
-     * read those columns.
+     * read those columns. $detailed adds the product's code (`sku`) and the first rows of the
+     * specification table in its description (`specs`, ProductSpecs).
      *
      * @param  iterable<Product>  $products
-     * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string, offer?: array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string}}>
+     * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string, offer?: array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string}, sku?: string, specs?: list<array{name: string, value: string}>}>
      */
-    public function productCards(iterable $products, string $locale, bool $offers = true): array
+    public function productCards(iterable $products, string $locale, bool $offers = true, bool $detailed = false): array
     {
         $mode = $offers ? app(CatalogMode::class) : null;
         $cards = [];
@@ -316,6 +320,13 @@ final readonly class ListPage
                 'datetime' => '',
                 'label' => $category?->translationFor($locale)->name ?? '',
                 ...($offer !== null ? ['offer' => $offer] : []),
+                ...($detailed ? [
+                    'sku' => trim((string) $product->sku),
+                    'specs' => array_map(
+                        static fn (array $row): array => ['name' => $row['name'], 'value' => $row['value']],
+                        array_slice(ProductSpecs::properties((string) $translation->description), 0, self::ROW_SPECS),
+                    ),
+                ] : []),
             ];
         }
 
