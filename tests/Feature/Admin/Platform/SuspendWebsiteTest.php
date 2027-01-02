@@ -486,7 +486,7 @@ it('undoes no suspension of a website whose plan ended since when the trial\'s r
     suspOtherTrial();
 
     $dialog->call('undo')->assertSet('toastTone', 'error')
-        ->assertSet('toast', 'Chưa hoàn tác được gì. Còn 1 website vẫn chưa mở vì chưa có gói trả phí và chưa mở được bằng lượt dùng thử. Bấm «Mở lại» ở từng website để xem lý do.');
+        ->assertSet('toast', 'Chưa hoàn tác được gì. Còn 1 website vẫn đang tạm ngưng vì chưa có gói trả phí và chưa mở được bằng lượt dùng thử.');
     expect(suspSite('status'))->toBe('suspended')->and(suspRecords())->toHaveCount(1);
 });
 

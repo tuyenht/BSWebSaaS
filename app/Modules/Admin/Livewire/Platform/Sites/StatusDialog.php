@@ -206,7 +206,7 @@ class StatusDialog extends Component
 
     /**
      * The browser closed the dialog. After a try that failed for some websites only, the message says what became of
-     * all of them and offers «Hoàn tác» for those changed. Nothing tried, or nothing done by any try: nothing to say.
+     * all of them and offers «Hoàn tác» for those changed. Nothing tried, or every website still waiting for another try: nothing to say.
      */
     public function dismissed(): void
     {
