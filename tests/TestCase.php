@@ -55,6 +55,12 @@ abstract class TestCase extends BaseTestCase
     /** Whether the app connection reaches PostgreSQL through a pooler (known after the first setUp). */
     private static bool $behindPooler = false;
 
+    /** How much memory a process may gain before the applications of the tests before are thrown away. */
+    private const int GARBAGE_BYTES = 256 * 1024 * 1024;
+
+    /** The memory in use after the last time that was done. */
+    private static int $memoryKept = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -98,6 +104,21 @@ abstract class TestCase extends BaseTestCase
         $this->beforeApplicationDestroyed(static function (): void {
             self::forgetPooledStatementsAfterColumnChange();
         });
+    }
+
+    /**
+     * Each test leaves its application behind: objects that point at each other, which PHP frees only once it
+     * has counted enough of them, whatever their size. A test that prints a page leaves 10 to 15 MB, so a
+     * process could pass a gigabyte and then its limit, and end at a test that has no fault.
+     */
+    protected function tearDown(): void
+    {
+        parent::tearDown();
+
+        if (memory_get_usage() - self::$memoryKept > self::GARBAGE_BYTES) {
+            gc_collect_cycles();
+            self::$memoryKept = memory_get_usage();
+        }
     }
 
     /**

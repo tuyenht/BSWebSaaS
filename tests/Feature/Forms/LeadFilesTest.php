@@ -397,6 +397,7 @@ it('signs a 60-second download link to the object, as an attachment that is neve
     $lead = lfLead(1);
     $file = lfStore($lead, lfPdf('Hồ sơ "Bình".pdf'));
     $seen = [];
+    $this->freezeSecond();   // the seconds of the link are counted from now(), which may pass into the next one meanwhile
     Storage::disk('leads')->buildTemporaryUrlsUsing(function (string $path, DateTimeInterface $expires, array $options) use (&$seen): string {
         $seen = ['path' => $path, 'seconds' => $expires->getTimestamp() - now()->getTimestamp(), 'options' => $options];
 
