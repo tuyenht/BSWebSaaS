@@ -73,6 +73,8 @@ final readonly class AddSecurityHeaders
         // The camera is for a website's admin alone («Chụp ảnh» in the library and the picture picker), for a
         // person signed in there, and for its own pages only: never for another site's page it frames, its
         // preview of a storefront page, its sign-in, the storefront, the console or the sign-up host.
+        // A second layer: a file the web server sends itself carries no policy and not every browser reads the
+        // header, so what decides is the permission each member gives in their own browser.
         $camera = $this->isSiteAdmin($request) ? '(self)' : '()';
         $response->headers->set('Permissions-Policy', 'geolocation=(), microphone=(), camera='.$camera);
 

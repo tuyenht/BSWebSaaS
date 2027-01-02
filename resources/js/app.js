@@ -195,8 +195,7 @@ document.addEventListener('bs-prose-areas', ({ detail }) => import('./admin-rich
 // Quick-upload dropzone on the picker's source-select screen: drag-drop or "browse files" stages
 // the File objects on window.__pendingPickerFiles and opens the device pane, whose island drains
 // them on init (a File can't survive a Livewire round-trip, so it's handed over client-side).
-// window.bsStagePickerFiles does the staging for any other drop that opens the picker on its device
-// pane (the post editor's empty cover box: pictures only, `type` 'image/'). `append` adds to files
+// window.bsStagePickerFiles does the staging (`type` 'image/': pictures only). `append` adds to files
 // staged but not yet collected instead of replacing them (a photo from the «Chụp ảnh» pane).
 window.bsStagePickerFiles = (files, type = '', append = false) => {
     const list = Array.from(files ?? []).filter((f) => f.type.startsWith(type));
@@ -216,14 +215,21 @@ function unstage(files) {
     return false;
 }
 
-// Opens the uploader for files just staged. False when it did not open: no answer, or an answer that draws
-// no uploader (the storage is full).
-function openStaged(wire, files) {
-    return Promise.resolve(wire.openPickerSource('device')).then(
-        () => Boolean(wire.$el.querySelector('[data-picker-uploader]')) || unstage(files),
+// Opens the uploader for files just staged, by the call that draws it. False when it did not open: no answer,
+// an answer that draws no uploader (the storage is full), or a page left before the answer came.
+function openStaged(wire, files, open = () => wire.openPickerSource('device')) {
+    return Promise.resolve(open()).then(
+        () => (wire.$el.isConnected && Boolean(wire.$el.querySelector('[data-picker-uploader]'))) || unstage(files),
         () => unstage(files),
     );
 }
+
+// Files dropped outside the picker (the library page, the post editor's cover box): staged, then opened by `open`.
+window.bsOpenPickerFiles = (wire, dropped, open, type = '') => {
+    const files = Array.from(dropped ?? []); // the drop's own list is emptied once the event is over
+
+    return window.bsStagePickerFiles(files, type) ? openStaged(wire, files, open) : Promise.resolve(false);
+};
 
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('pickerQuickUpload', () => ({

@@ -7,15 +7,21 @@ import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 
 // app.js pulls every admin part in; here only the camera module is real, the others are nothing
+const loaded = new SharedArrayBuffer(1); // read by the loader, which runs beside the tests: 1 = the uploader is not served
+const notServed = new Uint8Array(loaded);
 register(
     'data:text/javascript,' +
-        encodeURIComponent(`export async function resolve(spec, ctx, next) {
+        encodeURIComponent(`let notServed;
+        export function initialize(loaded) { notServed = new Uint8Array(loaded); }
+        export async function resolve(spec, ctx, next) {
             if (ctx.parentURL?.endsWith('/resources/js/app.js') && spec === './media-picker-uploader.js') {
+                if (notServed[0]) throw new Error('not served');
                 return { url: 'data:text/javascript,export const createPickerUploader = (el) => globalThis.uploader(el);', shortCircuit: true };
             }
             return ctx.parentURL?.endsWith('/resources/js/app.js') && spec !== './media-picker-camera.js'
                 ? { url: 'data:text/javascript,', shortCircuit: true } : next(spec, ctx);
         }`),
+    { data: loaded },
 );
 
 const blade = readFileSync(new URL('../../app/Modules/Admin/resources/views/partials/media-picker-camera-pane.blade.php', import.meta.url), 'utf8')
@@ -315,9 +321,11 @@ test('the camera is off while the locked screen covers the page and comes back w
     await cover(false);
     assert.equal(d.live(), 1);
     cam.destroy();
+    const asked = d.tracks.length;
     await cover(true);
     await cover(false);
     assert.equal(d.live(), 0);
+    assert.equal(d.tracks.length, asked); // not even asked for again
 });
 
 test('the camera is off in a tab nobody looks at and behind the «session ended» dialog, and comes back after', async () => {
@@ -346,9 +354,11 @@ test('the camera is off in a tab nobody looks at and behind the «session ended�
     assert.equal(d.live(), 1);
 
     cam.destroy();
+    const asked = d.tracks.length;
     await hidden(true);
     await hidden(false);
     assert.equal(d.live(), 0);
+    assert.equal(d.tracks.length, asked); // not even asked for again
 });
 
 // ── the island in app.js ──────────────────────────────────────────────────────
@@ -481,6 +491,30 @@ test('an answer that draws no uploader (the storage is full) leaves no file behi
     window.__pendingPickerFiles = null;
 });
 
+test('a page left before the answer, or a dropped file refused, leaves no file for the next uploader to send', async () => {
+    const [photo, text] = [new File(['x'], 'anh.jpg', { type: 'image/jpeg' }), new File(['y'], 'ghi.txt', { type: 'text/plain' })];
+    const page = document.createElement('div');
+    page.innerHTML = '<div data-picker-uploader></div>'; // the late answer is drawn into the page that was left
+    const wire = { $el: page, openPickerSource: async () => {} };
+    const self = parts.pickerQuickUpload();
+    self.$wire = wire;
+    self.onDrop({ dataTransfer: { files: [photo] } });
+    await tick();
+    assert.equal(window.__pendingPickerFiles, null);
+    assert.equal(await window.bsOpenPickerFiles(wire, [photo], async () => {}), false);
+    assert.equal(window.__pendingPickerFiles, null);
+
+    document.body.replaceChildren(page);
+    assert.equal(await window.bsOpenPickerFiles(wire, [photo, text], async () => {}, 'image/'), true);
+    assert.deepEqual(window.__pendingPickerFiles, [photo]); // the uploader drawn collects it
+    page.innerHTML = ''; // the storage is full, or the cover may not be changed
+    assert.equal(await window.bsOpenPickerFiles(wire, [photo], async () => false), false);
+    assert.equal(window.__pendingPickerFiles, null);
+    let asked = 0;
+    assert.equal(await window.bsOpenPickerFiles(wire, [text], async () => { asked++; }, 'image/'), false);
+    assert.equal(asked, 0);
+});
+
 test('an uploader left while it loads, or that does not load, leaves no file for the next one to send', async () => {
     const file = (name) => new File(['x'], name, { type: 'image/jpeg' });
     const made = [];
@@ -493,6 +527,12 @@ test('an uploader left while it loads, or that does not load, leaves no file for
         return { self, loading: self.init() };
     };
     const later = file('sau.jpg');
+
+    window.__pendingPickerFiles = [file('hong.jpg')];
+    notServed[0] = 1;
+    await assert.rejects(open().loading);
+    notServed[0] = 0;
+    assert.equal(window.__pendingPickerFiles, null);
 
     window.__pendingPickerFiles = [file('truoc.jpg')];
     const left = open();
