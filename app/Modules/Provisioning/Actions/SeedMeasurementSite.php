@@ -141,9 +141,9 @@ final readonly class SeedMeasurementSite
     }
 
     /**
-     * Save a header and a footer made of rows, with the contact details they print: the shop header (a line
-     * above, a search box, several phone numbers, the menu on a row of its own) and the footer that ends with
-     * every place on one line, so the job measures the rows on a page besides the older header and footer.
+     * Save a header and a footer made of rows, with the contact details they print: the header that shows
+     * every phone number with its name and the footer that ends with every place on one line, so the job measures
+     * the rows on a page besides the older header and footer.
      * Runs after handle(), which writes the two settings. Inside the site's tenant context. Idempotent.
      */
     public function useRows(): void
@@ -167,7 +167,7 @@ final readonly class SeedMeasurementSite
         $locale = SiteLocale::query()->where('is_default', true)->value('locale');
         $locale = is_string($locale) ? $locale : 'vi';
         $site = new SiteFacts([$locale], $locale, headquarters: true, branches: array_column($places, 'key'));
-        foreach (['header' => TemplateFitter::header('shop', $site), 'footer' => [...TemplateFitter::footer('branch_lines', $site) ?? [], 'factories' => $places]] as $key => $rows) {
+        foreach (['header' => TemplateFitter::header('phone_numbers', $site), 'footer' => [...TemplateFitter::footer('branch_lines', $site) ?? [], 'factories' => $places]] as $key => $rows) {
             $setting = SiteSetting::query()->firstOrNew(['group_name' => 'storefront', 'key' => $key]);
             $setting->fill(['value' => [...(is_array($setting->value) ? $setting->value : []), ...$rows ?? []]])->save();
         }
