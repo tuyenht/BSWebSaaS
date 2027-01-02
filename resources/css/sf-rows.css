@@ -323,12 +323,6 @@
         max-width: 100%;
     }
 
-    /* The icon at the right end of the phone row stays there, its list under it. */
-    .sf-rw__pop--end > .sf-rw__icon,
-    .sf-rw__pop--end > .sf-rw__icon + .sf-rw__panel {
-        margin-inline-start: auto;
-    }
-
     .sf-rw__pop .sf-rw__panel {
         position: static;
         width: auto;
@@ -338,25 +332,29 @@
     }
 
     /*
-     * In the phone row a list in the line would be as narrow as the buttons beside it: it hangs under the row,
-     * from its right end, and lies over the page.
+     * In the phone row a list in the line would be as narrow as the buttons beside it: it hangs under the row
+     * and lies over the page.
      */
     .sf-rw__mob .sf-rw__line {
         position: relative;
     }
 
-    .sf-rw__mob .sf-rw__pop--end {
+    .sf-rw__mob .sf-rw__pop {
         flex: none;
         position: static;
         width: fit-content;
     }
 
-    .sf-rw__mob .sf-rw__pop--end .sf-rw__panel {
+    .sf-rw__mob .sf-rw__pop .sf-rw__panel {
         position: absolute;
-        inset-inline-end: 1rem;
+        inset-inline: 1rem auto;
         width: max-content;
-        min-width: 11rem;
+        min-width: min(11rem, calc(100% - 2rem));
         max-width: min(20rem, calc(100% - 2rem));
+    }
+
+    .sf-rw__mob .sf-rw__pop--end .sf-rw__panel {
+        inset-inline: auto 1rem;
     }
 }
 
@@ -676,7 +674,7 @@
 
 .sf-rw__fact > :is(span, a) {
     min-width: 0;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
 }
 
 .sf-rw__fact .sf-icon,

@@ -173,9 +173,12 @@ const MEASURE = async (opened) => {
                 range.setStart(node, m.index);
                 range.setEnd(node, m.index + m[0].length);
                 const rects = [...range.getClientRects()].filter((r) => r.width > 0);
-                // in a panel or a card of a set width a longer word must break too: its line ends with what holds it
+                // in a panel or a card of a set width a word longer than its whole line must break too; only the icon before the words of a fact takes room from that line
                 const held = el.closest('.sf-drawer__panel, .sf-rw__drawer, .sf-bmap__card');
-                const long = rects.reduce((n, q) => n + q.width, 0) > (held ? Math.min(line, content(held).right - box(el).left) : line);
+                const fact = held && el.closest('.sf-rw__fact');
+                const icon = fact?.querySelector(':scope > .sf-icon');
+                const lead = icon ? box(icon).width + (parseFloat(getComputedStyle(fact).columnGap) || 0) : 0;
+                const long = rects.reduce((n, q) => n + q.width, 0) > (held ? Math.min(line, content(held).right - content(held).left - lead) : line);
                 if (!long && !/[〜～]/.test(m[0]) && rects.length > 1 && rects.at(-1).top - rects[0].top > rects[0].height / 2) { add('broken word', el, `«${words(m[0])}» in ${name(el)}`); }
             }
             for (let p = el; p; p = p === region ? null : p.parentElement) {
@@ -612,7 +615,7 @@ const HIDDEN_BELOW = () => {
 const CLOSED = ({ seen }) => {
     seen = eval(seen);
     return [...document.querySelectorAll('[data-matrix] :is([aria-expanded="false"], summary, [aria-haspopup])')]
-        .filter((e) => seen(e) && !e.closest('[data-disclosure], details.sf-rw__pop, details.sf-rw__more') && !e.matches('[data-menu-toggle], [data-search-open]') && !(e.matches('[data-lang-head]') && document.querySelector('[data-lang-back]')))
+        .filter((e) => seen(e) && !e.closest('[data-disclosure], details.sf-rw__more') && !(e.closest('details.sf-rw__pop') && !e.closest('.sf-drawer')) && !e.matches('[data-menu-toggle], [data-search-open]') && !(e.matches('[data-lang-head]') && document.querySelector('[data-lang-back]')))
         .map((e) => ({ region: e.closest('footer') ? 'footer' : 'header', detail: `«${(e.textContent.trim() || e.getAttribute('aria-label') || e.className).slice(0, 30)}» opens something that was not opened` }));
 };
 
@@ -723,7 +726,9 @@ async function look(page, roots, state, { full = false, rest = false, stem = '' 
     const first = await page.evaluate(MEASURE, state);
     if (rest) {
         await page.evaluate(() => document.activeElement?.blur());
-        first.measure.push(...(await page.evaluate(MEASURE, state)).measure.filter((m) => m.kind === 'shape contrast'));
+        const calm = await page.evaluate(MEASURE, state);
+        first.measure.push(...calm.measure.filter((m) => m.kind === 'shape contrast'));
+        first.faults.push(...calm.faults.filter((f) => f.kind === 'shape contrast' && !first.faults.some((x) => x.detail === f.detail)));
     }
     const sum = { ...empty(), faults: first.faults, unjudged: first.unjudged, exempt: first.exempt, frames: first.frames, states: state === '' ? [] : [state] };
 
