@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Actions\Menus;
 
 use App\Modules\Cms\Actions\Menus\Concerns\EditsMenuTree;
+use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Navigation\MenuResolver;
+use Illuminate\Support\Facades\DB;
+use LogicException;
 
 /**
  * Writes down the code each group of links of a menu area is read by now (MenuGroupCodes), in the menu of
@@ -27,12 +30,21 @@ final readonly class SettleAreaCodes
      */
     public function handle(string $region, array $locales, string $default): array
     {
+        // outside a transaction the menu locks would hold nothing
+        if (DB::transactionLevel() === 0) {
+            throw new LogicException('Menu group codes are settled inside the transaction of the save that names them.');
+        }
         $menus = $this->menus->menusIn($region, $locales, $default);
         $ids = array_values(array_unique($menus));
         sort($ids);
         $codes = [];
         foreach ($ids as $id) {
-            $this->lockMenu($id);
+            // deleted since the areas were read: a menu that is gone has no groups
+            if (Menu::query()->whereKey($id)->lockForUpdate()->value('id') === null) {
+                $codes[$id] = [];
+
+                continue;
+            }
             $held = $this->settleCodes($id);
             $this->codeNewGroups($id, $held);
             $codes[$id] = array_values($held);

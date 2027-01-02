@@ -11,6 +11,7 @@ use App\Modules\Admin\Support\Settings\SetPlaces;
 use App\Modules\Admin\Support\Settings\SetSiteChrome;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Cms\Actions\Menus\SettleAreaCodes;
 use App\Modules\Cms\Models\BlockUsage;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
@@ -396,7 +397,7 @@ it('names for a version who saved last of the header and the footer', function (
     crSave(['footer' => crFooter([['id' => 'moi', 't' => 'email']])]);
 
     $version = crIn(1, fn () => app(ChromeVersions::class)->latest()->first());
-    expect($version->saved_by)->toBe($last->id)->and($version->by_platform)->toBe($byPlatform)->and($version->saved_at->toIso8601String())->toBe($savedAt);
+    expect($version->saved_by)->toBe($byPlatform === null ? null : $last->id)->and($version->by_platform)->toBe($byPlatform)->and($version->saved_at->toIso8601String())->toBe($savedAt);
 })->with([
     'both as rows' => [fn () => crSave(['header' => crHeader()]), fn () => crSave(['footer' => crFooter([])]), true],
     'the footer on the older screen' => [fn () => crSave(['header' => crHeader()]), fn () => crIn(1, fn () => app(SetSiteChrome::class)->handle([], ['about' => ['vi' => 'B']], null, '')), true],
@@ -621,3 +622,54 @@ it('saves the rows today\'s header and footer come to, whatever the website had'
     'a footer that never fell back' => [['about' => ['vi' => 'Lời giới thiệu']], ['primary' => ['Trang chủ']], []],
     'a footer with its menu' => [['about' => ['vi' => 'Lời giới thiệu'], 'columns_fallback' => 'primary'], ['primary' => ['Trang chủ'], 'footer' => ['Sản phẩm', 'Hỗ trợ']], ['g1', 'g2']],
 ]);
+
+it('names nobody for a header saved without a mark, whoever stamped it last', function (): void {
+    crPut('header', ['sticky' => true]);
+    crIn(1, fn () => SiteSetting::query()->where('key', 'header')->toBase()->update(['updated_by' => crAdmin()->id]));
+    $this->actingAs(crAdmin());
+    crSave(['header' => crHeader()]);
+
+    expect(crIn(1, fn () => app(ChromeVersions::class)->latest()->sole())->saved_by)->toBeNull();
+});
+
+it('keeps the part of the last line a save does not give', function (): void {
+    $this->actingAs(crAdmin());
+    crSave(['footer' => crFooter([]), 'last' => ['copyright' => ['start_year' => 2010], 'credit' => ['label' => ['vi' => 'Bảo Sơn']]]]);
+    crSave(['last' => ['copyright' => ['start_year' => 2012]]]);
+
+    expect(crValue('footer')['copyright'])->toBe(['start_year' => 2012])
+        ->and(crValue('footer')['credit'])->toBe(['label' => ['vi' => 'Bảo Sơn']]);
+});
+
+it('warns of a picked group that is hidden, and does not refuse it', function (): void {
+    $menu = crMenu('footer', ['Sản phẩm', 'Hỗ trợ']);
+    crIn(1, fn () => MenuItem::query()->where('menu_id', $menu)->orderByDesc('position')->first()->update(['meta' => ['hidden' => true]]));
+    $this->actingAs(crAdmin());
+
+    $saved = crSave(['footer' => crFooter([['id' => 'h', 't' => 'menu', 'pick' => 'g2']])]);
+
+    expect($saved->warnings)->toBe([['code' => 'group_missing', 'at' => 'footer.rows.0.cells.0.0', 'languages' => ['vi']]]);
+});
+
+it('passes over a menu deleted while the codes of its area are being settled', function (): void {
+    $menu = crMenu('footer', ['Sản phẩm']);
+    $deleted = false;
+    DB::listen(function ($query) use (&$deleted, $menu): void {
+        if (! $deleted && str_contains($query->sql, 'from "menu_assignments"')) {
+            $deleted = true;
+            Menu::query()->whereKey($menu)->delete();
+        }
+    });
+
+    $codes = crIn(1, fn () => app(SettleAreaCodes::class)->handle('footer', ['vi'], 'vi'));
+
+    expect($deleted)->toBeTrue()->and($codes)->toBe(['vi' => []]);
+});
+
+it('settles no codes outside a transaction', function (): void {
+    while (DB::transactionLevel() > 0) {
+        DB::rollBack();
+    }
+
+    expect(fn () => app(SettleAreaCodes::class)->handle('footer', ['vi'], 'vi'))->toThrow(LogicException::class);
+});

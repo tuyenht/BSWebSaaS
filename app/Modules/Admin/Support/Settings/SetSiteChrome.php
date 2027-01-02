@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\Settings;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Actions\Menus\SettleAreaCodes;
+use App\Modules\Cms\Navigation\AreaGroups;
 use App\Modules\Cms\Support\ChromeRowUsage;
 use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
@@ -248,7 +249,8 @@ final class SetSiteChrome
         $checks = [
             'header' => $header === null ? null : static fn (): array => RowsCheck::header($header, $default),
             'footer' => $footer === null ? null : static fn (): array => [...RowsCheck::footer(array_diff_key($footer, $fallback), $default), ...$fallback],
-            'last_line' => $lastLine === null ? null : static fn (): array => RowsCheck::copyright($lastLine, $default, self::thisYear()),
+            // a part that is not given stays as stored; one given empty goes
+            'last_line' => $lastLine === null ? null : static fn (): array => array_intersect_key(RowsCheck::copyright($lastLine, $default, self::thisYear()), $lastLine),
             // whether it has the words it needs is judged with the stored ones (SetNoticeBar)
             'notice' => $notice === null ? null : static fn (): array => RowsCheck::notice([...$notice, ...(is_bool($notice['on'] ?? null) ? ['on' => false] : [])], $default),
         ];
@@ -321,8 +323,11 @@ final class SetSiteChrome
         $footer = StorefrontChrome::footer($next['footer'], $default, $default);
         $names = array_filter(array_merge(...array_values($items)), static fn (array $item): bool => ($item['t'] ?? null) === ItemType::Menu->value);
         $groups = $names === [] && ! in_array('footer', $changed, true) ? [] : app(SettleAreaCodes::class)->handle($footer['region'] ?? 'footer', $public, $default);
+        // a hidden group keeps its code, so a pick of it is not gone; it shows nothing, which a warning says
+        $shown = $names === [] ? [] : app(AreaGroups::class)->of($footer['region'] ?? 'footer', $public, $default);
         if (($groups[$default] ?? []) === [] && ($footer['columns_fallback'] ?? null) === 'primary') {
             // the main menu's links stand in as the one column of a footer without a menu
+            $shown = [...array_fill_keys($public, ['g1']), ...array_intersect_key($shown, array_filter($groups))];
             $groups = [...array_fill_keys($public, ['g1']), ...array_filter($groups)];
         }
         $places = array_map(Cast::string(...), array_column(array_filter(StorefrontChrome::keyed(Cast::arr($next['footer']['factories'] ?? null)), is_array(...)), 'key'));
@@ -354,7 +359,7 @@ final class SetSiteChrome
 
         $warnings = [];
         foreach ($items as $part => $named) {
-            array_push($warnings, ...self::warnings($part, $next[$part], $named, $groups, $public, $default));
+            array_push($warnings, ...self::warnings($part, $next[$part], $named, $shown, $public, $default));
         }
 
         return $warnings;
@@ -486,8 +491,9 @@ final class SetSiteChrome
 
     /**
      * Who saved what stands in the two settings now: the newer of their two saves. A setting's own mark says it,
-     * whatever other screens saved into it since; one without a mark has only its `updated_by` and `updated_at`,
-     * which do not say in what capacity. A footer that is places only is another screen's save: it does not speak
+     * whatever other screens saved into it since. One without a mark has a time (`updated_at`) but nobody: its
+     * `updated_by` may be whoever last changed one switch of another screen, or a member a support session acted
+     * as. Only a footer that is places only, which the places screen alone writes, keeps that name. A footer that is places only is another screen's save: it does not speak
      * for a header. Nobody, when the account marked is not one of this database.
      *
      * @param  array{header: SiteSetting, footer: SiteSetting}  $rows
@@ -501,7 +507,8 @@ final class SetSiteChrome
                 continue;
             }
             [$by, $at] = [$row->getAttribute('updated_by'), $row->getAttribute('updated_at')];
-            $save = ['by' => is_int($by) ? $by : null, 'platform' => null, 'at' => $at instanceof Carbon ? $at : null, 'marked' => false];
+            $placesOnly = $part === 'footer' && ! StorefrontChrome::hasFooter($row->getAttribute('value'));
+            $save = ['by' => $placesOnly && is_int($by) ? $by : null, 'platform' => null, 'at' => $at instanceof Carbon ? $at : null, 'marked' => false];
             $mark = Cast::arr(Cast::arr($row->getAttribute('value'))[self::SAVED_AS] ?? null);
             if (array_key_exists('by', $mark)) {
                 $save = [
