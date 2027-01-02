@@ -86,7 +86,7 @@
 #   - any other mail of the queue that a background worker takes up between the files changing back and the end of the rollback (a code of the
 #     sign-in, a link to a new password, an invitation, a notice of a form) may end among the failed jobs as well: the way mails are sent
 #     has files of its own in this release. Who waits for a code or a link asks for it again; the failed jobs are read after the rollback,
-#     a notice of a form is sent again from there (the message of the visitor itself is kept in «Liên hệ»);
+#     a notice of a form is sent again from there (the message of the visitor itself is kept in «Khách liên hệ»);
 #   - a run that rewrites addresses goes on from where it stood: the older code reads the same place in the database, and leaves the added
 #     number of a waiting job aside. What was moved stays, redirects included;
 #   - posts saved meanwhile stay as they are and are shown the same: a video is stored in the same form, its address may carry its start
@@ -99,7 +99,8 @@
 #   - an admin page opened under this release is loaded again before it is used, after saving.
 #   While the files change back and until the reload, the files this release adds are gone from the disk. An error can then come, on a worker
 #   that had not used them, from: a sign-in with an address not yet confirmed, «Quên mật khẩu» and the page behind its link, the two invitation
-#   pages, «Không phải tôi», a translation by AI, adding a domain, a picture by its address, the test buttons, an export of contacts, «Khối dùng chung» and the editors. After the reload it works.
+#   pages, «Không phải tôi», a translation by AI, asking for help with a domain or a tracking code, a picture by its address,
+#   the support sign-in, the recheck in the SEO settings and of the mail's DNS, clearing a month of the activity log, the test buttons, an export of contacts, «Khối dùng chung» and the editors. After the reload it works.
 #   The build is made anew within that time. Should that fail, the run stops there: run "rollback" again at once.
 #   The pages kept at the edge are dropped, as at every release. The rollback leaves the server's own software and its limits as they are.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons. What the releases before this one add, and what is
@@ -321,7 +322,7 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
         note "Từ bước 5 tới lúc nạp lại ở bước 7 (22 đến 52 giây ở các bản trước) mã cũ và mã mới chạy cạnh nhau. Người xem website không bị ảnh hưởng. Trong quản trị, chèn video và dịch bằng AI có thể báo lỗi, khi đó chưa lưu gì. Vài giây ngay trước lúc nạp lại, trang soạn bài, trang sửa sản phẩm và «Khối dùng chung» có thể báo lỗi; mở lại sau bước 7 là được. Lúc nạp lại: các trang chờ khoảng hai giây, có khi tám giây hoặc hơn; việc còn cần hơn khoảng năm giây có thể bị ngắt, làm lại là được"
         note "!! Từ bước 5 tới khi bước 7 xong, đừng ai lưu gì trong quản trị"
         note "Ngay sau lúc nạp lại, việc nền dừng để chờ việc đang chạy xong (thường vài giây, tối đa 100 giây) rồi chạy tiếp: thư gửi lúc đó, kể cả thư có mã đăng nhập, tới chậm chừng ấy"
-        note "Nếu lùi: thư xác minh email còn đang chờ gửi thì không tới, người đó đăng nhập lại để nhận thư khác; thư khác gửi đúng lúc đang lùi (mã đăng nhập, liên kết đặt lại mật khẩu, lời mời, báo có liên hệ mới) cũng có thể không tới, cần thì xin lại. Khối đã chọn ở «Vị trí đặt» vẫn hiện trên website nhưng không còn màn hình để đổi: bỏ chọn trước khi lùi nếu không muốn giữ. Từ lúc tệp đổi về tới lúc nạp lại, vài trang quản trị, «Quên mật khẩu», trang đặt lại mật khẩu, trang nhận lời mời và trang «Không phải tôi» có thể báo lỗi; nạp lại xong thì mở lại là được. Bước dựng giao diện nằm trong khoảng đó: nếu hỏng thì chạy «rollback» lại ngay"
+        note "Nếu lùi: thư xác minh email còn đang chờ gửi thì không tới, người đó đăng nhập lại để nhận thư khác; thư khác gửi đúng lúc đang lùi (mã đăng nhập, liên kết đặt lại mật khẩu, lời mời, báo có liên hệ mới) cũng có thể không tới, cần thì xin lại. Khối đã chọn ở «Vị trí đặt» vẫn hiện trên website nhưng không còn màn hình để đổi: bỏ chọn trước khi lùi nếu không muốn giữ. Từ lúc tệp đổi về tới lúc nạp lại, vài trang quản trị, đăng nhập bằng email chưa xác minh, «Quên mật khẩu», trang đặt lại mật khẩu, trang nhận lời mời và trang «Không phải tôi» có thể báo lỗi; nạp lại xong thì mở lại là được. Bước dựng giao diện nằm trong khoảng đó: nếu hỏng thì chạy «rollback» lại ngay"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
     fi
@@ -510,7 +511,7 @@ release_rollback() { # after the engine has put 69ad8f2c back
     note "!! Khối đã chọn ở «Khối dùng chung» › «Vị trí đặt» vẫn hiện trên website, nhưng không còn màn hình để đổi. Cần bỏ một khối thì nhắn AI."
     s=$(q "$REL_RUNS_SQL") || s='không đọc được'
     note "Số website có việc đổi đường dẫn đã bắt đầu mà chưa xong lúc này (khác 0: việc đó tự chạy tiếp; quá 15 phút không nhúc nhích thì mở màn đường dẫn trong Cài đặt của website đó): $s"
-    note "Từ lúc tệp đổi về tới lúc nạp lại vừa rồi, trang soạn bài, «Khối dùng chung», «Quên mật khẩu», trang đặt lại mật khẩu, trang nhận lời mời, trang «Không phải tôi», dịch bằng AI và các nút gửi thử có thể đã báo lỗi: làm lại là được."
+    note "Từ lúc tệp đổi về tới lúc nạp lại vừa rồi, trang soạn bài, «Khối dùng chung», đăng nhập bằng email chưa xác minh, «Quên mật khẩu», trang đặt lại mật khẩu, trang nhận lời mời, trang «Không phải tôi», dịch bằng AI và các nút gửi thử có thể đã báo lỗi: làm lại là được."
     note "Ai đang mở sẵn trang quản trị thì lưu rồi tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút. Muốn lùi xa hơn 69ad8f2c thì đọc đầu tệp khai báo của bản đó trước (d3d69941-69ad8f2c.sh)."
     note "Lên lại: chạy dòng tmux với $forward."
