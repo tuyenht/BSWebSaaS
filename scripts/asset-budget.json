@@ -307,7 +307,7 @@
       "css": 0
     },
     "resources/js/media-picker-uploader.js": {
-      "js": 81199,
+      "js": 81288,
       "css": 920
     },
     "resources/js/media-uppy.js": {
@@ -347,7 +347,7 @@
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {
-      "js": 7160,
+      "js": 7257,
       "css": 0
     },
     "resources/js/admin-media-folders.js": {

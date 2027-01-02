@@ -41,27 +41,33 @@ export function createMediaUploader(el) {
         showProgressDetails: true,
     });
 
-    const { directToStorage, registerFile } = usePipeline(uppy, cfg, AwsS3, XHRUpload);
     shrinkFirst(uppy, maxBytes);
-    const pending = [];
+    const { directToStorage, registerFile } = usePipeline(uppy, cfg, AwsS3, XHRUpload);
+    const pending = new Set(); // the register calls still open, across batches
+    let recorded = false; // a file was recorded since the page was last told
 
     uppy.on('upload-success', (file) => {
         // R2 path: the bytes are at the temp key — finalize the row (surfacing a server rejection as
         // a toast, never a crash). Local path: the upload endpoint already created it.
-        pending.push(
-            directToStorage
-                ? registerFile(file).catch((e) => {
-                      uppy.info(e.message || 'Không lưu được tệp.', 'error', 5000);
-                      return false;
-                  })
-                : Promise.resolve(true),
-        );
+        const call = (directToStorage ? registerFile(file) : Promise.resolve())
+            .then(
+                () => { recorded = true; },
+                (e) => uppy.info(e.message || 'Không lưu được tệp.', 'error', 5000),
+            )
+            .finally(() => pending.delete(call));
+        pending.add(call);
     });
 
-    uppy.on('complete', async () => {
-        const results = await Promise.allSettled(pending.splice(0));
-        const recorded = results.some((r) => r.status === 'fulfilled' && r.value === true);
-        if (recorded) {
+    // The page is told once, when nothing is left shrinking or uploading. Not on `complete`: that fires for
+    // each batch, and never for the Dashboard's own second try of one file.
+    const idle = ({ currentUploads }) => Object.keys(currentUploads).length === 0;
+    uppy.on('state-update', async (before, now) => {
+        if (idle(before) || !idle(now)) {
+            return;
+        }
+        await Promise.allSettled([...pending]);
+        if (recorded && !pending.size && idle(uppy.getState())) {
+            recorded = false;
             window.Livewire?.dispatch('media-uploaded');
         }
     });

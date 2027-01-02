@@ -190,6 +190,26 @@ test('animations, other files and bytes that are not of their type are not touch
     assert.deepEqual(seen.decoded, []);
 });
 
+test('a damaged EXIF block counts as no turn, and the picture is still shrunk', async () => {
+    const entry = (tag, value) => [...be(tag, 2), ...be(3, 2), ...be(1, 4), ...be(value, 2), 0, 0];
+    for (const [where, entries] of [[0xffff, entry(0x0112, 6)], [8, entry(0x0100, 7)]]) { // the list lies past the block; it holds fewer entries than it says
+        const block = [...ascii('Exif'), 0, 0, ...ascii('MM'), ...be(42, 2), ...be(where, 4), ...be(9, 2), ...entries];
+        const f = file([0xff, 0xd8, 0xff, 0xe1, ...be(block.length + 2, 2), ...block, 0xff, 0xc0, 0, 17, 8, ...be(3000, 2), ...be(WIDE, 2), 3], 'a.jpg', 'image/jpeg', 15 * MB);
+        const r = await shrinkPicture(f, { maxBytes: MAX, ...browser(WIDE, 3000) });
+        assert.deepEqual(r.before, { size: 15 * MB, width: WIDE, height: 3000 });
+        assert.equal(r.after.width, MAX_WIDTH);
+    }
+});
+
+test('a picture of more than 100 million pixels is not opened', async () => {
+    const at = browser(10000, 10000);
+    assert.equal((await shrinkPicture(jpeg(10000, 10000), { maxBytes: MAX, tools: at.tools })).after.width, MAX_WIDTH);
+    const over = browser(10001, 10000);
+    const f = jpeg(10001, 10000);
+    assert.equal((await shrinkPicture(f, { maxBytes: MAX, tools: over.tools })).file, f);
+    assert.deepEqual([at.seen.decoded.length, over.seen.decoded.length], [1, 0]);
+});
+
 test('a copy that is not lighter is not used', async () => {
     const f = jpeg(WIDE, 3000, { size: MB });
     assert.equal((await shrinkPicture(f, { maxBytes: MAX, ...browser(WIDE, 3000) })).file, f);
@@ -245,6 +265,14 @@ test('only pictures that can be shrunk may be chosen above the limit, up to 50 M
 const net = { presigned: [], put: [], posted: [], registered: [], status: 200 };
 let decoding = 0; // pictures the browser was asked to open at a given width
 let gate = null; // holds the decoder until it is released
+const told = []; // what the page was told
+const hold = () => { // the next pictures stay in the decoder until the function returned is called
+    let release;
+    gate = new Promise((r) => { release = r; });
+
+    return release;
+};
+const later = () => new Promise((r) => setTimeout(r, 40)); // time for an answer that must not come
 const until = async (ok) => {
     for (let i = 0; i < 400 && !ok(); i++) {
         await new Promise((r) => setTimeout(r, 5));
@@ -256,6 +284,8 @@ beforeEach(() => {
     Object.assign(net, { presigned: [], put: [], posted: [], registered: [], status: 200 });
     decoding = 0;
     gate = null;
+    told.length = 0;
+    window.Livewire = { dispatch: (...a) => told.push(a) };
     document.body.innerHTML = '';
 });
 
@@ -397,6 +427,86 @@ test('a file taken off the list while it is shrunk is not sent; picked again, it
     p.up.destroy();
 });
 
+const mixed = () => [
+    jpeg(WIDE, 3000, { size: 20 * MB, name: 'to.jpg' }),
+    jpeg(800, 600, { size: MB, name: 'nho.jpg' }),
+    file(ascii('%PDF'), 'gia.pdf', 'application/pdf', MB),
+];
+const names = (calls) => calls.map((b) => b.filename).sort();
+const states = (p) => p.rows().map((r) => [r.querySelector('.mp-upnm').textContent, r.dataset.st]); // newest first
+
+test('files that need no shrinking go up at once, and the page is told once, when the last one is in', async () => {
+    const p = picker();
+    const release = hold();
+    p.drop(...mixed());
+    await until(() => net.registered.length === 2);
+    assert.deepEqual(names(net.presigned), ['gia.pdf', 'nho.jpg']);
+    await until(() => states(p).filter(([, st]) => st === 'done').length === 2);
+    await later();
+    assert.deepEqual(states(p), [['gia.pdf', 'done'], ['nho.jpg', 'done'], ['to.jpg', 'run']]);
+    assert.deepEqual(told, []);
+    release();
+    await until(() => told.length > 0);
+    await later();
+    assert.deepEqual(states(p), [['gia.pdf', 'done'], ['nho.jpg', 'done'], ['to.jpg', 'done']]);
+    assert.deepEqual([told, net.registered.length], [[['media-uploaded', { failed: 0 }]], 3]);
+    p.up.destroy();
+});
+
+test('each picture goes up as soon as it is shrunk, one shrunk at a time', async () => {
+    const p = picker();
+    const first = hold();
+    p.drop(...['mot.jpg', 'hai.jpg'].map((name) => jpeg(WIDE, 3000, { size: 20 * MB, name })));
+    await until(() => decoding === 1);
+    await later();
+    assert.equal(decoding, 1);
+    const second = hold();
+    first();
+    await until(() => net.registered.length === 1);
+    await later();
+    assert.deepEqual([names(net.registered), decoding, told], [['mot.jpg'], 2, []]);
+    second();
+    await until(() => told.length > 0);
+    assert.deepEqual([names(net.registered), told], [['hai.jpg', 'mot.jpg'], [['media-uploaded', { failed: 0 }]]]);
+    p.up.destroy();
+});
+
+test('taking the picture still being shrunk off the list ends the wait for it', async () => {
+    const p = picker();
+    const release = hold();
+    p.drop(...mixed());
+    await until(() => net.registered.length === 2 && decoding === 1);
+    await later();
+    assert.deepEqual(told, []);
+    p.rows().find((r) => r.textContent.includes('to.jpg')).querySelector('.mp-upx').click();
+    await until(() => told.length > 0);
+    release();
+    await later();
+    assert.deepEqual([told, names(net.presigned)], [[['media-uploaded', { failed: 0 }]], ['gia.pdf', 'nho.jpg']]);
+    p.up.destroy();
+});
+
+test('a second try and a second drop while a picture is shrunk wait for it too, and the failures are counted', async () => {
+    const p = picker('local');
+    const release = hold();
+    net.status = 422;
+    p.drop(...mixed());
+    await until(() => states(p).filter(([, st]) => st === 'err').length === 2);
+    net.status = 200;
+    p.rows().find((r) => r.textContent.includes('nho.jpg')).querySelector('.rt').click();
+    await until(() => states(p)[1][1] === 'done');
+    p.drop(png(500, 500, { size: MB, name: 'them.png' }));
+    await until(() => states(p)[0][1] === 'done');
+    await later();
+    assert.deepEqual(told, []);
+    release();
+    await until(() => told.length > 0);
+    await later();
+    assert.deepEqual(states(p), [['them.png', 'done'], ['gia.pdf', 'err'], ['nho.jpg', 'done'], ['to.jpg', 'done']]);
+    assert.deepEqual([told, net.posted.length], [[['media-uploaded', { failed: 1 }]], 5]);
+    p.up.destroy();
+});
+
 test('closing the pane while a picture is shrunk sends nothing', async () => {
     const p = picker();
     let release;
@@ -409,17 +519,60 @@ test('closing the pane while a picture is shrunk sends nothing', async () => {
     assert.deepEqual([net.presigned, net.put], [[], []]);
 });
 
-test('the Dashboard uploader shrinks as well, and refuses the rest in Uppy\'s own words', async () => {
+function dashboard() {
     document.body.innerHTML = '<div id="d"></div>';
     const el = document.getElementById('d');
-    Object.assign(el.dataset, { disk: 'r2', presignUrl: '/presign', registerUrl: '/register', maxBytes: String(MAX), allowed: 'image/jpeg,image/webp,image/gif' });
-    const uppy = createMediaUploader(el);
+    Object.assign(el.dataset, { disk: 'r2', presignUrl: '/presign', registerUrl: '/register', maxBytes: String(MAX), allowed: 'image/jpeg,image/webp,image/gif,application/pdf' });
+
+    return createMediaUploader(el);
+}
+
+test('the Dashboard uploader shrinks as well, and refuses the rest in Uppy\'s own words', async () => {
+    const uppy = dashboard();
     const said = [];
     uppy.on('info-visible', () => said.push(uppy.getState().info.at(-1).message));
     uppy.addFiles([file(ascii('GIF89a'), 'a.gif', 'image/gif', 11 * MB), webpX(WIDE, 3000, 0x02, 12 * MB), jpeg(WIDE, 3000, { size: 20 * MB })]);
     await until(() => net.registered.length === 1 && said.length === 2);
     assert.deepEqual(net.presigned, [{ filename: 'anh.jpg', mime: 'image/jpeg', size: MB }]);
     assert.equal(said[0].replace('a.gif', ''), said[1].replace('anh.webp', ''));
+    uppy.destroy();
+});
+
+test('the Dashboard uploader sends the other files at once too, and tells the page once', async () => {
+    for (const end of ['shrunk', 'removed']) {
+        Object.assign(net, { presigned: [], registered: [] });
+        told.length = decoding = 0;
+        const uppy = dashboard();
+        const release = hold();
+        uppy.addFiles(mixed());
+        await until(() => net.registered.length === 2 && decoding === 1);
+        uppy.addFile(jpeg(640, 480, { size: MB, name: 'sau.jpg' })); // a second drop
+        await until(() => net.registered.length === 3);
+        await later();
+        assert.deepEqual([names(net.registered), told], [['gia.pdf', 'nho.jpg', 'sau.jpg'], []]);
+        if (end === 'removed') {
+            uppy.removeFile(uppy.getFiles().find((f) => f.name === 'to.jpg').id);
+            await until(() => told.length > 0);
+        }
+        release();
+        await until(() => told.length > 0);
+        await later();
+        assert.deepEqual([told, net.registered.length], [[['media-uploaded']], end === 'shrunk' ? 4 : 3]);
+        uppy.destroy();
+    }
+});
+
+test('a file the Dashboard sends a second time is told to the page too', async () => {
+    const uppy = dashboard();
+    net.status = 422;
+    uppy.addFile(jpeg(WIDE, 3000, { size: 20 * MB }));
+    await until(() => uppy.getFiles()[0].error);
+    await later();
+    assert.deepEqual(told, []);
+    net.status = 200;
+    await uppy.retryUpload(uppy.getFiles()[0].id);
+    await until(() => told.length > 0);
+    assert.deepEqual([told, decoding, net.registered.length], [[['media-uploaded']], 1, 1]);
     uppy.destroy();
 });
 

@@ -33,12 +33,12 @@ export function createPickerUploader(el) {
         autoProceed: true,
         restrictions: { maxFileSize: maxBytes, allowedFileTypes: allowed.length ? allowed : null },
     });
-    const { directToStorage, registerFile } = usePipeline(uppy, cfg, AwsS3, XHRUpload);
     // a picture that could not be brought under the limit: the same row and words as a file refused when added
     shrinkFirst(uppy, maxBytes, (file) => {
         kept.delete(file.id);
         list.fail(file.id, 'too_large');
     });
+    const { directToStorage, registerFile } = usePipeline(uppy, cfg, AwsS3, XHRUpload);
 
     function addFiles(fileList) {
         for (const file of fileList) {

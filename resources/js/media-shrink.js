@@ -6,11 +6,13 @@
 //
 // Only JPEG, PNG and still WebP pictures are touched, and only when they are too wide or over the
 // server's limit; an animation would lose its frames. Whatever goes wrong, the caller gets the original
-// back: a picture is never lost, blocked or held up by this step.
+// back: a picture is never lost or blocked by this step. It does wait: for its turn, as one picture is
+// worked on at a time, and then LIMIT_MS at the most. Files that need no work do not wait for it.
 
 /** The widest a picture is uploaded, in pixels, as it is seen (after its EXIF turn). */
 export const MAX_WIDTH = 2560;
 const MAX_SOURCE = 50 * 1048576; // a heavier picture is not opened at all
+const MAX_PIXELS = 100_000_000; // nor one with more: the browser decodes it full size, which can end a phone's tab
 const WEBP_MAX_SIDE = 16383; // the format holds no longer side
 const QUALITY = 0.85;
 const LIMIT_MS = 30_000; // for one picture, from its turn on
@@ -47,7 +49,7 @@ export async function shrinkPicture(blob, o = {}) {
     }
     try {
         const head = await within(limitMs, () => readHead(blob, type));
-        if (!head || (head.width <= MAX_WIDTH && !(maxBytes && blob.size > maxBytes))) {
+        if (!head || head.width * head.height > MAX_PIXELS || (head.width <= MAX_WIDTH && !(maxBytes && blob.size > maxBytes))) {
             return { file: blob };
         }
 
@@ -193,18 +195,22 @@ async function jpegHead(at, size) {
     return null;
 }
 
-/** The orientation (1 to 8) an APP1 segment gives; 1 when it holds something else than EXIF. */
+/** The orientation (1 to 8) an APP1 segment gives; 1 when it holds something else than EXIF, or a damaged one. */
 function exifTurn(segment) {
     if (segment.byteLength < 16 || segment.getUint32(0) !== 0x45786966) {
         return 1;
     }
     const little = segment.getUint16(6) === 0x4949;
-    const list = 6 + segment.getUint32(10, little);
-    for (let i = 0; i < segment.getUint16(list, little); i++) {
-        const entry = list + 2 + i * 12;
-        if (segment.getUint16(entry, little) === 0x0112) {
-            return segment.getUint16(entry + 8, little);
+    try {
+        const list = 6 + segment.getUint32(10, little);
+        for (let i = 0; i < segment.getUint16(list, little); i++) {
+            const entry = list + 2 + i * 12;
+            if (segment.getUint16(entry, little) === 0x0112) {
+                return segment.getUint16(entry + 8, little);
+            }
         }
+    } catch {
+        // it points past its own end: browsers show such a picture unturned
     }
 
     return 1;

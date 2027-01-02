@@ -92,7 +92,7 @@ export async function presign(presignUrl, file, extra = {}, signal = undefined) 
  * Large pictures are made smaller (media-shrink.js) before the upload plugin sees them: the file Uppy
  * then holds, its name, type and size included, is the one that is signed for and sent. A picture that
  * can be shrunk may be added above the server's limit; one still over it afterwards leaves Uppy and is
- * refused as any too large file is.
+ * refused as any too large file is. Call it before usePipeline: it wraps the upload plugin added next.
  *
  * @param {import('@uppy/core').Uppy} uppy
  * @param {number|null} maxBytes  the server's limit
@@ -112,16 +112,30 @@ export function shrinkFirst(uppy, maxBytes, refused = (file) => uppy.info(uppy.v
         },
     });
 
-    uppy.addPreProcessor((ids) => Promise.all(ids.map(async (id) => {
+    /** Makes the file ready to send; false when it left the list meanwhile or is refused. */
+    async function prepare(id) {
         const file = uppy.getFile(id);
         if (!file) {
-            return;
+            return false;
         }
-        const held = () => uppy.getFile(id)?.data === file.data; // false once it is removed, even if added again
-        const shrunk = made.get(file.data)
-            ?? await shrinkPicture(file.data, { name: file.name, type: file.type, maxBytes, wanted: held });
-        if (!held()) {
-            return;
+        let held = true; // until it is removed, even if it is added again
+        let onRemoved;
+        const removed = new Promise((resolve) => {
+            onRemoved = (gone) => {
+                if (gone.id === id) {
+                    held = false;
+                    resolve();
+                }
+            };
+        });
+        uppy.on('file-removed', onRemoved);
+        const shrunk = made.get(file.data) ?? await Promise.race([
+            shrinkPicture(file.data, { name: file.name, type: file.type, maxBytes, wanted: () => held }),
+            removed, // nobody waits for the work on a removed file
+        ]);
+        uppy.off('file-removed', onRemoved);
+        if (!held) {
+            return false;
         }
         made.set(file.data, shrunk);
         const { file: data, after } = shrunk;
@@ -138,6 +152,19 @@ export function shrinkFirst(uppy, maxBytes, refused = (file) => uppy.info(uppy.v
             uppy.removeFile(id);
             limit(maxBytes);
             refused(file);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    // Uppy hands the plugin a batch (the files of one drop) whole. Here each file goes to it on its own, once
+    // ready, so none waits for another; the batch stays one, and `complete` fires when its last file is over.
+    const { addUploader } = uppy;
+    uppy.addUploader = (send) => addUploader.call(uppy, (ids, batch) => Promise.all(ids.map(async (id) => {
+        if (await prepare(id)) {
+            await send([id], batch);
         }
     })));
 }
