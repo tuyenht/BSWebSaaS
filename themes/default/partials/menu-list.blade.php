@@ -1,7 +1,7 @@
 {{-- Recursive menu list (design.md §13). Each node is {label, url, active, attrs, children}.
      The tree is depth-bounded by the resolver, so this self-include always terminates. A top-level
      item with children is a disclosure: a parent with no page of its own (#) is a button, one with
-     a page keeps its link plus a toggle button; below that level a heading with no page is words. Its panel opens on hover, on focus, and on click,
+     a page keeps its link plus a toggle button; an item that leads nowhere and is no button is words. Its panel opens on hover, on focus, and on click,
      Enter or Space (storefront.js keeps aria-expanded true). An item on the way to the
      current page is marked (is-trail, aria-current="true"). Icon, badge and "Hiện trên" come
      from the item's options, as in the rich header (StorefrontChrome::menuLabel / menuItemClass). --}}
@@ -23,7 +23,7 @@
         </li>
 @else
         <li class="site-nav__item{{ $trail ? ' is-trail' : '' }}{{ \App\Modules\Theme\Chrome\StorefrontChrome::menuItemClass($item) }}">
-@if ($item['url'] === '#' && ! empty($item['children']))
+@if ($item['url'] === '#')
             <span class="site-nav__link">{{ \App\Modules\Theme\Chrome\StorefrontChrome::menuLabel($item) }}</span>
 @else
             <a class="site-nav__link" href="{{ $item['url'] }}"

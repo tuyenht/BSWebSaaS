@@ -6968,6 +6968,7 @@
     "storefront.search.group_products": "产品",
     "storefront.search.group_other": "其他",
     "storefront.search.sku": "编号: :sku",
+    "storefront.search.menu_box": "从菜单搜索",
     "storefront.search.more": "查看更多",
     "storefront.search.more_products": "再显示 :count 个产品",
     "storefront.search.more_in": "再显示 :count 条:group",

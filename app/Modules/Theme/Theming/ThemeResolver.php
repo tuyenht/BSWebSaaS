@@ -248,8 +248,9 @@ final readonly class ThemeResolver
 
     /**
      * The text of the menu's dark lists where the usual one (the site's own, else the stylesheet's mix of 40%
-     * dark and 60% white) does not read 4.5:1 on the dark fills: the same colour, made lighter. Null where it
-     * reads, so such a website prints nothing new, or where no shade can be measured.
+     * dark and 60% white) does not read 4.5:1 on the dark fills: the shade of it that reads best there. Null
+     * where it reads, so such a website prints nothing new, or where no shade can be measured. On a fill of a
+     * middle grey no shade reaches 4.5:1: that website needs a darker ink.
      *
      * @param  array<string, string>  $variables
      * @param  list<string>  $dark  the dark fills

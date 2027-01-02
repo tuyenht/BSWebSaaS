@@ -6968,6 +6968,7 @@
     "storefront.search.group_products": "製品",
     "storefront.search.group_other": "その他",
     "storefront.search.sku": "品番: :sku",
+    "storefront.search.menu_box": "メニューから検索",
     "storefront.search.more": "もっと見る",
     "storefront.search.more_products": "製品をさらに :count 件表示",
     "storefront.search.more_in": ":group をさらに :count 件表示",

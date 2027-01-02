@@ -5,7 +5,8 @@
     and the 404 page ($label: a visible label above the box instead of the field's own name; $small:
     the rounder, lower box; $rwGroups: a header row lets the visitor choose a product group first). $id names the field. Every value is Blade-escaped.
     A page may hold several of these forms, so each search landmark has its own name, told apart by who prints it:
-    the panel, the 404 page (its visible label), a box in a header row ($small alone) and the search page.
+    the panel, a box in a header row ($small alone), the one in the phone menu, and the search page or the 404 page
+    (the words of its visible label), which are never the same page.
     With search on, the page's $searchSuggest (PageChrome) is where the box asks for suggestions while
     the visitor types: the script (data-suggest-js, fetched on the first focus), its stylesheet and its
     texts ride on the form; without a script nothing changes.
@@ -14,9 +15,9 @@
     $sfSuggest = ! empty($searchSuggest) && is_string($searchSuggest) ? $searchSuggest : null;
     $sfLandmark = match (true) {
         ! empty($close) => __('storefront.search.open'),
-        ! empty($label) => __('storefront.search.field'),
-        ! empty($small) => __('storefront.search.quick_box'),
-        default => __('storefront.search.title'),
+        $id === 'sf-search-drawer' => __('storefront.search.menu_box'),
+        ! empty($small) && empty($label) => __('storefront.search.quick_box'),
+        default => __('storefront.search.field'),
     };
 @endphp
 <form class="sf-sform{{ ! empty($close) ? ' sf-sform--panel' : '' }}" role="search" aria-label="{{ $sfLandmark }}" action="{{ $action }}" method="get"@if ($sfSuggest !== null) data-suggest="{{ $sfSuggest }}" data-suggest-js="{{ \Illuminate\Support\Facades\Vite::asset('resources/js/sf-search-suggest.js') }}" data-suggest-css="{{ \Illuminate\Support\Facades\Vite::asset('resources/css/sf-search.css') }}" data-suggest-text="{{ json_encode([

@@ -334,7 +334,9 @@ function setSize(size) {
     // A header row measures in rem: a smaller text can bring the wide header back and take the menu button away.
     if (panel && !panel.hidden && burger.offsetParent === null) {
         setMenu(false, false);
-        Array.from(burger.closest('header').querySelectorAll('a[href]')).find((a) => a.offsetParent)?.focus();
+        Array.from(burger.closest('header').querySelectorAll('a[href]'))
+            // a link of a closed list has a box too, but takes no focus
+            .find((a) => a.offsetParent && window.getComputedStyle(a).visibility !== 'hidden')?.focus();
     }
 }
 

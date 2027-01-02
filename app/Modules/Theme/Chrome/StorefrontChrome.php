@@ -804,8 +804,8 @@ final class StorefrontChrome
      * at 1024px is 698px (1024 less a 15px scroll bar, the 2rem side padding, a 200px logo, the
      * 1rem gap and the menu's 1.5rem offset). With the site search on, its button at the end of the
      * menu row takes 69px of that room (698 → 629px).
-     * An item that only opens a large panel is not in the phone menu: it never sends the menu there,
-     * where a laptop could not reach it. Such a menu stands on a second line instead.
+     * An item that only opens a large panel is not in the phone menu, where a laptop could not reach it:
+     * it is left out of the sum, so that it is never what folds the menu. The links beside it still can.
      *
      * @param  mixed  $menu  the resolved desktop menu (a list of menu nodes)
      * @param  bool  $search  whether the menu row also carries the search button

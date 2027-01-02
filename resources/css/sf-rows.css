@@ -1024,6 +1024,11 @@ html:has(.sf-rw__head > .sf-rw__stick) .sf-ptoc {
         flex-wrap: nowrap;
     }
 
+    /* One line of three sides: a long address breaks over lines, and the number opposite keeps its room. */
+    .sf-rw__side {
+        min-width: min-content;
+    }
+
     .sf-rw__line:is(.sf-rw__line--all, .sf-rw__line--lg) {
         display: grid;
         grid-template-columns: minmax(min-content, 1fr) auto minmax(min-content, 1fr);

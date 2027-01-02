@@ -30,6 +30,11 @@ test('the words of the menu\'s dark lists take the lighter colour a website is g
     assert.match(named('.sf-nav__sublink'), /color: var\(--sf-menu-on-dark, var\(--color-on-dark, /);
 });
 
+test('a long address in a header row leaves the number opposite its room', () => {
+    const rows = read('resources/css/sf-rows.css').replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.match(rows, /@media \(min-width: 1024px\) \{\s*\.sf-rw__line \{\s*flex-wrap: nowrap;\s*\}\s*\.sf-rw__side \{\s*min-width: min-content;/);
+});
+
 test('the plain header wraps instead of scrolling the page sideways', () => {
     assert.match(named('.site-header'), /flex-wrap: wrap;/);
     assert.match(named('.site-header__brand'), /max-width: 100%;/);
@@ -43,7 +48,7 @@ function phoneMenu(gone) {
     const dom = new JSDOM(
         `<!doctype html><html class="sf-js"><body>
         <header><button type="button" data-menu-toggle aria-controls="menu" aria-expanded="false" data-label-open="Mở" data-label-close="Đóng">Menu</button>
-            <a id="hidden-link" href="/an">ẩn</a><a id="first-link" href="/">Trang chủ</a>
+            <a id="hidden-link" href="/an">ẩn</a><div style="visibility: hidden"><a href="/trong-danh-sach">trong danh sách đóng</a></div><a id="first-link" href="/">Trang chủ</a>
             <div id="menu" hidden><input type="radio" name="sf-fs" value="m" data-fs-radio></div></header></body></html>`,
         { url: 'https://mau.test/', runScripts: 'outside-only' },
     );

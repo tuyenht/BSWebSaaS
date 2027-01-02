@@ -309,7 +309,7 @@ it('turns the search off everywhere with the header setting: no button, no 404 b
     $missing = $this->get('http://b.test/khong-co-trang-nay')->assertNotFound()->getContent();
     expect($missing)->toContain('<div class="sf-404__search">')
         ->toContain('<label class="sf-sform__label" for="sf-404-q">Tìm trong website</label>')
-        ->toContain('<form class="sf-sform" role="search" aria-label="Kết quả tìm kiếm" action="/tim-kiem" method="get" data-suggest="/tim-kiem/goi-y" data-suggest-js="');
+        ->toContain('<form class="sf-sform" role="search" aria-label="Tìm trong website" action="/tim-kiem" method="get" data-suggest="/tim-kiem/goi-y" data-suggest-js="');
 });
 
 it('serves the page in every public language under its prefix, and the default language unprefixed', function (): void {

@@ -43,7 +43,7 @@
     $sfMenuXl = ! empty($menu) && \App\Modules\Theme\Chrome\StorefrontChrome::menuNeedsXl($menu, $sfSearch !== null);
     $sfSizes = ['m' => __('storefront.text_size_m'), 'l' => __('storefront.text_size_l'), 'xl' => __('storefront.text_size_xl')];
     // a top-bar text that is only a number keeps its groups in their order in right-to-left text
-    $sfNumber = static fn (array $item): string => $item['kind'] === 'phone' && preg_match('/\A\+?[\d\s.\-()]+\z/u', $item['text']) === 1 ? ' dir="ltr"' : '';
+    $sfNumber = static fn (array $item): string => $item['kind'] === 'phone' && preg_match('/\A[\d\s.\-()+]+\z/u', $item['text']) === 1 ? ' dir="ltr"' : '';
 @endphp
 <header class="sf-header{{ $header['sticky'] ? ' sf-header--sticky' : '' }}{{ $sfTopBar ? ' sf-header--topbar' : '' }}{{ $sfMenuXl ? ' sf-header--menu-xl' : '' }}{{ $sfTopOffClass }}">
     @if ($sfTopBar)

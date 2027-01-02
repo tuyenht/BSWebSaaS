@@ -60,7 +60,7 @@
                 <span class="sf-nav__sublink">{{ \App\Modules\Theme\Chrome\StorefrontChrome::menuLabel($item, true, $sfDrawer) }}</span>
                 @include('theme::partials.nav-disclosure', ['items' => $item['children'], 'depth' => $depth + 1, 'overview' => null])
             </li>
-        @elseif ($item['url'] !== '#' || ! empty($item['children']))
+        @elseif ($item['url'] !== '#')
             {{-- The drawer marks the trail on its top level only: inside an open group the current page alone stands out. --}}
             @php($trail = (! $sfDrawer || $depth === 0) && \App\Modules\Theme\Chrome\StorefrontChrome::inTrail($item) ? ' is-trail' : '')
             <li class="sf-nav__item{{ \App\Modules\Theme\Chrome\StorefrontChrome::menuItemClass($item) }}">
