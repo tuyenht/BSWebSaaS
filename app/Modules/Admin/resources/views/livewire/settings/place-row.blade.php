@@ -1,6 +1,6 @@
 {{--
     One place of «Địa điểm & chi nhánh»: its row, and under it its fields while it is the open one.
-    Given: $id, $i, $b (the row's fields), $loop, and the page's classes.
+    Given: $id, $i, $b (the row's fields), $loop, $sameAsOffice, and the page's classes.
 --}}
 @php
     use App\Modules\Admin\Support\LangName;
@@ -9,6 +9,7 @@
     use App\Modules\Admin\Support\Settings\SiteChromeDraft;
 
     $isOpen = $open === $id;
+    $twice = $sameAsOffice($b);
     $own = static fn (string $field): string => trim((string) ($b[$field][$locale] ?? ''));
     $base = SiteChromeDraft::current($b['title'], $locale, $defaultLocale);
     $shown = $own('title') !== '' ? $own('title') : ($base !== '' ? __('admin.places.untranslated', ['name' => $base, 'lang' => LangName::short($locale)]) : __('admin.places.unnamed'));
@@ -28,10 +29,11 @@
         <div class="flex min-w-0 flex-[1_1_calc(100%-3.75rem)] flex-col gap-0.5 @min-[34rem]/pl:flex-1">
             <b class="text-text-strong [overflow-wrap:anywhere]">{{ $shown }}</b>
             <span class="text-small text-text-muted [overflow-wrap:anywhere]">{{ $sub !== '' ? $sub : __('admin.places.no_address') }}</span>
-            @if ($b['approximate'] || $mine !== [])
+            @if ($b['approximate'] || $twice || $mine !== [])
                 {{-- each on the card's own ground: their ink is too faint on the tint of the open row --}}
                 <div class="mt-1 flex flex-wrap gap-1.5">
                     @if ($b['approximate'])<span class="inline-flex rounded bg-surface"><x-bs-admin::badge color="warning" soft>{{ __('admin.places.approx') }}</x-bs-admin::badge></span>@endif
+                    @if ($twice)<span class="inline-flex rounded bg-surface"><x-bs-admin::badge color="warning" soft><x-bs-admin::icon name="ri-file-copy-2" class="size-3.5" />{{ __('admin.places.same_office') }}</x-bs-admin::badge></span>@endif
                     @if ($mine !== [])<span class="inline-flex rounded bg-surface"><x-bs-admin::badge color="danger" soft><x-bs-admin::icon name="ri-error-warning" class="size-3.5" />{{ __('admin.places.errors', ['count' => count($mine)]) }}</x-bs-admin::badge></span>@endif
                 </div>
             @endif
@@ -57,6 +59,16 @@
                 + ($geo ? ['lat' => [__('admin.places.ph.lat'), ['inputmode' => 'text', 'dir' => 'ltr']], 'lng' => [__('admin.places.ph.lng'), ['inputmode' => 'text', 'dir' => 'ltr']]] : []);
         @endphp
         <div id="pl-{{ $id }}-ed" class="flex flex-col gap-3 border-t border-border px-3 pb-4 pt-3.5">
+            {{-- The reminder comes when the address field is left: said to a screen reader too, which has gone on by then. --}}
+            <p role="status" class="sr-only">{{ $twice ? __('admin.places.same_office') : '' }}</p>
+            @if ($twice)
+                {{-- A reminder, not an error: two places can share an address, so it does not stop a save and goes by itself once the address differs. --}}
+                <div wire:key="pl-{{ $id }}-twice" role="note" class="flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-md border border-s-4 border-warning-text/45 bg-warning-soft px-3 py-1.5 text-text-strong">
+                    <x-bs-admin::icon name="ri-file-copy-2" class="size-5 shrink-0 text-warning-text" />
+                    <span class="min-w-0 flex-[1_1_15rem] py-1.5 [overflow-wrap:anywhere]">{{ __('admin.places.same_office_note') }}</span>
+                    <button type="button" class="inline-flex min-h-control cursor-pointer items-center font-semibold text-primary-text underline underline-offset-2 any-pointer-coarse:min-h-hit" wire:click="remove('{{ $id }}')" aria-label="{{ __('admin.places.delete_this') }}: {{ $shown }}">{{ __('admin.places.delete_this') }}</button>
+                </div>
+            @endif
             <div class="{{ $two }}">
                 @foreach ($words as $field => $hinted)
                     @php

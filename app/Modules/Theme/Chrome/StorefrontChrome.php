@@ -11,6 +11,7 @@ use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Shared\Support\Slugger;
 use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Tenancy\Support\BusinessHours;
+use App\Modules\Theme\Chrome\Rows\RowOptions;
 use Illuminate\Container\Container;
 use Illuminate\Support\HtmlString;
 
@@ -44,7 +45,7 @@ final class StorefrontChrome
     public const string BRANCH_KEY_PATTERN = '/\A[a-z0-9][a-z0-9-]{0,39}\z/';
 
     /** What a footer item says to show every place, the head office alone or both: never the key of one place. */
-    public const array RESERVED_PLACE_KEYS = ['all', 'hq', 'allhq'];
+    public const array RESERVED_PLACE_KEYS = RowOptions::BRANCH_PICKS;
 
     public const int MAX_FOOTER_TEXT = 300;
 

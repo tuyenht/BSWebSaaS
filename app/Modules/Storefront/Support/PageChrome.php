@@ -24,6 +24,7 @@ use App\Modules\Theme\Chrome\FloatingContact;
 use App\Modules\Theme\Chrome\Rows\ChromeNotice;
 use App\Modules\Theme\Chrome\Rows\ChromeRows;
 use App\Modules\Theme\Chrome\Rows\FrameRows;
+use App\Modules\Theme\Chrome\SitePlaces;
 use App\Modules\Theme\Chrome\SiteVerification;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Chrome\TrialNotices;
@@ -170,7 +171,7 @@ final readonly class PageChrome
             $roles = app(ThemeResolver::class)->cssVariables();
             $view = new RowsView(
                 RowsData::load($rowsNeeds, $locale), $brand ?? [], $roles, $locale,
-                StorefrontChrome::branches($footerRaw, $locale, $default, $mapHosts), $footer === null && $linksRegion !== null ? $menus[$linksRegion] ?? [] : $footerMenu, $languages, $footer['license_issuer'] ?? null,
+                SitePlaces::of($footerRaw, $brand, 'allhq', $locale, $default, $mapHosts), $footer === null && $linksRegion !== null ? $menus[$linksRegion] ?? [] : $footerMenu, $languages, $footer['license_issuer'] ?? null,
             );
             $printedRows = $footerRows === null ? null : $view->footer($footerRows) + ['mini' => $miniFoot];
             if ($miniHead) {
@@ -211,8 +212,8 @@ final readonly class PageChrome
             'dir' => StorefrontChrome::dir($locale),
             'languages' => $languages,
             'brand' => $brand,
-            // The first branches with an address or a position, for the business's structured data (every page carries it; no query: the footer setting is already read).
-            'branchPlaces' => self::branchPlaces(StorefrontChrome::branches(StorefrontChrome::located($footerRaw, $locale, $default), $locale, $default, $mapHosts, StorefrontChrome::MAX_LINKED_PLACES)),
+            // The first branches with an address or a position, for the business's structured data, whose own address is the head office's (every page carries it; no query: the footer setting is already read).
+            'branchPlaces' => self::branchPlaces(SitePlaces::of(StorefrontChrome::located($footerRaw, $locale, $default), $brand, 'all', $locale, $default, $mapHosts, StorefrontChrome::MAX_LINKED_PLACES)),
             // Site-ownership meta tags (Google, Bing, Facebook), read with the other storefront settings.
             'verification' => SiteVerification::tags($this->settings->get('storefront', 'verification')),
             // The site's Cloudflare Web Analytics token, for the beacon that closes the page (null = none,

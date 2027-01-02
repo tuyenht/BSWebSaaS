@@ -234,10 +234,12 @@ it('copies the menus with what each item leads to, and nothing that names the so
 
     cwlIn($this->newSite, function (): void {
         $of = fn (string $label): MenuItem => MenuItem::query()->whereHas('translations', fn ($q) => $q->where('label', $label))->firstOrFail();
-        // the footer opens no panel but the header does; what is not the menu's own stays behind
-        expect($of('Trang chủ')->meta)->toEqual(['icon' => 'none', 'target' => '_blank', 'device' => 'phone', 'badge' => 'new', 'description' => ['vi' => 'Về đầu'], 'mega' => ['type' => 'columns', 'columns' => 3]])
-            ->and($of('Khối')->meta)->toBe([])
-            ->and($of('Con ẩn')->meta)->toBe(['hidden' => true])
+        // the footer opens no panel but the header does; what is not the menu's own stays behind; a group of the
+        // starter's menu keeps its code (the home and the news), and the others get none of the two
+        expect($of('Trang chủ')->meta)->toEqual(['code' => 'g1', 'icon' => 'none', 'target' => '_blank', 'device' => 'phone', 'badge' => 'new', 'description' => ['vi' => 'Về đầu'], 'mega' => ['type' => 'columns', 'columns' => 3]])
+            ->and($of('Tin')->meta)->toBe(['code' => 'g2'])
+            ->and($of('Khối')->meta)->toBe(['code' => 'g8'])
+            ->and($of('Con ẩn')->meta)->toEqual(['code' => 'g9', 'hidden' => true])
             ->and($of('Liên hệ')->routable_id)->toBe(SiteRoute::query()->where('path', '/lien-he')->value('entry_id'))
             // the starter's menu was taken over, with none of its items left, in the trash either
             ->and(Menu::query()->count())->toBe(1)
@@ -329,7 +331,7 @@ it('keeps no label whose items are all deeper than its areas draw', function ():
 it('hands the devices of an item left out down to what was under it', function (string $above, string $own, array $meta): void {
     cwlMenu(['primary'], [['Gọi', cwlUrl('tel:0901234567', ['device' => $above]), [['Con', cwlUrl('https://doi-tac.example/', ['device' => $own])]]]]);
     expect(cwlCopy())->toBeTrue()->and(cwlTree())->toBe([['Con', 'https://doi-tac.example/']]);
-    cwlIn($this->newSite, fn () => expect(MenuItem::query()->sole()->meta)->toEqual($meta));
+    cwlIn($this->newSite, fn () => expect(MenuItem::query()->sole()->meta)->toEqual(['code' => 'g3', ...$meta]));
 })->with([
     'the one above on phones only' => ['phone', 'all', ['device' => 'phone']],
     'the same for both' => ['phone', 'phone', ['device' => 'phone']],
