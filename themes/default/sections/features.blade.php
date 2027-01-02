@@ -1,8 +1,8 @@
 {{--
     Features: a band (`bg`: none, surface, tint, dark) with the shared section head and a grid sized by how
     many items there are: two fill two columns, three fill three, a multiple of four fills rows of four on
-    a wide screen (two a row below it), so none of these counts leaves a card alone; any other count takes
-    three a row.
+    a wide screen (two a row below it), and so does a count that three a row would end with one card alone (7, 10);
+    any other count takes three a row.
 
     - top-rule (opt-in): cards with an accent rule; on a phone each is a compact row (glyph left, text
       right) one a row, from a tablet up a centered card with the rule on top.
@@ -32,6 +32,7 @@
         $sfCount <= 2 => 'sf-grid--2',
         $sfCount === 3 => 'sf-grid--3',
         $sfCount % 4 === 0 => $sfTopRule || $sfIconCards ? 'sf-grid--4' : 'sf-grid--4p',
+        \App\Modules\Theme\Components\ListDisplay::fourAcross($sfCount) => 'sf-grid--4s',
         default => 'sf-grid--3s',
     };
     $sfDisplay = $sfIconCards ? \App\Modules\Theme\Components\ListDisplay::plan('icon', $props, $sfCount, PHP_INT_MAX) : null;

@@ -57,6 +57,11 @@
     transition: filter 0.25s;
 }
 
+/* A logo that cannot be loaded and has no name to show instead: hidden, its place kept. */
+.partners__logo.sf-nopic-gone {
+    visibility: hidden;
+}
+
 /* In the plain list a cell takes its content's width, where a percentage cap does not count. */
 .partners__list .partners__logo {
     max-width: 8.5rem;
@@ -125,9 +130,11 @@
     list-style: none;
 }
 
+.sf-rail__list--c1 { --sf-c: 1; }
 .sf-rail__list--c2 { --sf-c: 2; }
 .sf-rail__list--c3 { --sf-c: 3; }
 .sf-rail__list--c4 { --sf-c: 4; }
+.sf-rail__list--c5 { --sf-c: 5; }
 .sf-rail__list--c6 { --sf-c: 6; }
 
 .sf-rail__list > li {
@@ -184,6 +191,7 @@
 @media (min-width: 640px) and (max-width: 1023px) {
     .sf-rail__list { --sf-c: 2; }
     .partners .sf-rail__list { --sf-c: 3; }
+    .partners .sf-rail__list--t4 { --sf-c: 4; }
 }
 
 @media (max-width: 639px) {
@@ -412,6 +420,16 @@
 .partners .sf-rail__list > li {
     align-items: center;
     justify-content: center;
+}
+
+/* A few logos stay beside one another in the middle rather than spread over the whole row: the list is as wide as its
+   columns at 13rem each. The list and not the logos: a row filled with narrower logos would take more than its columns. */
+@media (min-width: 640px) {
+    .partners .sf-rail__list--grid {
+        width: 100%;
+        max-width: calc(13rem * var(--sf-c) + var(--sf-gap) * (var(--sf-c) - 1));
+        margin-inline: auto;
+    }
 }
 
 .partners .sf-rail__list > li > * {

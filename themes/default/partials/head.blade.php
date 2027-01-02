@@ -7,8 +7,8 @@
     Latin-extended subset loads on demand for other scripts; a site on another font downloads no body font);
     so is the heading face of the site's font pair. The
     visitor's text size is applied before the first paint by a tiny inline script that the
-    storefront CSP allows by its hash (no request, nothing else inline runs). The header script (submenus, menu panel, text size)
-    loads only where there is something for it to do, the slider script only on a page with a
+    storefront CSP allows by its hash (no request, nothing else inline runs). The storefront script loads on every page
+    (submenus, menu panel, text size, and the place of a picture that cannot be loaded), the slider script only on a page with a
     slider to rotate (plus a preconnect to the media host when the slider leads the page), the
     background-video script only on a page whose hero has a video, the photo switcher only on a
     product page with more than one photo. The robots line is the page's own where it asks for one (every such
@@ -212,9 +212,7 @@
 {{-- Motion off: no fade between two pages. After storefront.css, whose own rule it takes back; a fade needs both pages' consent, so leaving this page for one that cannot know the setting (the plain 404) stands still too. --}}
 <style>@@view-transition{navigation:none}</style>
 @endif
-@if (! empty($header) || \App\Modules\Theme\Chrome\StorefrontChrome::hasSubmenus($menu ?? []) || ! empty($floatingContact))
 @vite(['resources/js/storefront.js'])
-@endif
 @if (! empty($sliderScript))
 @vite(['resources/js/sf-slider.js'])
 @endif
