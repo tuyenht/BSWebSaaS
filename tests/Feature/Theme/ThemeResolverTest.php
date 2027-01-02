@@ -844,3 +844,22 @@ it('keeps the fill and the text of a brand button white already read 4.5:1 on', 
     '#2050a0' => ['#2050a0', ['#2050a0', '#ffffff', '#1b4488']],
     '#dc2626' => ['#dc2626', ['#dc2626', '#ffffff', '#bb2020']],
 ]);
+
+it('lightens the text of the menu\'s dark lists only where it does not read on them', function (array $tokens, bool $lightened): void {
+    app(Tenancy::class)->enter(1, function () use ($tokens, $lightened): void {
+        SiteSetting::query()->create(['group_name' => 'theme', 'key' => 'tokens', 'value' => $tokens + ['sf-menu-on-dark' => '#000000']]);
+
+        $variables = app(ThemeResolver::class)->cssVariables();
+
+        expect(array_key_exists('sf-menu-on-dark', $variables))->toBe($lightened);
+        if ($lightened) {
+            foreach ([$variables['ink'], (string) ReadableColor::mix($variables['ink'], '#ffffff', 0.88)] as $fill) {
+                expect(ReadableColor::ratio($variables['sf-menu-on-dark'], $fill))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT);
+            }
+        }
+    });
+})->with([
+    'the default dark colour' => [[], false],
+    'a middle grey' => [['ink' => '#4a4a4a', 'body' => '#4a4a4a'], true],
+    'a middle grey with a light text of its own' => [['ink' => '#4a4a4a', 'color-on-dark' => '#eeeeee'], false],
+]);

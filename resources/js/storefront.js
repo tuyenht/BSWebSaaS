@@ -331,6 +331,13 @@ function setSize(size) {
         // Storage blocked (private mode): the size still applies to this page.
     }
     showSize(size);
+    // A header row measures in rem: a smaller text can bring the wide header back and take the menu button away.
+    if (panel && !panel.hidden && burger.offsetParent === null) {
+        setMenu(false, false);
+        Array.from(burger.closest('header').querySelectorAll('a[href]'))
+            // a link of a closed list has a box too, but takes no focus
+            .find((a) => a.offsetParent && window.getComputedStyle(a).visibility !== 'hidden')?.focus();
+    }
 }
 
 if (sizeButtons.length > 0 || sizeRadios.length > 0) {

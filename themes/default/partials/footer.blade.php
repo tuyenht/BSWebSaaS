@@ -51,7 +51,7 @@
                         {{ $brand['address'] }}<br>
                     @endif
                     @if (! empty($brand['phone']))
-                        {{ __('storefront.hotline') }}: <a href="tel:{{ preg_replace('/[^+\d]/', '', $brand['phone']) }}">{{ $brand['phone'] }}</a><br>
+                        {{ __('storefront.hotline') }}: <a href="tel:{{ preg_replace('/[^+\d]/', '', $brand['phone']) }}" dir="ltr">{{ $brand['phone'] }}</a><br>
                     @endif
                     @if (! empty($brand['email']))
                         {{ __('storefront.email') }}: <a href="mailto:{{ $brand['email'] }}">{{ $brand['email'] }}</a>
