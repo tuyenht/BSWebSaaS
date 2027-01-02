@@ -118,6 +118,18 @@ export function errorKind(error) {
     return name === 'InvalidStateError' ? 'exists' : 'failed';
 }
 
+/**
+ * The JSON of a passkey just made. One that cannot be written down (a stand-in object without its fields) goes as an
+ * empty answer: the device has made it, so it is the server that says it was not saved, never «could not make one».
+ */
+function madeJson(cred) {
+    try {
+        return credentialJson(cred);
+    } catch {
+        return '{}';
+    }
+}
+
 async function ask(kind, json, { signal, mediation, w = globalThis } = {}) {
     if (!supported(w)) {
         return { ok: false, error: 'unsupported' };
@@ -128,7 +140,9 @@ async function ask(kind, json, { signal, mediation, w = globalThis } = {}) {
         if (!cred) {
             return { ok: false, error: 'cancel' };
         }
-        return { ok: true, response: credentialJson(cred), ...(kind === 'create' ? { discoverable: discoverable(cred) } : {}) };
+        return kind === 'create'
+            ? { ok: true, response: madeJson(cred), discoverable: discoverable(cred) }
+            : { ok: true, response: credentialJson(cred) };
     } catch (error) {
         return { ok: false, error: errorKind(error) };
     }

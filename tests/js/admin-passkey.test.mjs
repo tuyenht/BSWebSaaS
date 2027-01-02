@@ -315,6 +315,20 @@ test('the offer makes the passkey from the options at hand, else goes on through
     assert.deepEqual(spent.sent, [['offerCreate']]);
 });
 
+test('a passkey the device made but nobody can write down goes to the server, which says it was not saved', async () => {
+    // a password manager's stand-in object: toJSON() throws, and the fields to build it from are missing
+    const broken = { toJSON: () => { throw err('TypeError'); }, response: {} };
+    const w = browser({ create: async () => broken, get: async () => broken });
+    assert.deepEqual(await m.createPasskey(OPTIONS, { w }), { ok: true, response: '{}', discoverable: null });
+    assert.deepEqual(await m.getPasskey('{"challenge":"AQID"}', { w }), { ok: false, error: 'failed' });
+
+    const offered = stepPart(w);
+    offered.p.init();
+    offered.p.offer();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(offered.sent, [['offerBegin'], ['offerCreated', '{}', null]]);
+});
+
 test('the step forgets an unknown passkey only where the browser can, and redraws once a lock is over', async () => {
     const seen = [];
     const { p, sent } = stepPart(browser({ PKC: { signalUnknownCredential: async (a) => seen.push(a) } }));
