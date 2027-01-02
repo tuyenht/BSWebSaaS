@@ -552,7 +552,7 @@ it('has no reminder for a place the page gets when it is published, and one for 
 
         // the button's own panel gives the same answer for each of them
         $registry = app(ComponentRegistry::class);
-        $views = app(ButtonActions::class)->views($blocks, ['cta' => $registry->schemaFor('cta')], ['open' => null, 'touched' => [], 'searching' => [], 'queries' => [], 'results' => []], 'vi', fn (): string => '', $host);
+        $views = app(ButtonActions::class)->views($blocks, ['cta' => $registry->schemaFor('cta')], ['open' => null, 'editing' => null, 'touched' => [], 'searching' => [], 'queries' => [], 'results' => []], 'vi', fn (): string => '', $host);
         $wrong = collect($views)->filter(fn (array $v): bool => $v['kind'] === 'anchor' && $v['error'] !== null)->pluck('value.anchor')->values()->all();
         expect($wrong)->toBe(['khoi-chung-draft', 'mat-roi', 'Sai Neo']);
 
@@ -583,8 +583,12 @@ it('offers an address as a place only when the whole of it is a valid place name
             ->call('openBuilder')
             ->assertSee(__('entries.btn_err_anchor_gone', ['anchor' => $odd]));
 
-        // the expressions as the browser reads them
-        preg_match_all('~\s(?:wire:(?:click|blur|change)|x-on:[\w.:-]+|x-bind:[\w.:-]+|x-show|x-text)="([^"]*)"~', $editor->html(), $found);
+        // the expressions as the browser reads them, each button opened in turn
+        $html = $editor->html();
+        foreach ([0, 1, 2] as $i) {
+            $html .= $editor->call('editButton', $i.'.props.button_url')->html();
+        }
+        preg_match_all('~\s(?:wire:(?:click|blur|change)|x-on:[\w.:-]+|x-bind:[\w.:-]+|x-show|x-text)="([^"]*)"~', $html, $found);
         $expressions = array_map(fn (string $value): string => html_entity_decode($value, ENT_QUOTES | ENT_HTML5), $found[1]);
         $picks = array_values(array_filter($expressions, fn (string $e): bool => str_starts_with($e, 'pickButtonAnchor(')));
         expect(array_filter($expressions, fn (string $e): bool => str_contains($e, 'muc-gia')))->toBe([])

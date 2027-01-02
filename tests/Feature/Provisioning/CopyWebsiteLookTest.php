@@ -156,7 +156,7 @@ function cwlSnapshot(): array
 it('copies the tokens the theme takes, the decoration without the picture and two switches of the header', function (): void {
     cwlSet(1, 'theme', 'tokens', ['color-accent' => '#123456', 'font-size' => '16px', 'bad' => 'red;}body{', 'Bad Key' => '1', 'list' => ['x']]);
     cwlSet(1, 'theme', 'heading_decor', ['style' => 'gear', 'color' => '300', 'gradient' => true, 'mask_ulid' => '01ARZ3NDEKTSV4RRFFQ69G5FAV', 'mask_keep_color' => true, 'other' => 'x']);
-    cwlSet(1, 'storefront', 'header', ['sticky' => false, 'text_size' => true, 'search' => false, 'top_bar' => ['items' => [['kind' => 'phone', 'text' => '0901 234 567']]]]);
+    cwlSet(1, 'storefront', 'header', ['sticky' => false, 'text_size' => true, 'search' => false, 'rows_version' => 1, 'rows' => [], 'phone_row' => ['id' => 'p'], 'drawer' => ['items' => []], 'saved_as' => ['by' => 1], 'top_bar' => ['items' => [['kind' => 'phone', 'text' => '0901 234 567']]]]);
     foreach ([['storefront', 'footer'], ['storefront', 'floating_contact'], ['general', 'brand'], ['general', 'site_name'], ['seo', 'defaults']] as [$group, $key]) {
         cwlSet(1, $group, $key, ['secret' => 'của A']);
     }
@@ -170,6 +170,13 @@ it('copies the tokens the theme takes, the decoration without the picture and tw
     $after = cwlIn($this->newSite, fn (): array => SiteSetting::query()->get()->mapWithKeys(fn (SiteSetting $s): array => [$s->group_name.'.'.$s->key => json_encode($s->value)])->all());
     unset($after['theme.tokens'], $after['theme.heading_decor'], $after['storefront.header'], $after['general.look_copied']);
     expect($after)->toEqual($before);
+});
+
+it('no longer says who saved the header of the new website once it was copied over', function (): void {
+    cwlSet(1, 'storefront', 'header', ['sticky' => false]);
+    cwlSet($this->newSite, 'storefront', 'header', ['sticky' => true, 'search' => false, 'saved_as' => ['by' => $this->owner->id, 'platform' => false, 'at' => '2026-12-01T00:00:00+00:00']]);
+
+    expect(cwlCopy())->toBeTrue()->and(cwlSetting('storefront', 'header'))->toEqual(['sticky' => false, 'search' => false]);
 });
 
 it('copies the menus with what each item leads to, and nothing that names the source', function (): void {

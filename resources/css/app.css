@@ -1115,6 +1115,25 @@
     line-height: 1.45;
     color: var(--color-text-muted);
 }
+/* a button that leads nowhere yet: one dashed line, never the look of a link that is set */
+.btn-act__none {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.5rem 0.5rem 0.5rem 0.75rem;
+    border: 1px dashed var(--color-border-input);
+    border-radius: 0.5625rem;
+}
+.btn-act__none-t {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: calc(0.8125rem + var(--user-text-boost));
+    font-weight: 500;
+    color: var(--color-text-muted);
+}
 .btn-act__empty b {
     color: var(--color-text);
 }

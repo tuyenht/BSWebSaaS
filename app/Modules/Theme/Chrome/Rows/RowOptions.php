@@ -78,4 +78,10 @@ final class RowOptions
     {
         return $background === 'second' ? 'brand' : $background;
     }
+
+    /** Whether any screen shows an item in a row, by the SCREENS each is for: one for phones in a row for computers (or the other way) is on none. */
+    public static function meet(string $row, string $item): bool
+    {
+        return $row === 'all' || $item === 'all' || $row === $item;
+    }
 }

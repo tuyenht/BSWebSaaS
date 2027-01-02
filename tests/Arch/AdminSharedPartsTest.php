@@ -65,7 +65,7 @@ const ADMIN_HAND_BUILT_PARTS = [
     // the top bar's save state read out («Đã lưu …»), a live line beside the save button as the board draws it
     'entries/partials/builder/toolbar.blade.php' => [0, 1, 0],
     // error lines under the button editor's fields
-    'entries/partials/button-action.blade.php' => [0, 9, 0],
+    'entries/partials/button-action-error.blade.php' => [0, 1, 0],
     'entries/partials/workflow-status.blade.php' => [1, 0, 0],
     // the review inbox's reader: a pane beside the list on a wide screen that turns modal only while it
     // covers the whole screen below the two-pane width (design 17 .sp-detail), which neither the modal

@@ -186,7 +186,7 @@ it('draws a picture’s link as the action it was set as, else as an address', f
 
         expect($html)->toMatch('~<input [^>]*="blocks\.0\.props\.items\.0\.url"~')
             ->not->toContain('="blocks.0.props.items.1.url"')
-            ->and($html)->toContain('btn-act__cur')->toContain('0915668383');
+            ->and($html)->toContain('btn-act__card')->toMatch('~btn-act__name">\s*0915~');
     });
 });
 
