@@ -35,14 +35,15 @@ use Throwable;
  *    them too: it may be deleted for good before the next file is made, which then cannot know of it.
  *    The tables and the read-mes carry the file's number, so all files unpack into one folder.
  *  - A picture the store does not have, or that no file can hold, is named in the table with that state and
- *    counted, and the export goes on.
+ *    counted, and the export goes on with the next one.
  *  - One the store gives no answer for, or not whole, is asked for once more at once. A run that is still
  *    without it at its end stops, to be made again (MakeSiteExport); only the last try names and counts it. The
  *    same holds for one that takes too long in a file of its own. So one odd picture never keeps a website from
- *    its export, wherever it lies in the library.
+ *    the others, wherever it lies in the library.
  *  - A store that is down is another matter. Any try stops after SILENT pictures in a row without an answer. The
- *    last one stops too when it ends on SILENT_AT_END of them, those the file before ended on included, and when
- *    an export of the library alone would hold none. So an export that is offered may lack pictures, each named
+ *    last one stops too when it ends on SILENT_AT_END of them, those the file before ended on included.
+ *  - An export of the library alone that holds none of its pictures is not offered, whatever became of them. An
+ *    empty library is: its table says so. So an export that is offered may lack pictures, each named
  *    and counted, but no file of it ends on SILENT_AT_END in a row the store was silent for.
  */
 final readonly class SiteExportLibrary
