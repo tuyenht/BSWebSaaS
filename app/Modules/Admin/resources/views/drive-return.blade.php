@@ -1,6 +1,8 @@
 {{-- The end of a pick in Google Drive (board 13), in the window Google was opened in, or of a start the server
      did not take: whether the files arrived, and the way to close it. It says nothing about who is looking. The message on the channel is
-     one fixed word, a hint to the picker to ask the server now; the token leaves the address bar, and after
+     one fixed word, a hint to the picker to ask the server now. Once the picker holds the files it answers with the
+     hash of this pick's code ($pick, only after files that arrived; it opens nothing), and the window closes itself.
+     The button stays for a browser that does not allow that, or when nobody answered. The token leaves the address bar, and after
      files that arrived `done` stands there, so a reload of it says the same. The script is here because the page loads no script bundle; the admin sends no content policy. --}}
 <!doctype html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full" @foreach ($chrome as $attr => $value) {{ $attr }}="{{ $value }}" @endforeach>
@@ -26,9 +28,12 @@
 <script>
     history.replaceState(null, '', location.pathname + '{{ $received ? '?done=1' : '' }}');
     if (window.BroadcastChannel) {
+        var pick = '{{ $pick }}';
         var channel = new BroadcastChannel('bs-drive-pick');
+        channel.onmessage = function (event) {
+            if (pick !== '' && event.data === pick) { window.close(); }
+        };
         channel.postMessage('back');
-        channel.close();
     }
     document.getElementById('drive-close').addEventListener('click', function () { window.close(); });
 </script>
