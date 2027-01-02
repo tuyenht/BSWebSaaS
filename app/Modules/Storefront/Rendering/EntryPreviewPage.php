@@ -56,7 +56,7 @@ final readonly class EntryPreviewPage
         PreviewMode::enable($request);
 
         $path = $this->paths->forEntry($entry, $locale, (string) $translation->slug);
-        $chrome = $this->pageChrome->for($locale, $this->locales->default(), $this->paths->publicUrl($path, $locale), []);
+        $chrome = $this->pageChrome->for($locale, $this->locales->default(), $this->paths->publicUrl($path, $locale), [], EntryPage::frameOf($entry, $path));
 
         $response = $this->pages->render(new ResolvedContent($entry, $translation), $locale, $path, $chrome, preview: true);
         $response->headers->add(self::headers());

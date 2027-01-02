@@ -115,6 +115,12 @@ final class SiteExportFile
         return $this->seconds() >= $this->limits->lateSeconds;
     }
 
+    /** The seconds a picture asked for now may take on its way: until isLate(), and never none. */
+    public function secondsForPicture(): float
+    {
+        return max(1.0, $this->limits->lateSeconds - $this->seconds());
+    }
+
     /**
      * Copy a picture from the store to the disk, a piece at a time; keep() then gives it its place.
      *

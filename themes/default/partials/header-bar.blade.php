@@ -42,6 +42,8 @@
     $sfSearch = ! empty($search) ? $search : null;
     $sfMenuXl = ! empty($menu) && \App\Modules\Theme\Chrome\StorefrontChrome::menuNeedsXl($menu, $sfSearch !== null);
     $sfSizes = ['m' => __('storefront.text_size_m'), 'l' => __('storefront.text_size_l'), 'xl' => __('storefront.text_size_xl')];
+    // a top-bar text that is only a number keeps its groups in their order in right-to-left text
+    $sfNumber = static fn (array $item): string => $item['kind'] === 'phone' && preg_match('/\A[\d\s.\-()+]+\z/u', $item['text']) === 1 ? ' dir="ltr"' : '';
 @endphp
 <header class="sf-header{{ $header['sticky'] ? ' sf-header--sticky' : '' }}{{ $sfTopBar ? ' sf-header--topbar' : '' }}{{ $sfMenuXl ? ' sf-header--menu-xl' : '' }}{{ $sfTopOffClass }}">
     @if ($sfTopBar)
@@ -51,9 +53,9 @@
                     @foreach ($header['top_bar'] as $item)
                         <li class="sf-topbar__item sf-from-{{ $item['from'] }}{{ $item['below'] !== null ? ' sf-below-'.$item['below'] : '' }}{{ $sfBarCalls && $item['kind'] === 'phone' ? ' sf-topbar__item--bar' : '' }}">
                             @if ($item['href'] !== null)
-                                <a class="sf-topbar__link" href="{{ $item['href'] }}">@include('theme::partials.sf-icon', ['name' => $item['kind'], 'size' => 16])<span>{{ $item['text'] }}</span></a>
+                                <a class="sf-topbar__link" href="{{ $item['href'] }}">@include('theme::partials.sf-icon', ['name' => $item['kind'], 'size' => 16])<span{!! $sfNumber($item) !!}>{{ $item['text'] }}</span></a>
                             @else
-                                @include('theme::partials.sf-icon', ['name' => $item['kind'], 'size' => 16])<span>{{ $item['text'] }}</span>
+                                @include('theme::partials.sf-icon', ['name' => $item['kind'], 'size' => 16])<span{!! $sfNumber($item) !!}>{{ $item['text'] }}</span>
                             @endif
                         </li>
                     @endforeach
@@ -74,7 +76,7 @@
                         <button type="button" class="sf-fs" data-fs-toggle
                             aria-label="{{ __('storefront.text_size_state', ['size' => $sfSizes['m']]) }}"
                             @foreach ($sfSizes as $step => $sfSizeName) data-label-{{ $step }}="{{ $sfSizeName }}" data-aria-{{ $step }}="{{ __('storefront.text_size_state', ['size' => $sfSizeName]) }}" @endforeach
-                        >@include('theme::partials.sf-icon', ['name' => 'text-size', 'size' => 16])<span>{{ __('storefront.text_size') }}</span><span class="sf-fs__value">: <span data-fs-value>{{ $sfSizes['m'] }}</span></span></button>
+                        >@include('theme::partials.sf-icon', ['name' => 'text-size', 'size' => 16])<span>{{ __('storefront.text_size') }}<span class="sf-fs__value">: <span data-fs-value>{{ $sfSizes['m'] }}</span></span></span></button>
                     @endif
                 </div>
             </div>

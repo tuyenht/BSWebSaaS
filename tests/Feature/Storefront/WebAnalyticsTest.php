@@ -101,7 +101,7 @@ it('leaves the storefront Content-Security-Policy exactly as it is', function ()
     $after = (string) $this->get('http://a.test/')->headers->get('Content-Security-Policy');
 
     expect($after)->toBe($before)
-        ->toMatch('~(?:^|; )script-src [^;]* https://static\.cloudflareinsights\.com(?:;|$)~')
+        ->toMatch('~(?:^|; )script-src [^;]* https://static\.cloudflareinsights\.com(?:[ ;]|$)~')
         ->toMatch('~(?:^|; )connect-src \'self\' https://cloudflareinsights\.com(?:;|$)~');
 });
 

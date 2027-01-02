@@ -1,7 +1,8 @@
 /*
  * sf-frame.css — what stands around the content of a page with a frame of its own (Theme\Rendering\PageFrame):
- * the bar of links to its sections, its side column and the end of a page with no footer.
- * Linked in the <head> only on a page whose HTML has a class from: .sf-ptoc, .sf-beside, .sf-page-end
+ * the bar of links to its sections, its side column, the end of a page with no footer, and the website's header
+ * over the first picture or shown only once the visitor scrolls.
+ * Linked in the <head> only on a page whose HTML has a class from: .sf-ptoc, .sf-beside, .sf-page-end, .sf-over, .sf-late
  * (Theme\Rendering\BlockStyles, which lists the same roots), after storefront.css.
  */
 
@@ -221,4 +222,132 @@ html:has(.sf-header--sticky):has(.sf-ptoc) {
 
 .sf-page-end .sf-cookie-links {
     margin-inline-start: 0;
+}
+
+/* ───── The website's header over the page's first picture ───────────────────
+   For a header not made of rows (those lie over a picture by themselves, sf-rows.css), with the same veil: white
+   reads at 4.5:1 on it over a white picture. One that stays while the page scrolls has a thicker one: it then lies on words too. */
+.sf-over {
+    --sf-veil: linear-gradient(180deg, rgb(13 21 38 / 0.84), rgb(34 49 79 / 0.74));
+    display: contents;
+}
+
+.sf-over:has(> :is(.sf-header--sticky, .site-header)) {
+    --sf-veil: linear-gradient(180deg, rgb(13 21 38 / 0.95), rgb(34 49 79 / 0.92));
+}
+
+.sf-over > .sf-header {
+    position: relative;
+    z-index: 50;
+    height: 0;
+    background: none;
+}
+
+.sf-over > .sf-header--sticky {
+    position: sticky;
+}
+
+.sf-over > .site-header {
+    position: static;
+    background: var(--sf-veil);
+    box-shadow: none;
+}
+
+/* The plain header may wrap onto more lines: its box takes no room in the page, whatever its height. */
+.sf-over:has(> .site-header) {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    height: 0;
+}
+
+.sf-over .sf-bar {
+    background: var(--sf-veil);
+}
+
+.sf-over .sf-topbar {
+    border-bottom-color: rgb(255 255 255 / 0.25);
+    background: rgb(13 21 38 / 0.9);
+}
+
+.sf-over :is(.sf-topbar, .sf-topbar .sf-icon, .sf-topbar__link, .sf-bar__call, .sf-bar__phone, .sf-sbtn, .sf-burger),
+.sf-over .sf-nav--desk > .sf-nav__list > .sf-nav__item > :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__chev) {
+    color: #fff;
+}
+
+.sf-over .sf-burger {
+    background: none;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.5);
+}
+
+/* The picture's words start below the header. */
+.sf-over ~ main > section:first-of-type :is(.hero__content, .page-band__content, .sf-slide__content) {
+    padding-top: 7.5rem;
+}
+
+.sf-over:has(.sf-topbar) ~ main > section:first-of-type :is(.hero__content, .page-band__content, .sf-slide__content) {
+    padding-top: 10rem;
+}
+
+/* ───── The website's header shown once the visitor has scrolled ─────────────
+   The script printed before the header (StorefrontChrome::LATE_HEADER_BOOT) adds --on, --in once the visitor is
+   far enough down and --go once the page has moved: without it, on a page that cannot scroll, and in a browser
+   without :has(), none of this applies and the header is the website's own, in its place. The box moves as a whole
+   and stands still while it is in view, so the phone menu and the search panel in it still cover the window. */
+@supports selector(:has(a)) {
+    .sf-late--on {
+        position: fixed;
+        inset: 0 0 auto;
+        z-index: 60;
+        translate: 0 calc(-100% - 4px);
+    }
+
+    /* It shows as well while the keyboard is in it, or a menu or search panel is open. */
+    .sf-late--on:is(.sf-late--in, :has(:focus-visible), :has(> header > :is(.sf-drawer, .sf-spanel):not([hidden]))) {
+        translate: none;
+    }
+
+    /* A page's bar of links stands below it, or at the top while it is away. */
+    html:has(.sf-late--on) .sf-ptoc {
+        --sf-ptoc-top: var(--sf-late, 4rem);
+    }
+
+    .sf-late--on:not(.sf-late--in, :has(:focus-visible)) ~ .sf-ptoc {
+        top: 0;
+    }
+
+    /* What slides in is what stays at the top on any other page; the whole header where nothing does. */
+    .sf-late--on > :is(.sf-notice, .sf-rw__notice),
+    .sf-late--on > .sf-header--sticky > .sf-topbar,
+    .sf-late--on:has(.sf-rw__stick) > .sf-rw__head > .sf-rw:not(.sf-rw__stick) {
+        display: none;
+    }
+
+    /* A section a link leads to lands below it: the script gives its height. */
+    html:has(.sf-late--on) {
+        scroll-padding-top: calc(var(--sf-late, 4rem) + 1rem);
+    }
+
+    html:has(.sf-late--on):has(.sf-ptoc) {
+        scroll-padding-top: calc(var(--sf-late, 4rem) + 4rem);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        html:not([data-motion="off"]) .sf-late--go {
+            transition: translate 0.2s;
+        }
+
+        html:not([data-motion="off"]) .sf-late--go ~ .sf-ptoc {
+            transition: top 0.2s;
+        }
+    }
+
+    /* On paper it stands above the page. */
+    @media print {
+        .sf-late--on {
+            position: static;
+            translate: none !important;
+        }
+    }
 }

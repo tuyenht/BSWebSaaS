@@ -21,5 +21,5 @@
     </div>
 </div>
 @endforeach
-@include('theme::partials.rows.last')
+@include('theme::partials.rows.'.(empty($footerRows['mini']) ? 'last' : 'mini'))
 </footer>

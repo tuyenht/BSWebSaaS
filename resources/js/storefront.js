@@ -331,6 +331,13 @@ function setSize(size) {
         // Storage blocked (private mode): the size still applies to this page.
     }
     showSize(size);
+    // A header row measures in rem: a smaller text can bring the wide header back and take the menu button away.
+    if (panel && !panel.hidden && burger.offsetParent === null) {
+        setMenu(false, false);
+        Array.from(burger.closest('header').querySelectorAll('a[href]'))
+            // a link of a closed list has a box too, but takes no focus
+            .find((a) => a.offsetParent && window.getComputedStyle(a).visibility !== 'hidden')?.focus();
+    }
 }
 
 if (sizeButtons.length > 0 || sizeRadios.length > 0) {
@@ -499,8 +506,8 @@ if (searchPanel) {
     let sheet = false;
     // history.back() from our own close settles later, as a popstate of its own; until then no new entry is pushed
     let pending = 0;
-    // a header made of rows has no box of its own: its lowest row on the screen is its edge
-    const place = () => searchPanel.style.setProperty('--sf-spanel-top', `${Math.max(0, ...[header, ...header.querySelectorAll('.sf-rw__line')].map((el) => el.getBoundingClientRect().bottom))}px`);
+    // a header made of rows, or one over the page's picture, has no box of its own: its lowest row on the screen is its edge
+    const place = () => searchPanel.style.setProperty('--sf-spanel-top', `${Math.max(0, ...[header, ...header.querySelectorAll('.sf-rw__line, .sf-bar')].map((el) => el.getBoundingClientRect().bottom))}px`);
     const setSearch = (open, from = null, returnFocus = true) => {
         if (open) {
             opener = from;

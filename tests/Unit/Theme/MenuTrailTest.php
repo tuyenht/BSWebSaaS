@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Theme\Chrome\StorefrontChrome;
+use Illuminate\Support\HtmlString;
 
 /*
  * The menu items a page sits under: the levels of its breadcrumb between the home page and the page
@@ -93,6 +94,21 @@ it('leaves out of the width what a laptop does not draw: phone-only rows and lin
 
     expect(StorefrontChrome::menuNeedsXl([...$menu, ...$hidden]))->toBeFalse()
         ->and(StorefrontChrome::menuNeedsXl([...$menu, ...$shown]))->toBeTrue();
+});
+
+it('counts an item that only opens a large panel as the button and chevron it draws', function (): void {
+    $panel = array_map(static fn (int $n): array => ['label' => 'Mục lục số '.$n, 'url' => '#', 'children' => [], 'panel' => new HtmlString('<p></p>')], range(1, 9));
+    $lists = array_map(static fn (array $item): array => ['children' => [['label' => 'Một', 'url' => '/1']], 'panel' => null] + $item, $panel);
+    $page = ['label' => 'Sản phẩm', 'url' => '/san-pham', 'children' => []];
+
+    // the phone menu does not list them, so they never send a laptop there; the same buttons with a list do
+    expect(StorefrontChrome::menuNeedsXl($panel))->toBeFalse()
+        ->and(StorefrontChrome::menuNeedsXl($lists))->toBeTrue()
+        // as wide as the same buttons with a list, and counted once when they have both
+        ->and(StorefrontChrome::menuWidth($panel))->toBe(StorefrontChrome::menuWidth($lists))
+        ->and(StorefrontChrome::menuWidth(array_map(static fn (array $item): array => ['panel' => $item['panel']] + $item, $lists)))->toBe(StorefrontChrome::menuWidth($lists))
+        // a link with a page has its chevron button beside it
+        ->and(StorefrontChrome::menuWidth([$page + ['panel' => new HtmlString('<p></p>')]]))->toBeGreaterThan(StorefrontChrome::menuWidth([$page]));
 });
 
 it('matches the breadcrumb to the menu by normalised path: absolute same-host links, trailing slash, query, encoding', function (): void {

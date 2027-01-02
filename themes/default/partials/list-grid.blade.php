@@ -12,6 +12,8 @@
     A news list has its own search box beside the chips (`listSearch`: the words typed, and whether its
     results are shown): a plain GET form to the list itself. Its results are a plain grid, with no featured
     card, and a search that finds nothing says so.
+    `listVariant` (photo, large, price): the cards are drawn by partials/list-look instead of the grid, with
+    no featured card; everything around them is the same.
 --}}
 @php
     $sfKind = in_array($kind ?? 'news', ['product', 'project', 'news', 'job'], true) ? $kind : 'news';
@@ -20,11 +22,12 @@
         ? '(min-width:1360px) 408px, (min-width:1024px) calc((100vw - 8.5rem)/3), (min-width:640px) calc((100vw - 5rem)/2), calc((100vw - 2.75rem)/2)'
         : '(min-width:1360px) 408px, (min-width:1024px) calc((100vw - 8.5rem)/3), (min-width:768px) calc((100vw - 5rem)/2), calc(100vw - 2rem)';
     $sfCards = $cards ?? [];
+    $sfVariant = in_array($listVariant ?? null, ['photo', 'large', 'price'], true) ? $listVariant : null;
     // A news list's search box (beside the chips): the words typed, and whether its results are shown.
     $sfSearch = $sfKind === 'news' && is_array($listSearch ?? null) ? $listSearch : null;
     $sfSearching = ($sfSearch['on'] ?? false) === true;
     // Page 1 only (no "previous" or "first page" link): a later page is a plain grid, and so are search results.
-    $sfFeatured = $sfKind === 'news' && ! $sfSearching && count($sfCards) > 3 && empty($pagination['prevUrl']) && empty($pagination['firstUrl'])
+    $sfFeatured = $sfKind === 'news' && $sfVariant === null && ! $sfSearching && count($sfCards) > 3 && empty($pagination['prevUrl']) && empty($pagination['firstUrl'])
         ? array_shift($sfCards) : null;
     // The lead is the page's one high-priority photo: the band cover, else the featured card, but only
     // when that card has a photo; otherwise the first grid card that has one takes the role.
@@ -86,11 +89,15 @@
             </header>
 @endif
 @if (count($sfCards) > 0)
+@if ($sfVariant !== null)
+            @include('theme::partials.list-look', ['look' => $sfVariant, 'items' => $sfCards, 'firstPhoto' => $sfFirstPhoto])
+@else
             <ul class="sf-grid {{ $sfGrid }}">
 @foreach ($sfCards as $index => $card)
                 <li>@include('theme::partials.sf-card', ['card' => $card, 'kind' => $sfKind, 'level' => $sfKind === 'job' ? 'h3' : 'h2', 'list' => true, 'sizes' => $sfSizes, 'priority' => $index === $sfFirstPhoto ? 'high' : 'lazy'])</li>
 @endforeach
             </ul>
+@endif
 @if (! empty($pagination['prevUrl']) || ! empty($pagination['nextUrl']) || ! empty($pagination['firstUrl']))
             <nav class="pagination" aria-label="{{ __('storefront.pagination') }}">
 @if (! empty($pagination['firstUrl']))
