@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\Sites;
 
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
+use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteType;
@@ -33,7 +34,8 @@ use Illuminate\Support\Facades\DB;
  *   each (eager loads), whatever the page size;
  * - the status groups and the counts of the type, plan and domain filters come from one GROUP BY over the
  *   websites matching the search (statuses x types x plans x domain states: a few dozen groups), summed
- *   here. The domain state is read per website in that statement (DOMAIN_STATE_SQL);
+ *   here. The domain states come from one pass over `domains` joined to it: asked website by website the same
+ *   answer took five times as long or more at 30,000 websites;
  * - the domain filter is the row badge's own rule (domainState) as EXISTS tests on the website's
  *   domains, each served by the (site_id, hostname) index.
  *
@@ -73,15 +75,15 @@ final class SiteDirectory
     private const string OWN_NAME = "domains.site_id = sites.id and domains.kind = 'custom' and not domains.is_redirect";
 
     /**
-     * A website's own names as the one option of the domain filter they fall in, by the rule of domainState()
-     * and domainTest(): a DOMAIN_STATES key, or `ok` (every name fine, no option's).
+     * A website's own names, grouped, as the one option of the domain filter they fall in, by the rule of
+     * domainState() and domainTest(): a DOMAIN_STATES key, or `ok` (every name fine, no option's). A website with
+     * no name of its own has no group: `sub`.
      */
-    private const string DOMAIN_STATE_SQL = '(select case when count(*) = 0 then \'sub\''
-        ." when bool_or(domains.verified_at is null and domains.failing_since is not null) then 'stopped'"
+    private const string DOMAIN_STATE_SQL = 'case when bool_or(domains.verified_at is null and domains.failing_since is not null) then \'stopped\''
         ." when bool_or(domains.failing_since is not null) then 'broken'"
         ." when bool_or(domains.verified_at is null) then 'wait'"
         ." when bool_or(domains.pointing_method = 'a_record') then 'ip'"
-        ." else 'ok' end from domains where ".self::OWN_NAME.')';
+        ." else 'ok' end";
 
     /** How many letters or digits in a row a trigram index can look up. */
     private const int TRIGRAM = 3;
@@ -622,11 +624,14 @@ final class SiteDirectory
      */
     private function groups(string $search): array
     {
+        $names = Domain::query()->toBase()->where('kind', 'custom')->where('is_redirect', false)
+            ->groupBy('site_id')->selectRaw('domains.site_id, '.self::DOMAIN_STATE_SQL.' as state');
         $rows = $this->filtered($search)
             ->toBase()
+            ->leftJoinSub($names, 'names', 'names.site_id', '=', 'sites.id')
             ->leftJoin('tenants', 'tenants.id', '=', 'sites.tenant_id')
-            ->selectRaw('sites.status, sites.site_type_id, tenants.plan_id, '.self::DOMAIN_STATE_SQL.' as domain_state, count(*) as n')
-            ->groupBy('sites.status', 'sites.site_type_id', 'tenants.plan_id', 'domain_state')
+            ->selectRaw('sites.status, sites.site_type_id, tenants.plan_id, coalesce(names.state, \'sub\') as domain_state, count(*) as n')
+            ->groupBy('sites.status', 'sites.site_type_id', 'tenants.plan_id', 'names.state')
             ->get();
 
         $out = [];
