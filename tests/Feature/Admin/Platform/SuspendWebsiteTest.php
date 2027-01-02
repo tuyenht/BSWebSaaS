@@ -486,7 +486,7 @@ it('undoes no suspension of a website whose plan ended since when the trial\'s r
     suspOtherTrial();
 
     $dialog->call('undo')->assertSet('toastTone', 'error')
-        ->assertSet('toast', 'Chưa hoàn tác được gì. Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở. Bấm «Mở lại» ở từng website để xem lý do.');
+        ->assertSet('toast', 'Chưa hoàn tác được gì. Còn 1 website vẫn chưa mở vì chưa có gói trả phí và chưa mở được bằng lượt dùng thử. Bấm «Mở lại» ở từng website để xem lý do.');
     expect(suspSite('status'))->toBe('suspended')->and(suspRecords())->toHaveCount(1);
 });
 
@@ -547,7 +547,7 @@ it('opens a mixed selection each by its own rule', function (): void {
         ->assertSee('Mở lại 3 website?')
         ->assertSee('Website đang tạm dừng hoặc không có gói trả phí có thể chưa mở lại được theo luật dùng thử, ví dụ khi khách đang mở một website dùng thử khác. Khi đó website ở trạng thái tạm dừng.')
         ->set('reason', 'Khách đã thanh toán đủ')->call('submit')
-        ->assertSet('toast', 'Đã mở lại 2 website. Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở, đang ở trạng thái tạm dừng. Bấm «Mở lại» ở từng website để xem lý do.')
+        ->assertSet('toast', 'Đã mở lại 2 website. Còn 1 website vẫn chưa mở vì chưa có gói trả phí và chưa mở được bằng lượt dùng thử, đang ở trạng thái tạm dừng. Bấm «Mở lại» ở từng website để xem lý do.')
         // opening a trial may use it up, which no undo gives back: none is offered
         ->assertSet('undoable', [])->assertDontSee('Hoàn tác');
 
@@ -565,7 +565,7 @@ it('opens the others when the trial\'s rules refuse one of them', function (): v
     suspOtherTrial();
 
     suspDialog($staff, 'resume', [1, 2])->set('reason', 'Khách gọi')->call('submit')
-        ->assertSet('toast', 'Đã mở lại 1 website. Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở, đang ở trạng thái tạm dừng. Bấm «Mở lại» ở từng website để xem lý do.')
+        ->assertSet('toast', 'Đã mở lại 1 website. Còn 1 website vẫn chưa mở vì chưa có gói trả phí và chưa mở được bằng lượt dùng thử, đang ở trạng thái tạm dừng. Bấm «Mở lại» ở từng website để xem lý do.')
         ->assertCount('undoable', 1);
     expect(suspSite('status'))->toBe('paused')->and(suspSite('status', 2))->toBe('active');
 });
@@ -617,14 +617,14 @@ it('says what became of every website when one of them failed, in the dialog and
     $dialog = suspDialog($staff, 'resume', $ids)->set('reason', 'Khách gọi')->call('submit')
         ->assertSet('isOpen', true)->assertSee('Mở lại website “Nha khoa Bình”?')
         ->assertDispatched(ReopenDialog::CHANGED)
-        ->assertSee('Chưa mở vì luật dùng thử chưa cho mở, đang ở trạng thái tạm dừng: Tiệm bánh An.')
+        ->assertSee('Chưa mở vì chưa có gói trả phí và chưa mở được bằng lượt dùng thử, đang ở trạng thái tạm dừng: Tiệm bánh An.')
         ->assertSee('Chưa mở lại được. Website vẫn đang tạm ngưng');
     expect([suspSite('status'), suspSite('status', 2)])->toBe(['paused', 'suspended']);
 
     // «Huỷ», ✕ and Escape close it in the browser, which then says so
     $dialog->set('isOpen', false)->call('dismissed')->assertDispatched(ReopenDialog::CHANGED)
         ->assertSet('toast', ($anotherOpens ? 'Đã mở lại 1 website.' : 'Không mở lại website nào.')
-            .' Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở, đang ở trạng thái tạm dừng. Bấm «Mở lại» ở từng website để xem lý do. 1 website gặp lỗi và vẫn như cũ.')
+            .' Còn 1 website vẫn chưa mở vì chưa có gói trả phí và chưa mở được bằng lượt dùng thử, đang ở trạng thái tạm dừng. Bấm «Mở lại» ở từng website để xem lý do. 1 website gặp lỗi và vẫn như cũ.')
         ->assertSet('toastTone', 'error')->assertSet('sites', [])->assertCount('undoable', $anotherOpens ? 1 : 0);
     if ($anotherOpens) {
         $dialog->assertSee('Hoàn tác')->call('undo')->assertSet('toast', 'Đã hoàn tác: 1 website lại tạm ngưng như trước.');
