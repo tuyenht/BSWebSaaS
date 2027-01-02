@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Provisioning\Support;
 
+use App\Modules\Admin\Support\Settings\SetSiteChrome;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
@@ -490,14 +491,14 @@ final readonly class CopyWebsiteLook
         return $last === null ? $status === 'provisioning' : $last->action === TrialSiteGuard::AUDIT && ($last->meta['via'] ?? null) === PaidWebsites::PAUSED_VIA;
     }
 
-    /** @param  array<string, mixed>  $value  what goes over the keys the new website has */
+    /** @param  array<string, mixed>  $value  what goes over the keys the new website has; its header no longer says who saved it */
     private function put(string $group, string $key, array $value): void
     {
         if ($value === []) {
             return;
         }
         $row = SiteSetting::query()->firstOrNew(['group_name' => $group, 'key' => $key]);
-        $row->fill(['value' => [...($row->exists ? $row->value : []), ...$value]])->save();
+        $row->fill(['value' => [...($row->exists ? SetSiteChrome::unmarked($row->value) : []), ...$value]])->save();
     }
 
     /**

@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Entries\SectionListViews;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
+use App\Modules\Admin\Support\Settings\SetSiteChrome;
 use App\Modules\Catalog\Exceptions\ProductsReadOnlyException;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductGallery;
@@ -380,6 +381,9 @@ final class Applier
             if (array_diff(array_keys($planned->desired), ['factories']) === [] && ! StorefrontChrome::hasFooter($row?->value)) {
                 $value[StorefrontChrome::PLACES_ONLY] = true;
             }
+        }
+        if (in_array($planned->item->key, Planner::CHROME_ITEMS, true)) {
+            $value = SetSiteChrome::unmarked($value); // whoever saved it last did not write what the pack sets
         }
 
         $saved = SiteSetting::query()->updateOrCreate(['group_name' => $group, 'key' => $name], ['value' => $value]);

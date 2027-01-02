@@ -71,8 +71,8 @@ final class SetSiteChrome
         'notice' => ['on', 'texts', 'until', 'do', 'bg'],
     ];
 
-    /** Who last saved the header or footer on this screen or the rows screen, and in what capacity: kept in the setting itself, and no part of what is compared or kept as a version. */
-    private const string SAVED_AS = 'saved_as';
+    /** Who last saved the header or footer on this screen or the rows screen, and in what capacity: kept in the setting itself, and no part of what is compared, copied, set by a content pack or kept as a version (unmarked()). */
+    public const string SAVED_AS = 'saved_as';
 
     /** A list as compared between opening and saving. jsonb does not keep the order of an object's keys. */
     public static function fingerprint(mixed $list): string
@@ -487,7 +487,8 @@ final class SetSiteChrome
     /**
      * Who saved what stands in the two settings now: the newer of their two saves. A setting's own mark says it,
      * whatever other screens saved into it since; one without a mark has only its `updated_by` and `updated_at`,
-     * which do not say in what capacity. Nobody, when the account marked is not one of this database.
+     * which do not say in what capacity. A footer that is places only is another screen's save: it does not speak
+     * for a header. Nobody, when the account marked is not one of this database.
      *
      * @param  array{header: SiteSetting, footer: SiteSetting}  $rows
      * @return array{by: int|null, platform: bool|null, at: Carbon|null}
@@ -495,8 +496,8 @@ final class SetSiteChrome
     private static function whoSaved(array $rows): array
     {
         $saves = [];
-        foreach ($rows as $row) {
-            if (! $row->exists) {
+        foreach ($rows as $part => $row) {
+            if (! $row->exists || ($part === 'footer' && $rows['header']->exists && ! StorefrontChrome::hasFooter($row->getAttribute('value')))) {
                 continue;
             }
             [$by, $at] = [$row->getAttribute('updated_by'), $row->getAttribute('updated_at')];
@@ -526,7 +527,18 @@ final class SetSiteChrome
     /** @return array<array-key, mixed> the setting's value without the mark of who saved it */
     private static function stored(SiteSetting $row): array
     {
-        return array_diff_key(Cast::arr($row->getAttribute('value')), [self::SAVED_AS => true]);
+        return self::unmarked(Cast::arr($row->getAttribute('value')));
+    }
+
+    /**
+     * A header or footer value without the mark of who saved it: for whatever compares it, or writes over it in nobody's name.
+     *
+     * @param  array<array-key, mixed>  $value
+     * @return array<array-key, mixed>
+     */
+    public static function unmarked(array $value): array
+    {
+        return array_diff_key($value, [self::SAVED_AS => true]);
     }
 
     /**

@@ -1,9 +1,11 @@
 <?php
 
 use App\Modules\Admin\Livewire\FloatingContactSettings;
+use App\Modules\Admin\Models\SiteChromeVersion;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
 use App\Modules\Admin\Support\Settings\SetHeadingDecor;
+use App\Modules\Admin\Support\Settings\SetSiteChrome;
 use App\Modules\Cms\Models\BlockUsage;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
@@ -14,9 +16,11 @@ use App\Modules\Media\Models\Mediable;
 use App\Modules\Provisioning\ContentPack\CanonicalHash;
 use App\Modules\Provisioning\ContentPack\Ledger;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Components\BlockReference;
+use Illuminate\Support\Facades\Auth;
 use Livewire\Livewire;
 use Tests\Fixtures\ContentPacks;
 use Tests\Fixtures\StorefrontCards;
@@ -45,6 +49,29 @@ function sfAddSetting(string $folder, string $key, array $value, array $extra = 
 function sfStored(int $siteId, string $group, string $key): ?array
 {
     return ContentPacks::in($siteId, fn (): ?array => SiteSetting::query()->where('group_name', $group)->where('key', $key)->value('value'));
+}
+
+/** Someone of the platform who may save the header and footer screen. */
+function sfChromeEditor(): User
+{
+    test()->artisan('rbac:sync')->assertSuccessful();
+    $user = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('super_admin'));
+
+    return $user->fresh();
+}
+
+/** @param  array<string, mixed>  $changed  as SetSiteChrome::handle() takes them */
+function sfStaffSave(int $siteId, string $part, array $changed): void
+{
+    test()->actingAs(sfChromeEditor());
+    ContentPacks::in($siteId, fn () => app(SetSiteChrome::class)->handle($part === 'header' ? $changed : [], $part === 'footer' ? $changed : [], null, ''));
+    Auth::logout();
+}
+
+function sfVerdict(string $key): ?string
+{
+    return ContentPacks::verdict(ContentPacks::run('demo-co', ['-vv' => true])[1], $key);
 }
 
 function sfPage(string $path): string
@@ -322,6 +349,63 @@ it('shows the footer a pack sets on a website that had only saved its places, an
     'places alone' => [['factories' => [['key' => 'xuong', 'title' => ['vi' => 'Xưởng']]]], ['factories'], false],
     'places alone, the whole value its own' => [['factories' => [['key' => 'xuong', 'title' => ['vi' => 'Xưởng']]]], null, false],
     'the whole footer, its own' => [['about' => ['vi' => 'Giới thiệu'], 'factories' => [['key' => 'xuong', 'title' => ['vi' => 'Xưởng']]]], null, true],
+]);
+
+it('reads a header or footer staff saved by its values, not by who saved it', function (string $part, array $pack, array $changed, array $next): void {
+    $key = "setting:storefront.{$part}";
+    sfAddSetting($this->folder, $key, $pack);
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->toBe(0, $output);
+
+    sfStaffSave($this->siteId, $part, $changed);
+    expect(sfVerdict($key))->toBe('skip:edited');
+
+    // the pack's next version holds what staff saved
+    ContentPacks::edit($this->folder, 'pack.json', fn (array $meta): array => ['version' => 2] + $meta);
+    ContentPacks::item($this->folder, 'settings.json', $key, fn (array $item): array => ['value' => array_replace($pack, $changed)] + $item);
+    expect(sfVerdict($key))->toBe('unchanged');
+
+    // staff put back what the pack had loaded, so its next change goes in
+    sfStaffSave($this->siteId, $part, array_intersect_key($pack, $changed));
+    expect(sfStored($this->siteId, 'storefront', $part))->toHaveKey('saved_as');
+    ContentPacks::item($this->folder, 'settings.json', $key, fn (array $item): array => ['value' => $pack] + $item);
+    expect(sfVerdict($key))->toBe('unchanged');
+    ContentPacks::item($this->folder, 'settings.json', $key, fn (array $item): array => ['value' => $next] + $item);
+    expect(sfVerdict($key))->toBe('update');
+})->with([
+    'the header' => ['header', ['sticky' => true, 'text_size' => true], ['sticky' => false], ['sticky' => true, 'text_size' => false]],
+    'the footer' => ['footer', ['about' => ['vi' => 'Gói'], 'columns_menu_region' => 'footer'], ['about' => ['vi' => 'Nhân viên']], ['about' => ['vi' => 'Gói 2'], 'columns_menu_region' => 'footer']],
+]);
+
+it('does not name staff for what a pack wrote over their header or footer', function (string $part, array $value, array $staff, array $next): void {
+    $key = "setting:storefront.{$part}";
+    sfAddSetting($this->folder, $key, $value, ['managed_keys' => array_keys($value)]);
+    ContentPacks::load();
+    sfStaffSave($this->siteId, $part, $staff);
+    expect(sfStored($this->siteId, 'storefront', $part))->toHaveKey('saved_as');
+
+    $this->travel(3)->days();
+    $this->freezeSecond();
+    $loadedAt = now()->toIso8601String();
+    ContentPacks::edit($this->folder, 'pack.json', fn (array $meta): array => ['version' => 2] + $meta);
+    ContentPacks::item($this->folder, 'settings.json', $key, fn (array $item): array => ['value' => $next] + $item);
+    Auth::logout();
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->toBe(0, $output)
+        ->and(sfStored($this->siteId, 'storefront', $part))->toEqual([...$next, ...($part === 'footer' ? ['copyright' => ['start_year' => 2010]] : $staff)]);
+
+    $this->travel(1)->days();
+    $this->actingAs(sfChromeEditor());
+    $version = ContentPacks::in($this->siteId, function (): SiteChromeVersion {
+        $stored = SiteSetting::query()->where('group_name', 'storefront')->whereIn('key', ['header', 'footer'])->get()->pluck('value', 'key');
+        app(SetSiteChrome::class)->saveRows(null, ['rows_version' => 1, 'rows' => [['id' => 'r1', 'bg' => 'dark', 'cells' => [[]]]]], null, null, SetSiteChrome::seen($stored->get('header'), $stored->get('footer'), null));
+
+        return SiteChromeVersion::query()->sole();
+    });
+    expect($version->saved_by)->toBeNull()->and($version->by_platform)->toBeNull()->and($version->saved_at->toIso8601String())->toBe($loadedAt);
+})->with([
+    'the header' => ['header', ['text_size' => true], ['sticky' => false], ['text_size' => false]],
+    'the footer' => ['footer', ['about' => ['vi' => 'Gói 1']], ['copyright.start_year' => 2010], ['about' => ['vi' => 'Gói 2']]],
 ]);
 
 it('leaves the footer of a new website classic when the pack sets places alone', function (?array $managed): void {

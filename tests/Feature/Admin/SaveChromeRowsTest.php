@@ -404,6 +404,35 @@ it('names for a version who saved last of the header and the footer', function (
     'the header, after a footer without a mark' => [fn () => crPut('footer', ['about' => ['vi' => 'A']]), fn () => crSave(['header' => crHeader()]), true],
 ]);
 
+it('does not name who saved only the places for the header of a website without a footer of its own', function (): void {
+    $this->actingAs($author = crAdmin());
+    crSave(['header' => crHeader()]);
+    $savedAt = now()->toIso8601String();
+    $this->travel(2)->days();
+    $this->actingAs(crAdmin());
+    crIn(1, fn () => app(SetPlaces::class)->handle([['key' => 'kho', 'title' => 'Kho']], SetSiteChrome::fingerprint([])));
+
+    $this->travel(2)->days();
+    $this->actingAs(crAdmin());
+    crSave(['header' => crHeader([['id' => 'x', 't' => 'email']])]);
+
+    $version = crIn(1, fn () => app(ChromeVersions::class)->latest()->first());
+    expect($version->saved_by)->toBe($author->id)->and($version->by_platform)->toBeTrue()->and($version->saved_at->toIso8601String())->toBe($savedAt);
+});
+
+it('names who saved the places for a version that holds nothing else', function (): void {
+    $this->actingAs($author = crAdmin());
+    crIn(1, fn () => app(SetPlaces::class)->handle([['key' => 'kho', 'title' => 'Kho']], SetSiteChrome::fingerprint([])));
+    $savedAt = now()->toIso8601String();
+
+    $this->travel(2)->days();
+    $this->actingAs(crAdmin());
+    crSave(['header' => crHeader()]);
+
+    $version = crIn(1, fn () => app(ChromeVersions::class)->latest()->sole());
+    expect($version->saved_by)->toBe($author->id)->and($version->saved_at->toIso8601String())->toBe($savedAt);
+});
+
 it('saves over a mark it cannot use, naming nobody it does not know', function (array $mark, bool $known, ?string $at): void {
     $this->freezeSecond();
     $this->actingAs($admin = crAdmin());

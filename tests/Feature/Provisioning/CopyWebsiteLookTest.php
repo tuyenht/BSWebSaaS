@@ -172,6 +172,13 @@ it('copies the tokens the theme takes, the decoration without the picture and tw
     expect($after)->toEqual($before);
 });
 
+it('no longer says who saved the header of the new website once it was copied over', function (): void {
+    cwlSet(1, 'storefront', 'header', ['sticky' => false]);
+    cwlSet($this->newSite, 'storefront', 'header', ['sticky' => true, 'search' => false, 'saved_as' => ['by' => $this->owner->id, 'platform' => false, 'at' => '2026-12-01T00:00:00+00:00']]);
+
+    expect(cwlCopy())->toBeTrue()->and(cwlSetting('storefront', 'header'))->toEqual(['sticky' => false, 'search' => false]);
+});
+
 it('copies the menus with what each item leads to, and nothing that names the source', function (): void {
     cwlIn(1, fn () => DB::table('domains')->insert(['site_id' => 1, 'hostname' => 'www.'.idn_to_ascii('anvính.test'), 'kind' => 'custom', 'is_primary' => false, 'created_at' => now(), 'updated_at' => now()]));
     DB::table('domains')->insert(['site_id' => 2, 'hostname' => 'b-khac.test', 'kind' => 'custom', 'is_primary' => false, 'created_at' => now(), 'updated_at' => now()]);
