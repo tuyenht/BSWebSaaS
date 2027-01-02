@@ -13,6 +13,7 @@ use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Support\SitesMadeToBePaid;
 use Closure;
+use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use LogicException;
@@ -24,8 +25,9 @@ use stdClass;
  * plan subscription and falls back onto the free plan (fallBack(): its first plan expired unpaid,
  * ExpireBilling; its first plan's order cancelled by staff or withdrawn after the gateway refused it,
  * CheckoutCancellation; its paid plan stopped at its period end, RollPeriod, which CancelSubscription sets
- * up), or its owner signs in to it paused (ResumeIdleSite). One customer, its trial websites under its
- * limit; one trial per person:
+ * up), its owner signs in to it paused (ResumeIdleSite), or staff open it again after a suspension in which its
+ * plan ended (judgeSuspended(), SuspendSite). One customer, its trial websites under its limit; one trial per
+ * person:
  *
  *  1. the customer's row is locked FOR NO KEY UPDATE first, so two judgements, a new website
  *     (ProvisionSite counts under the row FOR UPDATE), a staff plan change (FOR UPDATE) and a payment
@@ -34,7 +36,7 @@ use stdClass;
  *  2. the website is a trial only while it has the status asked for, is not in the trash, carries the free
  *     plan (TrialRules::ON_FREE_PLAN) and pays for no plan of its own (PaidSitePlans::PAID; a first plan
  *     waiting for its payment pays for nothing, so a paused website holding one is judged too); anything
- *     else is not judged (null): a paid plan, a website staff suspended;
+ *     else is not judged (null): a paid plan, a website staff suspended, until they open it again;
  *  3. the limit: the customer's other websites still open and not paid up (SiteLimit, less the paused
  *     ones, in one query; one waiting for a payment or past due takes a place) must leave room under
  *     `sites.max` (over_limit otherwise);
@@ -58,7 +60,8 @@ use stdClass;
  * must still be on offer too (not_offered), as the price list tells it (PublicPriceList::offersTrial()): only read,
  * so no lock is taken after the customer's.
  * Such a website is refused (claimed) while another website of the customer is open on the free plan, also later: once
- * it was paid for and is back on the free plan, and, paid for or not, whenever its owner signs in to it paused; the
+ * it was paid for and is back on the free plan, and, paid for or not, whenever its owner signs in to it paused; one
+ * staff suspended counts as open there, as it does for the limit, since they may open it at any time; the
  * limit is asked first then, as its answer names what is in the way. Every other website that falls back or is
  * signed in to is judged by the limit and the claim alone.
  *
@@ -177,7 +180,7 @@ final readonly class TrialSiteGuard
             return ['trial' => self::OVER_LIMIT, 'claim' => null];
         }
         // no claim may tell the trial of one that opens again (no key, an owner not verified): another one open does
-        if (! $asked && SitesMadeToBePaid::askedAsTrial($siteId) && ($status === 'paused' || PaidSitePlans::everPaid($siteId))
+        if (! $asked && SitesMadeToBePaid::askedAsTrial($siteId) && (in_array($status, ['paused', 'suspended'], true) || PaidSitePlans::everPaid($siteId))
             && $this->hasOtherTrial($customerId, $siteId, openOnly: true)) {
             return ['trial' => self::CLAIMED, 'claim' => null];
         }
@@ -189,6 +192,29 @@ final readonly class TrialSiteGuard
         }
 
         return $this->claim($siteId, $customer, $asked);
+    }
+
+    /**
+     * Judges website $siteId that staff are about to open again after a suspension begun at $suspendedAt (null:
+     * not on record). fallBack() judges no suspended website, so one whose plan ended meanwhile is judged here,
+     * before it opens; every other one opens as it was (null). The customer's row is locked first, whatever the
+     * answer. A plan counts as ended meanwhile from an hour before the suspension: its moment is the start of a
+     * transaction that may have waited for it, and a website judged once more gets the same answer.
+     *
+     * @return array{trial: string, claim: string|null}|null null: no trial to judge
+     */
+    public function judgeSuspended(int $siteId, ?DateTimeInterface $suspendedAt): ?array
+    {
+        if ($this->lockCustomer($siteId) === null) {
+            return null;
+        }
+        $ended = DB::scalar(
+            "select exists (select 1 from subscriptions x where x.site_id = ? and x.kind = 'plan' and x.status in ('cancelled', 'expired')"
+            .($suspendedAt === null ? '' : " and x.updated_at >= ?::timestamptz - interval '1 hour'").')',
+            $suspendedAt === null ? [$siteId] : [$siteId, $suspendedAt->format('Y-m-d H:i:s.uP')],
+        );
+
+        return $ended === true ? $this->judge($siteId, 'suspended') : null;
     }
 
     /**
@@ -223,18 +249,18 @@ final readonly class TrialSiteGuard
         return $this->limit->counted($customerId, $siteId, openOnly: true) >= $this->limit->max($customerId);
     }
 
-    /** Whether the customer has another website, not in the trash ($openOnly: open), that is on the free plan and not paid up. */
+    /** Whether the customer has another website, not in the trash ($openOnly: open, or suspended by staff), that is on the free plan and not paid up. */
     private function hasOtherTrial(int $customerId, ?int $exceptSiteId, bool $openOnly = false): bool
     {
         return (bool) DB::scalar(
-            'select exists (select 1 from sites s where s.tenant_id = ? and s.deleted_at is null'.($exceptSiteId === null ? '' : ' and s.id <> ?').($openOnly ? " and s.status = 'active'" : '')
+            'select exists (select 1 from sites s where s.tenant_id = ? and s.deleted_at is null'.($exceptSiteId === null ? '' : ' and s.id <> ?').($openOnly ? " and s.status in ('active', 'suspended')" : '')
             .' and '.TrialRules::ON_FREE_PLAN.' and not '.PaidSitePlans::held('s', PaidSitePlans::OUTSIDE_TRIAL_GUARD).')',
             $exceptSiteId === null ? [$customerId] : [$customerId, $exceptSiteId],
         );
     }
 
     /** The customer of website $siteId (id, owner_user_id, contact_phone), its row locked FOR NO KEY UPDATE; null when there is none. */
-    private function lockCustomer(int $siteId): ?stdClass
+    public function lockCustomer(int $siteId): ?stdClass
     {
         if (DB::transactionLevel() === 0) {
             throw new LogicException('A trial website is judged inside the transaction that opens or keeps it: call it inside one.');

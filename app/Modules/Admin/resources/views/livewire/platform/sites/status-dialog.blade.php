@@ -46,13 +46,13 @@
                     @if ($paused){{ __('admin.psites.st_resume_body_paused') }}@endif
                 @endif
             </p>
-            @if ($many)
-                <p class="m-0 text-body font-semibold text-text-strong [overflow-wrap:anywhere]">{{ implode(' · ', array_column($sites, 'name')) }}</p>
-            @endif
             @if ($failure !== '')
                 <div id="wn-status-fail" tabindex="-1" class="rounded">
                     <x-bs-admin::alert color="danger" icon="ri-close-circle">{{ $failed }}</x-bs-admin::alert>
                 </div>
+            @endif
+            @if ($many)
+                <p class="m-0 text-body font-semibold text-text-strong [overflow-wrap:anywhere]">{{ implode(' · ', array_column($sites, 'name')) }}</p>
             @endif
             @include('admin::livewire.platform.sites.partials.reason', ['id' => 'wn-status-reason', 'key' => $mode, 'missing' => $tried && ! ResumeIdleSite::saysSomething($reason), 'ph' => $ph])
         @endif

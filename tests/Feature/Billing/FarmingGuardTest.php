@@ -4,6 +4,8 @@ use App\Modules\Admin\Support\Sites\SiteWizard;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\ExpireBilling;
 use App\Modules\Billing\Actions\ResumeIdleSite;
+use App\Modules\Billing\Actions\SuspendSite;
+use App\Modules\Billing\Support\ResumeOutcome;
 use App\Modules\Billing\Support\TrialClaimKind;
 use App\Modules\Billing\Support\TrialClaims;
 use App\Modules\Identity\Models\User;
@@ -311,6 +313,23 @@ it('never pauses a website staff suspended, over the limit or not', function ():
     expect(fgStatuses())->toBe([1 => 'suspended', 2 => 'active'])
         ->and(AuditLog::query()->where('action', 'billing.site.paused_unpaid')->exists())->toBeFalse();
 });
+
+it('judges a website whose plan expired while staff had it suspended once they open it again', function (bool $room): void {
+    fgPlan();
+    fgOwner();
+    $staff = User::factory()->create();
+    fgSubscription(1);
+    if ($room) {
+        fgSubscription(2, 'active');
+    }
+    app(SuspendSite::class)->suspend(1, $staff, 'Quá hạn');
+    expect(fgExpire())->toBe(1)->and(fgStatuses()[1])->toBe('suspended')->and(fgClaims())->toBe([]);
+
+    $answer = app(SuspendSite::class)->open(1, $staff, 'Khách gọi');
+    expect($room ? is_string($answer) : $answer)->toBe($room ? true : ResumeOutcome::OverLimit)
+        ->and(fgStatuses()[1])->toBe($room ? 'active' : 'suspended')
+        ->and(fgClaims())->toBe($room ? [['kind' => 'email', 'site' => 1, 'verified' => true]] : []);
+})->with(['another trial open' => false, 'room' => true]);
 
 it('claims for no one when the customer has no owner, and still holds the limit', function (bool $room): void {
     fgPlan();

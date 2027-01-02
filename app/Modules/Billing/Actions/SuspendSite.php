@@ -6,6 +6,7 @@ namespace App\Modules\Billing\Actions;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Support\ResumeOutcome;
 use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
@@ -24,18 +25,24 @@ use Throwable;
  * opens by the trial's own rules (ResumeIdleSite). Its plan, subscriptions and content are never touched. Who
  * may do it is the caller's check (Admin\Livewire\Platform\Sites\StatusDialog).
  *
+ * A website whose plan ended while it was suspended is back on the free plan, and nobody judged it then: opening
+ * it, by open() or by undoing its suspension, asks TrialSiteGuard first. Refused, it stays suspended and nothing
+ * is written. The customer's row is locked before the website's, as ResumeIdleSite does.
+ *
  * open() also starts the website's idle days anew (sites.last_admin_seen_at = now, as ResumeIdleSite does): no
  * member can open the admin of a suspended website, so a free trial suspended for long would otherwise be
  * paused as idle the same night (PauseIdleTrialSites). PauseReason::visitBefore() takes that moment for no visit.
  *
  * Every change answers the ulid of its audit row, which undo() takes to reverse that change and no other; null
- * when nothing was changed. What fails after the commit is reported, and the change still counts as made.
+ * when nothing was changed, the refusal when the trial's rules kept it suspended. What fails after the commit is reported, and the change still counts as made.
  */
 final readonly class SuspendSite
 {
     public const string SUSPENDED = 'billing.site.suspended';
 
     public const string OPENED = 'billing.site.unsuspended';
+
+    public function __construct(private TrialSiteGuard $guard) {}
 
     /** Every change of a website between open, suspended and paused on record: one newer than a change forbids undoing it. */
     private const array CHANGES = [self::SUSPENDED, self::OPENED, PauseIdleTrialSites::AUDIT, TrialSiteGuard::AUDIT, ResumeIdleSite::AUDIT, ReopenPaidSites::AUDIT];
@@ -48,26 +55,41 @@ final readonly class SuspendSite
         return $this->change(fn (): ?string => $this->toSuspended($siteId, $staff, $meta));
     }
 
-    /** Opens a suspended website again; the ulid of the record, null when it is not suspended. */
-    public function open(int $siteId, User $staff, string $reason): ?string
+    /**
+     * Opens a suspended website again; the ulid of the record, null when it is not suspended, OverLimit, TrialUsed or
+     * Unchecked when it stays suspended by the trial's rules.
+     */
+    public function open(int $siteId, User $staff, string $reason): string|ResumeOutcome|null
     {
         $meta = ['reason' => self::reason($reason)];
+        $refused = null;
+        $record = $this->change(function () use ($siteId, $staff, $meta, &$refused): ?string {
+            $refused = $this->refused($siteId);
 
-        return $this->change(fn (): ?string => $this->toOpen($siteId, $staff, $meta, idleDaysAnew: true));
+            return $refused === null ? $this->toOpen($siteId, $staff, $meta, idleDaysAnew: true) : null;
+        });
+
+        return $record ?? $refused;
     }
 
     /**
      * Reverses the change recorded as $record while it is the website's newest: a suspension opens again with its
      * idle days as they were, an opening is suspended again with the reason it had. Null, and nothing changed,
-     * when the website changed since.
+     * when the website changed since; the refusal, as open() answers it, when it stays suspended.
      */
-    public function undo(int $siteId, string $record, User $staff): ?string
+    public function undo(int $siteId, string $record, User $staff): string|ResumeOutcome|null
     {
-        return $this->change(function () use ($siteId, $record, $staff): ?string {
-            // the lock first: a change under way is then on record, or waits for this one
+        $refused = null;
+        $undone = $this->change(function () use ($siteId, $record, $staff, &$refused): ?string {
+            // the locks first, the customer's before the website's: a change under way is then on record, or waits for this one
+            $this->guard->lockCustomer($siteId);
             DB::select('select s.id from sites s where s.id = ? for no key update of s', [$siteId]);
             $newest = self::newest($siteId, self::CHANGES);
             if ($newest === null || $newest->ulid !== $record) {
+                return null;
+            }
+            $refused = $newest->action === self::SUSPENDED ? $this->refused($siteId) : null;
+            if ($refused !== null) {
                 return null;
             }
 
@@ -77,6 +99,8 @@ final readonly class SuspendSite
                 default => null,
             };
         });
+
+        return $undone ?? $refused;
     }
 
     /**
@@ -95,6 +119,12 @@ final readonly class SuspendSite
         $reason = $newest?->action === self::SUSPENDED ? Cast::string($newest->meta['reason'] ?? '') : '';
 
         return $reason === '' ? null : $reason;
+    }
+
+    /** What the trial's rules keep website $siteId suspended for, inside the caller's transaction; null when it may open. */
+    private function refused(int $siteId): ?ResumeOutcome
+    {
+        return ResumeOutcome::refusedBy($this->guard->judgeSuspended($siteId, self::newest($siteId, [self::SUSPENDED])?->created_at));
     }
 
     /** @param  array<string, mixed>  $meta */
@@ -150,7 +180,7 @@ final readonly class SuspendSite
     {
         return AuditLog::query()->where('site_id', $siteId)->whereIn('action', $actions)
             ->orderByDesc('created_at')->orderByDesc('id')
-            ->first(['ulid', 'action', 'meta']);
+            ->first(['ulid', 'action', 'meta', 'created_at']);
     }
 
     /** The reason as it goes on record: trimmed, in words, as long as the one a paused website is opened with. */

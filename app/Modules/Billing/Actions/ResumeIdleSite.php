@@ -17,7 +17,6 @@ use App\Modules\Tenancy\Support\SitesMadeToBePaid;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
-use LogicException;
 use stdClass;
 
 /**
@@ -151,14 +150,6 @@ final readonly class ResumeIdleSite
     /** What the trial's judgement refuses the website for, inside the caller's transaction; null when it may open. */
     private function refused(int $siteId): ?ResumeOutcome
     {
-        $trial = $this->guard->judge($siteId, 'paused');
-
-        return $trial === null ? null : match ($trial['trial']) {
-            TrialSiteGuard::OPEN => null,
-            TrialSiteGuard::OVER_LIMIT => ResumeOutcome::OverLimit,
-            TrialSiteGuard::CLAIMED => ResumeOutcome::TrialUsed,
-            TrialSiteGuard::UNCHECKED => ResumeOutcome::Unchecked,
-            default => throw new LogicException("Unknown trial verdict {$trial['trial']}."),
-        };
+        return ResumeOutcome::refusedBy($this->guard->judge($siteId, 'paused'));
     }
 }

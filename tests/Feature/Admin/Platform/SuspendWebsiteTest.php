@@ -9,12 +9,17 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
 use App\Modules\Billing\Actions\ResumeIdleSite;
 use App\Modules\Billing\Actions\SuspendSite;
+use App\Modules\Billing\Support\ResumeOutcome;
+use App\Modules\Billing\Support\TrialClaimKind;
+use App\Modules\Billing\Support\TrialClaims;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
+use Carbon\CarbonInterface;
 use Illuminate\Http\Request;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
@@ -25,7 +30,8 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 /*
  * Platform staff suspend an open website and open a suspended one again, one or several at a time, with a
  * reason kept on record. Only these two statuses change hands here: a free trial paused by itself opens by the
- * trial's own rules, and nothing else of the website (its plan, its data) is touched.
+ * trial's own rules, as does a suspended website whose paid plan ended meanwhile, and nothing else of the
+ * website (its plan, its data) is touched.
  */
 
 beforeEach(function (): void {
@@ -89,6 +95,37 @@ function suspMore(string $name, string $status = 'active'): int
     $tenant = (int) $admin->table('tenants')->insertGetId(['ulid' => (string) Str::ulid(), 'name' => 'Khách '.$name, 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
 
     return (int) $admin->table('sites')->insertGetId(['ulid' => (string) Str::ulid(), 'tenant_id' => $tenant, 'name' => $name, 'status' => $status, 'created_at' => now(), 'updated_at' => now()]);
+}
+
+/** A paid plan of website $id in $status, its last change at $changedAt. */
+function suspPlan(string $status, CarbonInterface $changedAt, int $id = 1): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $plan = (int) $admin->table('plans')->insertGetId(['key' => 'su-'.Str::lower(Str::random(8)), 'name' => 'Doanh nghiệp', 'is_active' => true, 'is_free' => false, 'sort_order' => 1, 'created_at' => now(), 'updated_at' => now()]);
+    $item = (int) $admin->table('billing_items')->insertGetId(['code' => 'plan.su'.Str::lower(Str::random(6)), 'kind' => 'plan', 'recurrence' => 'monthly', 'scope' => 'site', 'plan_id' => $plan]);
+    $price = (int) $admin->table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => DB::raw("clock_timestamp() - interval '1 day'"), 'price_vnd' => 100_000, 'apply_to' => 'renewal']);
+    $admin->table('subscriptions')->insert([
+        'ulid' => (string) Str::ulid(), 'tenant_id' => suspSite('tenant_id', $id), 'site_id' => $id, 'item_id' => $item, 'kind' => 'plan', 'quantity' => 1,
+        'cycle' => 'monthly', 'price_id' => $price, 'status' => $status, 'current_period_start' => now()->subDays(30), 'current_period_end' => now(), 'updated_at' => $changedAt,
+    ]);
+}
+
+/** Another website of customer T1, a free trial. */
+function suspOtherTrial(string $status = 'active'): int
+{
+    $id = suspMore('Thử hai', $status);
+    suspSet(['tenant_id' => 1], $id);
+
+    return $id;
+}
+
+/** The trial of customer T1's owner went to website 2, of another customer. */
+function suspTrialUsed(): void
+{
+    config(['billing.trial_claim_keys.current' => ['version' => 1, 'key' => str_repeat('k', 40)]]);
+    $owner = User::factory()->create();
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => $owner->id]);
+    expect(DB::transaction(fn (): bool => app(TrialClaims::class)->claim(TrialClaimKind::Email, $owner->email, 2, true)))->toBeTrue();
 }
 
 /** @return list<AuditLog> what was put on record about websites suspended and opened again */
@@ -172,7 +209,7 @@ it('takes no website, name or record from the browser', function (string $proper
     $dialog = suspDialog(suspStaff(), 'suspend', [1]);
 
     expect(fn () => $dialog->set($property, $value))->toThrow(CannotUpdateLockedPropertyException::class);
-})->with([['mode', 'resume'], ['sites', []], ['name', 'x'], ['failure', ''], ['done', []], ['changed', 1], ['kept', 1], ['trials', 1],
+})->with([['mode', 'resume'], ['sites', []], ['name', 'x'], ['failure', ''], ['done', []], ['changed', 1], ['kept', 1], ['blocked', 'refused'], ['trials', 1],
     ['undoable', [['ulid' => 'x', 'record' => 'x']]], ['undoMode', 'resume'], ['undoName', 'x'], ['toast', 'x'], ['toastTone', 'error'], ['toastSeq', 9]]);
 
 // ── one website ───────────────────────────────────────────────────────────────────────────────
@@ -330,6 +367,89 @@ it('says it is done when only what follows the change failed', function (): void
     expect(suspSite('status'))->toBe('suspended')->and(suspRecords())->toHaveCount(1);
 });
 
+// ── a plan that ended while the website was suspended ──────────────────────────────────────────
+
+it('keeps a website suspended when its plan ended meanwhile and the trial\'s rules allow no other trial, and says so', function (Closure $given, ResumeOutcome $answer, string $said): void {
+    $staff = suspStaff();
+    app(SuspendSite::class)->suspend(1, $staff, 'Quá hạn');
+    suspPlan('cancelled', now());
+    $given();
+    $seen = suspSite('last_admin_seen_at');
+    $claims = DB::connection('pgsql_admin')->table('trial_claims')->count();
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $log) use (&$logged): void {
+        $logged[] = [$log->level, $log->context];
+    });
+
+    suspDialog($staff, 'resume', [1])->set('reason', 'Khách gọi')->call('submit')
+        ->assertSet('isOpen', false)->assertSet('toast', $said)->assertSet('toastTone', 'error')->assertSet('undoable', [])
+        ->assertSet('blocked', '')->assertDispatched(ReopenDialog::CHANGED);
+
+    expect(app(SuspendSite::class)->open(1, $staff, 'Khách gọi'))->toBe($answer)
+        ->and(suspSite('status'))->toBe('suspended')->and(suspSite('last_admin_seen_at'))->toBe($seen)
+        ->and(suspRecords())->toHaveCount(1)                                      // the suspension alone
+        ->and(app(SuspendSite::class)->reasonOf(1))->toBe('Quá hạn')
+        ->and(DB::connection('pgsql_admin')->table('trial_claims')->count())->toBe($claims)
+        ->and(in_array(['warning', ['site_id' => 1]], $logged, true))->toBe($answer === ResumeOutcome::Unchecked);
+})->with([
+    'another trial open' => [fn () => suspOtherTrial(), ResumeOutcome::OverLimit, '“Tiệm bánh An” vẫn tạm ngưng: gói trả phí của website đã hết trong lúc tạm ngưng, mà khách này không được mở thêm website dùng thử. Khách cần chọn gói trả phí cho website này rồi mới mở lại được.'],
+    'the owner\'s trial used' => [fn () => suspTrialUsed(), ResumeOutcome::TrialUsed, '“Tiệm bánh An” vẫn tạm ngưng: gói trả phí của website đã hết trong lúc tạm ngưng, mà khách này không được mở thêm website dùng thử. Khách cần chọn gói trả phí cho website này rồi mới mở lại được.'],
+    'the claims cannot be read' => [function (): void {
+        suspTrialUsed();
+        config(['billing.trial_claim_keys.current' => ['version' => 0, 'key' => '']]);
+    }, ResumeOutcome::Unchecked, '“Tiệm bánh An” vẫn tạm ngưng: chưa kiểm tra được khách này còn lượt dùng thử hay không. Thử lại sau ít phút. Vẫn chưa được thì báo bộ phận kỹ thuật.'],
+]);
+
+it('judges only a website whose plan ended while it was suspended, or whose suspension is not on record', function (bool $onRecord, ?string $plan, int $hoursAgo, bool $otherTrial, bool $opens): void {
+    $staff = suspStaff();
+    $onRecord ? app(SuspendSite::class)->suspend(1, $staff, 'Quá hạn') : suspSet(['status' => 'suspended']);
+    if ($plan !== null) {
+        suspPlan($plan, now()->subHours($hoursAgo));
+    }
+    if ($otherTrial) {
+        suspOtherTrial();
+    }
+
+    $answer = app(SuspendSite::class)->open(1, $staff, 'Khách gọi');
+    expect(suspSite('status'))->toBe($opens ? 'active' : 'suspended')
+        ->and(is_string($answer))->toBe($opens);
+})->with([
+    'ended meanwhile, room for a trial' => [true, 'cancelled', 0, false, true],
+    'ended meanwhile unpaid, another trial open' => [true, 'expired', 0, true, false],
+    'still paid' => [true, 'active', 0, true, true],
+    'past due' => [true, 'past_due', 0, true, true],
+    'ended long before the suspension' => [true, 'cancelled', 30, true, true],
+    'never had a plan' => [true, null, 0, true, true],
+    'suspension not on record' => [false, 'cancelled', 30, true, false],
+    'suspension not on record, never had a plan' => [false, null, 0, true, true],
+]);
+
+it('undoes no suspension of a website whose plan ended since when the trial\'s rules allow no other trial', function (): void {
+    $dialog = suspDialog(suspStaff(), 'suspend', [1])->set('reason', 'Nhầm')->call('submit');
+    suspPlan('cancelled', now());
+    suspOtherTrial();
+
+    $dialog->call('undo')->assertSet('toastTone', 'error')
+        ->assertSet('toast', 'Chưa hoàn tác được gì. Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở. Bấm «Mở lại» ở từng website để xem lý do.');
+    expect(suspSite('status'))->toBe('suspended')->and(suspRecords())->toHaveCount(1);
+});
+
+it('locks the customer before the website whenever it opens one', function (string $method): void {
+    $staff = suspStaff();
+    $record = app(SuspendSite::class)->suspend(1, $staff, 'Quá hạn');
+    $locks = [];
+    DB::listen(function ($query) use (&$locks): void {
+        $sql = str_replace('"', '', strtolower($query->sql));
+        if (str_contains($sql, 'for no key update') || str_starts_with($sql, 'update sites')) {
+            $locks[] = str_contains($sql, 'from tenants') ? 'customer' : 'website';
+        }
+    });
+
+    $method === 'open' ? app(SuspendSite::class)->open(1, $staff, 'Đã trả') : app(SuspendSite::class)->undo(1, (string) $record, $staff);
+
+    expect(suspSite('status'))->toBe('active')->and($locks[0])->toBe('customer')->and($locks)->toContain('website');
+})->with(['open', 'undo']);
+
 // ── several websites ──────────────────────────────────────────────────────────────────────────
 
 it('suspends several websites, each in a transaction of its own and in the order of their age', function (): void {
@@ -371,13 +491,27 @@ it('opens a mixed selection each by its own rule', function (): void {
         ->assertSee('Mở lại 3 website?')
         ->assertSee('Website tạm dừng mà khách đang mở một website dùng thử khác thì giữ nguyên, không mở lại.')
         ->set('reason', 'Khách đã thanh toán đủ')->call('submit')
-        ->assertSet('toast', 'Đã mở lại 2 website. Còn 1 website vẫn tạm dừng vì luật dùng thử chưa cho mở. Bấm «Mở lại» ở từng website để xem lý do.')
+        ->assertSet('toast', 'Đã mở lại 2 website. Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở. Bấm «Mở lại» ở từng website để xem lý do.')
         // opening a trial may use it up, which no undo gives back: none is offered
         ->assertSet('undoable', [])->assertDontSee('Hoàn tác');
 
     expect(suspSite('status'))->toBe('active')->and(suspSite('status', 2))->toBe('active')->and(suspSite('status', $held))->toBe('paused')
         ->and(AuditLog::query()->where('action', ResumeIdleSite::AUDIT)->pluck('site_id')->all())->toBe([1])
         ->and(array_map(fn (AuditLog $row): int => $row->site_id, suspRecords()))->toBe([2]);
+});
+
+it('opens the others when the trial\'s rules keep one of them suspended', function (): void {
+    $staff = suspStaff();
+    foreach ([1, 2] as $id) {
+        app(SuspendSite::class)->suspend($id, $staff, 'Quá hạn');
+    }
+    suspPlan('cancelled', now());
+    suspOtherTrial();
+
+    suspDialog($staff, 'resume', [1, 2])->set('reason', 'Khách gọi')->call('submit')
+        ->assertSet('toast', 'Đã mở lại 1 website. Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở. Bấm «Mở lại» ở từng website để xem lý do.')
+        ->assertCount('undoable', 1);
+    expect(suspSite('status'))->toBe('suspended')->and(suspSite('status', 2))->toBe('active');
 });
 
 it('hands a single paused trial to its own dialog, which judges the trial first', function (): void {
@@ -398,6 +532,16 @@ it('names the websites that failed, and the next try takes only those', function
         ->assertSee('Tạm ngưng website “Nha khoa Bình”?')
         ->assertDispatched(ReopenDialog::CHANGED);
     expect(suspSite('status'))->toBe('suspended')->and(suspSite('status', 2))->toBe('active')->and(suspSite('status', $third))->toBe('suspended');
+
+    // two left: what went wrong comes first, the names it speaks of under it
+    suspSet(['status' => 'active'], $third);
+    suspAuditDown();
+    $html = suspDialog(suspStaff(), 'suspend', [2, $third])->set('reason', 'Quá hạn')->call('submit')->html();
+    $at = array_map(static fn (string $part): int|false => strpos($html, $part), ['id="wn-status-fail"', 'Nha khoa Bình · Quán Ba', 'id="wn-status-reason"']);
+    $sorted = $at;
+    sort($sorted);
+    expect($at)->not->toContain(false)->and($at)->toBe($sorted);
+    suspSet(['status' => 'suspended'], $third);
 
     Audit::swap($real);
     $dialog->call('submit')->assertSet('isOpen', false)->assertSet('toast', 'Đã tạm ngưng 3 website.')->assertCount('undoable', 3);
@@ -583,6 +727,15 @@ it('reads the list in as many queries whatever is ticked and however many rows t
     expect($count(DB::connection('pgsql_admin')->table('sites')->pluck('ulid')->all()))->toBe($one);
 });
 
+it('gives every dialog of a page a title of its own, which the dialog is named by', function (string $page, array $args): void {
+    $args = $args === [] ? [] : ['ulid' => suspSite('ulid')];
+    $html = Livewire::actingAs(suspStaff())->test($page, $args)->html();
+    preg_match_all('/id="(modal-title-[^"]+)"/', $html, $titles);
+    preg_match_all('/aria-labelledby="(modal-title-[^"]+)"/', $html, $names);
+
+    expect(count($titles[1]))->toBeGreaterThan(1)->and(array_unique($titles[1]))->toBe($titles[1])->and($names[1])->toEqualCanonicalizing($titles[1]);
+})->with(['the list' => [Index::class, []], 'a website\'s page' => [Detail::class, ['ulid']]]);
+
 it('puts no number of a website in the page', function (): void {
     $id = suspMore('Số lớn');
     DB::connection('pgsql_admin')->table('sites')->where('id', $id)->update(['id' => 987654321]);
@@ -599,6 +752,13 @@ it('says it in each language, with every value filled in', function (string $loc
     $third = suspMore('Ba');
     $dialog = suspDialog($staff, 'suspend', [1, $third]);
     $html .= $dialog->html().$dialog->set('reason', 'x')->call('submit')->html().$dialog->call('undo')->html();
+    suspPlan('cancelled', now(), 2);
+    suspSet(['tenant_id' => suspSite('tenant_id', 2)], $third);
+    suspSet(['status' => 'active'], $third);
+    $free = DB::connection('pgsql_admin')->table('plans')->where('key', 'su-free')->value('id');
+    DB::connection('pgsql_admin')->table('tenants')->where('id', suspSite('tenant_id', 2))->update(['plan_id' => $free]);
+    $refused = suspDialog($staff, 'resume', [2])->set('reason', 'x')->call('submit')->assertSet('toast', __('admin.psites.st_resume_refused', ['name' => 'Nha khoa Bình']));
+    $html .= $refused->html().__('admin.psites.st_resume_unchecked', ['name' => 'x']).__('admin.psites.st_left_trial', ['n' => 1]);
     $html .= suspDialog($staff, 'resume', [2])->html().suspDialog($staff, 'suspend', [1])->html().Livewire::actingAs($staff)->test(Detail::class, ['ulid' => suspSite('ulid', 2)])->html();
 
     expect(strip_tags($html))->not->toContain('admin.psites.')->not->toContain('admin.undo')->not->toMatch('/:(n|name|why|ph|done)\b/')

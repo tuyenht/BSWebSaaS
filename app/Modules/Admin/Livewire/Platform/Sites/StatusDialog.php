@@ -30,7 +30,8 @@ use Throwable;
  *  - Each website is changed on its own, oldest first, in its own short transaction (SuspendSite). Only a website
  *    still in the status the dialog opened on is changed; the others are counted in the message.
  *  - Among websites to open, one paused as a free trial opens by the trial's rules (ResumeIdleSite), which may
- *    keep it paused. Alone it has its own dialog (ReopenDialog), which says why beforehand.
+ *    keep it paused. Alone it has its own dialog (ReopenDialog), which says why beforehand. A suspended one whose
+ *    paid plan ended meanwhile is held to the same rules (SuspendSite), which may keep it suspended.
  *  - Those that failed stay in the dialog with the reason, for another try. At the end the message offers
  *    «Hoàn tác»: exactly the changes made here, each only while nothing changed the website since. None is
  *    offered once a trial was opened, which may have used the trial up.
@@ -75,9 +76,13 @@ class StatusDialog extends Component
     #[Locked]
     public int $changed = 0;
 
-    /** How many paused trials the trial's rules kept paused. */
+    /** How many websites the trial's rules kept paused or suspended. */
     #[Locked]
     public int $kept = 0;
+
+    /** Why the trial's rules kept the last one suspended: 'refused', or 'unchecked' when that cannot be told now. */
+    #[Locked]
+    public string $blocked = '';
 
     public bool $isOpen = false;
 
@@ -202,11 +207,16 @@ class StatusDialog extends Component
             return;
         }
 
-        $back = $changed = $failed = 0;
+        $back = $changed = $kept = $failed = 0;
         foreach ($undo as $one) {
             try {
                 $id = self::idOf($one['ulid']);
-                $id !== null && app(SuspendSite::class)->undo($id, $one['record'], $staff) !== null ? $back++ : $changed++;
+                $undone = $id === null ? null : app(SuspendSite::class)->undo($id, $one['record'], $staff);
+                match (true) {
+                    $undone === null => $changed++,
+                    $undone instanceof ResumeOutcome => $kept++,
+                    default => $back++,
+                };
             } catch (Throwable $e) {
                 report($e);
                 $failed++;
@@ -220,6 +230,7 @@ class StatusDialog extends Component
         $this->say(implode(' ', array_filter([
             $text,
             $changed > 0 ? self::text('st_left_changed', ['n' => self::number($changed)]) : '',
+            $kept > 0 ? self::text('st_left_trial', ['n' => self::number($kept)]) : '',
             $failed > 0 ? self::text('st_undo_failed', ['n' => self::number($failed)]) : '',
         ])), $back === 0 || $failed > 0 ? 'error' : 'success');
         $this->dispatch(ReopenDialog::CHANGED);
@@ -264,6 +275,12 @@ class StatusDialog extends Component
         $record = $this->mode === self::SUSPEND ? $action->suspend($id, $staff, $this->reason) : $action->open($id, $staff, $this->reason);
         if ($record === null) {
             $this->changed++;
+        } elseif ($record instanceof ResumeOutcome) {
+            $this->kept++;
+            $this->blocked = $record === ResumeOutcome::Unchecked ? 'unchecked' : 'refused';
+            if ($record === ResumeOutcome::Unchecked) {
+                Log::warning('A suspended website was not opened: its trial claim cannot be checked without the claim key', ['site_id' => $id]);
+            }
         } else {
             $this->done[] = ['ulid' => $site['ulid'], 'record' => $record];
         }
@@ -321,7 +338,9 @@ class StatusDialog extends Component
         $undoable = $this->trials === 0 ? $this->done : [];
         $mode = $this->mode;
         $name = $this->name;
+        $blocked = $made === 0 && $name !== '' ? $this->blocked : '';
         $text = match (true) {
+            $blocked !== '' => self::text($blocked === 'unchecked' ? 'st_resume_unchecked' : 'st_resume_refused', ['name' => $name]),
             $made === 0 && $name !== '' => self::unchanged($suspend, $status, $name),
             $made === 0 && $this->changed + $this->kept < 2 => self::text('notfound_title'),
             $name !== '' => self::text($suspend ? 'st_suspend_done' : 'reopen_done', ['name' => $name]),
@@ -335,7 +354,10 @@ class StatusDialog extends Component
         };
 
         $this->resetExcept('toastSeq');
-        $this->say($text, $made === 0 ? 'info' : 'success');
+        $this->say($text, match (true) {
+            $blocked !== '' => 'error',
+            default => $made === 0 ? 'info' : 'success',
+        });
         $this->undoable = $undoable;
         $this->undoMode = $mode;
         $this->undoName = $name;
