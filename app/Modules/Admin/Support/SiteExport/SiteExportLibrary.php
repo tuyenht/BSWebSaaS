@@ -106,9 +106,9 @@ final readonly class SiteExportLibrary
         // handled, and at the end just those
         $handled = $counts['pictures'] + $counts['pictures_unread'];
         $counts['pictures_total'] = $part['last'] ? $handled : max($counts['pictures_total'], $handled);
-        if (! $part['last'] && $file->ranOutOfTime()
-            && ! $this->limits->mayFinish($number, $handled, $part['pictures'] + $part['unread'], $counts['pictures_total'])) {
-            throw new SiteExportStopped(SiteExportStopped::TOO_MANY);
+        // only once a tenth of the files is made: one slow moment ends no export
+        if (! $part['last'] && $file->ranOutOfTime() && $number * 10 >= $this->limits->maxFiles) {
+            $this->checkRest($siteId, $number, $export->next_media_id ?? 0, $part['next'] ?? 0, $through ?? 0);
         }
 
         $says = self::about($locale, $number, $part);
@@ -128,7 +128,7 @@ final readonly class SiteExportLibrary
 
     /**
      * How many pictures the library holds, and the last of them. A library larger than all the files an export
-     * may be stops here, before hours of work; one of too many small ones, a few files later (mayFinish()).
+     * may be stops here, before hours of work; one of too many small ones, a few files later (checkRest()).
      *
      * @return array{int, int|null}
      */
@@ -144,6 +144,26 @@ final readonly class SiteExportLibrary
         }
 
         return [Cast::int($library?->pictures), $library?->last === null ? null : Cast::int($library->last)];
+    }
+
+    /**
+     * Stop an export whose rest is too much for the files it has left, at the pace of those made.
+     *
+     * @param  int  $from  the last picture before this file
+     * @param  int  $to  the last picture of this file
+     * @param  int  $through  the last picture of the export
+     */
+    private function checkRest(int $siteId, int $number, int $from, int $to, int $through): void
+    {
+        $sums = $this->tenancy->enter($siteId, fn (): ?stdClass => Media::query()->where('site_id', $siteId)->where('id', '<=', $through)->toBase()
+            ->selectRaw('count(*) filter (where id <= ?) as done, sum(size) filter (where id <= ?) as done_bytes', [$to, $to])
+            ->selectRaw('count(*) filter (where id > ? and id <= ?) as last, sum(size) filter (where id > ? and id <= ?) as last_bytes', [$from, $to, $from, $to])
+            ->selectRaw('count(*) filter (where id > ?) as rest, sum(size) filter (where id > ?) as rest_bytes', [$to, $to])
+            ->first());
+        $pair = static fn (string $of): array => [Cast::int($sums?->{$of}), Cast::int($sums?->{$of.'_bytes'})];
+        if (! $this->limits->mayFinish($number, $pair('done'), $pair('last'), $pair('rest'))) {
+            throw new SiteExportStopped(SiteExportStopped::TOO_MANY);
+        }
     }
 
     /**

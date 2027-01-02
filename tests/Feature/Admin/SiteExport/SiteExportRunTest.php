@@ -269,9 +269,11 @@ it('asks for its turn more often the longer it waits', function (int $minutes, i
         serRun($export, now()->getTimestamp() - $minutes * 60);
     }
     $delays = Queue::pushed(MakeSiteExport::class)->map(fn (MakeSiteExport $job): mixed => $job->delay);
-    expect($delays)->toHaveCount(20)->and($delays->min())->toBeGreaterThanOrEqual($least)->and($delays->max())->toBeLessThanOrEqual($most);
+    expect($delays)->toHaveCount(20)->and($delays->min())->toBeGreaterThanOrEqual($least)->and($delays->max())->toBeLessThanOrEqual($most)
+        ->and($delays->unique()->count())->toBeGreaterThan(1);   // those that wait together do not ask together
 })->with([
     'just come' => [0, 30, 60],
+    'from a server whose clock is ahead' => [-60, 30, 60],
     'for three quarters of an hour' => [45, 15, 30],
     'for nearly the two hours' => [119, 2, 4],
 ]);
