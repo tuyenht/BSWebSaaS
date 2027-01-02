@@ -16,6 +16,7 @@ use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\StyleProps;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\JoinClause;
@@ -93,6 +94,80 @@ final class ButtonActions
         return str_replace('.', '-', $path);
     }
 
+    /** The path of a key made by fid(): the name of a prop has no dash. */
+    public static function path(string $fid): string
+    {
+        return str_replace('-', '.', $fid);
+    }
+
+    /**
+     * Whether $path still names in $now the button it named in $was: the same block stands there and, for a button of an
+     * item, neither is the item that stood there found at another place now, nor did the one there now stand at another.
+     * An item written in where it stands matches neither; of two alike, the one that stays where it was counts. With an item
+     * taken out in the same request nothing tells the two apart: it does not stand.
+     *
+     * @param  array<array-key, mixed>  $was
+     * @param  array<array-key, mixed>  $now
+     */
+    public static function stands(string $path, array $was, array $now): bool
+    {
+        [$index, , $prop, $item] = [...explode('.', $path), '', '', '', ''];
+        $old = $was[$index] ?? null;
+        $new = $now[$index] ?? null;
+        if (! is_array($old) || ! is_array($new) || ($old['type'] ?? null) !== ($new['type'] ?? null)
+            || (isset($old['id'], $new['id']) && $old['id'] !== $new['id'])) {
+            return false;
+        }
+        if ($item === '') {
+            return true;
+        }
+        $items = Cast::arr(data_get($old, ['props', $prop]));
+        $after = Cast::arr(data_get($new, ['props', $prop]));
+        if (! isset($items[$item], $after[$item])) {
+            return false;
+        }
+        if ($items[$item] === $after[$item]) {
+            return true;
+        }
+        if (count($after) < count($items)) {
+            return false;
+        }
+        $changed = array_filter(array_keys($items + $after), static fn (int|string $n): bool => ($items[$n] ?? null) !== ($after[$n] ?? null));
+        $moved = static fn (int|string $n): bool => ($after[$n] ?? null) === $items[$item] || ($items[$n] ?? null) === $after[$item];
+
+        return ! array_any($changed, $moved);
+    }
+
+    /**
+     * Whether a kind was chosen for the button at $path, or an older address stands there.
+     *
+     * @param  array<array-key, mixed>  $blocks
+     */
+    public static function chosen(array $blocks, string $path): bool
+    {
+        $do = data_get($blocks, $path.ButtonLink::SUFFIX);
+
+        return (is_array($do) && in_array($do['k'] ?? null, ButtonLink::KINDS, true)) || self::current($blocks, $path)['raw'] !== '';
+    }
+
+    /**
+     * Whether visitors see what the link at $path stands on without it (a card, a partner's logo, a picture). A button, a tile
+     * and a document card are drawn only once they lead somewhere.
+     *
+     * @param  array<array-key, mixed>  $blocks
+     * @param  array<string, array<array-key, mixed>>  $schemas
+     */
+    private static function standsAlone(array $blocks, array $schemas, string $path): bool
+    {
+        if (preg_match('/\A(\d+)\.props\.(\w+)\.(\d+)\.(\w+)\z/', $path, $m) !== 1) {
+            return false;
+        }
+        $type = Cast::string(data_get($blocks, $m[1].'.type'));
+        $label = ButtonLink::labelProp(data_get($schemas, [$type, $m[2], 'of', $m[4]]));
+
+        return in_array($label, ['title', 'name', 'alt'], true) || data_get($blocks, "{$m[1]}.props.{$m[2]}.{$m[3]}.kind") === 'image';
+    }
+
     /**
      * The stored value of the button at $path, or the kind an older address sorts into (`auto`).
      *
@@ -117,7 +192,7 @@ final class ButtonActions
      *
      * @param  array<array-key, mixed>  $blocks
      * @param  array<string, array<array-key, mixed>>  $schemas
-     * @param  array{open: ?string, touched: array<string, bool>, searching: array<string, bool>, queries: array<string, string>, results: array<string, array{q: string, rows: list<array{ulid: string, title: string, meta: string, icon: string}>}>}  $state  `results`: a search's rows from an earlier redraw, reused while its text is unchanged
+     * @param  array{open: ?string, editing: ?string, touched: array<string, bool>, searching: array<string, bool>, queries: array<string, string>, results: array<string, array{q: string, rows: list<array{ulid: string, title: string, meta: string, icon: string}>}>}  $state  `results`: a search's rows from an earlier redraw, reused while its text is unchanged
      * @param  \Closure(): string  $sitePhone  read only when a phone or Zalo button is shown
      * @param  AnchorHost|null  $host  what the blocks are drawn in (null: a plain page)
      * @return array<string, array<string, mixed>>
@@ -156,6 +231,7 @@ final class ButtonActions
         }
 
         $pages = $this->pages(array_values(array_unique($ulids)), array_values(array_unique($legacyPaths)), $locale);
+        $open = $this->open(array_values(array_unique(array_column($pages, 'ulid'))), $locale);
         $files = $this->files(array_values(array_unique($fileUlids)));
         $anchors = $this->anchors($blocks, $schemas);
         $gone = $places === [] ? [] : $this->places->missing($places, $blocks, $locale, $host ?? AnchorHost::page());
@@ -176,6 +252,7 @@ final class ButtonActions
             $view = [
                 'path' => $path, 'fid' => $fid, 'id' => 'btn-act-'.$fid, 'label' => $label,
                 'kind' => $kind, 'icon' => self::ICONS[$kind], 'open' => $state['open'] === $path,
+                'editing' => $state['editing'] === $path, 'chosen' => self::chosen($blocks, $path), 'alone' => self::standsAlone($blocks, $schemas, $path),
                 'auto' => $auto, 'raw' => $raw, 'value' => $value,
             ];
 
@@ -185,7 +262,9 @@ final class ButtonActions
                 $view['page'] = $page;
                 $view['pageGone'] = $ref !== null && $page === null;
                 $view['pageShown'] = substr((string) $ref, 2);
-                $view['searching'] = $ref === null || ($state['searching'][$fid] ?? false);
+                $view['pageClosed'] = $page !== null && ! in_array($page['ulid'], $open, true);
+                // a search is drawn, and run, only for the button being set
+                $view['searching'] = $view['editing'] && ($ref === null || ($state['searching'][$fid] ?? false));
                 if ($view['searching']) {
                     $query = mb_substr(trim($state['queries'][$fid] ?? ''), 0, 100);
                     $kept = $state['results'][$fid] ?? null;
@@ -219,11 +298,47 @@ final class ButtonActions
             }
 
             $problem = $this->problem($view, $gone);
-            $view['error'] = $problem !== null && ($problem['now'] || ($state['touched'][$fid] ?? false)) ? $problem['text'] : null;
+            // an older address the page does not draw is said at once: the frame marks it as one that does not open
+            $drawn = ! $auto || (str_ends_with($path, '.view_all_url') ? ListDisplay::hasViewAllLink(['view_all_url' => $raw]) : ButtonLink::legacy($raw) !== null);
+            $view['error'] = $problem !== null && ($problem['now'] || ! $drawn || ($state['touched'][$fid] ?? false)) ? $problem['text'] : null;
+            $view['shown'] = self::shown($view);
             $views[$path] = $view;
         }
 
         return $views;
+    }
+
+    /**
+     * Where the button leads, in one line: its name and what a press does. Null while it leads nowhere.
+     *
+     * @param  array<string, mixed>  $view
+     * @return array{name: string, meta: string, icon: string}|null
+     */
+    private static function shown(array $view): ?array
+    {
+        /** @var array<string, mixed> $value */
+        $value = $view['value'];
+        $text = static fn (string $field): string => trim(Cast::string($value[$field] ?? ''));
+        $kind = Cast::string($view['kind']);
+        $does = Cast::string(__('entries.btn_kind_'.$kind));
+        $line = static fn (string $name, string $meta, ?string $icon = null): ?array => $name === '' ? null : ['name' => $name, 'meta' => $meta, 'icon' => $icon ?? self::ICONS[$kind]];
+        $row = static fn (mixed $of, string $field): string => is_array($of) ? Cast::string($of[$field] ?? '') : '';
+
+        $shown = match ($kind) {
+            'page' => $view['pageGone'] === true
+                ? $line(Cast::string(__('entries.btn_page_gone_name')), Cast::string($view['pageShown']))
+                : $line($row($view['page'], 'title'), $row($view['page'], 'meta'), $view['page'] === null ? null : $row($view['page'], 'icon')),
+            'file' => $view['fileGone'] === true
+                ? $line(Cast::string(__('entries.btn_file_gone_name')), $does)
+                : $line($row($view['file'], 'name'), $does.' · '.$row($view['file'], 'meta'), $view['file'] === null ? null : $row($view['file'], 'icon')),
+            'anchor' => $line(Cast::string(array_column(is_array($view['anchors']) ? $view['anchors'] : [], 'label', 'id')[$text('anchor')] ?? $text('anchor')), $does),
+            'url' => $line($text('url'), $does),
+            'mail' => $line($text('email'), $does),
+            default => $line($text('phone'), $does),
+        };
+
+        // an older address with nothing of its kind in it (a bare `#`) still stands there: it is shown as it is, and can be taken off
+        return $shown ?? ($view['auto'] === true ? $line(Cast::string($view['raw']), $does) : null);
     }
 
     /**
@@ -394,6 +509,20 @@ final class ButtonActions
     public function mayPick(string $ulid, string $locale): bool
     {
         return $this->public($locale)->where('entries.ulid', $ulid)->exists();
+    }
+
+    /**
+     * Those of $ulids visitors can open in this language (public(), with an address of its own). One query, none for no page.
+     *
+     * @param  list<string>  $ulids
+     * @return list<string>
+     */
+    private function open(array $ulids, string $locale): array
+    {
+        return $ulids === [] ? [] : array_values(array_map(
+            static fn (EntryTranslation $row): string => Cast::string($row->getAttribute('target_ulid')),
+            $this->public($locale)->whereIn('entries.ulid', $ulids)->whereNotNull('routes.path')->get()->all(),
+        ));
     }
 
     /**

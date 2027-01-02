@@ -270,6 +270,7 @@ final class Index extends Component
                     'counts' => $page['groups'],
                     'typeCounts' => $page['types'],
                     'planCounts' => $page['plans'],
+                    'domainCounts' => $page['domains'],
                 ];
             });
         } catch (QueryException $e) {
@@ -277,7 +278,7 @@ final class Index extends Component
                 report($e);
             }
             $failed = true;
-            $data = ['rows' => new Collection, 'older' => null, 'newer' => null, 'counts' => ['all' => 0] + array_fill_keys(SiteDirectory::STATUSES, 0), 'typeCounts' => [], 'planCounts' => []];
+            $data = ['rows' => new Collection, 'older' => null, 'newer' => null, 'counts' => ['all' => 0] + array_fill_keys(SiteDirectory::STATUSES, 0), 'typeCounts' => [], 'planCounts' => [], 'domainCounts' => []];
         }
 
         $notes = $permissions->viewOnlyNotes($member);

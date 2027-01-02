@@ -299,13 +299,15 @@ export function fieldsIn(panel, i) {
 }
 
 // the one field marked (board 27): it stays until another block is chosen or a click lands elsewhere
-const hit = { el: null, run: 0 };
+// `due`: a field to mark whose block's form the server has not drawn yet, looked for again at each redraw
+const hit = { el: null, run: 0, due: null };
 const away = (e) => {
     if (hit.el && !(e.target instanceof Node && hit.el.contains(e.target))) {
         unmark();
     }
 };
 function unmark() {
+    hit.due = null;
     if (!hit.el) {
         return;
     }
@@ -342,7 +344,7 @@ export function fieldGroups(first) {
 
 /**
  * Block i was chosen by a click on the page with `hint`: once its form is drawn and shown (a few
- * frames at most), the field holding the hint is marked and scrolled into view; a form in groups
+ * frames, or the redraw that brings the forms), the field holding the hint is marked and scrolled into view; a form in groups
  * opens the field's group and closes the others, or opens only its first group when no field holds
  * the hint (a click with no hint too). `still()` says whether block i is still the one chosen.
  * Returns a promise of the field marked (or null).
@@ -423,7 +425,20 @@ function markWith(panel, i, pick, still) {
             const insp = panel.querySelector(`[data-pb-insp="${i}"]`);
             const part = insp ?? box;
             if (!(part ? part.getClientRects().length > 0 : fields.some((f) => f.at.getClientRects().length > 0))) {
-                return ++tries < 30 ? requestAnimationFrame(go) : done(null);
+                if (++tries < 30) {
+                    return requestAnimationFrame(go);
+                }
+                // not drawn at all: the forms are still on their way (a slow connection, the builder just opened)
+                if (part || fields.length > 0) {
+                    return done(null);
+                }
+                hit.due = () => {
+                    hit.due = null;
+                    tries = 0;
+                    requestAnimationFrame(go);
+                };
+
+                return undefined;
             }
             // a place among the fields, or the element itself
             const k = pick(fields);
@@ -1058,6 +1073,7 @@ export function builder(cfg) {
                     off: this.offSay,
                     offShort: this.offShort,
                     floatOver: this.say('float_over'),
+                    noLink: this.say('no_link'), badLink: this.say('bad_link'),
                 },
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
@@ -1362,6 +1378,7 @@ export function builder(cfg) {
                 this.sel = this.count > 0 ? this.count - 1 : null;
             }
             this.forms.redrawn();
+            hit.due?.();
             if (this.open) {
                 this.keepRev();
                 if (this.writing) {
@@ -1742,7 +1759,7 @@ export function builder(cfg) {
             } else {
                 this.pop = null;
                 if (d.type === 'select') {
-                    this.choose(d.i, d.kb === true);
+                    this.choose(d.i, d.kb === true, !!d.hint && d.bare !== true);
                     // a pointer's click: the field holding what was under it (and its group), once the form shows
                     const panel = globalThis.document?.getElementById('pb-right');
                     if (d.kb !== true && d.area === true) {
@@ -1970,12 +1987,13 @@ export function builder(cfg) {
             }
         },
 
-        // a block chosen on the page itself: chosen as in «Bố cục» (pressed again, let go); from the keyboard
-        // the focus moves on to its toolbar
-        choose(i, kb) {
+        // a block chosen on the page itself: chosen as in «Bố cục» (pressed again, let go, unless the press was on
+        // words or a picture of it, $keep: their field is what was meant); from the keyboard the focus moves on to
+        // its toolbar
+        choose(i, kb, keep = false) {
             this.later = null;
             this.sub = null;
-            this.sel = this.sel === i && !kb ? null : i;
+            this.sel = this.sel === i && !kb && !keep ? null : i;
             // chosen from the keyboard: the focus goes to its toolbar once it shows (at full size, once the
             // page said where the block is)
             this.barWant = kb && this.sel !== null;

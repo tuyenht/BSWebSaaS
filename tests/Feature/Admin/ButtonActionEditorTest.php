@@ -13,6 +13,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Components\ButtonLink;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Js;
 use Illuminate\Support\Str;
@@ -101,6 +102,69 @@ it('opens the list of the seven kinds, the current one checked; the form kind is
     });
 });
 
+it('takes one line for a button with no link, and lists the seven kinds only once one is asked for', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Báo giá']]])
+            ->assertSee('Chưa gắn liên kết')
+            ->assertSee('Gắn liên kết')
+            ->assertSee('Nút này chưa hiện trên website.')
+            ->assertSeeHtml('data-pb-unset')
+            ->assertDontSee('Khách bấm là gọi tới số của bạn')
+            ->assertDontSee('Gỡ liên kết')
+            ->call('editButton', '0.props.button_url')
+            ->assertSet('blocks.0.props', ['button_label' => 'Báo giá'])
+            ->assertSee('Hủy');
+        expect(substr_count($c->html(), 'setButtonKind('))->toBe(7);
+
+        $c->call('closeButton', '0.props.button_url')
+            ->assertSet('blocks.0.props', ['button_label' => 'Báo giá'])
+            ->assertDontSeeHtml('setButtonKind(')
+            ->assertSee('Chưa gắn liên kết')
+            // nothing opens for a path that is no button of the block
+            ->call('editButton', '0.props.button_label')->assertSet('buttonEditing', null);
+    });
+});
+
+it('shows in one line where a button leads, opens its value with «Đổi» and takes the link off with «Gỡ liên kết»', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Gọi ngay', 'button_url_do' => ['k' => 'tel', 'phone' => '0915668383'], 'button2_label' => 'Xem', 'button2_url' => 'https://example.com/bang-gia']]])
+            ->assertSeeHtml('<span class="btn-act__meta">Gọi điện</span>')
+            ->assertSee('https://example.com/bang-gia')
+            ->assertDontSeeHtml('class="btn-act__cur"')
+            ->assertDontSeeHtml('data-pb-unset')
+            ->call('editButton', '0.props.button_url')
+            ->assertSeeHtml('value="0915668383"');
+        // the other button stays in its one line
+        expect(substr_count($c->html(), 'class="btn-act__cur"'))->toBe(1);
+
+        $c->call('closeButton', '0.props.button_url')
+            ->assertDontSeeHtml('class="btn-act__cur"')
+            ->call('unlinkButton', '0.props.button_url')
+            ->assertSet('blocks.0.props.button_url', null)
+            ->assertSee('Chưa gắn liên kết')
+            ->call('unlinkButton', '0.props.button2_url')
+            ->assertSet('blocks.0.props.button2_url', null)
+            ->assertDontSee('https://example.com/bang-gia')
+            ->call('unlinkButton', '0.props.button_label')
+            ->assertSet('blocks.0.props.button_label', 'Gọi ngay');
+        expect($c->get('blocks.0.props'))->not->toHaveKey('button_url_do');
+    });
+});
+
+it('moves on to the chosen kind for a button that leads nowhere yet, whichever kind it is', function (string $kind): void {
+    app(Tenancy::class)->enter(1, function () use ($kind): void {
+        actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Xem']]])
+            ->call('editButton', '0.props.button_url')
+            ->assertDontSeeHtml('class="btn-act__cur"')
+            ->call('setButtonKind', '0.props.button_url', $kind)
+            ->assertSet('blocks.0.props.button_url_do', ['k' => $kind])
+            ->assertSeeHtml('class="btn-act__cur"');
+    });
+})->with(ButtonLink::KINDS);
+
 it('switches kind, writes the typed value and clears the older address', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         Livewire::actingAs(actionEditor())->test(Editor::class)
@@ -152,7 +216,7 @@ it('sorts an older address into its kind without a word, and keeps it until chan
 
         $c = actionBuilder()
             ->set('blocks', [['type' => 'hero', 'props' => ['cta_label' => 'Liên hệ', 'cta_url' => '/lien-he', 'cta2_label' => 'Zalo', 'cta2_url' => 'https://zalo.me/0915668383']]])
-            ->assertSee('Mở trang trong website')
+            ->assertSeeHtml('<span class="btn-act__name">Liên hệ</span><span class="btn-act__meta">Trang · /lien-he</span>')
             ->assertSee('Nhắn Zalo')
             ->assertDontSee('Nút này có liên kết cũ');
 
@@ -185,6 +249,7 @@ it('finds a page or post by name, ignoring marks, and takes only one of this sit
         actionBuilder()
             // The second button is set to a phone call: an unset page button opens its own search, which lists the posts too.
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'page'], 'button2_label' => 'B', 'button2_url_do' => ['k' => 'tel']]]])
+            ->set('buttonEditing', '0.props.button_url')
             ->assertSee('Tìm trang hoặc bài viết theo tên')
             ->set('buttonQueries.0-props-button_url', 'lien he')
             ->assertSee('Trang · /lien-he')
@@ -196,7 +261,9 @@ it('finds a page or post by name, ignoring marks, and takes only one of this sit
             ->assertSet('blocks.0.props.button_url_do', ['k' => 'page'])
             ->call('pickButtonPage', '0.props.button_url', $page->ulid)
             ->assertSet('blocks.0.props.button_url_do', ['k' => 'page', 'page' => $page->ulid])
-            ->assertSee('Chọn trang khác')
+            ->assertSet('buttonEditing', null)
+            ->assertSeeHtml('<span class="btn-act__name">Liên hệ</span>')
+            ->assertDontSee('Tìm trang hoặc bài viết theo tên')
             ->call('searchButtonPage', '0.props.button_url')
             ->assertSee('Giữ trang đang chọn')
             ->assertSee('Địa chỉ trang tự cập nhật khi trang đổi tên, nút không bị hỏng.')
@@ -218,6 +285,7 @@ it('offers only the pages and posts whose version in this language visitors may 
 
         actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'page'], 'button2_label' => 'B', 'button2_url_do' => ['k' => 'tel']]]])
+            ->set('buttonEditing', '0.props.button_url')
             ->assertSee('Trang đã đăng')
             ->assertDontSee('Thông báo nội bộ')
             ->assertDontSee('Trang đã gỡ')
@@ -274,6 +342,7 @@ it('lists the parts with an anchor, or says how to add one', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'anchor']]]])
+            ->set('buttonEditing', '0.props.button_url')
             ->assertSee('Trang này chưa có phần nào điền ô Neo liên kết.')
             ->set('blocks', [
                 ['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'anchor']]],
@@ -295,6 +364,7 @@ it("picks a document of this site's library in the file dialog by its row, never
 
         actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file']]]])
+            ->set('buttonEditing', '0.props.button_url')
             ->assertSee('Chưa chọn tệp. Khách bấm nút sẽ tải tệp này về máy.')
             ->call('openButtonFilePicker', '0.props.button_url')
             ->assertSet('showButtonFilePicker', true)
@@ -352,6 +422,7 @@ it('marks a button\'s document as the current one in the dialog, and shows an ol
             $html = actionBuilder()
                 ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Tải hồ sơ', 'button_url_do' => $do]]])
                 ->assertSee('Hồ sơ năng lực.pdf')
+                ->call('editButton', '0.props.button_url')
                 ->assertSee('Đổi tệp')
                 ->call('openButtonFilePicker', '0.props.button_url')
                 ->html();
@@ -499,6 +570,9 @@ it('refuses every button call to a member who may not edit the page', function (
     });
 })->with([
     'toggleButtonKinds' => ['toggleButtonKinds', ['0.props.button_url']],
+    'editButton' => ['editButton', ['0.props.button_url']],
+    'closeButton' => ['closeButton', ['0.props.button_url']],
+    'unlinkButton' => ['unlinkButton', ['0.props.button_url']],
     'setButtonKind' => ['setButtonKind', ['0.props.button_url', 'url']],
     'setButtonField' => ['setButtonField', ['0.props.button_url', 'phone', '0912345678']],
     'toggleButtonBlank' => ['toggleButtonBlank', ['0.props.button_url']],
@@ -541,6 +615,7 @@ it("takes the site's number for a phone button, and says when it is in use", fun
 
         actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Ấn gọi cô Hà', 'button_url_do' => ['k' => 'tel']]]])
+            ->set('buttonEditing', '0.props.button_url')
             ->assertSee('Lấy số của website: 0915 668 383')
             ->assertDontSee('Đang dùng số của website')
             ->call('useSitePhone', '0.props.button_url')
@@ -614,7 +689,8 @@ it('searches pages only when the search text changes, not on every redraw', func
     app(Tenancy::class)->enter(1, function (): void {
         actionPage('Ấn liên hệ', '/lien-he');
         $c = actionBuilder()
-            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Ấn thử nhé', 'button_url_do' => ['k' => 'page']]]]);
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Ấn thử nhé', 'button_url_do' => ['k' => 'page']]]])
+            ->call('editButton', '0.props.button_url');
 
         $searches = static function (Closure $redraw): int {
             DB::flushQueryLog();
@@ -633,7 +709,7 @@ it('searches pages only when the search text changes, not on every redraw', func
     });
 });
 
-/** Opening the editor with buttons of every kind: pages by ulid and by older address, files, one search, the site's phone. */
+/** Opening the editor with buttons of every kind: pages by ulid and by older address, which of them visitors can open, files, the site's phone. */
 const BUTTON_ACTIONS_OPEN_EXTRA = 5;
 
 it('keeps the search of one button apart from the second button of the same block', function (): void {
@@ -645,6 +721,7 @@ it('keeps the search of one button apart from the second button of the same bloc
                 'button_label' => 'A', 'button_url_do' => ['k' => 'page'],
                 'button2_label' => 'B', 'button2_url_do' => ['k' => 'page'],
             ]]])
+            ->set('buttonEditing', '0.props.button_url')
             ->set('buttonQueries.0-props-button_url', 'lien he')
             ->assertSee('Trang · /lien-he');
 
@@ -686,6 +763,7 @@ it('closes the list of kinds in the browser: the server is told with the next re
     app(Tenancy::class)->enter(1, function (): void {
         $c = actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Báo giá', 'button_url_do' => ['k' => 'tel', 'phone' => '0915668383']]]])
+            ->call('editButton', '0.props.button_url')
             ->assertDontSeeHtml('wire:click="toggleButtonKinds')
             ->assertDontSeeHtml('role="radiogroup"');
         $html = fn (): string => html_entity_decode($c->html(), ENT_QUOTES | ENT_HTML5);
@@ -749,6 +827,9 @@ it('encodes every value the panel writes into a call', function (): void {
         $phone = ['sitePhone' => '0915 668 383', 'siteSame' => false];
         $calls = [];
         foreach ([
+            ['kind' => 'url', 'editing' => false, 'shown' => ['name' => 'N', 'meta' => 'M', 'icon' => 'ri-link']],
+            ['kind' => 'page', 'editing' => false],
+            ['kind' => 'page', 'chosen' => false],
             ['kind' => 'page', 'searching' => false] + $page,
             ['kind' => 'page', 'searching' => true, 'value' => ['page' => 'P']] + $page,
             ['kind' => 'url'],
@@ -761,7 +842,7 @@ it('encodes every value the panel writes into a call', function (): void {
         ] as $view) {
             $html = view('admin::livewire.entries.partials.button-action', ['button' => $view + [
                 'path' => $path, 'fid' => 'f', 'id' => 'btn-act-f', 'label' => 'A', 'icon' => 'ri-link', 'open' => true,
-                'auto' => false, 'raw' => '', 'value' => [], 'error' => null,
+                'auto' => false, 'raw' => '', 'value' => [], 'error' => null, 'editing' => true, 'chosen' => true, 'alone' => false, 'shown' => null,
             ]])->render();
             preg_match_all('~\swire:(?:click|blur)="([^"]*)"~', $html, $found);
             foreach ($found[1] as $value) {
@@ -780,6 +861,7 @@ it('encodes every value the panel writes into a call', function (): void {
         expect(array_values(array_unique($names)))->toEqualCanonicalizing([
             'setButtonKind', 'searchButtonPage', 'touchButton', 'pickButtonPage', 'keepButtonPage', 'setButtonField',
             'toggleButtonBlank', 'pickButtonAnchor', 'useSitePhone', 'openButtonFilePicker', 'clearButtonFile',
+            'editButton', 'closeButton', 'unlinkButton',
         ])
             ->and($calls)->toContain('pickButtonAnchor('.Js::from($path).', '.Js::from($name).')')
             ->toContain('pickButtonPage('.Js::from($path).', '.Js::from($name).')');
@@ -820,3 +902,93 @@ it('gives the "view all" button of a list block the same control, its words type
             ->assertSet('blocks.0.props.view_all_url', null);
     });
 })->with(['entry_grid', 'product_grid']);
+
+it('says of a button to a page visitors cannot open that they cannot press it yet, once the page is open no longer', function (string $part): void {
+    app(Tenancy::class)->enter(1, function () use ($part): void {
+        $page = actionPage('Liên hệ', '/lien-he');
+        $say = 'Trang này chưa mở cho khách xem';
+        $c = actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Hỏi giá', 'button_url_do' => ['k' => 'page', 'page' => $page->ulid]]]])
+            ->assertSee('Trang · /lien-he')
+            ->assertDontSee($say);
+        $part === 'page' ? $page->update(['status' => 'draft']) : $page->translations()->update(['status' => 'draft']);
+
+        $c->set('title', 'Trang khác')->assertSee('Trang · /lien-he')->assertSee($say)
+            ->call('toggleButtonKinds', '0.props.button_url')->assertSee($say);
+    });
+})->with(['the page' => 'page', 'its words in this language' => 'words']);
+
+it('shows an older address that is only a # as it stands, to be taken off', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Xem', 'button_url' => '#', 'button2_label' => 'Gọi', 'button2_url' => 'tel:0915668383']]])
+            ->assertSeeHtml('<span class="btn-act__name">#</span>')
+            ->assertDontSee('Nút này chưa hiện trên website.')
+            ->call('unlinkButton', '0.props.button_url')
+            ->assertSet('blocks.0.props.button_url', null)
+            ->assertSee('Chưa gắn liên kết');
+    });
+});
+
+it('closes the link being set when another button comes to stand in its place, and only then', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $tile = static fn (string $label): array => ['label' => $label, 'url_do' => ['k' => 'tel', 'phone' => '0915668383']];
+        $blocks = [
+            ['id' => 'khoi-mot', 'type' => 'cta', 'props' => ['button_label' => 'Một', 'button_url_do' => ['k' => 'tel', 'phone' => '0915668383']]],
+            ['id' => 'khoi-hai', 'type' => 'cta', 'props' => ['button_label' => 'Hai', 'button_url_do' => ['k' => 'mail', 'email' => 'a@example.com']]],
+            ['id' => 'khoi-ba', 'type' => 'quick_links', 'props' => ['items' => [$tile('A'), $tile('B'), $tile('C')]]],
+        ];
+        $open = static fn (string $path) => actionBuilder()->set('blocks', $blocks)->call('editButton', $path)->call('touchButton', $path)->assertSet('buttonEditing', $path);
+        $cta = '0.props.button_url';
+        $item = '2.props.items.1.url';
+
+        foreach ([[$cta, 'moveDown', [0]], [$cta, 'moveUp', [1]], [$cta, 'sortBlocks', [1, 0]], [$cta, 'removeBlock', [0]],
+            [$item, 'moveItemUp', [2, 'items', 1]], [$item, 'moveItemDown', [2, 'items', 0]], [$item, 'removeItem', [2, 'items', 0]], [$item, 'moveUp', [2]]] as [$path, $move, $with]) {
+            $c = $open($path)->call($move, ...$with)->assertSet('buttonEditing', null)->assertSet('buttonTouched', []);
+            expect($c->html())->not->toContain('class="btn-act__cur"', "{$move} on {$path}");
+        }
+        // what leaves the button where it was leaves it open
+        foreach ([[$cta, 'setButtonField', [$cta, 'phone', '0911222333']], [$cta, 'moveDown', [1]], [$item, 'addItem', [2, 'items']]] as [$path, $call, $with]) {
+            $open($path)->call($call, ...$with)->assertSet('buttonEditing', $path);
+        }
+        $open($item)->set('blocks.2.props.items.1.label', 'Bê')->assertSet('buttonEditing', $item);
+        // the words of two items in one request, alone or with a move: only the move closes it
+        $words = ['blocks.2.props.items.0.label' => 'A mới', 'blocks.2.props.items.1.label' => 'B mới'];
+        $open($item)->update(updates: $words)->assertSet('buttonEditing', $item);
+        foreach ([['moveItemUp', [2, 'items', 1]], ['removeItem', [2, 'items', 0]]] as [$move, $with]) {
+            $open($item)->update(calls: [['method' => $move, 'params' => $with, 'path' => '']], updates: $words)
+                ->assertSet('blocks.2.props.items.0.label', 'B mới')
+                ->assertSet('buttonEditing', null);
+        }
+    });
+});
+
+it('tells an item that moved from one written in where it stands', function (array $was, array $now, bool $stays): void {
+    $blocks = static fn (array $labels): array => [['id' => 'khoi', 'type' => 'quick_links', 'props' => ['items' => array_map(static fn (string $label): array => ['label' => $label], $labels)]]];
+
+    expect(ButtonActions::stands('0.props.items.1.url', $blocks($was), $blocks($now)))->toBe($stays);
+})->with([
+    'the one taken out before it is back' => [['B', 'C'], ['A', 'B', 'C'], false],
+    'another is back in its place' => [['A', 'C'], ['A', 'B', 'C'], false],
+    'one before it taken out' => [['A', 'B', 'C'], ['B', 'C'], false],
+    'written in, and the one before it taken out' => [['A', 'B'], ['B2'], false],
+    'the next one written in, and one before it taken out' => [['A', 'B', 'C'], ['B', 'C2'], false],
+    'the one there taken out, and the next one written in' => [['A', 'B', 'C'], ['A', 'C2'], false],
+    'the last one, taken out' => [['A', 'B'], ['A'], false],
+    'two that changed places' => [['A', 'B', 'C'], ['A', 'C', 'B'], false],
+    'two others that did' => [['A', 'B', 'C', 'D'], ['A', 'B', 'D', 'C'], true],
+    'the words of two written at once' => [['', '', 'C'], ['A', 'B', 'C'], true],
+    'its own words, now as those of another' => [['A', 'B', 'C'], ['A', 'C', 'C'], true],
+    'one more after it' => [['A', 'B'], ['A', 'B', ''], true],
+]);
+
+it('says at once of an older address that the page does not draw what is wrong with it, and nothing of one it draws', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $say = 'Liên kết chưa đúng: cần bắt đầu bằng https://';
+        $list = static fn (string $url): array => [['type' => 'entry_grid', 'props' => ['variant' => 'news-cards', 'layout' => 'grid', 'view_all' => 'show', 'view_all_label' => 'Xem tất cả', 'view_all_url' => $url]]];
+        actionBuilder()->set('blocks', $list('www.example.com'))->assertSee($say);
+        actionBuilder()->set('blocks', $list('https://example.com/a'))->assertDontSee($say);
+        // a button's own older address of that shape is drawn as it always was
+        actionBuilder()->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Xem', 'button_url' => 'www.example.com']]])->assertDontSee($say);
+    });
+});
