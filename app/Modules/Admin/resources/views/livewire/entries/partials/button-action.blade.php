@@ -52,6 +52,9 @@
         @if ($unmatched)
             <p class="btn-act__hint btn-act__mig"><x-bs-admin::icon name="ri-information" class="btn-act__mig-ic" /><span>{{ __('entries.btn_migrated', ['raw' => $b['raw'], 'kind' => $kindLabel]) }}</span></p>
         @endif
+        @if ($b['pageClosed'] ?? false)
+            <p class="btn-act__hint btn-act__mig"><x-bs-admin::icon name="ri-information" class="btn-act__mig-ic" /><span>{{ __('entries.btn_page_closed') }}</span></p>
+        @endif
 
         <div class="btn-act__row">
             <x-bs-admin::button size="sm" variant="outline" color="secondary" class="btn-act__go" id="{{ $id }}-go" wire:click="editButton({{ \Illuminate\Support\Js::from($p) }})" :aria-describedby="$id.'-t'"><x-bs-admin::icon name="ri-pencil" class="btn-act__btn-ic" />{{ __('entries.btn_change') }}</x-bs-admin::button>
@@ -116,6 +119,9 @@
                     </div>
                     @if ($err !== null)
                         <p class="btn-act__err" id="{{ $errId }}" role="alert"><x-bs-admin::icon name="ri-error-warning" class="btn-act__err-ic" /><span>{{ $err }}</span></p>
+                    @endif
+                    @if ($b['pageClosed'] ?? false)
+                        <p class="btn-act__hint btn-act__mig"><x-bs-admin::icon name="ri-information" class="btn-act__mig-ic" /><span>{{ __('entries.btn_page_closed') }}</span></p>
                     @endif
                     <div class="btn-act__row">
                         <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="searchButtonPage({{ \Illuminate\Support\Js::from($p) }})"><x-bs-admin::icon name="ri-search" class="btn-act__btn-ic" />{{ __('entries.btn_page_other') }}</x-bs-admin::button>

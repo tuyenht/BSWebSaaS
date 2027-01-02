@@ -1073,7 +1073,7 @@ export function builder(cfg) {
                     off: this.offSay,
                     offShort: this.offShort,
                     floatOver: this.say('float_over'),
-                    noLink: this.say('no_link'),
+                    noLink: this.say('no_link'), badLink: this.say('bad_link'),
                 },
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
@@ -1759,7 +1759,7 @@ export function builder(cfg) {
             } else {
                 this.pop = null;
                 if (d.type === 'select') {
-                    this.choose(d.i, d.kb === true, !!d.hint);
+                    this.choose(d.i, d.kb === true, !!d.hint && d.bare !== true);
                     // a pointer's click: the field holding what was under it (and its group), once the form shows
                     const panel = globalThis.document?.getElementById('pb-right');
                     if (d.kb !== true && d.area === true) {

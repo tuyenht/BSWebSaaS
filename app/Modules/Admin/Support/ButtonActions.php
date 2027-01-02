@@ -93,6 +93,38 @@ final class ButtonActions
         return str_replace('.', '-', $path);
     }
 
+    /** The path of a key made by fid(): the name of a prop has no dash. */
+    public static function path(string $fid): string
+    {
+        return str_replace('-', '.', $fid);
+    }
+
+    /**
+     * Whether $path still names in $now the button it named in $was: the same block stands there and, for a button of an
+     * item, the items before the new ones are the same but for one, which was written in. Two that differ changed places.
+     *
+     * @param  array<array-key, mixed>  $was
+     * @param  array<array-key, mixed>  $now
+     */
+    public static function stands(string $path, array $was, array $now): bool
+    {
+        [$index, , $prop, $item] = [...explode('.', $path), '', '', '', ''];
+        $old = $was[$index] ?? null;
+        $new = $now[$index] ?? null;
+        if (! is_array($old) || ! is_array($new) || ($old['type'] ?? null) !== ($new['type'] ?? null)
+            || (isset($old['id'], $new['id']) && $old['id'] !== $new['id'])) {
+            return false;
+        }
+        if ($item === '') {
+            return true;
+        }
+        $items = Cast::arr(data_get($old, ['props', $prop]));
+        $after = Cast::arr(data_get($new, ['props', $prop]));
+        $other = array_filter($items, static fn (mixed $one, int|string $n): bool => $one !== ($after[$n] ?? null), ARRAY_FILTER_USE_BOTH);
+
+        return count($after) >= count($items) && count($other) <= 1;
+    }
+
     /**
      * Whether a kind was chosen for the button at $path, or an older address stands there.
      *
@@ -186,6 +218,7 @@ final class ButtonActions
         }
 
         $pages = $this->pages(array_values(array_unique($ulids)), array_values(array_unique($legacyPaths)), $locale);
+        $open = $this->open(array_values(array_unique(array_column($pages, 'ulid'))), $locale);
         $files = $this->files(array_values(array_unique($fileUlids)));
         $anchors = $this->anchors($blocks, $schemas);
         $gone = $places === [] ? [] : $this->places->missing($places, $blocks, $locale, $host ?? AnchorHost::page());
@@ -216,6 +249,7 @@ final class ButtonActions
                 $view['page'] = $page;
                 $view['pageGone'] = $ref !== null && $page === null;
                 $view['pageShown'] = substr((string) $ref, 2);
+                $view['pageClosed'] = $page !== null && ! in_array($page['ulid'], $open, true);
                 // a search is drawn, and run, only for the button being set
                 $view['searching'] = $view['editing'] && ($ref === null || ($state['searching'][$fid] ?? false));
                 if ($view['searching']) {
@@ -275,7 +309,7 @@ final class ButtonActions
         $line = static fn (string $name, string $meta, ?string $icon = null): ?array => $name === '' ? null : ['name' => $name, 'meta' => $meta, 'icon' => $icon ?? self::ICONS[$kind]];
         $row = static fn (mixed $of, string $field): string => is_array($of) ? Cast::string($of[$field] ?? '') : '';
 
-        return match ($kind) {
+        $shown = match ($kind) {
             'page' => $view['pageGone'] === true
                 ? $line(Cast::string(__('entries.btn_page_gone_name')), Cast::string($view['pageShown']))
                 : $line($row($view['page'], 'title'), $row($view['page'], 'meta'), $view['page'] === null ? null : $row($view['page'], 'icon')),
@@ -287,6 +321,9 @@ final class ButtonActions
             'mail' => $line($text('email'), $does),
             default => $line($text('phone'), $does),
         };
+
+        // an older address with nothing of its kind in it (a bare `#`) still stands there: it is shown as it is, and can be taken off
+        return $shown ?? ($view['auto'] === true ? $line(Cast::string($view['raw']), $does) : null);
     }
 
     /**
@@ -457,6 +494,20 @@ final class ButtonActions
     public function mayPick(string $ulid, string $locale): bool
     {
         return $this->public($locale)->where('entries.ulid', $ulid)->exists();
+    }
+
+    /**
+     * Those of $ulids visitors can open in this language (public(), with an address of its own). One query, none for no page.
+     *
+     * @param  list<string>  $ulids
+     * @return list<string>
+     */
+    private function open(array $ulids, string $locale): array
+    {
+        return $ulids === [] ? [] : array_values(array_map(
+            static fn (EntryTranslation $row): string => Cast::string($row->getAttribute('target_ulid')),
+            $this->public($locale)->whereIn('entries.ulid', $ulids)->whereNotNull('routes.path')->get()->all(),
+        ));
     }
 
     /**

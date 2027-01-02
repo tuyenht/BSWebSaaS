@@ -9654,6 +9654,8 @@
     "entries.btn_when_item": "When this item is pressed",
     "entries.btn_when_item_named": "When “:label” is pressed",
     "entries.btn_none": "No link yet",
+    "entries.btn_closed": "Link does not open",
+    "entries.btn_page_closed": "This page is not open to visitors (not published, or hidden), so they cannot press this yet.",
     "entries.btn_none_button": "This button does not show on the website yet. Visitors see it once it has a link.",
     "entries.btn_none_item": "Optional. With a link, visitors can press it.",
     "entries.btn_link": "Add a link",

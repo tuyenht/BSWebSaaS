@@ -145,7 +145,7 @@ html :is(.site-header, .sf-header--sticky) {
     }
 }
 
-html [data-pb-i] a[href="#pb-nolink"] {
+html [data-pb-i] a:is([href="#pb-nolink"], [href="#pb-badlink"]) {
     outline: calc(2px * var(--pbx-i, 1)) dashed #8a4b00;
     outline-offset: 2px;
     opacity: 0.75;

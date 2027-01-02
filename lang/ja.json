@@ -9654,6 +9654,8 @@
     "entries.btn_when_item": "この項目を押したとき",
     "entries.btn_when_item_named": "「:label」を押したとき",
     "entries.btn_none": "リンク未設定",
+    "entries.btn_closed": "リンクを開けません",
+    "entries.btn_page_closed": "このページはまだ公開されていないか、非表示のため、訪問者はここを押せません。",
     "entries.btn_none_button": "このボタンはまだウェブサイトに表示されていません。リンクを設定すると表示されます。",
     "entries.btn_none_item": "任意です。リンクを設定すると、訪問者が押せるようになります。",
     "entries.btn_link": "リンクを設定",

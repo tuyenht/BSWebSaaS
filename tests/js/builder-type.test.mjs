@@ -266,6 +266,40 @@ test('each link has a chain on its block, a button with no link says so', async 
     assert.equal(marks().length, 3);
 });
 
+test('a link that does not open says that, and what a sideways row or the page’s edge hides has no mark', async (t) => {
+    const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400"><a href="#pb-badlink" data-r="0,0,300,50">Xem trang</a>
+<ul data-r="100,200,800,100" style="overflow-x: auto"><li data-r="100,200,300,80"><a href="/a" data-r="100,200,300,80">A</a></li><li data-r="700,200,300,80"><a href="/b" data-r="700,200,300,80">B</a></li>
+<li data-r="1000,200,300,80"><a href="/c" data-r="1000,200,300,80">C</a></li><li data-r="1300,200,300,80"><a href="/d" data-r="1300,200,300,80">D</a></li></ul>
+<a href="/e" data-r="1200,300,100,30">E</a></section></main>`);
+    Object.defineProperty(p.doc.documentElement, 'clientWidth', { value: 1000 });
+    p.tell({ type: 'init', names: ['Banner'], say: { pick: 'Chọn :name', noLink: 'Chưa gắn liên kết', badLink: 'Liên kết chưa mở được' } });
+    await wait(40);
+    assert.deepEqual(Array.from(p.pick().querySelectorAll('.pbx-link'), (m) => [m.textContent, m.classList.contains('pbx-link--none'), m.style.left]),
+        [['Liên kết chưa mở được', true, '300px'], ['', false, '400px'], ['', false, '900px']]);
+});
+
+test('a press beside the words of the chosen block lets it go, one on its words, a picture or a button keeps it', async (t) => {
+    const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400"><div data-r="0,0,600,200"><p data-r="0,0,500,50">Xin <b data-r="40,0,40,50">chào</b></p></div>
+<img src="/m/may.jpg" data-r="700,0,200,200"><a href="/x" data-r="0,250,200,50"><span data-r="20,260,100,30">Gọi ngay</span></a></section></main>`);
+    const win = {};
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.$wire = { $id: 'ed', locale: 'vi', title: 'Trang', blocks: [{ type: 'cta' }] };
+    b.$nextTick = (f) => f();
+    b.$refs = {};
+    b.count = 1;
+    b.shown = 'a';
+    b.frames.a = { win, nonce: NONCE, rev: b.rev, print: b.printNow() };
+    // what the page really says for a press there, heard by the editor with the block chosen
+    const after = (x, y) => {
+        b.sel = 0;
+        const said = { ...p.click(x, y), type: 'select', kb: false };
+        b.message({ origin: ORIGIN, source: win, data: said });
+
+        return b.sel;
+    };
+    assert.deepEqual([[950, 380], [300, 150], [10, 10], [750, 100], [180, 290]].map(([x, y]) => after(x, y)), [null, null, 0, 0, 0]);
+});
+
 test('a card with nothing but its title is typed in: of boxes of one size the inner one holds the words', async (t) => {
     const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400"><ul data-r="0,0,1000,90">
 <li data-r="0,0,300,90"><div data-r="0,20,300,40"><h3 data-r="0,20,300,40">Một${mark('items.0.title')}</h3></div></li>
@@ -1381,6 +1415,21 @@ test('«Liên kết tới…»: what was typed is sent first, one step, then the
     assert.equal(e.w.document.activeElement, e.current('cta2_url'));
     assert.deepEqual(e.shown, ['right']);
     assert.equal(e.b.hist.past.length, 1, 'nothing changed: no step');
+});
+
+test('«Liên kết tới…» on a button with no link yet offers at once what it can do; on one that has a link it changes nothing', async (t) => {
+    for (const unset of [true, false]) {
+        const e = buttons(t);
+        const control = e.current('cta2_url');
+        control.className = 'btn-act__go';
+        control.toggleAttribute('data-pb-unset', unset);
+        let asked = 0;
+        control.addEventListener('click', () => asked++);
+        await e.go(0);
+        await wait(60);
+        assert.equal(e.w.document.activeElement, control);
+        assert.equal(asked, unset ? 1 : 0);
+    }
 });
 
 test('«Liên kết tới…» goes nowhere for another block, words that are no button’s, or a request of another shape', async (t) => {

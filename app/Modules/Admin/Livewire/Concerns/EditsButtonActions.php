@@ -62,6 +62,48 @@ trait EditsButtonActions
 
     public string $buttonFilePath = '';
 
+    /**
+     * The blocks as this request found them, kept only while something above names a button by its place in them.
+     *
+     * @var list<array<string, mixed>>|null
+     */
+    private ?array $buttonsIn = null;
+
+    public function hydrateEditsButtonActions(): void
+    {
+        $named = $this->buttonEditing !== null || $this->buttonOpen !== null || $this->buttonTouched !== [] || $this->buttonSearching !== [];
+        $this->buttonsIn = $named ? $this->blocks : null;
+    }
+
+    public function dehydrateEditsButtonActions(): void
+    {
+        $this->settleButtons();
+    }
+
+    /**
+     * A button is named by its place, so what is kept of one goes when the blocks or the items before it moved, were taken
+     * out or came back (undo): another button stands there now. Before the panel is drawn, and for a request that draws none.
+     */
+    private function settleButtons(): void
+    {
+        $was = $this->buttonsIn;
+        if ($was === null || $was === $this->blocks) {
+            return;
+        }
+        $this->buttonsIn = $this->blocks;
+        $stays = fn (string $path): bool => ButtonActions::stands($path, $was, $this->blocks);
+        $kept = static fn (string $fid): bool => $stays(ButtonActions::path($fid));
+        $this->buttonTouched = array_filter($this->buttonTouched, $kept, ARRAY_FILTER_USE_KEY);
+        $this->buttonSearching = array_filter($this->buttonSearching, $kept, ARRAY_FILTER_USE_KEY);
+        $this->buttonQueries = array_filter($this->buttonQueries, $kept, ARRAY_FILTER_USE_KEY);
+        if ($this->buttonOpen !== null && ! $stays($this->buttonOpen)) {
+            $this->buttonOpen = null;
+        }
+        if ($this->buttonEditing !== null && ! $stays($this->buttonEditing)) {
+            $this->buttonEditing = null;
+        }
+    }
+
     public function toggleButtonKinds(string $path): void
     {
         $this->authorizeEditing();
@@ -336,6 +378,7 @@ trait EditsButtonActions
      */
     private function buttonPanel(array $schemas): array
     {
+        $this->settleButtons();
         $panel = app(ButtonActions::class);
         $current = $this->showButtonFilePicker && $this->buttonFilePath !== '' ? ButtonActions::current($this->blocks, $this->buttonFilePath)['value'] : [];
 

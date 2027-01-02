@@ -728,3 +728,64 @@ it('draws a button that has words and no link yet in the builder only, never on 
     $this->get('http://a.test/ghe-xuong')->assertOk()->assertSee('Gọi ngay')->assertSee('Uy tín')
         ->assertDontSee('pb-nolink', false)->assertDontSee('Đặt lịch xem')->assertDontSee('Xem máy móc');
 });
+
+it('shows a button with no link wherever a block of the page keeps one: a slide, a tile, a plan, a column, under a list', function (array $block, string $words): void {
+    app(Tenancy::class)->enter(1, fn () => StorefrontCards::post(StorefrontCards::category('Tin tức', 'tin-tuc'), 'Bài đầu tiên', 'bai-dau-tien'));
+    $user = bpMember();
+    $ulid = bpDraft(blocks: [$block]);
+    bpFresh();
+
+    expect((string) bpPost($user, $ulid, [$block])->assertOk()->getContent())->toMatch('~<a [^>]*href="\#pb-nolink"[^>]*>(?:\s|<[^>]+>)*'.$words.'~u');
+})->with([
+    'a slide' => [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Xưởng mới', 'cta_label' => 'Xem xưởng']]]], 'Xem xưởng'],
+    'a tile' => [['type' => 'quick_links', 'props' => ['items' => [['label' => 'Bảng giá']]]], 'Bảng giá'],
+    'a plan' => [['type' => 'pricing', 'props' => ['plans' => [['name' => 'Gói nhỏ', 'price' => '500000', 'cta_label' => 'Chọn gói'], ['name' => 'Gói lớn']]]], 'Chọn gói'],
+    'a column' => [['type' => 'columns', 'props' => ['cols' => '2', 'items' => [['kind' => 'button', 'col' => '1', 'label' => 'Gửi hồ sơ']]]], 'Gửi hồ sơ'],
+    'under a list' => [['type' => 'entry_grid', 'props' => ['heading' => 'Tin', 'taxonomy_slug' => 'tin-tuc', 'variant' => 'news-cards', 'layout' => 'grid', 'view_all' => 'show', 'view_all_label' => 'Xem tất cả', 'limit' => 3]], 'Xem tất cả'],
+]);
+
+it('says of a button whose link does not open that it has one, whatever keeps the link from opening', function (): void {
+    $draft = bpDraft(title: 'Trang chưa đăng');
+    $words = app(Tenancy::class)->enter(1, function (): string {
+        $page = StorefrontCards::page('/tuyen-dung', 'Tuyển dụng', []);
+        $page->translations()->update(['status' => 'draft']);
+
+        return $page->ulid;
+    });
+    $cta = static fn (array $props): array => ['type' => 'cta', 'props' => ['heading' => 'Ghé xưởng', 'button_label' => 'Xem'] + $props];
+    $blocks = [
+        $cta(['button_url_do' => ['k' => 'page', 'page' => $draft]]),
+        $cta(['button_url_do' => ['k' => 'page', 'page' => $words]]),
+        ['type' => 'entry_grid', 'props' => ['heading' => 'Tin', 'taxonomy_slug' => 'tin-tuc', 'variant' => 'news-cards', 'layout' => 'grid', 'view_all' => 'show', 'view_all_label' => 'Xem tất cả', 'view_all_url' => 'www.example.com', 'limit' => 3]],
+        // a kind with nothing in it yet is no link
+        $cta(['button_url_do' => ['k' => 'mail', 'subject' => 'Hỏi giá']]),
+    ];
+    $ulid = bpDraft();
+    $user = bpMember();
+    app(Tenancy::class)->enter(1, fn () => StorefrontCards::post(StorefrontCards::category('Tin tức', 'tin-tuc'), 'Bài đầu tiên', 'bai-dau-tien'));
+    bpFresh();
+    $frame = (string) bpPost($user, $ulid, $blocks)->assertOk()->getContent();
+
+    expect(substr_count($frame, 'href="#pb-badlink"'))->toBe(3)
+        ->and(substr_count($frame, 'href="#pb-nolink"'))->toBe(1);
+});
+
+it('leaves a button with no link out of what the page does not edit here: the category’s blocks, a shared block’s', function (): void {
+    $cta = static fn (string $words): array => ['type' => 'cta', 'props' => ['heading' => 'Dải '.$words, 'button_label' => $words]];
+    [$post, $shared] = app(Tenancy::class)->enter(1, function () use ($cta): array {
+        $news = StorefrontCards::category('Tin tức', 'tin-tuc');
+        $news->update(['meta' => ['layout_blocks' => ['after_post' => ['vi' => ['blocks' => [$cta('Nút cuối bài')]]]]]]);
+        $shared = ContentBlock::query()->create(['key' => 'chung', 'name' => 'Khối chung', 'region' => 'inline', 'status' => 'published']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $shared->id, 'locale' => 'vi', 'body' => ['blocks' => [$cta('Nút khối chung')]]]);
+
+        return [StorefrontCards::post($news, 'Bài đang sửa', 'bai-dang-sua')->ulid, $shared->ulid];
+    });
+    $user = bpMember();
+    bpFresh();
+    $frame = (string) bpPost($user, $post, [$cta('Nút của bài'), ['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => $shared]]])->assertOk()->getContent();
+
+    expect($frame)->toContain('Dải Nút của bài')->toContain('Dải Nút cuối bài')->toContain('Dải Nút khối chung')
+        ->and(preg_match_all('~<a [^>]*>(?:\s|<[^>]+>)*(Nút [^<\x{2063}]+)~u', $frame, $buttons))->toBe(1)
+        ->and(trim($buttons[1][0]))->toBe('Nút của bài')
+        ->and(substr_count($frame, 'href="#pb-nolink"'))->toBe(1);
+});

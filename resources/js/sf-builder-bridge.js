@@ -210,7 +210,7 @@ if (nonce && window.parent !== window && error) {
     gap.inert = true;
     let count = 0;
     let names = [];
-    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '', off: '', offShort: '', floatOver: '', noLink: '' };
+    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '', off: '', offShort: '', floatOver: '', noLink: '', badLink: '' };
     let chosen = null;
     let boxes = [];
     // how much larger than drawn the page is (1 / the frame's scale): real pixels to the page's own
@@ -563,42 +563,61 @@ if (nonce && window.parent !== window && error) {
     };
 
     // Which buttons and words lead somewhere: on the block chosen or under the mouse each link has a small chain at its
-    // corner; a button with no link yet (ButtonLink::UNSET), which visitors do not see, always says so. They hang on the
+    // corner; a button with no link yet (ButtonLink::UNSET), or whose link does not open (CLOSED), which visitors do not see, always says so. They hang on the
     // block's own button, take no pointer and are no words of its name. Links inside written text look like links already
     const links = () => {
         // all is measured before anything is written: the page is laid out once, however many links it has
+        const wide = document.documentElement.clientWidth;
+        // from where to where a part of the page is seen: a row that scrolls sideways hides the cards past its edges
+        const edges = new Map([[document.body, [0, wide]]]);
+        const seenIn = (el) => {
+            if (!el) {
+                return [0, wide];
+            }
+            if (!edges.has(el)) {
+                const [from, to] = seenIn(el.parentElement);
+                const r = ['auto', 'scroll', 'hidden', 'clip'].includes(window.getComputedStyle(el).overflowX) ? el.getBoundingClientRect() : null;
+                edges.set(el, r ? [Math.max(from, r.left), Math.min(to, r.right)] : [from, to]);
+            }
+
+            return edges.get(el);
+        };
         const all = Array.from(layer.querySelectorAll('.pbx-pick'), (pick) => {
             const box = boxes[Number(pick.dataset.i)];
             const found = [];
             const seen = new Map();
             for (const a of box ? document.querySelectorAll(`[data-pb-i="${pick.dataset.i}"] a[href]`) : []) {
-                const unset = a.getAttribute('href') === '#pb-nolink';
+                const said = { '#pb-nolink': words.noLink, '#pb-badlink': words.badLink }[a.getAttribute('href')] ?? null;
                 const r = a.getBoundingClientRect();
                 if (r.width === 0 || r.height === 0 || a.closest('.sf-prose, .richtext, .about__text, [data-pb-slide]:not(.is-active)')) {
                     continue;
                 }
+                const [from, to] = seenIn(a.parentElement);
+                if (Math.min(r.right, to) - Math.max(r.left, from) <= 0) {
+                    continue;
+                }
                 // a card whose picture and title lead to one place has one chain
                 const card = a.closest('li, article');
-                if (card && !unset) {
-                    const to = seen.get(card) ?? new Set();
-                    if (to.has(a.href)) {
+                if (card && said === null) {
+                    const led = seen.get(card) ?? new Set();
+                    if (led.has(a.href)) {
                         continue;
                     }
-                    seen.set(card, to.add(a.href));
+                    seen.set(card, led.add(a.href));
                 }
-                const right = Math.min(r.right + window.scrollX, document.documentElement.clientWidth - 4 * inv);
-                found.push({ unset, left: round(right - box.x) + 'px', top: round(r.top + window.scrollY - box.y) + 'px' });
+                const right = Math.min(r.right, to, wide - 4 * inv) + window.scrollX;
+                found.push({ said, left: round(right - box.x) + 'px', top: round(r.top + window.scrollY - box.y) + 'px' });
             }
 
             return [pick, found];
         });
         for (const [pick, found] of all) {
             const made = Array.from(pick.querySelectorAll('.pbx-link'));
-            found.forEach(({ unset, left, top }, n) => {
+            found.forEach(({ said, left, top }, n) => {
                 const mark = made[n] ?? pick.appendChild(document.createElement('span'));
-                mark.className = 'pbx-link' + (unset ? ' pbx-link--none' : '');
+                mark.className = 'pbx-link' + (said === null ? '' : ' pbx-link--none');
                 mark.setAttribute('aria-hidden', 'true');
-                mark.textContent = unset ? words.noLink : '';
+                mark.textContent = said ?? '';
                 Object.assign(mark.style, { left, top });
             });
             made.slice(found.length).forEach((el) => el.remove());
@@ -823,6 +842,7 @@ if (nonce && window.parent !== window && error) {
     // chosen it asks to type there (`text`) instead of choosing it again
     // Just after this page took the place of another one (`soon`) a press may be aimed at what stood there before: it
     // only chooses a block, never opens anything. One carried over from the page before (`own`) knew its aim
+    const spoken = (el) => Array.from(el?.childNodes ?? []).some((c) => c.nodeType === 3 && c.data.trim() !== '');
     let presses = 0;
     let soon = false;
     const press = (i, x, y, el = at(i, x, y), own = false) => {
@@ -842,7 +862,7 @@ if (nonce && window.parent !== window && error) {
             return;
         }
         const hint = under(el);
-        if (i === chosen && typeGone && Array.from(el?.childNodes ?? []).some((c) => c.nodeType === 3 && c.data.trim() !== '')) {
+        if (i === chosen && typeGone && spoken(el)) {
             // words of the chosen block that cannot be typed in here: the block stays chosen, their field is marked
             send({ type: 'text', i, ask: n, text: '', path: '', of: 0, card: false, y: 0, hint });
 
@@ -851,7 +871,9 @@ if (nonce && window.parent !== window && error) {
         // the block's formatted text (themes' about, richtext and richtext_html views): written in the panel's area
         const area = !held && !!el?.closest?.('.about__text, .about__signature, .richtext > :not(h2), .sf-prose:not(.sf-prose--article)');
         const say = i === chosen && el ? type?.about(i, el, x, y) : null;
-        send({ ...(say?.text || say?.card ? { type: 'text', i, ...say } : { type: 'select', i, kb: false }), ...(hint && { hint }), ...(area && { area }) });
+        // the block itself or a box between its parts, and not words, a picture or a button: a press there lets a chosen block go
+        const bare = !!el && !area && el.tagName !== 'IMG' && !el.closest('a, button') && (el.matches('[data-pb-i]') || !spoken(el));
+        send({ ...(say?.text || say?.card ? { type: 'text', i, ...say } : { type: 'select', i, kb: false, ...(bare && { bare }) }), ...(hint && { hint }), ...(area && { area }) });
     };
     // the part that types on the page, loaded once: `type` when it is here; where it cannot be loaded a click
     // on words chooses the block, or keeps it chosen, and marks its field; the editor is told once

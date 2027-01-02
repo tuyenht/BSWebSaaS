@@ -70,6 +70,9 @@ final class ButtonLink
     /** The address a button with no link has in the page builder's frame (unset()). */
     public const string UNSET = '#pb-nolink';
 
+    /** The address there of one that was given a link which does not open: its page is not open to visitors, its file is gone… */
+    public const string CLOSED = '#pb-badlink';
+
     /** The label prop of a button link spec, or null when the spec is not one. */
     public static function labelProp(mixed $spec): ?string
     {
@@ -147,9 +150,9 @@ final class ButtonLink
     }
 
     /**
-     * In the page builder's frame only, the link of a button that has its words and leads nowhere yet: the button is
-     * drawn there, marked as one with no link (sf-builder-bridge.js), so it can be found and given one. A visitor's page never
-     * draws it. Only for a button's own words (`cta_label` of `cta_url`, a tile's `label`): a card or a logo is drawn without a link anyway.
+     * In the page builder's frame only, the link of a button of the page's own blocks that has its words and leads nowhere:
+     * the button is drawn there, marked as one with no link yet or as one whose link does not open (sf-builder-bridge.js),
+     * so it can be found and mended. A visitor's page never draws it. Only for a button's own words (`cta_label` of `cta_url`, a tile's `label`): a card or a logo is drawn without a link anyway.
      *
      * @param  array<array-key, mixed>  $props
      * @return array{href: string, blank: bool, download: bool}|null
@@ -157,9 +160,26 @@ final class ButtonLink
     public static function unset(array $props, string $key): ?array
     {
         $words = $props[str_ends_with($key, '_url') ? substr($key, 0, -4).'_label' : 'label'] ?? null;
-        $drawn = is_string($words) && trim($words) !== '' && ($props['kind'] ?? 'button') === 'button' && BuilderPreview::on();
+        $drawn = is_string($words) && trim($words) !== '' && ($props['kind'] ?? 'button') === 'button' && BuilderPreview::ownPart();
 
-        return $drawn ? ['href' => self::UNSET, 'blank' => false, 'download' => false] : null;
+        return $drawn ? ['href' => self::filled($props, $key) ? self::CLOSED : self::UNSET, 'blank' => false, 'download' => false] : null;
+    }
+
+    /**
+     * Whether a link was given for the button at $key, one that works or not: its kind's own field holds something, or an
+     * older address stands there.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    private static function filled(array $props, string $key): bool
+    {
+        $do = $props[$key.self::SUFFIX] ?? null;
+        $kind = is_array($do) && is_string($do['k'] ?? null) ? $do['k'] : '';
+        $values = is_array($do)
+            ? array_map(static fn (string $field): mixed => $do[$field] ?? null, array_diff(self::FIELDS[$kind] ?? [], ['blank', 'subject']))
+            : [$props[$key] ?? null];
+
+        return array_any($values, static fn (mixed $value): bool => is_string($value) && trim($value) !== '');
     }
 
     /**

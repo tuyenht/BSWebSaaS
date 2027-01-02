@@ -709,7 +709,7 @@ it('searches pages only when the search text changes, not on every redraw', func
     });
 });
 
-/** Opening the editor with buttons of every kind: pages by ulid and by older address, files, one search, the site's phone. */
+/** Opening the editor with buttons of every kind: pages by ulid and by older address, which of them visitors can open, files, the site's phone. */
 const BUTTON_ACTIONS_OPEN_EXTRA = 5;
 
 it('keeps the search of one button apart from the second button of the same block', function (): void {
@@ -902,3 +902,55 @@ it('gives the "view all" button of a list block the same control, its words type
             ->assertSet('blocks.0.props.view_all_url', null);
     });
 })->with(['entry_grid', 'product_grid']);
+
+it('says of a button to a page visitors cannot open that they cannot press it yet, once the page is open no longer', function (string $part): void {
+    app(Tenancy::class)->enter(1, function () use ($part): void {
+        $page = actionPage('Liên hệ', '/lien-he');
+        $say = 'Trang này chưa mở cho khách xem';
+        $c = actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Hỏi giá', 'button_url_do' => ['k' => 'page', 'page' => $page->ulid]]]])
+            ->assertSee('Trang · /lien-he')
+            ->assertDontSee($say);
+        $part === 'page' ? $page->update(['status' => 'draft']) : $page->translations()->update(['status' => 'draft']);
+
+        $c->set('title', 'Trang khác')->assertSee('Trang · /lien-he')->assertSee($say)
+            ->call('toggleButtonKinds', '0.props.button_url')->assertSee($say);
+    });
+})->with(['the page' => 'page', 'its words in this language' => 'words']);
+
+it('shows an older address that is only a # as it stands, to be taken off', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Xem', 'button_url' => '#', 'button2_label' => 'Gọi', 'button2_url' => 'tel:0915668383']]])
+            ->assertSeeHtml('<span class="btn-act__name">#</span>')
+            ->assertDontSee('Nút này chưa hiện trên website.')
+            ->call('unlinkButton', '0.props.button_url')
+            ->assertSet('blocks.0.props.button_url', null)
+            ->assertSee('Chưa gắn liên kết');
+    });
+});
+
+it('closes the link being set when another button comes to stand in its place, and only then', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $tile = static fn (string $label): array => ['label' => $label, 'url_do' => ['k' => 'tel', 'phone' => '0915668383']];
+        $blocks = [
+            ['id' => 'khoi-mot', 'type' => 'cta', 'props' => ['button_label' => 'Một', 'button_url_do' => ['k' => 'tel', 'phone' => '0915668383']]],
+            ['id' => 'khoi-hai', 'type' => 'cta', 'props' => ['button_label' => 'Hai', 'button_url_do' => ['k' => 'mail', 'email' => 'a@example.com']]],
+            ['id' => 'khoi-ba', 'type' => 'quick_links', 'props' => ['items' => [$tile('A'), $tile('B'), $tile('C')]]],
+        ];
+        $open = static fn (string $path) => actionBuilder()->set('blocks', $blocks)->call('editButton', $path)->call('touchButton', $path)->assertSet('buttonEditing', $path);
+        $cta = '0.props.button_url';
+        $item = '2.props.items.1.url';
+
+        foreach ([[$cta, 'moveDown', [0]], [$cta, 'moveUp', [1]], [$cta, 'sortBlocks', [1, 0]], [$cta, 'removeBlock', [0]],
+            [$item, 'moveItemUp', [2, 'items', 1]], [$item, 'moveItemDown', [2, 'items', 0]], [$item, 'removeItem', [2, 'items', 0]], [$item, 'moveUp', [2]]] as [$path, $move, $with]) {
+            $c = $open($path)->call($move, ...$with)->assertSet('buttonEditing', null)->assertSet('buttonTouched', []);
+            expect($c->html())->not->toContain('class="btn-act__cur"', "{$move} on {$path}");
+        }
+        // what leaves the button where it was leaves it open
+        foreach ([[$cta, 'setButtonField', [$cta, 'phone', '0911222333']], [$cta, 'moveDown', [1]], [$item, 'addItem', [2, 'items']]] as [$path, $call, $with]) {
+            $open($path)->call($call, ...$with)->assertSet('buttonEditing', $path);
+        }
+        $open($item)->set('blocks.2.props.items.1.label', 'Bê')->assertSet('buttonEditing', $item);
+    });
+});

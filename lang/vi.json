@@ -9654,6 +9654,8 @@
     "entries.btn_when_item": "Khi bấm vào mục này",
     "entries.btn_when_item_named": "Khi bấm vào “:label”",
     "entries.btn_none": "Chưa gắn liên kết",
+    "entries.btn_closed": "Liên kết chưa mở được",
+    "entries.btn_page_closed": "Trang này chưa mở cho khách xem (chưa đăng hoặc đang ẩn), nên khách chưa bấm vào đây được.",
     "entries.btn_none_button": "Nút này chưa hiện trên website. Gắn liên kết rồi khách mới thấy và bấm được.",
     "entries.btn_none_item": "Không bắt buộc. Gắn liên kết thì khách bấm vào được.",
     "entries.btn_link": "Gắn liên kết",
