@@ -1,0 +1,607 @@
+<?php
+
+use App\Modules\Admin\Livewire\Platform\Sites\Detail;
+use App\Modules\Admin\Livewire\Platform\Sites\Index;
+use App\Modules\Admin\Livewire\Platform\Sites\ReopenDialog;
+use App\Modules\Admin\Livewire\Platform\Sites\StatusDialog;
+use App\Modules\Audit\Facades\Audit;
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\PauseIdleTrialSites;
+use App\Modules\Billing\Actions\ResumeIdleSite;
+use App\Modules\Billing\Actions\SuspendSite;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Events\PublicSiteChanged;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Str;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
+use Livewire\Livewire;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+/*
+ * Platform staff suspend an open website and open a suspended one again, one or several at a time, with a
+ * reason kept on record. Only these two statuses change hands here: a free trial paused by itself opens by the
+ * trial's own rules, and nothing else of the website (its plan, its data) is touched.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement('truncate audit_logs, trial_claims, trial_claim_keys restart identity cascade');
+    seedTenancy(); // customer T1 (id 1) with websites A (a.test) and B (b.test)
+    deleteAllPlans();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+    app()->setLocale('vi');
+    $this->app->instance('request', Request::create(suspHost().'/sites'));
+    config(['trial.idle_pause_enabled' => true, 'trial.idle_pause_days' => 60, 'billing.trial_claim_keys' => ['current' => ['version' => 0, 'key' => ''], 'previous' => ['version' => 0, 'key' => '']]]);
+
+    $plan = (int) $admin->table('plans')->insertGetId(['key' => 'su-free', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('tenants')->where('id', 1)->update(['ulid' => (string) Str::ulid(), 'plan_id' => $plan]);
+    $other = (int) $admin->table('tenants')->insertGetId(['ulid' => (string) Str::ulid(), 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('sites')->where('id', 1)->update(['ulid' => (string) Str::ulid(), 'name' => 'Tiệm bánh An', 'last_admin_seen_at' => now()->subDays(3)]);
+    $admin->table('sites')->where('id', 2)->update(['ulid' => (string) Str::ulid(), 'name' => 'Nha khoa Bình', 'tenant_id' => $other, 'last_admin_seen_at' => now()->subDays(3)]);
+});
+
+function suspHost(): string
+{
+    return 'http://'.config('tenancy.platform_host');
+}
+
+function suspStaff(string $role = 'super_admin'): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user->fresh();
+}
+
+function suspMember(): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'su-admin', ['entries.view', 'settings.manage']));
+    app(TeamContext::class)->forget();
+
+    return $user;
+}
+
+function suspSite(string $column, int $id = 1): mixed
+{
+    return DB::connection('pgsql_admin')->table('sites')->where('id', $id)->value($column);
+}
+
+/** @param array<string, mixed> $values */
+function suspSet(array $values, int $id = 1): void
+{
+    DB::connection('pgsql_admin')->table('sites')->where('id', $id)->update($values);
+}
+
+/** Another website, of a customer of its own. */
+function suspMore(string $name, string $status = 'active'): int
+{
+    $admin = DB::connection('pgsql_admin');
+    $tenant = (int) $admin->table('tenants')->insertGetId(['ulid' => (string) Str::ulid(), 'name' => 'Khách '.$name, 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+
+    return (int) $admin->table('sites')->insertGetId(['ulid' => (string) Str::ulid(), 'tenant_id' => $tenant, 'name' => $name, 'status' => $status, 'created_at' => now(), 'updated_at' => now()]);
+}
+
+/** @return list<AuditLog> what was put on record about websites suspended and opened again */
+function suspRecords(): array
+{
+    return AuditLog::query()->whereIn('action', [SuspendSite::SUSPENDED, SuspendSite::OPENED])->orderBy('id')->get()->all();
+}
+
+/** @param list<int> $ids */
+function suspDialog(User $staff, string $mode, array $ids): mixed
+{
+    return Livewire::actingAs($staff)->test(StatusDialog::class)->call('open', $mode, array_map(fn (int $id): string => suspSite('ulid', $id), $ids));
+}
+
+/** The audit store refuses rows (the service is final: swap the facade's object), all or only those about website $only. */
+function suspAuditDown(?int $only = null): void
+{
+    Audit::swap(new class($only, Audit::getFacadeRoot())
+    {
+        public function __construct(private ?int $only, private object $real) {}
+
+        /** @param array<string, mixed> $context */
+        public function recordOrFail(string $action, array $context = []): string
+        {
+            if ($this->only === null || $context['site_id'] === $this->only) {
+                throw new RuntimeException('audit down');
+            }
+
+            return $this->real->recordOrFail($action, $context);
+        }
+
+        /** @param array<int, mixed> $args */
+        public function __call(string $method, array $args): mixed
+        {
+            return $this->real->{$method}(...$args);
+        }
+    });
+}
+
+// ── who may ───────────────────────────────────────────────────────────────────────────────────
+
+it('answers nobody without the right to change websites', function (string $who): void {
+    $dialog = suspDialog(suspStaff(), 'suspend', [1])->assertSet('isOpen', true)->set('reason', 'Quá hạn');
+    $user = $who === 'member of a website' ? suspMember() : suspStaff($who);
+
+    Livewire::actingAs($user)->test(StatusDialog::class)->assertForbidden();
+    // the same dialog, taken over by someone who may not
+    $this->actingAs($user);
+    app(PlatformAccess::class)->forgetMemo();
+    $dialog->call('submit')->assertForbidden();
+
+    expect(suspSite('status'))->toBe('active')->and(suspRecords())->toBe([]);
+})->with(['support', 'billing', 'member of a website']);
+
+it('checks the right inside each method, and answers no support session', function (string $method, array $args): void {
+    $this->actingAs(suspStaff('support'));
+    expect(fn () => app(StatusDialog::class)->{$method}(...$args))->toThrow(HttpException::class);
+
+    $staff = suspStaff();
+    $this->actingAs($staff);
+    $request = Request::create(suspHost().'/sites');
+    $request->setLaravelSession(app('session.store'));
+    $this->app->instance('request', $request);
+    $dialog = app(StatusDialog::class);
+    $dialog->boot();                                                             // answered without a support session
+    $request->session()->put('support_session', ['member_id' => $staff->getKey(), 'staff_id' => 99, 'site_id' => 1, 'expires_at' => now()->addHour()->getTimestamp()]);
+    expect(fn () => $dialog->{$method}(...$args))->toThrow(HttpException::class);
+})->with(['boot' => ['boot', []], 'open' => ['open', ['suspend', ['x']]], 'submit' => ['submit', []], 'undo' => ['undo', []], 'dismissToast' => ['dismissToast', [1]]]);
+
+it('is not there on a website\'s own address', function (): void {
+    $staff = suspStaff();
+    $dialog = suspDialog($staff, 'suspend', [1])->set('reason', 'Quá hạn');
+    $this->app->instance('request', Request::create('http://b.test/admin'));
+
+    $dialog->call('submit')->assertNotFound();
+    Livewire::actingAs($staff)->test(StatusDialog::class)->assertNotFound();
+    expect(suspSite('status'))->toBe('active');
+});
+
+it('takes no website, name or record from the browser', function (string $property, mixed $value): void {
+    $dialog = suspDialog(suspStaff(), 'suspend', [1]);
+
+    expect(fn () => $dialog->set($property, $value))->toThrow(CannotUpdateLockedPropertyException::class);
+})->with([['mode', 'resume'], ['sites', []], ['name', 'x'], ['failure', ''], ['done', []], ['changed', 1], ['kept', 1], ['trials', 1],
+    ['undoable', [['ulid' => 'x', 'record' => 'x']]], ['undoMode', 'resume'], ['undoName', 'x'], ['toast', 'x'], ['toastTone', 'error'], ['toastSeq', 9]]);
+
+// ── one website ───────────────────────────────────────────────────────────────────────────────
+
+it('suspends an open website with the reason and who gave it on record, and touches nothing else of it', function (): void {
+    $staff = suspStaff();
+    $was = (array) DB::connection('pgsql_admin')->table('sites')->where('id', 1)->first();
+    $told = [];
+    Event::listen(PublicSiteChanged::class, function (PublicSiteChanged $event) use (&$told): void {
+        $told[] = [$event->siteId, DB::transactionLevel()];
+    });
+
+    $dialog = suspDialog($staff, 'suspend', [1])
+        ->assertSet('isOpen', true)
+        ->assertSee('Tạm ngưng website “Tiệm bánh An”?')
+        ->assertSee('Khách không vào được website, dữ liệu giữ nguyên. Mở lại bất cứ lúc nào.')
+        ->assertSeeHtml('placeholder="Quá hạn thanh toán 45 ngày"')
+        ->set('reason', '  Quá hạn thanh toán 45 ngày  ')
+        ->call('submit')
+        ->assertSet('toast', 'Đã tạm ngưng “Tiệm bánh An”.')->assertSee('Hoàn tác')
+        ->assertDispatched(ReopenDialog::CHANGED)
+        ->assertSet('isOpen', false)->assertSet('reason', '')->assertSet('tried', false)->assertSet('sites', []);
+    $dialog->call('submit');                                                     // a second click finds nothing to do
+
+    $rows = suspRecords();
+    expect((array) DB::connection('pgsql_admin')->table('sites')->where('id', 1)->first())->toBe([...$was, 'status' => 'suspended'])
+        ->and($rows)->toHaveCount(1)
+        ->and($rows[0]->action)->toBe('billing.site.suspended')
+        ->and($rows[0]->actor_id)->toBe($staff->id)
+        ->and($rows[0]->actor_label)->toBe($staff->email)
+        ->and($rows[0]->site_id)->toBe(1)
+        ->and($rows[0]->meta)->toEqual(['from' => 'active', 'to' => 'suspended', 'reason' => 'Quá hạn thanh toán 45 ngày', 'by_platform' => true])
+        ->and($told)->toBe([[1, 0]]);                                            // once, after the commit
+});
+
+it('opens a suspended website again with its reason on record', function (): void {
+    suspSet(['status' => 'suspended']);
+    $staff = suspStaff();
+
+    suspDialog($staff, 'resume', [1])
+        ->assertSee('Mở lại website “Tiệm bánh An”?')
+        ->assertSee('Khách vào lại được ngay, mọi nội dung như trước khi tạm ngưng.')
+        ->assertDontSee('một website dùng thử khác')
+        ->set('reason', 'Khách đã thanh toán đủ')->call('submit')
+        ->assertSet('toast', 'Đã mở lại “Tiệm bánh An”.')->assertDispatched(ReopenDialog::CHANGED);
+
+    $rows = suspRecords();
+    expect(suspSite('status'))->toBe('active')->and($rows)->toHaveCount(1)
+        ->and($rows[0]->action)->toBe('billing.site.unsuspended')->and($rows[0]->actor_id)->toBe($staff->id)
+        ->and($rows[0]->meta)->toEqual(['from' => 'suspended', 'to' => 'active', 'reason' => 'Khách đã thanh toán đủ', 'by_platform' => true]);
+});
+
+it('really closes the website and its admin, and really brings them back', function (): void {
+    $member = suspMember();
+    $staff = suspStaff();
+    $public = $this->get('http://a.test/')->getStatusCode();
+    expect($public)->toBeLessThan(500);
+    $this->actingAs($member)->get('http://a.test/admin')->assertOk();
+
+    app(SuspendSite::class)->suspend(1, $staff, 'Quá hạn');
+    $this->get('http://a.test/')->assertStatus(503)->assertSee(__('storefront.site_state.suspended_title'));
+    $this->actingAs($member)->get('http://a.test/admin')->assertForbidden();
+
+    app(SuspendSite::class)->open(1, $staff, 'Đã trả');
+    $this->get('http://a.test/')->assertStatus($public);
+    $this->actingAs($member)->get('http://a.test/admin')->assertOk();
+});
+
+it('does not let the nightly pass pause a free trial only because it stood suspended', function (): void {
+    suspSet(['last_admin_seen_at' => now()->subDays(50)]);
+    $staff = suspStaff();
+    app(SuspendSite::class)->suspend(1, $staff, 'Kiểm tra nội dung');
+    suspSet(['last_admin_seen_at' => now()->subDays(70)]);                       // twenty days on: nobody could open its admin meanwhile
+    expect(app(PauseIdleTrialSites::class)->handle())->toBe(0)->and(suspSite('status'))->toBe('suspended');
+
+    app(SuspendSite::class)->open(1, $staff, 'Xong');
+    expect(app(PauseIdleTrialSites::class)->handle())->toBe(0)->and(suspSite('status'))->toBe('active');
+
+    // its quiet days count from the opening, which its page does not take for a visit
+    $this->travel(61)->days();
+    suspSet(['last_admin_seen_at' => now()], 2);
+    expect(app(PauseIdleTrialSites::class)->handle())->toBe(1);
+    suspSet(['last_admin_seen_at' => now()->subDays(200)], 2);
+    Livewire::actingAs($staff)->test(Detail::class, ['ulid' => suspSite('ulid')])
+        ->assertSee('vì 60 ngày không ai mở trang quản trị')->assertDontSee('lần cuối');
+});
+
+it('changes only an open website to suspended and only a suspended one to open', function (string $mode, array $change, string $said): void {
+    suspSet(['status' => $mode === 'suspend' ? 'active' : 'suspended']);
+    $staff = suspStaff();
+    $open = suspDialog($staff, $mode, [1])->set('reason', 'Lý do rõ ràng');
+    suspSet($change);
+    $was = (array) DB::connection('pgsql_admin')->table('sites')->where('id', 1)->first();
+
+    // changed while the dialog was open, then opened on a list read before the change
+    $open->call('submit')->assertSet('isOpen', false)->assertSet('toast', __($said, ['name' => 'Tiệm bánh An']))->assertSet('undoable', [])->assertDispatched(ReopenDialog::CHANGED);
+    suspDialog($staff, $mode, [1])->assertSet('isOpen', false)->assertSet('toast', __($said, ['name' => 'Tiệm bánh An']))->assertDispatched(ReopenDialog::CHANGED);
+
+    expect((array) DB::connection('pgsql_admin')->table('sites')->where('id', 1)->first())->toBe($was)->and(suspRecords())->toBe([])
+        ->and(app(SuspendSite::class)->{$mode === 'suspend' ? 'suspend' : 'open'}(1, $staff, 'Lý do'))->toBeNull();
+})->with([
+    'suspended by a colleague' => ['suspend', ['status' => 'suspended'], 'admin.psites.st_suspend_already'],
+    'paused meanwhile' => ['suspend', ['status' => 'paused'], 'admin.psites.st_suspend_not_active'],
+    'archived' => ['suspend', ['status' => 'archived'], 'admin.psites.st_suspend_not_active'],
+    'being set up' => ['suspend', ['status' => 'provisioning'], 'admin.psites.st_suspend_not_active'],
+    'removed' => ['suspend', ['deleted_at' => '2026-12-24 00:00:00+00'], 'admin.psites.notfound_title'],
+    'opened by a colleague' => ['resume', ['status' => 'active'], 'admin.psites.reopen_already'],
+    'archived while suspended' => ['resume', ['status' => 'archived'], 'admin.psites.st_resume_not_suspended'],
+    'removed while suspended' => ['resume', ['deleted_at' => '2026-12-24 00:00:00+00'], 'admin.psites.notfound_title'],
+]);
+
+it('asks for a reason in words, and changes nothing without one', function (string $reason): void {
+    suspDialog(suspStaff(), 'suspend', [1])->set('reason', $reason)->call('submit')
+        ->assertSet('isOpen', true)->assertSet('tried', true)
+        ->assertSee('Cần ghi lý do, ví dụ "Quá hạn thanh toán 45 ngày". Lý do lưu vào nhật ký nền tảng.');
+
+    expect(suspSite('status'))->toBe('active')->and(suspRecords())->toBe([]);
+    $staff = suspStaff();
+    foreach (['suspend', 'open'] as $method) {
+        expect(fn () => app(SuspendSite::class)->{$method}(1, $staff, $reason))->toThrow(InvalidArgumentException::class);
+    }
+})->with(['nothing' => '', 'only spaces' => "  \n ", 'signs' => '...', 'blank letters' => "\u{3164}\u{115F}"]);
+
+it('keeps at most five hundred characters of the reason', function (): void {
+    suspDialog(suspStaff(), 'suspend', [1])->set('reason', str_repeat('đ', 600))->call('submit');
+
+    expect(suspRecords()[0]->meta['reason'])->toBe(str_repeat('đ', ResumeIdleSite::REASON_MAX));
+    expect(fn () => app(SuspendSite::class)->open(1, suspStaff(), str_repeat('a', 501)))->toThrow(InvalidArgumentException::class);
+});
+
+it('says it failed, keeps the website and the reason, and does it on another try', function (string $mode, string $from, string $to, string $said): void {
+    suspSet(['status' => $from]);
+    $real = Audit::getFacadeRoot();
+    suspAuditDown();
+
+    $dialog = suspDialog(suspStaff(), $mode, [1])->set('reason', 'Lý do rõ ràng')->call('submit')
+        ->assertSet('isOpen', true)->assertSet('reason', 'Lý do rõ ràng')->assertSee($said)->assertSee(__('admin.list.retry'))
+        ->assertSet('toast', '')->assertNotDispatched(ReopenDialog::CHANGED);
+    expect(suspSite('status'))->toBe($from)->and(DB::transactionLevel())->toBe(0);
+
+    Audit::swap($real);
+    $dialog->call('submit')->assertSet('isOpen', false)->assertDispatched(ReopenDialog::CHANGED);
+    expect(suspSite('status'))->toBe($to)->and(suspRecords())->toHaveCount(1);
+})->with([
+    'suspending' => ['suspend', 'active', 'suspended', 'Chưa tạm ngưng được. Website vẫn đang hoạt động, lý do bạn ghi còn nguyên. Bấm «Thử lại».'],
+    'opening' => ['resume', 'suspended', 'active', 'Chưa mở lại được. Website vẫn đang tạm ngưng, lý do bạn ghi còn nguyên. Bấm «Thử lại».'],
+]);
+
+it('says it is done when only what follows the change failed', function (): void {
+    Event::listen(PublicSiteChanged::class, fn () => throw new RuntimeException('queue down'));
+
+    suspDialog(suspStaff(), 'suspend', [1])->set('reason', 'Quá hạn')->call('submit')
+        ->assertSet('isOpen', false)->assertSet('toast', 'Đã tạm ngưng “Tiệm bánh An”.')->assertCount('undoable', 1);
+
+    expect(suspSite('status'))->toBe('suspended')->and(suspRecords())->toHaveCount(1);
+});
+
+// ── several websites ──────────────────────────────────────────────────────────────────────────
+
+it('suspends several websites, each in a transaction of its own and in the order of their age', function (): void {
+    $third = suspMore('Quán Ba');
+    $open = [];
+    Event::listen(PublicSiteChanged::class, function (PublicSiteChanged $event) use (&$open): void {
+        $open[] = [$event->siteId, DB::transactionLevel(), suspSite('status', $event->siteId)];
+    });
+
+    suspDialog(suspStaff(), 'suspend', [$third, 1, 2])
+        ->assertSee('Tạm ngưng 3 website?')->assertSee('Khách không vào được website nào trong số này, dữ liệu giữ nguyên. Mở lại bất cứ lúc nào.')
+        ->assertSee('Tiệm bánh An · Nha khoa Bình · Quán Ba')->assertSee('Tạm ngưng 3 website')
+        ->set('reason', 'Quá hạn')->call('submit')
+        ->assertSet('toast', 'Đã tạm ngưng 3 website.');
+
+    // each is committed (read on another connection) before the next one begins
+    expect($open)->toBe([[1, 0, 'suspended'], [2, 0, 'suspended'], [$third, 0, 'suspended']])
+        ->and(array_map(fn (AuditLog $row): int => $row->site_id, suspRecords()))->toBe([1, 2, $third]);
+});
+
+it('counts the websites that changed meanwhile instead of touching them', function (): void {
+    $third = suspMore('Quán Ba');
+    $fourth = suspMore('Bốn mùa', 'paused');
+    $dialog = suspDialog(suspStaff(), 'suspend', [1, 2, $third, $fourth])->assertSee('Tạm ngưng 3 website?')->assertDontSee('Bốn mùa')->set('reason', 'Quá hạn');
+    suspSet(['status' => 'archived'], 2);
+
+    $dialog->call('submit')->assertSet('toast', 'Đã tạm ngưng 2 website. Giữ nguyên 2 website vì trạng thái đã khác trước.');
+    expect(suspSite('status', 2))->toBe('archived')->and(suspSite('status', $fourth))->toBe('paused')->and(suspRecords())->toHaveCount(2);
+});
+
+it('opens a mixed selection each by its own rule', function (): void {
+    suspSet(['status' => 'paused', 'last_admin_seen_at' => now()->subDays(80)]);
+    suspSet(['status' => 'suspended'], 2);
+    // a paused trial whose customer has another one open: the trial does not allow it
+    $held = suspMore('Thử hai', 'paused');
+    suspSet(['tenant_id' => 1], $held);
+
+    suspDialog(suspStaff(), 'resume', [1, 2, $held])
+        ->assertSee('Mở lại 3 website?')
+        ->assertSee('Website tạm dừng mà khách đang mở một website dùng thử khác thì giữ nguyên, không mở lại.')
+        ->set('reason', 'Khách đã thanh toán đủ')->call('submit')
+        ->assertSet('toast', 'Đã mở lại 2 website. Còn 1 website vẫn tạm dừng vì luật dùng thử chưa cho mở. Bấm «Mở lại» ở từng website để xem lý do.')
+        // opening a trial may use it up, which no undo gives back: none is offered
+        ->assertSet('undoable', [])->assertDontSee('Hoàn tác');
+
+    expect(suspSite('status'))->toBe('active')->and(suspSite('status', 2))->toBe('active')->and(suspSite('status', $held))->toBe('paused')
+        ->and(AuditLog::query()->where('action', ResumeIdleSite::AUDIT)->pluck('site_id')->all())->toBe([1])
+        ->and(array_map(fn (AuditLog $row): int => $row->site_id, suspRecords()))->toBe([2]);
+});
+
+it('hands a single paused trial to its own dialog, which judges the trial first', function (): void {
+    suspSet(['status' => 'paused']);
+
+    suspDialog(suspStaff(), 'resume', [1])->assertSet('isOpen', false)->assertSet('toast', '')->assertDispatched('open-site-reopen', ulid: suspSite('ulid'));
+    expect(suspSite('status'))->toBe('paused');
+});
+
+it('names the websites that failed, and the next try takes only those', function (): void {
+    $real = Audit::getFacadeRoot();
+    $third = suspMore('Quán Ba');
+    suspAuditDown(only: 2);
+
+    $dialog = suspDialog(suspStaff(), 'suspend', [1, 2, $third])->set('reason', 'Quá hạn')->call('submit')
+        ->assertSet('isOpen', true)->assertSet('reason', 'Quá hạn')->assertSet('toast', '')
+        ->assertSee('Đã tạm ngưng 2 website.')->assertSee('Chưa tạm ngưng được. Website vẫn đang hoạt động')
+        ->assertSee('Tạm ngưng website “Nha khoa Bình”?')
+        ->assertDispatched(ReopenDialog::CHANGED);
+    expect(suspSite('status'))->toBe('suspended')->and(suspSite('status', 2))->toBe('active')->and(suspSite('status', $third))->toBe('suspended');
+
+    Audit::swap($real);
+    $dialog->call('submit')->assertSet('isOpen', false)->assertSet('toast', 'Đã tạm ngưng 3 website.')->assertCount('undoable', 3);
+    expect(suspRecords())->toHaveCount(3);
+});
+
+it('takes websites by ulid only, and at most a page of them', function (): void {
+    $staff = suspStaff();
+    Livewire::actingAs($staff)->test(StatusDialog::class)->call('open', 'suspend', ['1', 1, null, (string) Str::ulid()])
+        ->assertSet('isOpen', false)->assertSet('toast', __('admin.psites.notfound_title'));
+    Livewire::actingAs($staff)->test(StatusDialog::class)->call('open', 'archive', [suspSite('ulid')])->assertSet('isOpen', false)->assertSet('sites', []);
+
+    $rows = [];
+    for ($i = 0; $i < 52; $i++) {
+        $rows[] = ['ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'name' => 'Web '.$i, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()];
+    }
+    DB::connection('pgsql_admin')->table('sites')->insert($rows);
+    Livewire::actingAs($staff)->test(StatusDialog::class)->call('open', 'suspend', array_column($rows, 'ulid'))->assertCount('sites', StatusDialog::MAX);
+    expect(StatusDialog::MAX)->toBe(50);
+});
+
+// ── «Hoàn tác» ────────────────────────────────────────────────────────────────────────────────
+
+it('undoes exactly the websites it changed, on record too', function (): void {
+    $staff = suspStaff();
+    $seen = suspSite('last_admin_seen_at');
+
+    suspDialog($staff, 'suspend', [1, 2])->set('reason', 'Nhầm website')->call('submit')
+        ->call('undo')->assertSet('toast', 'Đã hoàn tác: 2 website hoạt động lại.')->assertSet('undoable', [])->assertDispatched(ReopenDialog::CHANGED)
+        ->call('undo');                                                          // a second press finds nothing to undo
+
+    $rows = suspRecords();
+    expect(suspSite('status'))->toBe('active')->and(suspSite('status', 2))->toBe('active')
+        ->and(suspSite('last_admin_seen_at'))->toBe($seen)                         // as if it had not been suspended
+        ->and($rows)->toHaveCount(4)
+        ->and($rows[2]->action)->toBe(SuspendSite::OPENED)->and($rows[2]->actor_id)->toBe($staff->id)
+        ->and($rows[2]->meta)->toEqual(['from' => 'suspended', 'to' => 'active', 'undo' => true, 'by_platform' => true]);
+});
+
+it('suspends again with the reason it had when an opening is undone', function (): void {
+    $staff = suspStaff();
+    app(SuspendSite::class)->suspend(1, $staff, 'Quá hạn thanh toán 45 ngày');
+
+    suspDialog($staff, 'resume', [1])->set('reason', 'Nhầm')->call('submit')
+        ->call('undo')->assertSet('toast', 'Đã hoàn tác: “Tiệm bánh An” lại tạm ngưng như trước.');
+
+    expect(suspSite('status'))->toBe('suspended')->and(app(SuspendSite::class)->reasonOf(1))->toBe('Quá hạn thanh toán 45 ngày');
+});
+
+it('undoes nothing that somebody changed since', function (): void {
+    $staff = suspStaff();
+    $dialog = suspDialog($staff, 'suspend', [1, 2])->set('reason', 'Quá hạn')->call('submit');
+    // a colleague opened website A and suspended it again for a reason of their own: the same status, another change
+    app(SuspendSite::class)->open(1, $staff, 'Đã trả');
+    app(SuspendSite::class)->suspend(1, $staff, 'Nội dung vi phạm');
+
+    $dialog->call('undo')->assertSet('toast', 'Đã hoàn tác: 1 website hoạt động lại. Giữ nguyên 1 website vì trạng thái đã khác trước.');
+    expect(suspSite('status'))->toBe('suspended')->and(app(SuspendSite::class)->reasonOf(1))->toBe('Nội dung vi phạm')->and(suspSite('status', 2))->toBe('active');
+
+    // and alone it says so as a fault
+    $dialog = suspDialog($staff, 'suspend', [2])->set('reason', 'Quá hạn')->call('submit');
+    suspSet(['status' => 'archived'], 2);
+    $dialog->call('undo')->assertSet('toastTone', 'error')->assertSet('toast', 'Chưa hoàn tác được gì. Giữ nguyên 1 website vì trạng thái đã khác trước.');
+    expect(suspSite('status', 2))->toBe('archived');
+});
+
+it('says when an undo failed, and offers none once the message is closed', function (): void {
+    $real = Audit::getFacadeRoot();
+    $dialog = suspDialog(suspStaff(), 'suspend', [1])->set('reason', 'Quá hạn')->call('submit');
+    suspAuditDown();
+    $dialog->call('undo')->assertSet('toastTone', 'error')->assertSet('toast', 'Chưa hoàn tác được gì. 1 website gặp lỗi và vẫn như cũ.');
+    expect(suspSite('status'))->toBe('suspended');
+    Audit::swap($real);
+
+    $dialog = suspDialog(suspStaff(), 'suspend', [2])->set('reason', 'Quá hạn')->call('submit');
+    $dialog->call('dismissToast', $dialog->get('toastSeq') - 1)->assertCount('undoable', 1);   // an older message's timer
+    $dialog->call('dismissToast', $dialog->get('toastSeq'))->assertSet('toast', '')->assertSet('undoable', [])->call('undo');
+    expect(suspSite('status', 2))->toBe('suspended');
+});
+
+// ── the list and the website's page ───────────────────────────────────────────────────────────
+
+it('ticks websites of the page, and counts on each button those it can take', function (): void {
+    suspSet(['status' => 'suspended'], 2);
+    $paused = suspMore('Ngủ quên', 'paused');
+    $building = suspMore('Đang dựng', 'provisioning');
+    $all = array_map(fn (int $id): string => suspSite('ulid', $id), [$building, $paused, 2, 1]);
+
+    $list = Livewire::actingAs(suspStaff())->test(Index::class)
+        ->assertDontSee('Đã chọn')->assertSee('Chọn tất cả')->assertSeeHtml('aria-label="Chọn Tiệm bánh An"')->assertSeeHtml('aria-label="Chọn mọi website trên trang này"')
+        ->call('togglePick', $all)
+        ->assertSee('Đã chọn 4')->assertSee('Tạm ngưng (1)…')->assertSee('Mở lại (2)…')
+        ->assertSee('Bỏ qua 3 website khi tạm ngưng: chỉ tạm ngưng được website đang hoạt động.')
+        ->assertSet('picked', $all);
+    // all ticked: the same box clears them; one row's box takes one away
+    $list->call('togglePick', [suspSite('ulid')])->assertSee('Đã chọn 3')->assertSee('Tạm ngưng (0)…')
+        ->call('togglePick', $all)->assertSee('Đã chọn 4')->call('togglePick', $all)->assertDontSee('Đã chọn')
+        ->call('togglePick', [suspSite('ulid')])->assertSee('Đã chọn 1')->assertDontSee('Bỏ qua')
+        ->call('clearPicked')->assertSet('picked', []);
+});
+
+it('lets the ticks go whenever other rows come to be shown', function (string $method, array $args): void {
+    $list = Livewire::actingAs(suspStaff())->test(Index::class)->call('togglePick', [suspSite('ulid')])->assertSee('Đã chọn 1');
+
+    $list->{$method}(...$args)->assertSet('picked', [])->assertDontSee('Đã chọn');
+})->with([
+    'group' => ['set', ['tab', 'active']], 'search' => ['set', ['search', 'Tiệm']], 'type' => ['set', ['types', ['x']]], 'plan' => ['set', ['plans', ['x']]],
+    'domain' => ['set', ['domains', ['sub']]], 'page size' => ['set', ['per', 10]], 'order' => ['call', ['setSort', 'az']],
+    'next page' => ['call', ['older', '01ARZ3NDEKTSV4RRFFQ69G5FAV']], 'previous page' => ['call', ['newer', '01ARZ3NDEKTSV4RRFFQ69G5FAV']],
+    'filters off' => ['call', ['clearFilters']], 'search off' => ['call', ['clearSearch']], 'types off' => ['call', ['clearTypes']],
+    'plans off' => ['call', ['clearPlans']], 'domains off' => ['call', ['clearDomains']], 'one type off' => ['call', ['removeType', 'x']],
+    'one plan off' => ['call', ['removePlan', 'x']], 'one domain off' => ['call', ['removeDomain', 'sub']],
+    'a website changed' => ['dispatch', [ReopenDialog::CHANGED]],
+]);
+
+it('keeps the ticks when only the columns change, and takes none it does not show', function (): void {
+    $list = Livewire::actingAs(suspStaff())->test(Index::class)->call('togglePick', [suspSite('ulid')])->set('cols', ['kh'])->assertSee('Đã chọn 1');
+    expect(fn () => $list->set('picked', [suspSite('ulid', 2)]))->toThrow(CannotUpdateLockedPropertyException::class);
+
+    // a ulid that is no row of the page is never counted nor sent on
+    $stray = (string) Str::ulid();
+    $list->call('togglePick', [$stray, '1', 7])->assertSee('Đã chọn 1')->assertDontSeeHtml($stray);
+});
+
+it('offers in each website\'s menu what its status allows', function (): void {
+    suspSet(['status' => 'suspended'], 2);
+    suspMore('Đang dựng', 'provisioning');
+    $staff = suspStaff();
+    $a = "mode: 'suspend', ulids: ['".suspSite('ulid')."']";
+    $b = "mode: 'resume', ulids: ['".suspSite('ulid', 2)."']";
+
+    Livewire::actingAs($staff)->test(Index::class)
+        ->assertSee('Tạm ngưng website…')->assertSee($a, false)->assertSee($b, false)
+        ->assertSee('Website đang khởi tạo — đợi khởi tạo xong rồi mới tạm ngưng được.');
+    Livewire::actingAs($staff)->test(Detail::class, ['ulid' => suspSite('ulid')])->assertSee('Tạm ngưng website…')->assertSee($a, false)->assertDontSee("mode: 'resume'", false)->assertDontSee("\$dispatch('open-site-reopen'", false);
+    suspSet(['status' => 'archived']);
+    Livewire::actingAs($staff)->test(Detail::class, ['ulid' => suspSite('ulid')])->assertDontSee('Tạm ngưng website…')->assertDontSee("\$dispatch('open-site-", false);
+});
+
+it('says on the website\'s page why it is suspended, with «Mở lại»', function (): void {
+    $staff = suspStaff();
+    suspSet(['status' => 'suspended']);
+    $page = fn () => Livewire::actingAs($staff)->test(Detail::class, ['ulid' => suspSite('ulid')]);
+    // nothing on record says why
+    $page()->assertSee('Website đang tạm ngưng. Khách không vào được, dữ liệu giữ nguyên.')->assertSeeHtml("\$dispatch('open-site-status'");
+
+    suspSet(['status' => 'active']);
+    app(SuspendSite::class)->suspend(1, $staff, 'Quá hạn <b>45</b> ngày.');
+    $page()->assertSee('Website đang tạm ngưng: Quá hạn <b>45</b> ngày. Khách không vào được, dữ liệu giữ nguyên.');
+
+    // a reason of before says nothing about a suspension that has none on record
+    app(SuspendSite::class)->open(1, $staff, 'Đã trả');
+    $page()->assertDontSee('Website đang tạm ngưng');
+    suspSet(['status' => 'suspended']);
+    expect(app(SuspendSite::class)->reasonOf(1))->toBeNull();
+});
+
+it('locks every entry with its reason for staff who may only look, and draws no dialog for them', function (): void {
+    suspSet(['status' => 'suspended'], 2);
+    $staff = suspStaff('support');
+    $lock = 'việc này do Quản trị nền tảng làm.';
+
+    $list = Livewire::actingAs($staff)->test(Index::class)->call('togglePick', [suspSite('ulid'), suspSite('ulid', 2)])
+        ->assertSee('Tạm ngưng website…')->assertSee('Mở lại')->assertSee($lock)->assertSee('Tạm ngưng (1)…')->assertDontSee('Bỏ qua 1');
+    $detail = Livewire::actingAs($staff)->test(Detail::class, ['ulid' => suspSite('ulid', 2)])->assertSee('Mở lại')->assertSee($lock);
+    foreach ([$list, $detail] as $page) {
+        $page->assertDontSeeHtml('open-site-status')->assertDontSeeHtml('platform.sites.status-dialog');
+    }
+});
+
+it('reads the list in as many queries whatever is ticked and however many rows there are', function (): void {
+    $staff = suspStaff();
+    $count = function (array $ulids) use ($staff): int {
+        $list = Livewire::actingAs($staff)->test(Index::class)->call('togglePick', $ulids);
+
+        return countQueries(fn () => $list->call('$refresh'));
+    };
+    $one = $count([suspSite('ulid')]);
+    foreach (range(1, 12) as $i) {
+        suspMore('Web '.$i, $i % 2 === 0 ? 'active' : 'suspended');
+    }
+
+    expect($count(DB::connection('pgsql_admin')->table('sites')->pluck('ulid')->all()))->toBe($one);
+});
+
+it('puts no number of a website in the page', function (): void {
+    $id = suspMore('Số lớn');
+    DB::connection('pgsql_admin')->table('sites')->where('id', $id)->update(['id' => 987654321]);
+    $staff = suspStaff();
+
+    expect(suspDialog($staff, 'suspend', [987654321])->html().Livewire::actingAs($staff)->test(Index::class)->html())->not->toContain('987654321');
+});
+
+it('says it in each language, with every value filled in', function (string $locale): void {
+    app()->setLocale($locale);
+    suspSet(['status' => 'suspended'], 2);
+    $staff = suspStaff();
+    $html = Livewire::actingAs($staff)->test(Index::class)->call('togglePick', [suspSite('ulid'), suspSite('ulid', 2)])->html();
+    $third = suspMore('Ba');
+    $dialog = suspDialog($staff, 'suspend', [1, $third]);
+    $html .= $dialog->html().$dialog->set('reason', 'x')->call('submit')->html().$dialog->call('undo')->html();
+    $html .= suspDialog($staff, 'resume', [2])->html().suspDialog($staff, 'suspend', [1])->html().Livewire::actingAs($staff)->test(Detail::class, ['ulid' => suspSite('ulid', 2)])->html();
+
+    expect(strip_tags($html))->not->toContain('admin.psites.')->not->toContain('admin.undo')->not->toMatch('/:(n|name|why|ph|done)\b/')
+        ->and(__('admin.audit.act.billing.site.suspended'))->not->toStartWith('admin.')
+        ->and(__('admin.audit.act.billing.site.unsuspended'))->not->toStartWith('admin.');
+})->with(['vi', 'en', 'ja', 'zh']);

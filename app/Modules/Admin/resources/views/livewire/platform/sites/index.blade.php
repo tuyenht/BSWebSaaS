@@ -91,6 +91,16 @@
         'ip' => ['text-info-text', 'ri-route'],
     ];
     $lostAfter = \App\Modules\Tenancy\Domains\DomainHealth::LOST_AFTER_DAYS;
+    // the ticked websites of the page, and those of them each button can take
+    $pageUlids = $rows->pluck('ulid')->all();
+    $pickedRows = $rows->whereIn('ulid', $picked);
+    $pickedUlids = $pickedRows->pluck('ulid')->all();
+    $allState = $pickedUlids === [] ? false : (count($pickedUlids) === count($pageUlids) ? true : 'mixed');
+    $selectCall = 'togglePick('.Js::from($pageUlids).')';
+    $canSuspend = $pickedRows->where('status', 'active')->pluck('ulid')->values()->all();
+    $canReopen = $pickedRows->whereIn('status', ['suspended', 'paused'])->pluck('ulid')->values()->all();
+    $skipped = count($pickedUlids) - count($canSuspend);
+    $skipText = $createLock ?? ($skipped === 0 ? null : __('admin.psites.bulk_skip', ['n' => $num($skipped)]));
     // the locked «Tạo website»'s click: its reason in a toast with the lock mark, kept until closed
     $createToast = $createLock === null ? null : Js::from(['text' => $createLock, 'icon' => \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />'), 'stay' => true, 'close' => __('admin.close')]);
 @endphp
@@ -125,6 +135,7 @@
     {{-- The list card: groups (from 900) · search + tools · the active-filter line · the rows · the pager. Below 600
          the card frame moves onto the rows, so the tools stand on the page and the first record comes up sooner. --}}
     <div class="@container/ws min-w-0 min-[600px]:rounded-md min-[600px]:border min-[600px]:border-border min-[600px]:bg-surface min-[600px]:shadow-card">
+      <div class="@container/lt flex min-w-0 flex-col">
         <x-bs-admin::group-row :groups="$groups" :active="$tab" model="tab" :label="__('admin.psites.groups_label')" />
 
         <div class="flex flex-wrap items-center gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4 min-[900px]:pt-3">
@@ -132,6 +143,11 @@
                 <x-bs-admin::search id="sites-search" :label="__('admin.psites.search_label')" :placeholder="__('admin.psites.search_placeholder')"
                     maxlength="{{ SiteDirectory::SEARCH_MAX }}" wire:model.live.debounce.300ms="search" data-guide="search" />
             </div>
+            @if ($pageUlids !== [])
+                <div class="min-w-0 @min-[48rem]/ws:hidden">
+                    <x-bs-admin::list.check :checked="$allState" :label="__('admin.psites.sel_all')" :aria-label="__('admin.psites.sel_all_aria')" visible wire:click="{{ $selectCall }}" />
+                </div>
+            @endif
             <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap" data-guide="filter" :sections="$sections" :label="__('admin.list.filter')"
                 :active="$chosen" :active-narrow="$chosen + ($tab !== 'all' ? 1 : 0)"
                 :results="__('admin.psites.filter_see', ['n' => $num($matched)])" clear="clearFilters" />
@@ -153,9 +169,24 @@
                 :chips="$chips" clear="clearFilters" />
         @endif
 
+        @if ($pickedUlids !== [])
+            <x-bs-admin::list.bulk :label="__('admin.psites.bulk_region')" :status="__('admin.psites.bulk_selected', ['n' => $num(count($pickedUlids))])"
+                clear="clearPicked" :clear-label="__('admin.psites.bulk_clear')" :skip="$skipText">
+                {{-- each button opens the dialog on the ticked websites it can take, and says how many they are --}}
+                <x-bs-admin::button size="sm" variant="outline" color="danger" :aria-disabled="$canSuspend === [] || $createLock !== null ? 'true' : 'false'" :title="$createLock"
+                    :x-on:click="$canSuspend === [] || $createLock !== null ? null : '$dispatch(\'open-site-status\', { mode: \'suspend\', ulids: '.Js::from($canSuspend).' })'">
+                    <x-bs-admin::icon name="ri-pause-circle" class="size-4" /> {{ __('admin.psites.bulk_suspend', ['n' => $num(count($canSuspend))]) }}
+                </x-bs-admin::button>
+                <x-bs-admin::button size="sm" variant="outline" color="secondary" :aria-disabled="$canReopen === [] || $createLock !== null ? 'true' : 'false'" :title="$createLock"
+                    :x-on:click="$canReopen === [] || $createLock !== null ? null : '$dispatch(\'open-site-status\', { mode: \'resume\', ulids: '.Js::from($canReopen).' })'">
+                    <x-bs-admin::icon name="ri-play-circle" class="size-4" /> {{ __('admin.psites.bulk_reopen', ['n' => $num(count($canReopen))]) }}
+                </x-bs-admin::button>
+            </x-bs-admin::list.bulk>
+        @endif
+
         <p wire:loading.delay class="sr-only" role="status" wire:target="{{ $busy }}">{{ __('admin.psites.loading') }}</p>
 
-        <div class="min-w-0 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
+        <div class="min-w-0 @max-[56.25rem]/lt:order-3 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
             @if ($failed)
                 <div role="alert">
                     <x-bs-admin::list.state icon="ri-wifi-off" kind="error" :title="__('admin.psites.error_title')">
@@ -169,6 +200,9 @@
                 <x-bs-admin::list kind="facts" id="sites-list" tabindex="-1" data-cols="sites" :data-sup="$canImpersonate ? '1' : null" :label="__('admin.psites.list_label')" :busy="$busy">
                     @if ($rows->isNotEmpty())
                         <x-bs-admin::list.head>
+                            <x-bs-admin::list.cell head col="chk">
+                                <x-bs-admin::list.check :checked="$allState" :label="__('admin.psites.sel_all_aria')" wire:click="{{ $selectCall }}" />
+                            </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell head col="main">{{ __('admin.psites.col_site') }}</x-bs-admin::list.cell>
                             @if ($show('kh'))<x-bs-admin::list.cell head col="f1">{{ __('admin.psites.col_customer') }}</x-bs-admin::list.cell>@endif
                             @if ($show('type'))<x-bs-admin::list.cell head col="f2">{{ __('admin.psites.col_type') }}</x-bs-admin::list.cell>@endif
@@ -194,7 +228,10 @@
                             $typeName = SiteDirectory::typeName($site->siteType) ?? '—';
                             $date = $created($site->created_at);
                         @endphp
-                        <x-bs-admin::list.row wire:key="ws-{{ $site->ulid }}">
+                        <x-bs-admin::list.row wire:key="ws-{{ $site->ulid }}" :selected="in_array($site->ulid, $pickedUlids, true)">
+                            <x-bs-admin::list.cell col="chk">
+                                <x-bs-admin::list.check :checked="in_array($site->ulid, $pickedUlids, true)" :label="__('admin.psites.sel_one', ['name' => $site->name])" wire:click="togglePick({{ Js::from([$site->ulid]) }})" />
+                            </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="main">
                                 <x-bs-admin::list.name :href="$href" data-guide="row-open">{{ $site->name }}</x-bs-admin::list.name>
                                 <p class="list-sub m-0">
@@ -252,14 +289,9 @@
                                         @if ($canOpenCustomers && $customer !== null)
                                             <x-bs-admin::list.menu-item icon="ri-building-2" :href="route('platform.tenants.show', $customer->ulid)" wire:navigate>{{ __('admin.psites.view_customer') }}</x-bs-admin::list.menu-item>
                                         @endif
-                                        @if ($site->status === 'paused')
+                                        @if ($site->status !== 'archived')
                                             <x-bs-admin::list.menu-sep />
-                                            @if ($createLock !== null)
-                                                <x-bs-admin::list.menu-item icon="ri-play-circle" :why="$createLock">{{ __('admin.psites.reopen') }}</x-bs-admin::list.menu-item>
-                                            @else
-                                                <x-bs-admin::list.menu-item icon="ri-play-circle"
-                                                    x-on:click="$dispatch('open-site-reopen', { ulid: {{ Js::from($site->ulid) }} })">{{ __('admin.psites.reopen') }}</x-bs-admin::list.menu-item>
-                                            @endif
+                                            @include('admin::livewire.platform.sites.partials.status-items', ['lock' => $createLock])
                                         @endif
                                     </x-slot:menu>
                                 </x-bs-admin::list.actions>
@@ -299,11 +331,13 @@
                 @endif
             @endif
         </div>
+      </div>
     </div>
     @if ($canImpersonate)
         <livewire:admin.platform.support.start-dialog />
     @endif
     @if ($createLock === null)
         <livewire:admin.platform.sites.reopen-dialog />
+        <livewire:admin.platform.sites.status-dialog />
     @endif
 </div>
