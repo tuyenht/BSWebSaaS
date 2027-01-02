@@ -146,6 +146,7 @@ it('prints no price anywhere on a website that hides prices', function (string $
         ->not->toContain('185000')
         ->not->toContain('185.000')
         ->not->toContain('sf-catlist__price')
+        ->not->toContain('sf-catlist__stock')
         ->and(substr_count($html, 'Giá theo yêu cầu'))->toBe(3);
 })->with([
     'a presenting website' => ['brochure', ['reference_price' => false]],
@@ -210,8 +211,14 @@ it('reads the same number of times for few rows and for many', function (string 
 })->with(['/tin-tuc', '/san-pham']);
 
 it('keeps two websites apart', function (): void {
-    lookSite();
-    lookSite(name: 'Nhà Khác', host: 'khac.platform.test');
+    $first = lookSite();
+    $other = lookSite(name: 'Nhà Khác', host: 'khac.platform.test');
+    foreach ([$first => '#3b82f6', $other => '#be123c'] as $site => $colour) {
+        app(Tenancy::class)->enter($site, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'theme', 'key' => 'tokens'], ['value' => ['primary' => $colour]]));
+    }
+
+    expect(lookGet('/san-pham'))->toContain('#3b82f6')->not->toContain('#be123c')
+        ->and(lookGet('/san-pham', 'khac.platform.test'))->toContain('#be123c')->not->toContain('#3b82f6');
 
     expect(lookMain(lookGet('/tin-tuc', 'khac.platform.test')))->toContain('Nhà Khác bài 1')->not->toContain('Xưởng Mẫu')
         ->and(lookMain(lookGet('/san-pham', 'khac.platform.test')))->toContain('Nhà Khác trục')->not->toContain('Xưởng Mẫu')
