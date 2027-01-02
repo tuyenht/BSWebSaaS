@@ -93,12 +93,20 @@ export async function presign(presignUrl, file, extra = {}, signal = undefined) 
  * then holds, its name, type and size included, is the one that is signed for and sent. A picture that
  * can be shrunk may be added above the server's limit; one still over it afterwards leaves Uppy and is
  * refused as any too large file is. Call it before usePipeline: it wraps the upload plugin added next.
+ * A file added with `meta.shrink === false` is sent as it was picked.
  *
  * @param {import('@uppy/core').Uppy} uppy
  * @param {number|null} maxBytes  the server's limit
- * @param {(file: object) => void} [refused]  shows the refusal; by default Uppy's own sentence
+ * @param {(file: object, code: string) => void} [refused]  shows the refusal; by default Uppy's own sentence.
+ *   code: `resize_failed` for a still picture that was to be made smaller and stayed over the limit,
+ *   else `too_large`
+ * @param {{ limitFor?: (file: object) => number|null, onShrink?: (id: string, on: boolean) => void }} [o]
+ *   limitFor: the size a file may have as it is added; onShrink: a picture's decoding began or ended
  */
-export function shrinkFirst(uppy, maxBytes, refused = (file) => uppy.info(uppy.validateSingleFile(file), 'error', 5000)) {
+export function shrinkFirst(uppy, maxBytes, refused = (file) => uppy.info(uppy.validateSingleFile(file), 'error', 5000), {
+    limitFor = (file) => sizeLimit(file, maxBytes),
+    onShrink = () => {},
+} = {}) {
     const made = new WeakMap(); // by the file picked: a second try does not shrink it again
     const limit = (bytes) => {
         uppy.opts.restrictions.maxFileSize = bytes; // read by Uppy each time it checks a file
@@ -106,7 +114,7 @@ export function shrinkFirst(uppy, maxBytes, refused = (file) => uppy.info(uppy.v
     const mayAdd = uppy.opts.onBeforeFileAdded;
     uppy.setOptions({
         onBeforeFileAdded(file, files) {
-            limit(sizeLimit(file, maxBytes)); // Uppy checks the size right after this call
+            limit(limitFor(file)); // Uppy checks the size right after this call
 
             return mayAdd(file, files);
         },
@@ -129,16 +137,20 @@ export function shrinkFirst(uppy, maxBytes, refused = (file) => uppy.info(uppy.v
             };
         });
         uppy.on('file-removed', onRemoved);
-        const shrunk = made.get(file.data) ?? await Promise.race([
-            shrinkPicture(file.data, { name: file.name, type: file.type, maxBytes, wanted: () => held }),
+        const asPicked = file.meta.shrink === false;
+        const shrunk = asPicked ? { file: file.data } : made.get(file.data) ?? await Promise.race([
+            shrinkPicture(file.data, { name: file.name, type: file.type, maxBytes, wanted: () => held, starting: () => onShrink(id, true) }),
             removed, // nobody waits for the work on a removed file
         ]);
         uppy.off('file-removed', onRemoved);
         if (!held) {
             return false;
         }
-        made.set(file.data, shrunk);
-        const { file: data, after } = shrunk;
+        if (!asPicked) {
+            made.set(file.data, shrunk);
+            onShrink(id, false);
+        }
+        const { file: data, before, after } = shrunk;
         if (after) {
             uppy.setFileState(id, {
                 data,
@@ -146,12 +158,12 @@ export function shrinkFirst(uppy, maxBytes, refused = (file) => uppy.info(uppy.v
                 type: data.type,
                 size: data.size,
                 extension: data.name.split('.').pop(),
-                meta: { ...uppy.getFile(id).meta, name: data.name, type: data.type, width: after.width, height: after.height },
+                meta: { ...uppy.getFile(id).meta, name: data.name, type: data.type, width: after.width, height: after.height, shrunkFrom: before.size },
             });
         } else if (maxBytes && file.size > maxBytes) {
             uppy.removeFile(id);
             limit(maxBytes);
-            refused(file);
+            refused(file, asPicked || shrunk.unfit ? 'too_large' : 'resize_failed');
 
             return false;
         }
@@ -185,14 +197,18 @@ export function usePipeline(uppy, cfg, AwsS3, XHRUpload) {
     if (directToStorage) {
         uppy.use(AwsS3, {
             shouldUseMultipart: false, // one signed PUT per file (≤ 10MB cap)
-            async getUploadParameters(file) {
+            // `signal`: aborted once the file leaves Uppy. The same picture picked again has the same id, so what
+            // answers late for the first one must not be written on the second.
+            async getUploadParameters(file, { signal } = {}) {
                 // a picture made smaller here has its sides already (shrinkFirst)
                 const dims = file.meta.width ? null : await imageDimensions(file);
+                signal?.throwIfAborted();
                 if (dims) {
                     uppy.setFileMeta(file.id, dims);
                 }
 
-                const { url, headers, tempKey } = await presign(cfg.presignUrl, file);
+                const { url, headers, tempKey } = await presign(cfg.presignUrl, file, {}, signal);
+                signal?.throwIfAborted();
                 uppy.setFileMeta(file.id, { tempKey });
 
                 return { method: 'PUT', url, headers, fields: {} };

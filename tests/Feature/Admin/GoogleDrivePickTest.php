@@ -794,7 +794,7 @@ it('opens the Google Drive tile while the source is ready, and that tile alone',
 
     $html = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($member)->test(Library::class)->call('openUpload')->html());
     $shut = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('.mp-srcstrip button[disabled]');
-    expect($shut->length)->toBe(5);
+    expect($shut->length)->toBe(4);
 });
 
 it('keeps the tile shut and refuses the source while it is not ready', function (array $keys): void {
@@ -842,6 +842,7 @@ it('draws the pane in the picker dialog and in the media library', function (str
 
     expect($pane?->getAttribute('x-data'))->toBe('pickerGdrive')->and($pane->hasAttribute('wire:ignore'))->toBeTrue()
         ->and($pane->getAttribute('data-start-url'))->toBe(route('admin.media.sources.drive'))
+        ->and($pane->getAttribute('data-unloaded'))->toBe(__('media.drive_err_stopped')) // said when its code does not load
         ->and($doc->querySelector('button[wire\\:click="backToPickerSources"]'))->not->toBeNull()
         ->and(json_decode((string) $pane->getAttribute('data-labels'), true)['notStarted'] ?? null)->toBe(__('media.drive_err_not_started'))
         ->and(trim((string) $pane->querySelector('[data-gd-state="start"] h3')?->textContent))->toBe(__('media.drive_title'))

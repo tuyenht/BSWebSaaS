@@ -16,6 +16,8 @@ const MSGS = {
 const LABELS = {
     done: 'Xong', failed: 'Chưa tải được', retry: 'Thử lại', stop: 'Dừng tải :name', drop: 'Bỏ khỏi danh sách :name',
     meta: ':size · :w × :h điểm ảnh · đã vào Thư viện', metaNoDim: ':size · đã vào Thư viện',
+    shrinking: 'Đang thu nhỏ', metaShrunk: 'Đã thu nhỏ từ :from còn :size · :w × :h điểm ảnh · đã vào Thư viện',
+    metaShrunkNoDim: 'Đã thu nhỏ từ :from còn :size · đã vào Thư viện',
     headRun: 'Đang tải :n tệp', headDone: ':n tệp xong', headErr: ':n tệp chưa tải được',
 };
 const RULES = { maxBytes: 10 * 1048576, allowed: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'] };
@@ -107,6 +109,30 @@ test('a row runs, finishes with its size and pixels, and the head offers to hide
     assert.equal(row('f1'), null);
     assert.equal(doc.querySelector('[data-up-summary]').textContent, '');
     assert.equal(doc.querySelector('[data-up-clear]').hidden, true);
+});
+
+test('a picture being made smaller says so with no bar, then tells both sizes', () => {
+    const { doc, list, row } = mount();
+    list.add('a', { name: 'toan-canh.jpg', size: 15.3 * 1048576 });
+    const head = doc.querySelector('[data-up-summary]').firstChild;
+    list.shrinking('a', true);
+    assert.equal(row('a').dataset.st, 'run');
+    assert.equal(row('a').querySelector('.mp-ups').textContent, 'Đang thu nhỏ');
+    assert.equal(row('a').querySelector('.mp-upbar'), null);
+    assert.equal(row('a').querySelector('.mp-upx').getAttribute('aria-label'), 'Dừng tải toan-canh.jpg');
+    list.progress('a', 50);
+    assert.equal(row('a').querySelector('.mp-ups').textContent, 'Đang thu nhỏ');
+    list.shrinking('a', false);
+    assert.equal(row('a').querySelector('.mp-upbar').getAttribute('aria-valuenow'), '0');
+    // the summary is a live region: words that did not change are not written again
+    assert.equal(doc.querySelector('[data-up-summary]').firstChild, head);
+    list.done('a', { width: 2560, height: 1707, size: 1.2 * 1048576, from: 15.3 * 1048576 });
+    assert.equal(row('a').querySelector('.mp-upmeta').textContent, 'Đã thu nhỏ từ 15,3 MB còn 1,2 MB · 2560 × 1707 điểm ảnh · đã vào Thư viện');
+    assert.equal(row('a').hasAttribute('data-rz'), false);
+
+    list.add('b', { name: 'b.jpg', size: 15.3 * 1048576 });
+    list.done('b', { size: 1.2 * 1048576, from: 15.3 * 1048576 });
+    assert.equal(row('b').querySelector('.mp-upmeta').textContent, 'Đã thu nhỏ từ 15,3 MB còn 1,2 MB · đã vào Thư viện');
 });
 
 test('a failure shows its sentence; Thử lại only when a retry can help, and it keeps the row', () => {
