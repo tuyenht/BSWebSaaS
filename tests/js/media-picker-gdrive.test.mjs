@@ -92,7 +92,15 @@ const state = () => [...el.querySelectorAll('[data-gd-state]')].filter((p) => !p
 const noteText = () => (q('[data-gd-note]').hidden ? null : q('[data-gd-note-text]').textContent);
 const rows = () => [...el.querySelectorAll('.mp-up')].map((r) => [r.querySelector('.mp-upnm').textContent, r.querySelector('.mp-ups').textContent]);
 const sent = (name) => calls.filter((c) => c.name === name);
-const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+// Reading a Blob takes real time, more on a busy machine: nothing is judged while one is being read.
+let reading = 0;
+const read = Blob.prototype.arrayBuffer;
+Blob.prototype.arrayBuffer = function () {
+    reading++;
+
+    return read.call(this).finally(() => { reading--; });
+};
+const flush = async () => { for (let i = 0; i < 20; i = reading ? 0 : i + 1) await new Promise((r) => setImmediate(r)); };
 const pass = async (ms) => { mock.timers.tick(ms); await flush(); mock.timers.tick(0); await flush(); };
 const run = async (times = 6) => { for (let i = 0; i < times; i++) await pass(0); };
 
