@@ -114,6 +114,10 @@ trait PasskeySecondStep
     #[Locked]
     public bool $offerError = false;
 
+    /** Whether the browser made the offered passkey and it was not kept: the options are spent, so there is no second try here. */
+    #[Locked]
+    public bool $offerRefused = false;
+
     /** The reminder on screen once a code passed: '' (none), 'pk' (make a passkey), 'app' (the authenticator app) or 'rc' (new recovery codes). */
     #[Locked]
     public string $offerKind = '';
@@ -499,7 +503,9 @@ trait PasskeySecondStep
             $passkey = null;
         }
         if ($passkey === null) {
-            $this->offerError = true;
+            $this->offerRefused = true;
+            // the button that asked for it goes
+            $this->focusField('step2-offer-refused');
 
             return null;
         }

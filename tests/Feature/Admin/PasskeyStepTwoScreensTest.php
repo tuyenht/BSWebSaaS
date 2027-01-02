@@ -762,8 +762,11 @@ it('keeps no offered passkey when the account got another password after the sig
 
     $page->call('offerCreated', $response)
         ->assertSet('phase', 'offer')
-        ->assertSet('offerError', true)
-        ->assertSee(__('auth.step2_offer_error'))
+        ->assertSee(__('auth.step2_offer_refused'))
+        // the member did confirm, and a second press here could make nothing
+        ->assertDontSee(__('auth.step2_offer_error'))
+        ->assertDontSeeHtml("\$dispatch('step2-offer-create')")
+        ->assertSeeHtml('wire:click="offerLater"')
         ->assertNoRedirect();
 
     expect($came())->toBeTrue()
