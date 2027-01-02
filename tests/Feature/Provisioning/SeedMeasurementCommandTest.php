@@ -12,6 +12,7 @@ use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Illuminate\Support\Str;
 use Tests\Fixtures\StorefrontCards;
 
 /*
@@ -155,6 +156,33 @@ it('with --consent-bar switches on one tool that waits for consent, so the home 
     // the measurement site without the option has no bar
     app()->forgetScopedInstances();
     expect((string) $this->get('http://cwv.platform.test/')->assertOk()->getContent())->not->toContain('data-sf-consent');
+});
+
+it('with --rows prints a header and a footer made of rows, and is the same when run again', function (): void {
+    $siteId = StorefrontCards::site('Đo tốc độ', 'cwv-consent.platform.test');
+    $this->artisan('site:seed-measurement', ['--host' => 'cwv-consent.platform.test', '--rows' => true])->assertSuccessful();
+    $first = measurementCounts($siteId);
+    $home = (string) $this->get('http://cwv-consent.platform.test/')->assertOk()->getContent();
+
+    // the numbers in the header, the places in the footer
+    $header = Str::before(Str::after($home, '<header'), '</header>');
+    $footer = Str::before(Str::after($home, '<footer'), '</footer>');
+    expect($header)->toContain('sf-rw__head')->not->toContain('sf-rw__foot')
+        ->toContain('tel:0900000000')->toContain('tel:0900000001')->toContain('tel:0900000002')
+        ->and($footer)->toContain('sf-rw__foot')->not->toContain('sf-rw__head')
+        ->toContain('Nhà máy')->toContain('Xưởng hai')->toContain('Cửa hàng')
+        ->toContain('tel:0900000011')->toContain('tel:0900000012')->toContain('tel:0900000013')
+        ->and($home)->toContain('lienhe@example.test');
+
+    $this->artisan('site:seed-measurement', ['--host' => 'cwv-consent.platform.test', '--rows' => true])->assertSuccessful();
+    expect(measurementCounts($siteId))->toBe($first)
+        ->and((string) $this->get('http://cwv-consent.platform.test/')->assertOk()->getContent())->toBe($home);
+
+    // the measurement site without the option keeps the older header
+    StorefrontCards::site('Đo tốc độ chính', 'cwv.platform.test');
+    $this->artisan('site:seed-measurement', ['--host' => 'cwv.platform.test'])->assertSuccessful();
+    app()->forgetScopedInstances();
+    expect((string) $this->get('http://cwv.platform.test/')->assertOk()->getContent())->not->toContain('sf-rw');
 });
 
 it('writes nothing to another site', function (): void {

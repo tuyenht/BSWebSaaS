@@ -323,7 +323,7 @@
         max-width: 100%;
     }
 
-    /* The icon at the right end of the phone row stays there, its list under it. */
+    /* A button at the right end stays there, its list under it. */
     .sf-rw__pop--end > .sf-rw__icon,
     .sf-rw__pop--end > .sf-rw__icon + .sf-rw__panel {
         margin-inline-start: auto;
@@ -335,6 +335,32 @@
         min-width: 0;
         max-width: 20rem;
         margin-top: 0.25rem;
+    }
+
+    /*
+     * In the phone row a list in the line would be as narrow as the buttons beside it: it hangs under the row
+     * and lies over the page.
+     */
+    .sf-rw__mob .sf-rw__line {
+        position: relative;
+    }
+
+    .sf-rw__mob .sf-rw__pop {
+        flex: none;
+        position: static;
+        width: fit-content;
+    }
+
+    .sf-rw__mob .sf-rw__pop .sf-rw__panel {
+        position: absolute;
+        inset-inline: 1rem auto;
+        width: max-content;
+        min-width: min(11rem, calc(100% - 2rem));
+        max-width: min(20rem, calc(100% - 2rem));
+    }
+
+    .sf-rw__mob .sf-rw__pop--end .sf-rw__panel {
+        inset-inline: auto 1rem;
     }
 }
 
@@ -645,6 +671,16 @@
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
+}
+
+/* A word longer than the place it stands in breaks there instead of running out of it. */
+.sf-rw__fact {
+    max-width: 100%;
+}
+
+.sf-rw__fact > :is(span, a) {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .sf-rw__fact .sf-icon,
@@ -1473,6 +1509,11 @@ html:has(.sf-rw__head > .sf-rw__stick) .sf-ptoc {
 .sf-rw__sbox {
     width: 22rem;
     max-width: 100%;
+}
+
+/* The row may have any ground: a darker line than elsewhere keeps the field's edge plain on a pale colour. */
+.sf-rw__sbox .sf-sfield:not(:focus-within) {
+    box-shadow: inset 0 0 0 1px #64748b;
 }
 
 .sf-rw__sbox--s {

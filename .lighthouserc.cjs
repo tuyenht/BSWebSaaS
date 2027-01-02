@@ -6,7 +6,8 @@
 const host = process.env.CWV_HOST || 'cwv-ci.test';
 const origin = `https://${host}`;
 // The second measurement site: the same pages plus one tool that waits for consent, so its home shows the
-// consent bar to every Lighthouse run (a fresh profile has no choice saved).
+// consent bar to every Lighthouse run (a fresh profile has no choice saved). Its header and footer are made of rows
+// (site:seed-measurement --rows); the main site keeps the older ones.
 const consentHost = process.env.CWV_CONSENT_HOST || 'cwv-consent-ci.test';
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

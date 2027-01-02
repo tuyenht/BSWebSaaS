@@ -157,11 +157,24 @@ test('every picture frame of the blocks and layouts is marked', () => {
 
 test('a picture with words on it takes the calm ground, one with no frame takes the tint itself', () => {
     const grounds = ['hero__bg', 'sf-slide__img', 'sf-s__img', 'page-band__bg', 'sf-video__poster'];
-    const bare = ['sf-member__photo', 'sf-quote__avatar', 'slot-recent__img', 'sf-search__img'];
+    const bare = ['sf-member__photo', 'sf-quote__avatar', 'slot-recent__img', 'sf-search__img', 'sf-rw__pics img'];
     const { page } = pictures([...grounds, ...bare].map((name) => ({ naturalWidth: 0, is: name })));
 
     assert.deepEqual(page.map((img) => img.classList.marks), [...grounds.map(() => ['sf-nopic-ground']), ...bare.map(() => ['sf-nopic-self'])]);
     assert.deepEqual(page.map((img) => img.frame.classList.marks), page.map(() => []));
+});
+
+test('a word longer than the page is wide breaks in every page body', () => {
+    assert.match(css, /\nmain \{\n    overflow-wrap: break-word;\n\}/);
+    // a box that grows with its longest word is held to its place
+    for (const [file, selector, held] of [
+        ['sf-about', '.about > *', 'min-width: 0;'], ['sf-lists', '.sf-empty-state > *', 'max-width: 100%;'], ['sf-lists', '.category__title', 'max-width: 100%;'],
+        ['sf-cards', '.entry-grid__heading', 'max-width: 100%;'], ['sf-cards', '.latest-posts h2', 'max-width: 100%;'],
+        ['sf-form', '.contact__heading', 'max-width: 100%;'], ['sf-form', '.contact__email', 'max-width: 100%;'],
+    ]) {
+        const sheet = readFileSync(new URL(`../../resources/css/${file}.css`, import.meta.url), 'utf8');
+        assert.ok((sheet.split(`\n${selector} {`)[1]?.split('}')[0] ?? '').includes(held), selector);
+    }
 });
 
 test('a partner logo that fails gives way to the partner name, and with no name is hidden in its place', () => {
