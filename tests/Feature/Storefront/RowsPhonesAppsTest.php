@@ -181,8 +181,8 @@ it('lists a number once, and leaves out what is no number', function (): void {
 
     expect(rpaDials($html))->toBe(['0901000001', '0901000002'])
         ->and($html)->toContain('<span>Chính:</span>')->toContain('<span>Kho:</span>')->not->toContain('Trùng')->not->toContain('lần hai')
-        // the key of a number listed once already is gone: the main one stands in
-        ->and(rpaDials(rpaPrint($brand, rpaItem(ItemType::Phone, 'd'))))->toBe(['0901000001']);
+        // left out of the list only: an item that picked the second writing dials that number, never another one
+        ->and(rpaDials(rpaPrint($brand, rpaItem(ItemType::Phone, 'd'))))->toBe(['0901000002']);
 });
 
 it('splits the contact lines into the main number and the others, and never makes a further one the main one', function (): void {
