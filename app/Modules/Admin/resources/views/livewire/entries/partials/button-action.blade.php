@@ -47,7 +47,7 @@
             <span class="btn-act__kt"><span class="btn-act__name">{{ $b['shown']['name'] }}</span><span class="btn-act__meta">{{ $b['shown']['meta'] }}</span></span>
         </div>
         @if ($err !== null)
-            <p class="btn-act__err" id="{{ $errId }}" role="alert"><x-bs-admin::icon name="ri-error-warning" class="btn-act__err-ic" /><span>{{ $err }}</span></p>
+            @include('admin::livewire.entries.partials.button-action-error')
         @endif
         @if ($unmatched)
             <p class="btn-act__hint btn-act__mig"><x-bs-admin::icon name="ri-information" class="btn-act__mig-ic" /><span>{{ __('entries.btn_migrated', ['raw' => $b['raw'], 'kind' => $kindLabel]) }}</span></p>
@@ -118,7 +118,7 @@
                         <span class="btn-act__kt"><span class="btn-act__name">{{ $b['page']['title'] ?? __('entries.btn_page_gone_name') }}</span><span class="btn-act__meta">{{ $b['page']['meta'] ?? $b['pageShown'] }}</span></span>
                     </div>
                     @if ($err !== null)
-                        <p class="btn-act__err" id="{{ $errId }}" role="alert"><x-bs-admin::icon name="ri-error-warning" class="btn-act__err-ic" /><span>{{ $err }}</span></p>
+                        @include('admin::livewire.entries.partials.button-action-error')
                     @endif
                     @if ($b['pageClosed'] ?? false)
                         <p class="btn-act__hint btn-act__mig"><x-bs-admin::icon name="ri-information" class="btn-act__mig-ic" /><span>{{ __('entries.btn_page_closed') }}</span></p>
@@ -131,7 +131,7 @@
                     <input id="{{ $id }}-q" type="search" class="field block w-full rounded border bg-surface px-3 text-text placeholder:text-placeholder{{ $fieldEdge }}" wire:model.live.debounce.300ms="buttonQueries.{{ $b['fid'] }}" wire:blur="touchButton({{ \Illuminate\Support\Js::from($p) }})"
                            placeholder="{{ __('entries.btn_page_search_ph') }}" autocomplete="off" aria-describedby="{{ $desc }}" aria-invalid="{{ $err !== null ? 'true' : 'false' }}">
                     @if ($err !== null)
-                        <p class="btn-act__err" id="{{ $errId }}" role="alert"><x-bs-admin::icon name="ri-error-warning" class="btn-act__err-ic" /><span>{{ $err }}</span></p>
+                        @include('admin::livewire.entries.partials.button-action-error')
                     @endif
                     @if ($b['results'] !== [])
                         <div class="btn-act__list" role="radiogroup" aria-label="{{ __('entries.btn_page_results') }}">
@@ -162,7 +162,7 @@
                 <input id="{{ $id }}-in" type="url" inputmode="url" autocomplete="url" class="field block w-full rounded border bg-surface px-3 text-text placeholder:text-placeholder{{ $fieldEdge }}" value="{{ $v['url'] ?? '' }}"
                        wire:blur="setButtonField({{ \Illuminate\Support\Js::from($p) }}, 'url', $event.target.value)" placeholder="https://" aria-invalid="{{ $err !== null ? 'true' : 'false' }}" aria-describedby="{{ $desc }}">
                 @if ($err !== null)
-                    <p class="btn-act__err" id="{{ $errId }}" role="alert"><x-bs-admin::icon name="ri-error-warning" class="btn-act__err-ic" /><span>{{ $err }}</span></p>
+                    @include('admin::livewire.entries.partials.button-action-error')
                 @endif
                 <div class="btn-act__tgt"><x-bs-admin::switch row :checked="($v['blank'] ?? true) !== false" wire:click="toggleButtonBlank({{ \Illuminate\Support\Js::from($p) }})">{{ __('entries.btn_url_new_tab') }}</x-bs-admin::switch></div>
                 <p class="btn-act__hint" id="{{ $hintId }}">{{ __('entries.btn_url_hint') }}</p>
@@ -182,13 +182,13 @@
                         @endforeach
                     </div>
                     @if ($err !== null)
-                        <p class="btn-act__err" id="{{ $errId }}" role="alert"><x-bs-admin::icon name="ri-error-warning" class="btn-act__err-ic" /><span>{{ $err }}</span></p>
+                        @include('admin::livewire.entries.partials.button-action-error')
                     @endif
                     <p class="btn-act__hint" id="{{ $hintId }}">{{ __('entries.btn_anchor_hint') }}</p>
                 @else
                     <div class="btn-act__empty" id="{{ $hintId }}"><x-bs-admin::icon name="ri-hashtag" class="btn-act__empty-ic" /><span><b>{{ __('entries.btn_anchor_none_title') }}</b> {{ __('entries.btn_anchor_none_how') }}</span></div>
                     @if ($err !== null)
-                        <p class="btn-act__err" id="{{ $errId }}" role="alert"><x-bs-admin::icon name="ri-error-warning" class="btn-act__err-ic" /><span>{{ $err }}</span></p>
+                        @include('admin::livewire.entries.partials.button-action-error')
                     @endif
                 @endif
                 @break
@@ -200,7 +200,7 @@
                 <input id="{{ $id }}-in" type="{{ $zalo ? 'text' : 'tel' }}" inputmode="{{ $zalo ? 'text' : 'tel' }}" autocomplete="tel" class="field block w-full rounded border bg-surface px-3 text-text placeholder:text-placeholder{{ $fieldEdge }}" value="{{ $v['phone'] ?? '' }}"
                        wire:blur="setButtonField({{ \Illuminate\Support\Js::from($p) }}, 'phone', $event.target.value)" placeholder="{{ __('entries.btn_phone_ph') }}" aria-invalid="{{ $err !== null ? 'true' : 'false' }}" aria-describedby="{{ $desc }}">
                 @if ($err !== null)
-                    <p class="btn-act__err" id="{{ $errId }}" role="alert"><x-bs-admin::icon name="ri-error-warning" class="btn-act__err-ic" /><span>{{ $err }}</span></p>
+                    @include('admin::livewire.entries.partials.button-action-error')
                 @endif
                 @if ($b['sitePhone'] !== '' && ! $b['siteSame'])
                     <div class="btn-act__row">
@@ -217,7 +217,7 @@
                 <input id="{{ $id }}-in" type="email" inputmode="email" autocomplete="email" class="field block w-full rounded border bg-surface px-3 text-text placeholder:text-placeholder{{ $fieldEdge }}" value="{{ $v['email'] ?? '' }}"
                        wire:blur="setButtonField({{ \Illuminate\Support\Js::from($p) }}, 'email', $event.target.value)" placeholder="{{ __('entries.btn_mail_ph') }}" aria-invalid="{{ $err !== null ? 'true' : 'false' }}" aria-describedby="{{ $desc }}">
                 @if ($err !== null)
-                    <p class="btn-act__err" id="{{ $errId }}" role="alert"><x-bs-admin::icon name="ri-error-warning" class="btn-act__err-ic" /><span>{{ $err }}</span></p>
+                    @include('admin::livewire.entries.partials.button-action-error')
                 @endif
                 <label class="btn-act__lbl" for="{{ $id }}-sub">{{ __('entries.btn_mail_subject') }}</label>
                 <input id="{{ $id }}-sub" type="text" class="field block w-full rounded border bg-surface px-3 text-text placeholder:text-placeholder border-border-input" value="{{ $v['subject'] ?? '' }}" maxlength="{{ \App\Modules\Theme\Components\ButtonLink::SUBJECT_MAX }}"
@@ -232,7 +232,7 @@
                         <span class="btn-act__kt"><span class="btn-act__name">{{ $b['file']['name'] ?? __('entries.btn_file_gone_name') }}</span>@if ($b['file'] !== null)<span class="btn-act__meta">{{ $b['file']['meta'] }}</span>@endif</span>
                     </div>
                     @if ($err !== null)
-                        <p class="btn-act__err" id="{{ $errId }}" role="alert"><x-bs-admin::icon name="ri-error-warning" class="btn-act__err-ic" /><span>{{ $err }}</span></p>
+                        @include('admin::livewire.entries.partials.button-action-error')
                     @endif
                     @can('media.view')
                         <div class="btn-act__row">
@@ -243,7 +243,7 @@
                 @else
                     <div class="btn-act__empty"><x-bs-admin::icon name="ri-file" class="btn-act__empty-ic" /><span>{{ __('entries.btn_file_none') }}</span></div>
                     @if ($err !== null)
-                        <p class="btn-act__err" id="{{ $errId }}" role="alert"><x-bs-admin::icon name="ri-error-warning" class="btn-act__err-ic" /><span>{{ $err }}</span></p>
+                        @include('admin::livewire.entries.partials.button-action-error')
                     @endif
                     @can('media.view')
                         <div class="btn-act__row">
