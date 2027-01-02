@@ -37,19 +37,27 @@ use Tests\Tools\AdminPreview\Preview;
 function renderDataExportPreview(string $dir, User $owner): void
 {
     $rows = fn (): Builder => DB::connection('pgsql_admin')->table('site_exports')->where('site_id', 1);
-    foreach (['none' => [], 'queued' => [], 'running' => ['started_at' => now()],
-        'ready' => ['finished_at' => now(), 'expires_at' => now()->addDay(), 'storage_key' => 'exports/preview', 'bytes' => 2048],
-        'failed' => ['finished_at' => now(), 'error_code' => 'size'],
-        'expired' => ['day' => now()->subDays(3)->toDateString(), 'requested_at' => now()->subDays(3), 'expires_at' => now()->subDays(2)]] as $state => $with) {
+    $ready = ['finished_at' => now(), 'expires_at' => now()->addDay(), 'storage_key' => 'exports/preview', 'bytes' => 2048];
+    $file = static fn (int $pictures): array => ['bytes' => 521_000_000, 'pictures' => $pictures];
+    $counts = static fn (int $done, int $unread = 0): array => ['pictures' => $done, 'pictures_total' => 3860, 'pictures_unread' => $unread];
+    // the name of each picture => the state it shows and what its row holds
+    foreach (['none' => ['none', []], 'queued' => ['queued', []], 'running' => ['running', ['started_at' => now()]],
+        'running-files' => ['running', ['scope' => 'site', 'started_at' => now(), 'files' => [$file(620), $file(620)], 'counts' => $counts(1240)]],
+        'ready' => ['ready', $ready],
+        'ready-files' => ['ready', [...$ready, 'scope' => 'site', 'files' => [$file(900), $file(1200), $file(1200), $file(560)], 'counts' => $counts(3860)]],
+        'ready-left-out' => ['ready', [...$ready, 'scope' => 'media', 'files' => [$file(3857)], 'counts' => $counts(3857, 3)]],
+        'failed' => ['failed', ['finished_at' => now(), 'error_code' => 'size']],
+        'library-failed' => ['failed', ['scope' => 'media', 'finished_at' => now(), 'error_code' => 'time']],
+        'expired' => ['expired', ['day' => now()->subDays(3)->toDateString(), 'requested_at' => now()->subDays(3), 'expires_at' => now()->subDays(2)]]] as $name => [$state, $with]) {
         $rows()->delete();
-        if ($state !== 'none') {
+        if ($name !== 'none') {
             app(Tenancy::class)->enter(1, fn () => SiteExport::query()->create(['scope' => 'content', 'format' => 'archive', 'status' => $state, 'locale' => 'vi',
                 'day' => now()->toDateString(), 'requested_at' => now(), ...$with]));
         }
         test()->flushSession();
         $html = (string) test()->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/backup')->assertOk()->getContent();
         expect($html)->toContain('data-export-state="'.$state.'"');
-        file_put_contents($dir.'/settings-backup'.($state === 'none' ? '' : '-'.$state).'.html', $html);
+        file_put_contents($dir.'/settings-backup'.($name === 'none' ? '' : '-'.$name).'.html', $html);
     }
     $rows()->delete();
 }
