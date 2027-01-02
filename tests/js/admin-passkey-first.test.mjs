@@ -327,7 +327,7 @@ test('says so when the passkey picked came to an answer nobody can write down, i
     t.mock.method(Date, 'now', () => now + 5_000);
     gets[0].answer(broken);
     await wait();
-    assert.equal(el.pk.msg, 'cancel');
+    assert.deepEqual([el.pk.msg, el.pk.tried], ['cancel', true]);
     assert.deepEqual([gets.length, gets[1].kind], [2, 'conditional']);
 
     el.start();
@@ -337,6 +337,17 @@ test('says so when the passkey picked came to an answer nobody can write down, i
     await wait();
     assert.deepEqual([el.pk.msg, el.pk.busy], ['cancel', false]);
     assert.ok(!names().some((name) => name.startsWith('verify')));
+});
+
+test('says nothing when the browser refuses the offer at once, however long the server took before it', async (t) => {
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const el = card({ options: () => (now += 5_000, { result: 'ready', options: JSON.stringify({ challenge: 'slow' }) }) });
+    el.init();
+    await wait();
+    gets[0].fail('SecurityError');
+    await wait();
+    assert.deepEqual([el.pk.msg, el.pk.tried, gets.length], ['', false, 1]);
 });
 
 test('hands the bot check\'s answer over with the passkey, waiting for it', async () => {
