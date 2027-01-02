@@ -34,7 +34,10 @@ use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\Rows\SiteFacts;
+use App\Modules\Theme\Chrome\Rows\TemplateFitter;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use Carbon\CarbonImmutable;
@@ -135,6 +138,41 @@ final readonly class SeedMeasurementSite
         SiteFeature::query()->updateOrCreate(['feature_key' => SiteIntegrations::FEATURE_INTEGRATIONS], ['value' => true]);
         SiteIntegration::query()->updateOrCreate(['provider' => 'gads'], ['enabled' => true, 'public_id' => self::CONSENT_TOOL_ID, 'load_strategy' => TrackingProviders::recommendedStrategy('gads')]);
         SiteSetting::query()->updateOrCreate(['group_name' => GoogleTag::SETTINGS_GROUP, 'key' => GoogleTag::SETTINGS_KEY], ['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]);
+    }
+
+    /**
+     * Save a header and a footer made of rows, with the contact details they print: the header that shows
+     * every phone number with its name and the footer that ends with every place on one line, so the job measures
+     * the rows on a page besides the older header and footer.
+     * Runs after handle(), which writes the two settings. Inside the site's tenant context. Idempotent.
+     * A later run without the option gives the site the older header and footer back; the contact details saved
+     * here (phone numbers, email, address, hours, social links) stay in the site's profile.
+     */
+    public function useRows(): void
+    {
+        $profile = SiteProfile::query()->first() ?? new SiteProfile;
+        $profile->fill([
+            'phone' => '0900 000 000', 'email' => 'lienhe@example.test', 'address_line' => 'Số 1 Đường Mẫu, Khu công nghiệp mẫu',
+            'social_links' => ['facebook' => 'https://facebook.com/example', 'youtube' => 'https://youtube.com/@example'],
+            'business_hours' => ['days' => 'mon-sat', 'opens' => '07:30', 'closes' => '17:30'],
+            'more_phones' => [
+                ['key' => 'p1', 'number' => '0900 000 001', 'label' => ['vi' => 'Bán hàng']],
+                ['key' => 'p2', 'number' => '0900 000 002', 'label' => ['vi' => 'Kỹ thuật']],
+            ],
+        ])->save();
+
+        $places = [
+            ['key' => 'noi-1', 'title' => 'Nhà máy', 'address' => 'Khu công nghiệp mẫu', 'phone' => '0900 000 011'],
+            ['key' => 'noi-2', 'title' => 'Xưởng hai', 'address' => 'Cụm công nghiệp mẫu', 'phone' => '0900 000 012'],
+            ['key' => 'noi-3', 'title' => 'Cửa hàng', 'address' => 'Phố Mẫu', 'phone' => '0900 000 013'],
+        ];
+        $locale = SiteLocale::query()->where('is_default', true)->value('locale');
+        $locale = is_string($locale) ? $locale : 'vi';
+        $site = new SiteFacts([$locale], $locale, headquarters: true, branches: array_column($places, 'key'));
+        foreach (['header' => TemplateFitter::header('phone_numbers', $site), 'footer' => [...TemplateFitter::footer('branch_lines', $site) ?? [], 'factories' => $places]] as $key => $rows) {
+            $setting = SiteSetting::query()->firstOrNew(['group_name' => 'storefront', 'key' => $key]);
+            $setting->fill(['value' => [...$setting->value ?? [], ...$rows ?? []]])->save();
+        }
     }
 
     public function handle(): void
