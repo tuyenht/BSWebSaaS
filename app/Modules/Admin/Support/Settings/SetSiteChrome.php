@@ -26,6 +26,7 @@ use App\Modules\Theme\Chrome\Rows\RowsCheck;
 use App\Modules\Theme\Chrome\Rows\RowsProblem;
 use App\Modules\Theme\Chrome\Rows\RowsRejected;
 use App\Modules\Theme\Chrome\StorefrontChrome;
+use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -70,7 +71,7 @@ final class SetSiteChrome
         'notice' => ['on', 'texts', 'until', 'do', 'bg'],
     ];
 
-    /** Who last saved the rows of the header or footer, and in what capacity: kept in the setting itself, and no part of what is compared or kept as a version. */
+    /** Who last saved the header or footer on this screen or the rows screen, and in what capacity: kept in the setting itself, and no part of what is compared or kept as a version. */
     private const string SAVED_AS = 'saved_as';
 
     /** A list as compared between opening and saving. jsonb does not keep the order of an object's keys. */
@@ -114,7 +115,7 @@ final class SetSiteChrome
                     self::checkTopBar($topBar, $stored, $default);
                     $next['top_bar'] = [...$bar, 'items' => $topBar];
                 }
-                if (self::save($row, $value, $next)) {
+                if (self::save($row, $value, $next, marked: true)) {
                     $parts[] = 'header';
                 }
             }
@@ -135,7 +136,7 @@ final class SetSiteChrome
                     unset($next[StorefrontChrome::PLACES_ONLY]);
                     $next['columns_fallback'] = 'primary';
                 }
-                if (self::save($row, $value, $next)) {
+                if (self::save($row, $value, $next, marked: true)) {
                     $parts[] = 'footer';
                 }
             }
@@ -164,7 +165,8 @@ final class SetSiteChrome
      * Saves the header, the footer, its last line and the notice as the rows screen has them, each only when
      * given, in one transaction: all of it or nothing. What they replace is kept as a version (ChromeVersions),
      * what they show is marked as used (ChromeRowUsage), and the groups of links they name keep their codes
-     * (SettleAreaCodes). Every key that is not theirs stays as stored, the older look's own included.
+     * (SettleAreaCodes). Every key that is not theirs stays as stored, the older look's own included; the first
+     * footer a website saves keeps the main menu's links for as long as its own area has no menu.
      *
      * @param  array<array-key, mixed>|null  $header  as RowsCheck::header() takes it
      * @param  array<array-key, mixed>|null  $footer  as RowsCheck::footer() takes it, with the `columns_fallback` RowsFromToday may give beside the rows
@@ -191,7 +193,7 @@ final class SetSiteChrome
                 }
             }
 
-            $next = self::merged($old, $checked);
+            $next = self::merged($old, $checked, StorefrontChrome::hasFooter($rows['footer']->getAttribute('value')));
             $changed = array_keys(array_filter($next, static fn (array $value, string $key): bool => self::sorted($value) !== self::sorted($old[$key]), ARRAY_FILTER_USE_BOTH));
             $warnings = $changed === [] ? [] : $this->write($changed, $rows, $old, $next);
 
@@ -220,7 +222,8 @@ final class SetSiteChrome
         app(SiteChromeAccess::class)->authorize();
         $checked = self::checked($header, $footer, $lastLine, null);
         SettingsWrite::run('chrome', static function () use ($checked): void {
-            $mine = self::merged(['header' => self::stored(self::row('header')), 'footer' => self::stored(self::row('footer'))], $checked);
+            $footer = self::row('footer');
+            $mine = self::merged(['header' => self::stored(self::row('header')), 'footer' => self::stored($footer)], $checked, StorefrontChrome::hasFooter($footer->getAttribute('value')));
             $who = self::whoSaves();
             app(ChromeVersions::class)->record($mine['header'], $mine['footer'], $who['by'], $who['platform']);
         });
@@ -270,15 +273,19 @@ final class SetSiteChrome
      *
      * @param  array{header: array<array-key, mixed>, footer: array<array-key, mixed>}  $old
      * @param  array{header: array<string, mixed>|null, footer: array<string, mixed>|null, last_line: array<string, mixed>|null, ...}  $checked
+     * @param  bool  $hasFooter  whether the website has saved a footer of its own before
      * @return array{header: array<array-key, mixed>, footer: array<array-key, mixed>}
      *
      * @throws SettingsChangeRejected
      */
-    private static function merged(array $old, array $checked): array
+    private static function merged(array $old, array $checked, bool $hasFooter): array
     {
         $footer = [...$old['footer'], ...$checked['footer'] ?? []];
         if ($checked['footer'] !== null) {
             unset($footer[StorefrontChrome::PLACES_ONLY]);
+            if (! $hasFooter) {
+                $footer['columns_fallback'] = 'primary';
+            }
         }
         if ($checked['last_line'] !== null) {
             // a last line alone would turn the plain footer of a website into the rich one
@@ -338,7 +345,7 @@ final class SetSiteChrome
             app(ChromeVersions::class)->record($old['header'], $old['footer'], $was['by'], $was['platform'], $was['at']);
         }
         foreach ($changed as $part) {
-            $rows[$part]->setAttribute('value', [...$next[$part], self::SAVED_AS => [...self::whoSaves(), 'at' => now()->toIso8601String()]]);
+            $rows[$part]->setAttribute('value', self::marked($next[$part]));
             $rows[$part]->save();
             app(ChromeRowUsage::class)->sync($rows[$part]);
         }
@@ -448,12 +455,12 @@ final class SetSiteChrome
         }
         $on = is_bool($given['on'] ?? null) ? $given['on'] : null;
         try {
-            app(SetNoticeBar::class)->handle($on, $texts, array_diff_key($checked, ['on' => true, 'texts' => true]), $seen);
+            $now = app(SetNoticeBar::class)->handle($on, $texts, array_diff_key($checked, ['on' => true, 'texts' => true]), $seen);
         } catch (RowsRejected $e) {
             throw $e->under('notice');
         }
         $locales = app(SiteLocale::class);
-        $missing = $on === true ? self::missing($texts, array_values(array_unique([$locales->default(), ...$locales->public()]))) : [];
+        $missing = $now['on'] ? self::missing($now['texts'], array_values(array_unique([$locales->default(), ...$locales->public()]))) : [];
 
         return $missing === [] ? [] : [['code' => 'words_missing', 'at' => 'notice.texts', 'languages' => $missing]];
     }
@@ -469,28 +476,51 @@ final class SetSiteChrome
     }
 
     /**
-     * Who saved what stands in the two settings now: by the newer of their marks, and without one by the row
-     * written last, which says who but not in what capacity (and which other screens' saves stamp too).
+     * @param  array<array-key, mixed>  $value
+     * @return array<array-key, mixed> the value with the mark of who saves it now
+     */
+    private static function marked(array $value): array
+    {
+        return [...$value, self::SAVED_AS => [...self::whoSaves(), 'at' => now()->toIso8601String()]];
+    }
+
+    /**
+     * Who saved what stands in the two settings now: the newer of their two saves. A setting's own mark says it,
+     * whatever other screens saved into it since; one without a mark has only its `updated_by` and `updated_at`,
+     * which do not say in what capacity. Nobody, when the account marked is not one of this database.
      *
      * @param  array{header: SiteSetting, footer: SiteSetting}  $rows
      * @return array{by: int|null, platform: bool|null, at: Carbon|null}
      */
     private static function whoSaved(array $rows): array
     {
-        $marked = $plain = [];
+        $saves = [];
         foreach ($rows as $row) {
-            $mark = Cast::arr(Cast::arr($row->getAttribute('value'))[self::SAVED_AS] ?? null);
-            if (is_string($mark['at'] ?? null)) {
-                $marked[] = ['by' => is_int($mark['by'] ?? null) ? $mark['by'] : null, 'platform' => is_bool($mark['platform'] ?? null) ? $mark['platform'] : null, 'at' => Carbon::parse($mark['at'])];
-            } elseif ($row->exists) {
-                [$by, $at] = [$row->getAttribute('updated_by'), $row->getAttribute('updated_at')];
-                $plain[] = ['by' => is_int($by) ? $by : null, 'platform' => null, 'at' => $at instanceof Carbon ? $at : null];
+            if (! $row->exists) {
+                continue;
             }
+            [$by, $at] = [$row->getAttribute('updated_by'), $row->getAttribute('updated_at')];
+            $save = ['by' => is_int($by) ? $by : null, 'platform' => null, 'at' => $at instanceof Carbon ? $at : null, 'marked' => false];
+            $mark = Cast::arr(Cast::arr($row->getAttribute('value'))[self::SAVED_AS] ?? null);
+            if (array_key_exists('by', $mark)) {
+                $save = [
+                    'by' => is_int($mark['by']) ? $mark['by'] : null, 'platform' => is_bool($mark['platform'] ?? null) ? $mark['platform'] : null,
+                    'at' => self::time($mark['at'] ?? null) ?? $save['at'], 'marked' => true,
+                ];
+            }
+            $saves[] = $save;
         }
-        $saves = $marked === [] ? $plain : $marked;
-        usort($saves, static fn (array $a, array $b): int => $b['at'] <=> $a['at']);
+        usort($saves, static fn (array $a, array $b): int => [$b['at'], $b['marked']] <=> [$a['at'], $a['marked']]);
+        $last = $saves[0] ?? ['by' => null, 'platform' => null, 'at' => null, 'marked' => false];
+        $known = ! $last['marked'] || $last['by'] === null || User::query()->whereKey($last['by'])->exists();
 
-        return $saves[0] ?? ['by' => null, 'platform' => null, 'at' => null];
+        return ['by' => $known ? $last['by'] : null, 'platform' => $last['platform'], 'at' => $last['at']];
+    }
+
+    /** The time of a mark, null when it cannot be read. */
+    private static function time(mixed $at): ?Carbon
+    {
+        return is_string($at) && Carbon::hasFormat($at, DateTimeInterface::ATOM) ? Carbon::createFromFormat(DateTimeInterface::ATOM, $at)?->utc() : null;
     }
 
     /** @return array<array-key, mixed> the setting's value without the mark of who saved it */
@@ -523,13 +553,14 @@ final class SetSiteChrome
      *
      * @param  array<array-key, mixed>  $old
      * @param  array<array-key, mixed>  $next
+     * @param  bool  $marked  whether this is a save of the header or footer itself, which says whose they are
      */
-    public static function save(SiteSetting $row, array $old, array $next): bool
+    public static function save(SiteSetting $row, array $old, array $next, bool $marked = false): bool
     {
         if (self::sorted($next) === self::sorted($old)) {
             return false;
         }
-        $row->setAttribute('value', $next);
+        $row->setAttribute('value', $marked ? self::marked($next) : $next);
         $row->save();
 
         return true;

@@ -230,6 +230,33 @@ it('refuses what another save changed meanwhile, and only for the part it change
         ->and(crRefused(fn () => crSave(['header' => crHeader()], [])))->toBe(['conflict header']);
 });
 
+it('refuses a last line another save changed meanwhile, and writes nothing', function (array $theirs): void {
+    $this->actingAs(crAdmin());
+    crSave(['footer' => crFooter([]), 'last' => ['copyright' => ['start_year' => 2010]]]);
+    $seen = crSeen();
+    crPut('footer', $now = [...crValue('footer'), ...$theirs]);
+
+    expect(crRefused(fn () => crSave(['last' => ['copyright' => ['start_year' => 2012]]], $seen)))->toBe(['conflict last_line'])
+        ->and(crValue('footer'))->toEqual($now);
+    crSave(['footer' => crFooter([['id' => 'm', 't' => 'email']])], $seen);   // the rows are a part of their own
+    expect(crValue('footer'))->toMatchArray($theirs);
+})->with(['the copyright' => [['copyright' => ['start_year' => 2011]]], 'the credit' => [['credit' => ['label' => 'Họ']]]]);
+
+it('gives up when somebody else holds the menu whose codes it settles, and writes nothing', function (): void {
+    $menu = crMenu('footer', ['Sản phẩm']);
+    $this->actingAs(crAdmin());
+    $other = DB::connection('pgsql_admin');
+    $other->beginTransaction();
+    try {
+        $other->table('menus')->where('id', $menu)->lockForUpdate()->first();
+        expect(crRefused(fn () => crSave(['header' => crHeader(), 'footer' => crFooter([])])))->toBe(['busy chrome']);
+    } finally {
+        $other->rollBack();
+    }
+
+    expect(crValue('header'))->toBeNull()->and(crValue('footer'))->toBeNull();
+});
+
 it('takes no change of the places, the search or the phone menu for a conflict', function (): void {
     crPut('header', ['sticky' => true]);
     $this->actingAs(crAdmin());
@@ -338,6 +365,63 @@ it('names the platform for a save in a support session, and a later save of the 
     });
 });
 
+it('names the platform for the older screen saved in a support session too', function (): void {
+    request()->setLaravelSession(app('session')->driver());
+    $member = crMember();
+    $this->actingAs($member);
+    app(SupportSession::class)->start(crAdmin(), $member, 1, 'Kiểm tra', now()->addMinutes(30));
+    crIn(1, fn () => app(SetSiteChrome::class)->handle([], ['about' => ['vi' => 'Cũ']], null, ''));
+    app(SupportSession::class)->end();
+    $savedAt = crValue('footer')['saved_as']['at'];
+
+    $this->travel(5)->minutes();
+    $this->actingAs(crAdmin());
+    crSave(['footer' => crFooter([])]);
+
+    $version = crIn(1, fn () => app(ChromeVersions::class)->latest()->sole());
+    expect($version->by_platform)->toBeTrue()->and($version->saved_by)->toBe($member->id)
+        ->and($version->saved_at->toIso8601String())->toBe($savedAt)->and(ChromeVersions::savedByName($version))->toBe(__('admin.support.staff'));
+});
+
+it('names for a version who saved last of the header and the footer', function (Closure $first, Closure $second, ?bool $byPlatform): void {
+    $this->actingAs(crAdmin());
+    $first();
+    $this->travel(2)->days();
+    $this->actingAs($last = crAdmin());
+    $second();
+    $savedAt = now()->toIso8601String();
+
+    $this->travel(2)->days();
+    $this->actingAs(crAdmin());
+    crSave(['footer' => crFooter([['id' => 'moi', 't' => 'email']])]);
+
+    $version = crIn(1, fn () => app(ChromeVersions::class)->latest()->first());
+    expect($version->saved_by)->toBe($last->id)->and($version->by_platform)->toBe($byPlatform)->and($version->saved_at->toIso8601String())->toBe($savedAt);
+})->with([
+    'both as rows' => [fn () => crSave(['header' => crHeader()]), fn () => crSave(['footer' => crFooter([])]), true],
+    'the footer on the older screen' => [fn () => crSave(['header' => crHeader()]), fn () => crIn(1, fn () => app(SetSiteChrome::class)->handle([], ['about' => ['vi' => 'B']], null, '')), true],
+    'the footer by a save without a mark' => [fn () => crSave(['header' => crHeader()]), fn () => crPut('footer', ['about' => ['vi' => 'B']]), null],
+    'the header, after a footer without a mark' => [fn () => crPut('footer', ['about' => ['vi' => 'A']]), fn () => crSave(['header' => crHeader()]), true],
+]);
+
+it('saves over a mark it cannot use, naming nobody it does not know', function (array $mark, bool $known, ?string $at): void {
+    $this->freezeSecond();
+    $this->actingAs($admin = crAdmin());
+    crPut('footer', ['about' => ['vi' => 'Cũ'], 'saved_as' => ['by' => $known ? $admin->id : 999999999, 'platform' => true, ...$mark]]);
+    $at ??= now()->toIso8601String();
+
+    $this->travel(1)->days();
+    crSave(['footer' => crFooter([])]);
+
+    $version = crIn(1, fn () => SiteChromeVersion::query()->sole());
+    expect($version->saved_by)->toBe($known ? $admin->id : null)->and($version->by_platform)->toBeTrue()->and($version->saved_at->toIso8601String())->toBe($at);
+})->with([
+    'a time that is none' => [['at' => 'hôm qua'], true, null],
+    'a time that is no text' => [['at' => ['x']], true, null],
+    'a time of another zone' => [['at' => '2026-12-01T07:00:00+07:00'], true, '2026-12-01T00:00:00+00:00'],
+    'an account of another database' => [['at' => '2026-12-01T00:00:00+00:00'], false, '2026-12-01T00:00:00+00:00'],
+]);
+
 it('refuses who may not open the screen', function (string $who): void {
     match ($who) {
         'nobody' => auth()->logout(),
@@ -386,14 +470,43 @@ it('warns of what a visitor will not see, and saves all the same', function (): 
     ])->and(crValue('footer')['rows_version'])->toBe(1);
 });
 
+it('judges and warns of a notice by the words it ends up with, and only the languages it is given', function (): void {
+    crIn(1, fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]));
+    app(Languages::class)->forget();
+    $this->actingAs(crAdmin());
+    $stored = ['vi' => 'Nghỉ lễ', 'en' => str_repeat('a', 400), 'EN_us' => 'Closed'];
+    crPut('notice', ['on' => true, 'texts' => $stored]);
+
+    expect(crSave(['notice' => ['on' => true, 'texts' => ['vi' => 'Nghỉ Tết']]])->warnings)->toBe([])
+        ->and(crSave(['notice' => ['on' => true, 'texts' => []]])->warnings)->toBe([])
+        ->and(crValue('notice')['texts'])->toEqual([...$stored, 'vi' => 'Nghỉ Tết'])
+        ->and(crRefused(fn () => crSave(['notice' => ['on' => true, 'texts' => ['en' => str_repeat('b', 400)]]])))->toBe(['long_words notice.texts.en'])
+        ->and(crRefused(fn () => crSave(['notice' => ['on' => true, 'texts' => ['vi' => '']]])))->toBe(['no_words notice.texts.vi'])
+        // the switch is the stored one when it is not given
+        ->and(crSave(['notice' => ['texts' => ['en' => '']]])->warnings)->toBe([['code' => 'words_missing', 'at' => 'notice.texts', 'languages' => ['en']]])
+        ->and(crSave(['notice' => ['on' => false, 'texts' => []]])->warnings)->toBe([]);
+});
+
+it('stores what an item points at as it is looked up, however it was typed', function (): void {
+    $things = crThings(1);
+    crPut('footer', ['factories' => [['key' => 'kho', 'title' => 'Kho']]]);
+    crMenu('footer', ['Sản phẩm']);
+    $this->actingAs(crAdmin());
+
+    crSave(['footer' => crFooter(...crCells(array_map(strtolower(...), $things))), 'notice' => ['on' => false, 'texts' => [], 'do' => ['k' => 'page', 'page' => strtolower($things['page'])]]]);
+
+    expect(crValue('footer')['rows'][0]['cells'])->toEqual(crCells($things))->and(crValue('notice')['do']['page'])->toBe($things['page']);
+});
+
 it('asks no more questions of the database for many items than for a few', function (): void {
     $this->actingAs(crAdmin());
     $count = function (int $items): int {
-        $cells = [[], []];
+        $cells = [[], [], [['id' => 'p', 't' => 'img', 'text' => ['vi' => 'Ảnh'], 'pics' => []]]];
         foreach (range(1, $items) as $n) {
             $things = crThings(1, "khoi-{$items}-{$n}-".uniqid());
             $cells[0][] = ['id' => "l{$n}", 't' => 'link', 'text' => ['vi' => 'Trang'], 'do' => ['k' => 'page', 'page' => $things['page']]];
             $cells[1][] = ['id' => "b{$n}", 't' => 'block', 'pick' => $things['block']];
+            $cells[2][0]['pics'][] = $things['media'];
         }
         $seen = crSeen();
         DB::enableQueryLog();
@@ -468,12 +581,14 @@ it('saves the rows today\'s header and footer come to, whatever the website had'
         ->and(crValue('header')['rows'][0]['cells'][0][0]['do']['k'])->toBe('page')
         ->and(StorefrontChrome::footer($stored, 'vi', 'vi'))->not->toBeNull()
         ->and($picks)->toBe($shown)
-        ->and($stored['columns_fallback'] ?? null)->toBe($today['footer']['columns_fallback'] ?? $footer['columns_fallback'] ?? null)
+        // the first footer of its own keeps the main menu's links, whether there are any yet or not
+        ->and($stored['columns_fallback'] ?? null)->toBe(StorefrontChrome::hasFooter($footer) ? $footer['columns_fallback'] ?? null : 'primary')
         ->and(array_intersect_key($stored, $footer ?? []))->toEqual(array_diff_key($footer ?? [], [StorefrontChrome::PLACES_ONLY => true]));
 })->with([
     'no footer, no menu' => [null, [], []],
     'no footer, the main menu stands in' => [null, ['primary' => ['Trang chủ', 'Giới thiệu']], ['g1']],
     'only places' => [['factories' => [['key' => 'kho', 'title' => 'Kho']], 'places_only' => true], ['primary' => ['Trang chủ']], ['g1']],
     'a footer without a menu' => [['about' => ['vi' => 'Lời giới thiệu'], 'columns_fallback' => 'primary'], ['primary' => ['Trang chủ']], ['g1']],
+    'a footer that never fell back' => [['about' => ['vi' => 'Lời giới thiệu']], ['primary' => ['Trang chủ']], []],
     'a footer with its menu' => [['about' => ['vi' => 'Lời giới thiệu'], 'columns_fallback' => 'primary'], ['primary' => ['Trang chủ'], 'footer' => ['Sản phẩm', 'Hỗ trợ']], ['g1', 'g2']],
 ]);

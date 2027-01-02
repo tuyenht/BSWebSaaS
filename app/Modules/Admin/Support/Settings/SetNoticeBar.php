@@ -11,6 +11,8 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\Rows\RowsCheck;
+use App\Modules\Theme\Chrome\Rows\RowsFault;
+use App\Modules\Theme\Chrome\Rows\RowsProblem;
 use App\Modules\Theme\Chrome\Rows\RowsRejected;
 use Illuminate\Support\Facades\Gate;
 
@@ -24,7 +26,8 @@ use Illuminate\Support\Facades\Gate;
  *
  * A notice above rows may also have a last day, something it opens and a background (`until`, `do`, `bg`).
  * A call that carries them writes all three, one that is null or absent going back to its default, and has
- * the whole notice judged by RowsCheck; a call without them leaves them as they are.
+ * what it gives judged by RowsCheck, with the words the notice ends up with in the default language; a language
+ * it does not name is not judged. A call without them leaves them as they are.
  *
  * Behind the settings permission; one transaction (SettingsWrite: the site's settings lock first,
  * waited for a few seconds at most, else a busy refusal).
@@ -42,11 +45,12 @@ final class SetNoticeBar
      * @param  array<string, string>  $texts  language code → text, only the languages to change
      * @param  array<string, mixed>|null  $options  until, do and bg; null = the call is not about them
      * @param  string|null  $seen  SetSiteChrome::seen()['notice'] when the screen opened: the save is refused (conflict) once another changed the notice; null = not asked
+     * @return array{on: bool, texts: array<array-key, mixed>} the switch and the words as they are stored from now on
      *
      * @throws SettingsChangeRejected
      * @throws RowsRejected only with $options
      */
-    public function handle(?bool $on, array $texts, ?array $options = null, ?string $seen = null): void
+    public function handle(?bool $on, array $texts, ?array $options = null, ?string $seen = null): array
     {
         Gate::authorize('settings.manage');
         $texts = array_map(PlainText::singleLine(...), $texts);
@@ -56,7 +60,7 @@ final class SetNoticeBar
             }
         }
 
-        SettingsWrite::run('appearance', function () use ($on, $texts, $options, $seen): void {
+        return SettingsWrite::run('appearance', function () use ($on, $texts, $options, $seen): array {
             $row = SiteSetting::query()->where('group_name', 'storefront')->where('key', 'notice')->lockForUpdate()->first();
             $value = Cast::arr($row?->getAttribute('value'));
             if ($seen !== null && $seen !== SetSiteChrome::seen(null, null, $value)['notice']) {
@@ -70,27 +74,43 @@ final class SetNoticeBar
             ksort($merged);
             ksort($stored);
             $held = array_intersect_key($value, self::OPTIONS);
-            $chosen = $options === null ? $held : $this->judged($isOn, $merged, $options, $held);
+            $chosen = $options === null ? $held : $this->judged($isOn, $merged, array_intersect_key($merged, $texts), $options, $held);
             if ($isOn === $wasOn && $merged === $stored && SetSiteChrome::fingerprint($chosen) === SetSiteChrome::fingerprint($held)) {
-                return;
+                return ['on' => $isOn, 'texts' => $merged];
             }
             SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'notice'], ['value' => [...array_diff_key($value, self::OPTIONS), 'on' => $isOn, 'texts' => $merged, ...$chosen]]);
             SiteProfile::query()->first()?->touch();
             Audit::record('settings.notice_bar.changed', ['meta' => ['on' => $isOn, 'languages' => array_keys($texts)]]);
+
+            return ['on' => $isOn, 'texts' => $merged];
         });
     }
 
     /**
-     * @param  array<array-key, mixed>  $texts
+     * @param  array<array-key, mixed>  $texts  the words of every language, as they will be stored
+     * @param  array<array-key, mixed>  $given  those of the languages the call names
      * @param  array<string, mixed>  $options
      * @param  array<array-key, mixed>  $held  the options stored now
      * @return array<string, mixed> the options to store
      *
      * @throws RowsRejected
      */
-    private function judged(bool $on, array $texts, array $options, array $held): array
+    private function judged(bool $on, array $texts, array $given, array $options, array $held): array
     {
-        $checked = RowsCheck::notice([...$options, 'on' => $on, 'texts' => $texts], app(SiteLocale::class)->default());
+        $default = app(SiteLocale::class)->default();
+        $checked = $problems = [];
+        try {
+            // judged as if it were off: the words it needs may be stored ones, asked for below
+            $checked = RowsCheck::notice([...$options, 'on' => false, 'texts' => $given], $default);
+        } catch (RowsRejected $e) {
+            $problems = $e->problems;
+        }
+        if ($on && ! PlainText::hasVisible(Cast::string($texts[$default] ?? null))) {
+            $problems[] = new RowsProblem(RowsFault::NoWords, "texts.{$default}");
+        }
+        if ($problems !== []) {
+            throw new RowsRejected($problems);
+        }
         $gone = $this->targets->gone(['' => ['do' => $checked['do'] ?? null]], [['do' => $held['do'] ?? null]]);
         if ($gone !== []) {
             throw new RowsRejected($gone);
