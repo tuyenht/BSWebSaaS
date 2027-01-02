@@ -12,8 +12,8 @@ use App\Modules\Admin\Support\SecretCipher;
  * {client_id, client_secret (SecretCipher), drive (the switch of Google Drive)}, set by staff with
  * `media:google-picture-keys`.
  *
- * It is another Google project than the one people sign in with (SocialAuth, group `oauth_social`): neither
- * ever stands in for the other. A source is ready only with both keys filled and its own switch on.
+ * It is a client of its own in the same Google project as the one people sign in with (SocialAuth, group
+ * `oauth_social`): neither ever stands in for the other. A source is ready only with both keys filled and its own switch on.
  */
 final readonly class PictureSources
 {

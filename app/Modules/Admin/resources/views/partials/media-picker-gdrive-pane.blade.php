@@ -1,7 +1,7 @@
 {{-- «Google Drive» pane (board 13). The pictures are chosen in Google's own window, which the island
-     (wire:ignore + x-data, resources/js/media-picker-gdrive.js) opens; it shows one [data-gd-state] at a
-     time: start (with a note when a pick did not end in files), waiting, and the list of files coming
-     into the library. Names that come from Google are written as text only. --}}
+     (wire:ignore + x-data, resources/js/media-picker-gdrive.js) takes over from the click on the source's tile;
+     it shows one [data-gd-state] at a time: waiting, the list of files coming into the library, and start (with
+     a note) when the window did not open or a pick did not end in files. Names that come from Google are written as text only. --}}
 @php
     $maxMb = (int) (\App\Modules\Media\Actions\UploadMedia::MAX_KB / 1024);
     $maxFiles = \App\Modules\Admin\Http\Controllers\GoogleDrivePickController::MAX_FILES;

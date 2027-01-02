@@ -1,9 +1,28 @@
-// The picker's «Google Drive» pane: resources/js/media-picker-gdrive.js on the pane's own Blade markup:
+// The picker's «Google Drive» tile and pane: resources/js/media-picker-gdrive.js and its two islands of
+// resources/js/app.js on the pane's own Blade markup, and the script of the page Google's window ends on:
 // `node --test tests/js/media-picker-gdrive.test.mjs`.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { register } from 'node:module';
 import { beforeEach, afterEach, mock, test } from 'node:test';
 import { JSDOM } from 'jsdom';
+
+// app.js pulls every admin part in; here only the pane's module is real, the others are nothing. While
+// offline[0] is 1 the pane's file does not load.
+const offline = new Int32Array(new SharedArrayBuffer(4));
+register(
+    'data:text/javascript,' +
+        encodeURIComponent(`let offline;
+        export const initialize = (flag) => { offline = flag; };
+        export async function resolve(spec, ctx, next) {
+            if (!ctx.parentURL?.endsWith('/resources/js/app.js')) return next(spec, ctx);
+            if (spec !== './media-picker-gdrive.js') return { url: 'data:text/javascript,', shortCircuit: true };
+            if (Atomics.load(offline, 0)) throw new Error('offline');
+            return next(spec, ctx);
+        }`),
+    { data: offline },
+);
 
 const source = readFileSync(new URL('../../app/Modules/Admin/resources/views/partials/media-picker-gdrive-pane.blade.php', import.meta.url), 'utf8')
     .replace(/\{\{--[\s\S]*?--\}\}/g, '')
@@ -15,15 +34,21 @@ const source = readFileSync(new URL('../../app/Modules/Admin/resources/views/par
 
 const { window } = new JSDOM('<!doctype html><html lang="vi"><head><meta name="csrf-token" content="tok"></head><body></body></html>', { url: 'https://a.test/admin', pretendToBeVisual: true });
 const { document } = window;
-Object.assign(globalThis, { window, document });
+Object.assign(globalThis, { window, document, Element: window.Element, HTMLElement: window.HTMLElement, localStorage: window.localStorage });
 
 const channels = [];
 window.BroadcastChannel = class {
-    constructor(name) { this.name = name; this.closed = false; channels.push(this); }
+    constructor(name) { this.name = name; this.closed = false; this.said = []; channels.push(this); }
+    postMessage(data) { assert.equal(this.closed, false); this.said.push(data); }
     close() { this.closed = true; }
 };
 
-const { createPickerGdrive, pickCode } = await import('../../resources/js/media-picker-gdrive.js');
+const { createPickerGdrive, pickCode, FEATURES, WINDOW_NAME } = await import('../../resources/js/media-picker-gdrive.js');
+
+const parts = {};
+window.Alpine = { data: (name, make) => { parts[name] = make; }, store: () => ({ retryPending() {} }), magic() {}, directive() {} };
+await import('../../resources/js/app.js');
+document.dispatchEvent(new window.Event('alpine:init'));
 
 const msgs = { unsupported_type: 'sai loại', too_large: 'nặng :size', unexpected: 'lỗi', no_download: 'không tải được', not_found: 'mất', fetch_failed: 'chưa lấy', pick_expired: 'hết hạn', busy: 'bận', stopped: 'tải lại trang' };
 const labels = { blocked: 'bị chặn', cancelled: 'đã đóng', expired: 'hết lượt', tooMany: 'quá 20, bạn chọn :count', organisation: 'tổ chức', silent: 'chưa trả lời', stopped: 'tải lại trang', notStarted: 'chờ một phút', waitHint: 'không thấy cửa sổ?', reopened: 'ở cửa sổ vừa mở', start: 'Chọn', retry: 'Thử lại', retryFile: 'Thử lại :name', headRun: 'Đang đưa :n · :ok', headDone: 'Đã thêm :ok trên :n.', waiting: 'Đang chờ', running: 'Đang đưa vào', done: 'Xong', failed: 'Chưa thêm được', meta: ':size · đã vào', metaNoSize: 'đã vào', nth: 'Tệp số :n' };
@@ -77,7 +102,8 @@ beforeEach(() => {
     Object.assign(el.dataset, { startUrl: '/sources/drive', statusUrl: '/sources/status', filesUrl: '/sources/files', importUrl: '/sources/import', forgetUrl: '/sources/forget', msgs: JSON.stringify(msgs), labels: JSON.stringify(labels) });
     pane = createPickerGdrive(el);
 });
-afterEach(() => { pane.destroy(); mock.timers.reset(); });
+const islands = []; // an island left alive would close the next test's window in its stead
+afterEach(() => { pane.destroy(); islands.splice(0).forEach((i) => i.destroy?.()); mock.timers.reset(); });
 
 const files = (...list) => reply(200, { files: list.map((f, index) => ({ index, name: `ảnh ${index + 1}.jpg`, size: 2097152, mime: 'image/jpeg', ...f })) });
 const ready = (...list) => { answers.status = [reply(200, { state: 'ready', count: list.length })]; answers.files = [files(...list)]; };
@@ -357,6 +383,7 @@ test('«Hủy» forgets without a note; leaving stops the questions and closes t
     press('cancel');
     assert.equal(state(), 'start');
     assert.equal(noteText(), null);
+    assert.equal(channels[0].closed, true);
     press('start');
     pane.destroy();
     await pass(60000);
@@ -402,4 +429,334 @@ test('names from Google are written as text', async () => {
     await go();
     assert.equal(q('.mp-up img'), null);
     assert.equal(rows()[0][0], '<img src=x>.png');
+});
+
+// ── the window the tile opened ───────────────────────────────────────────────
+
+/** A window as window.open gives it, and whether it was closed. */
+const fresh = () => ({ opener: 'us', closed: false, close() { this.closed = true; } });
+/** The pane drawn again, handed what the click on the tile opened. */
+const handed = (win) => { pane.destroy(); calls = []; pane = createPickerGdrive(el, win); };
+const hash = (code) => createHash('sha256').update(code).digest('hex');
+
+test('the window of the tile is sent to Google and the pane waits at once', async () => {
+    const win = fresh();
+    handed(win);
+    assert.equal(state(), 'wait');
+    assert.equal(opened.length, 0);
+    assert.equal(submitted.length, 1);
+    assert.match(submitted[0].pick, /^[A-Za-z0-9]{40}$/);
+    assert.deepEqual([submitted[0].target, win.opener, win.closed], ['bs-drive-pick', null, false]);
+    assert.ok(document.activeElement === q('[data-gd-wait-text]'));
+    answers.status = [reply(200, { state: 'cancelled' })];
+    await pass(2000);
+    assert.equal(noteText(), 'đã đóng');
+    assert.ok(document.activeElement === q('[data-gd-start]'));
+});
+
+test('a window the browser blocked, or closed before the pane came, leaves the button with its sentence', () => {
+    for (const [win, text] of [[null, 'bị chặn'], [{ ...fresh(), closed: true }, 'đã đóng']]) {
+        handed(win);
+        assert.equal(state(), 'start');
+        assert.equal(noteText(), text);
+        assert.equal(submitted.length, 0);
+        assert.ok(document.activeElement === q('[data-gd-start]'));
+    }
+});
+
+test('a screen locked meanwhile sends the window nowhere and closes it', () => {
+    const win = fresh();
+    document.documentElement.setAttribute('data-bs-covered', '');
+    handed(win);
+    document.documentElement.removeAttribute('data-bs-covered');
+    assert.equal(win.closed, true);
+    assert.deepEqual([state(), noteText(), submitted.length], ['start', null, 0]);
+});
+
+// ── the files are here: the window may close ─────────────────────────────────
+
+test('the return page is told once the files are here, by the hash of this pick alone, and again when it asks later', async () => {
+    ready({});
+    answers.status.unshift(reply(200, { state: 'waiting' }));
+    answers.import = [ok()];
+    press('start');
+    channels[0].onmessage({ data: 'back' });
+    await run();
+    assert.equal(sent('status').length, 1); // it spoke: asked at once
+    assert.deepEqual(channels[0].said, []);
+    await pass(2000);
+    await run();
+    assert.equal(state(), 'list');
+    const mark = hash(submitted[0].pick);
+    assert.deepEqual(channels[0].said, [mark]);
+    assert.equal(sent('forget').length, 1); // the pick is over, and a page that loads only now still hears it
+    channels[0].onmessage({ data: 'back' });
+    channels[0].onmessage({ data: hash('the pick of another tab') }); // is not answered: two tabs would never stop
+    assert.deepEqual(channels[0].said, [mark, mark]);
+});
+
+test('nothing is said for a pick without files, nor after the pane is left or a new pick begun', async () => {
+    answers.status = [reply(200, { state: 'failed', reason: 'too_many', count: 26 })];
+    await go();
+    assert.deepEqual(channels[0].said, []);
+    ready({});
+    answers.import = [reply(422, { reason: 'fetch_failed' })];
+    await go();
+    assert.equal(channels[1].said.length, 1);
+    press('more');
+    assert.equal(channels[1].closed, true);
+    channels[2].onmessage({ data: 'back' });
+    assert.deepEqual(channels[2].said, []);
+    pane.destroy();
+    assert.ok(channels.every((c) => c.closed));
+});
+
+test('the files listed for a pane left meanwhile are not confirmed', async () => {
+    let late;
+    ready({});
+    answers.files = [() => new Promise((res) => { late = () => res(files({})); })];
+    await go();
+    pane.destroy();
+    late();
+    await run();
+    assert.deepEqual(channels[0].said, []);
+});
+
+test('a hash that is ready only after a new pick began is not said, nor one the browser cannot make', async () => {
+    const { subtle } = crypto;
+    let late;
+    const give = (value) => Object.defineProperty(crypto, 'subtle', { value, configurable: true });
+    try {
+        give({ digest: () => new Promise((res) => { late = () => res(new ArrayBuffer(32)); }) });
+        ready({});
+        answers.import = [reply(422, { reason: 'fetch_failed' })];
+        await go();
+        press('more');
+        late();
+        await run();
+        assert.deepEqual(channels.map((c) => c.said), [[], []]);
+        give(undefined); // plain http
+        await go();
+        assert.equal(state(), 'list');
+        assert.ok(channels.every((c) => c.said.length === 0));
+    } finally {
+        delete crypto.subtle;
+    }
+    assert.equal(crypto.subtle, subtle);
+});
+
+test('a page that is left closes the channel, the list of files on screen or not', async () => {
+    ready({});
+    answers.import = [ok()];
+    await go();
+    assert.equal(channels[0].closed, false);
+    window.dispatchEvent(new window.Event('pagehide'));
+    assert.equal(channels[0].closed, true);
+});
+
+test('the word of the return page is heard while this tab is hidden behind it', async () => {
+    answers.status = [reply(200, { state: 'waiting' })];
+    press('start');
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new window.Event('visibilitychange'));
+    await run();
+    assert.equal(sent('status').length, 0);
+    channels[0].onmessage({ data: 'back' });
+    await run();
+    delete document.hidden;
+    assert.equal(sent('status').length, 1);
+});
+
+test('the return page closes on the hash of its own pick alone, and a page without files never', () => {
+    const script = readFileSync(new URL('../../app/Modules/Admin/resources/views/drive-return.blade.php', import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
+    const mine = hash('my pick');
+    for (const [pick, closes] of [[mine, 1], ['', 0]]) {
+        const js = script.replace(/\{\{ \$received[^}]*\}\}/, pick ? '?done=1' : '').replace('{{ $pick }}', pick);
+        assert.ok(!js.includes('{{'));
+        let closed = 0;
+        const button = new window.EventTarget();
+        channels.length = 0;
+        new Function('window', 'document', 'history', 'location', 'BroadcastChannel', js)(
+            { BroadcastChannel: window.BroadcastChannel, close: () => { closed++; } }, { getElementById: () => button }, { replaceState() {} }, { pathname: '/r' }, window.BroadcastChannel,
+        );
+        assert.deepEqual(channels[0].said, ['back']);
+        for (const data of ['back', hash('another pick'), '', undefined, null]) channels[0].onmessage?.({ data });
+        assert.equal(closed, 0);
+        channels[0].onmessage?.({ data: mine });
+        assert.equal(closed, closes);
+        button.dispatchEvent(new window.Event('click'));
+        assert.equal(closed, closes + 1);
+    }
+});
+
+// ── the tile and the pane's island in app.js ─────────────────────────────────
+
+/** An Alpine part as it runs inside the picker: `shut` comes from the picker root and is watched. */
+function island(name, $el) {
+    const watchers = [];
+    let shut = false;
+    const self = parts[name]();
+    self.$el = $el;
+    self.$watch = (key, fn) => { assert.equal(key, 'shut'); watchers.push(fn); };
+    islands.push(self);
+    Object.defineProperty(self, 'shut', { get: () => shut, set: (v) => { shut = v; watchers.forEach((fn) => fn(v)); } });
+
+    return self;
+}
+
+/** The tile in an open picker, before the server has answered: the pane is not drawn yet. */
+function tile() {
+    document.body.innerHTML = '<div data-picker-root><button></button></div>';
+    const self = island('pickerDriveTile', document.querySelector('button'));
+    self.init();
+
+    return self;
+}
+
+/** The server's answer to the tile: the action ends, with the pane drawn or not. */
+const hooks = [];
+window.Livewire.interceptAction = (fn) => hooks.push(fn);
+const redirects = [];
+window.Livewire.interceptRequest = (fn) => fn({ onRedirect: (cb) => redirects.push(cb) });
+window.name = WINDOW_NAME;
+document.dispatchEvent(new window.Event('livewire:init'));
+const nameLeft = window.name;
+function action(over = {}) {
+    const ends = [];
+    hooks.forEach((fn) => fn({ action: { name: 'openPickerSource', params: ['gdrive'], isCancelled: () => false, ...over }, onFinish: (cb) => ends.push(cb) }));
+
+    return (drawn) => {
+        if (drawn) {
+            document.querySelector('[data-picker-root]').innerHTML = source;
+            Object.assign(document.querySelector('[data-picker-gdrive]').dataset, el.dataset);
+        }
+        ends.forEach((cb) => cb());
+    };
+}
+const settled = async () => { for (let i = 0; i < 3; i++) await flush(); };
+
+test('a pane whose file does not load closes the window', async () => {
+    popup = fresh();
+    const end = action();
+    tile().open();
+    end(true);
+    Atomics.store(offline, 0, 1);
+    await assert.rejects(island('pickerGdrive', document.querySelector('[data-picker-gdrive]')).init(), /offline/);
+    Atomics.store(offline, 0, 0);
+    assert.equal(popup.closed, true);
+});
+
+test('an answer that sends the page elsewhere closes the window; one the person closed does not hold the tile', () => {
+    popup = fresh();
+    const button = tile();
+    button.open();
+    redirects.forEach((cb) => cb());
+    assert.equal(popup.closed, true);
+    popup = fresh();
+    button.open();
+    popup.close();
+    popup = fresh();
+    button.open();
+    assert.equal(opened.length, 3);
+    button.shut = true;
+});
+
+test('a tile still busy with the press before opens no second window', () => {
+    popup = fresh();
+    const button = tile();
+    button.open();
+    button.$el.setAttribute('aria-busy', 'true');
+    redirects.forEach((cb) => cb()); // the answer sends the page elsewhere, and the person stays
+    button.open();
+    assert.equal(opened.length, 1);
+    button.$el.removeAttribute('aria-busy');
+    button.open();
+    assert.equal(opened.length, 2);
+    button.shut = true;
+});
+
+test('on the library page, which has no dialog to shut, the tile opens the window all the same', () => {
+    document.body.innerHTML = '<div><button></button></div>';
+    popup = fresh();
+    const self = island('pickerDriveTile', document.querySelector('button'));
+    self.$watch = () => assert.fail('there is no `shut` to watch');
+    self.init();
+    self.open();
+    assert.equal(opened.length, 1);
+    window.dispatchEvent(new window.Event('pagehide'));
+});
+
+test('a press on the tile opens one window in the click itself, and the pane takes it over', async () => {
+    popup = fresh();
+    const button = tile();
+    const end = action();
+    button.open();
+    assert.deepEqual(opened, [['', WINDOW_NAME, FEATURES]]);
+    button.open();
+    action({ isCancelled: () => true })(false); // the second click, dropped by the page's own guard
+    assert.equal(opened.length, 1);
+    assert.equal(popup.closed, false);
+    end(true);
+    const self = island('pickerGdrive', document.querySelector('[data-picker-gdrive]'));
+    await self.init();
+    await settled();
+    assert.equal(opened.length, 1);
+    assert.equal(submitted.length, 1);
+    assert.equal(document.querySelector('[data-gd-state="wait"]').hidden, false);
+    self.destroy();
+    assert.equal(popup.closed, false); // it is on Google's page: «Hủy» and leaving end the pick, as before
+
+    // the pane drawn again with no press before it waits for its button
+    const again = island('pickerGdrive', document.querySelector('[data-picker-gdrive]'));
+    await again.init();
+    await settled();
+    assert.equal(submitted.length, 1);
+    assert.equal(document.querySelector('[data-gd-state="start"]').hidden, false);
+    again.destroy();
+});
+
+test('a pane the server does not open closes the window, and the tile can be pressed again', () => {
+    for (const answer of [fresh(), null, fresh()]) {
+        popup = answer;
+        const button = tile();
+        const end = action();
+        button.open();
+        end(false);
+        assert.ok(answer === null || answer.closed);
+    }
+    assert.equal(opened.length, 3);
+    const end = action({ params: ['device'] });
+    popup = fresh();
+    const button = tile();
+    button.open();
+    end(false);
+    assert.equal(popup.closed, false); // another source's answer says nothing of it
+    button.shut = true;
+});
+
+test('a page that runs in the window of an earlier pick has given its name up', () => {
+    assert.equal(nameLeft, '');
+});
+
+test('a picker closed or a page left before the pane is there closes the window', async () => {
+    const leave = [(s) => { s.shut = true; }, () => document.dispatchEvent(new window.Event('livewire:navigating')), () => window.dispatchEvent(new window.Event('pagehide'))];
+    for (const go of leave) {
+        popup = fresh();
+        const button = tile();
+        button.open();
+        go(button);
+        assert.equal(popup.closed, true);
+    }
+    for (const go of [leave[0], leave[1], (s) => s.destroy()]) { // while the pane's file is on its way
+        popup = fresh();
+        const end = action();
+        tile().open();
+        end(true);
+        const self = island('pickerGdrive', document.querySelector('[data-picker-gdrive]'));
+        const loading = self.init();
+        go(self);
+        assert.equal(popup.closed, true);
+        await loading;
+        assert.equal(submitted.length, 0);
+    }
 });
