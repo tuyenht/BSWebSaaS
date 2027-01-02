@@ -152,6 +152,10 @@
       "js": 8617,
       "css": 0
     },
+    "resources/js/sf-chrome-bridge.js": {
+      "js": 1014,
+      "css": 0
+    },
     "resources/js/sf-footer-rot.js": {
       "js": 822,
       "css": 0

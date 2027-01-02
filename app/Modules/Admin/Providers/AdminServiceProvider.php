@@ -24,6 +24,7 @@ use App\Modules\Admin\Console\SetGooglePictureKeys;
 use App\Modules\Admin\Console\SetWritingGuide;
 use App\Modules\Admin\Console\SliderSlideButtons;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
+use App\Modules\Admin\Http\Controllers\ChromePreviewController;
 use App\Modules\Admin\Http\Controllers\EditPresenceController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
@@ -311,6 +312,12 @@ final class AdminServiceProvider extends ServiceProvider
             return Limit::perMinute(BuilderPreviewController::PER_MINUTE)
                 ->by(Cast::int($request->user()?->getAuthIdentifier()).':'.($site->hasId() ? $site->id() : 0));
         });
+
+        // The preview frame of the header and footer: per member, over every website (the throttle runs before
+        // the website is resolved), in a count of its own. A support session is signed in as the member, whose
+        // own browser must not use up the count of the staff's preview.
+        RateLimiter::for(ChromePreviewController::LIMITER, static fn (Request $request): Limit => Limit::perMinute(ChromePreviewController::PER_MINUTE)
+            ->by(Cast::int($request->user()?->getAuthIdentifier()).(app(SupportSession::class)->active() ? ':support' : '')));
 
         // An open editor's sign of life: per member, over every website (the throttle runs before the
         // website is resolved), in a count of its own that uses up no other limit.

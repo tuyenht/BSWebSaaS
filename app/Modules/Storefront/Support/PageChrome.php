@@ -21,6 +21,7 @@ use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Chrome\FloatingContact;
+use App\Modules\Theme\Chrome\Rows\ChromeDraft;
 use App\Modules\Theme\Chrome\Rows\ChromeNotice;
 use App\Modules\Theme\Chrome\Rows\ChromeRows;
 use App\Modules\Theme\Chrome\Rows\FrameRows;
@@ -62,17 +63,22 @@ final readonly class PageChrome
      * @param  string  $requestPath  the prefixed path of the page, for the menus' active state
      * @param  list<array{hreflang: string, href: string}>  $hreflang
      * @param  array{head: string, foot: string, ...}  $frame  the page's own frame (EntryPage::frameOf): a small header or footer stands in for the website's, and nothing only the website's would print is read
+     * @param  ChromeDraft|null  $draft  a header and footer not saved yet, drawn in place of the stored ones with each part's address in `data-ch` (the admin's preview of them); null = the website as it is
      * @return array<string, mixed>
      */
-    public function for(string $locale, string $default, string $requestPath, array $hreflang, array $frame = PageFrame::SITE): array
+    public function for(string $locale, string $default, string $requestPath, array $hreflang, array $frame = PageFrame::SITE, ?ChromeDraft $draft = null): array
     {
         $miniHead = $frame['head'] === 'mini';
         $miniFoot = $frame['foot'] === 'mini';
         /** @var list<string> $mapHosts */
         $mapHosts = config('cms.map_hosts', []);
         $headerRaw = $this->settings->get('storefront', 'header');
-        $header = StorefrontChrome::header($headerRaw, $locale, $default);
         $footerRaw = $this->settings->get('storefront', 'footer');
+        $noticeRaw = $this->settings->get('storefront', 'notice');
+        if ($draft !== null) {
+            [$headerRaw, $footerRaw, $noticeRaw] = [$draft->headerValue($headerRaw), $draft->footerValue($footerRaw), $draft->noticeValue($noticeRaw)];
+        }
+        $header = StorefrontChrome::header($headerRaw, $locale, $default);
         $footer = StorefrontChrome::footer($footerRaw, $locale, $default, $mapHosts);
         // A footer saved as rows (null = not, and the footer is the one above): what its items point at is looked up once.
         $footerRows = $footer === null ? null : ChromeRows::footer($footerRaw, $locale, $default);
@@ -89,7 +95,7 @@ final readonly class PageChrome
             $headerRows = null; // made below, once the company's number is known
         }
         $zone = SiteTime::zoneFrom($this->settings->get('general', 'timezone'));
-        $notice = $headerRows === null ? null : ChromeNotice::of($this->settings->get('storefront', 'notice'), $locale, $default, CarbonImmutable::now($zone)->format('Y-m-d'));
+        $notice = $headerRows === null ? null : ChromeNotice::of($noticeRaw, $locale, $default, CarbonImmutable::now($zone)->format('Y-m-d'));
         if ($notice?->until !== null) {
             app(PageEndTime::class)->until(CarbonImmutable::parse($notice->until, $zone)->addDay());
         }
@@ -103,7 +109,11 @@ final readonly class PageChrome
         // general.brand setting keeping precedence in the default language — SiteIdentity). The
         // menu's special links (call, Zalo, email, map) read their addresses from it too. The brand
         // images' addresses come from their media ids (BrandImages: one query, none when unset).
-        $brand = $this->brandImages->apply($this->identity->for($locale));
+        $identity = $this->identity->for($locale);
+        if ($draft !== null) {
+            $identity = $draft->identity($identity, $locale, $locale === $default || $draft->contact === [] ? null : $this->identity->for($default));
+        }
+        $brand = $this->brandImages->apply($identity);
         // The blocks of the page (the branch map's call button) read the hotline from here, with no read of their own.
         request()->attributes->set('sf_brand', $brand);
         if ($header !== null) {
@@ -171,7 +181,7 @@ final readonly class PageChrome
             $roles = app(ThemeResolver::class)->cssVariables();
             $view = new RowsView(
                 RowsData::load($rowsNeeds, $locale), $brand ?? [], $roles, $locale,
-                SitePlaces::of($footerRaw, $brand, 'allhq', $locale, $default, $mapHosts), $footer === null && $linksRegion !== null ? $menus[$linksRegion] ?? [] : $footerMenu, $languages, $footer['license_issuer'] ?? null,
+                SitePlaces::of($footerRaw, $brand, 'allhq', $locale, $default, $mapHosts), $footer === null && $linksRegion !== null ? $menus[$linksRegion] ?? [] : $footerMenu, $languages, $footer['license_issuer'] ?? null, $draft !== null,
             );
             $printedRows = $footerRows === null ? null : $view->footer($footerRows) + ['mini' => $miniFoot];
             if ($miniHead) {
@@ -187,6 +197,7 @@ final readonly class PageChrome
                 $floatingContact !== null && $floatingContact['layout'] !== 'vertical' && in_array('phone', array_column($floatingContact['bar'], 'key'), true),
                 ($header['text_size'] ?? false) === true,
                 rtrim($requestPath, '/') === rtrim($homeUrl, '/'),
+                $draft !== null,
             ))->print($headerRows, $notice);
         }
 
@@ -201,7 +212,7 @@ final readonly class PageChrome
             'header' => $header,
             'headerRows' => $printedHeader,
             // The notice bar above the header, in the page's language (read with the header's setting; null = none, or the rows above have their own).
-            'noticeBar' => $printedHeader !== null ? null : StorefrontChrome::notice($this->settings->get('storefront', 'notice'), $locale),
+            'noticeBar' => $printedHeader !== null ? null : StorefrontChrome::notice($noticeRaw, $locale),
             'drawerProducts' => $drawerProducts,
             'headerQuote' => $headerQuote,
             'footer' => $footer,
