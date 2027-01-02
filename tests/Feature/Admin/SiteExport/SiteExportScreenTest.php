@@ -666,6 +666,14 @@ it('tells a member who may not take out the export nothing of how much it holds'
         ->and(dxsScreen(dxsMember(1, DXS_ALL))[$tells])->not->toBe($nothing[$tells]);
 })->with([['running', 'bar'], ['queued', 'sub'], ['ready', 'what'], ['ready', 'leftOut']]);
 
+it('lets a member make their own export once one they may not take out has failed or is gone', function (string $status, string $day): void {
+    dxsExport($status, ['scope' => 'media', 'day' => $day]);
+    $user = dxsMember();
+
+    expect(dxsRow($user))->toMatchArray(['state' => $status, 'act' => 'create', 'button' => 'Tạo bản xuất', 'off' => false])
+        ->and(dxsScreen($user)['html'])->not->toContain('data-not-yours');
+})->with([['failed', '2027-01-01'], ['expired', '2026-12-31']]);
+
 it('advises another scope only to a member who is offered it', function (): void {
     dxsExport('running', ['scope' => 'site']);
 
