@@ -65,6 +65,57 @@ it('holds one export a website a day, not counting a failed one', function (): v
         ->and(fn () => setRow(1, ['status' => SiteExport::EXPIRED]))->toThrow(QueryException::class, 'site_exports_site_day_unique');
 });
 
+it('lets an export hold the library, and goes back to the content only with such rows there', function (): void {
+    $columns = require base_path('database/migrations/2212_01_01_000000_let_a_site_export_hold_pictures.php');
+    $check = require base_path('database/migrations/2213_01_01_000000_validate_the_scope_of_site_exports.php');
+    $admin = DB::connection('pgsql_admin');
+    $shape = fn (): array => [
+        collect($admin->select("select column_name, data_type, is_nullable from information_schema.columns where table_name = 'site_exports' and column_name in ('next_media_id', 'last_media_id', 'files', 'attempt', 'unanswered', 'worked_at')"))
+            ->mapWithKeys(fn (stdClass $row): array => [$row->column_name => $row->data_type.' '.$row->is_nullable])->sortKeys()->all(),
+        (array) $admin->selectOne("select convalidated, pg_get_constraintdef(oid) as says from pg_constraint where conname = 'site_exports_scope_check'"),
+    ];
+    $add = function (string $day): void {
+        foreach (['content', 'media', 'site'] as $n => $scope) {
+            setRow(1, ['scope' => $scope, 'day' => $day.($n + 1)]);
+        }
+    };
+    $scopes = fn (): array => $admin->table('site_exports')->orderBy('id')->pluck('scope')->all();
+    $previous = DB::getDefaultConnection();
+    $after = $shape();
+    expect($after[0])->toBe([
+        'attempt' => 'smallint NO', 'files' => 'jsonb YES', 'last_media_id' => 'bigint YES', 'next_media_id' => 'bigint YES', 'unanswered' => 'smallint NO', 'worked_at' => 'timestamp with time zone YES',
+    ])
+        ->and($after[1]['convalidated'])->toBeTrue();
+    $add('2027-01-0');
+    $run = function (Closure $step) use ($previous): void {
+        DB::setDefaultConnection('pgsql_admin');
+        try {
+            DB::transaction($step);
+        } finally {
+            DB::setDefaultConnection($previous);
+        }
+    };
+
+    try {
+        $run($check->down(...));
+        $run($columns->down(...));
+        expect($scopes())->toBe(['content'])->and($shape()[0])->toBe([])->and($shape()[1]['says'])->not->toContain('media')
+            ->and(fn () => $add('2027-01-1'))->toThrow(QueryException::class, 'site_exports_scope_check');
+    } finally {
+        $run($columns->up(...));
+        $run($check->up(...));
+    }
+    expect($shape())->toBe($after);
+    $add('2027-01-2');
+    expect($scopes())->toBe(['content', 'content', 'content', 'media', 'site'])
+        ->and(fn () => setRow(1, ['scope' => 'everything', 'day' => '2027-02-01']))->toThrow(QueryException::class, 'site_exports_scope_check');
+
+    // a second run changes nothing
+    $run($columns->up(...));
+    $run($check->up(...));
+    expect($shape())->toBe($after);
+});
+
 it('never calls an export ready without its file, or expired with one', function (): void {
     expect(fn () => setRow(1, ['status' => SiteExport::READY]))->toThrow(QueryException::class, 'site_exports_ready_check')
         ->and(fn () => setRow(1, ['status' => SiteExport::EXPIRED, 'storage_key' => 'exports/x']))->toThrow(QueryException::class, 'site_exports_expired_check');

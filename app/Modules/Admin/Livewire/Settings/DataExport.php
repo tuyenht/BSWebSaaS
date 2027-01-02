@@ -87,7 +87,7 @@ final class DataExport extends Component
 
         $newest = self::newest();
         $held = $newest !== null && ($newest->isActive() || $newest->isDownloadable());
-        if ($held || ! $export->start($user, $this->format, route('admin.settings.backup'))) {
+        if ($held || ! $export->start($user, $this->format, route('admin.settings.backup'), SiteExport::CONTENT)) {
             $this->notify($held || ! $export->isOutOfTries() ? __('site_export.screen.already') : self::triesOver($newest), 'info');
 
             return;
