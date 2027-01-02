@@ -17564,7 +17564,6 @@
     "site_export.screen.ready": "Tệp đã sẵn sàng, tạo lúc :made. Hãy tải về trước :until; sau đó tệp tự xóa và bạn tạo được bản mới.",
     "site_export.screen.ready_other": "Tệp đã sẵn sàng, tạo lúc :made và được giữ đến :until.",
     "site_export.screen.ready_many": "Bản xuất gồm :count tệp, tạo lúc :made. Hãy tải về trước :until; sau đó các tệp tự xóa và bạn tạo được bản mới.",
-    "site_export.screen.ready_many_other": "Bản xuất gồm :count tệp, tạo lúc :made và được giữ đến :until.",
     "site_export.screen.many_sub": "Tải lần lượt từng tệp; mỗi tệp mở được riêng. Đứt mạng thì chỉ cần tải lại tệp đó.",
     "site_export.screen.files_label": "Các tệp của bản xuất",
     "site_export.screen.file_name": "Tệp :n/:total",

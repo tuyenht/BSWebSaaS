@@ -17564,7 +17564,6 @@
     "site_export.screen.ready": "The file is ready, created at :made. Download it before :until; after that it is deleted and you can create a new one.",
     "site_export.screen.ready_other": "The file is ready, created at :made and kept until :until.",
     "site_export.screen.ready_many": "The export is in :count files, created at :made. Download them before :until; after that they are deleted and you can create a new one.",
-    "site_export.screen.ready_many_other": "The export is in :count files, created at :made and kept until :until.",
     "site_export.screen.many_sub": "Download the files one by one; each opens on its own. If the connection drops, download only that file again.",
     "site_export.screen.files_label": "Files of the export",
     "site_export.screen.file_name": "File :n/:total",

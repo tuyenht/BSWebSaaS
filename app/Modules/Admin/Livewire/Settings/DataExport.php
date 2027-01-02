@@ -125,8 +125,10 @@ final class DataExport extends Component
         $newest = self::newest();
         $row = $this->row($newest, $time, $export);
         $support = $support->active();
-        // an export of what this member may not take out is told of: neither its files nor how much it holds
-        $others = $newest !== null && self::others($newest, $this->offered());
+        // an export of what this member may not take out is told of: neither its files nor how much it holds.
+        // Judged by the row's state, so both say the same when the file expires in between
+        $others = $newest !== null && ! in_array($newest->scope, $this->offered(), true)
+            && in_array($row['state'], [SiteExport::QUEUED, SiteExport::RUNNING, 'ready'], true);
         $shown = $others ? null : $newest;
         $several = $row['state'] === 'ready' && $shown !== null && $shown->finishedFiles() > 1;
 
@@ -264,7 +266,7 @@ final class DataExport extends Component
             return self::state('none', __(self::mailed() ? 'site_export.screen.none' : 'site_export.screen.none_no_mail'), 'create');
         }
         // who may not take it out is not told to download it
-        $for = self::others($export, $this->offered()) ? '_other' : '';
+        $for = in_array($export->scope, $this->offered(), true) ? '' : '_other';
         if ($export->isActive()) {
             // between two files the export waits in the queue: with a file done it is being made
             $state = $export->finishedFiles() > 0 ? SiteExport::RUNNING : $export->status;
@@ -273,9 +275,9 @@ final class DataExport extends Component
         }
         if ($export->isDownloadable()) {
             $when = ['made' => self::when($export->finished_at, $time), 'until' => self::when($export->expires_at, $time)];
-            if ($export->finishedFiles() > 1) {
-                // each file has its own «Tải về»; who sees none of them keeps the row's, with nothing to press (render())
-                return self::state('ready', __('site_export.screen.ready_many'.$for, ['count' => self::number($export->finishedFiles()), ...$when]), $for === '' ? 'none' : 'download');
+            if ($export->finishedFiles() > 1 && $for === '') {
+                // each file has its own «Tải về»
+                return self::state('ready', __('site_export.screen.ready_many', ['count' => self::number($export->finishedFiles()), ...$when]), 'none');
             }
 
             return self::state('ready', __('site_export.screen.ready'.$for, $when), 'download', $export->ulid);
@@ -295,16 +297,6 @@ final class DataExport extends Component
         }
 
         return self::state('expired', __('site_export.screen.expired', ['when' => self::when($export->requested_at, $time)]), 'create');
-    }
-
-    /**
-     * Whether the export, being made or kept, holds what this member may not take out.
-     *
-     * @param  list<string>  $offered
-     */
-    private static function others(SiteExport $export, array $offered): bool
-    {
-        return ($export->isActive() || $export->isDownloadable()) && ! in_array($export->scope, $offered, true);
     }
 
     /** @return array{state: string, says: string, act: string, ulid: string} */

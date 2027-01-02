@@ -17564,7 +17564,6 @@
     "site_export.screen.ready": "ファイルの準備ができました（作成：:made）。:until までにダウンロードしてください。その後ファイルは自動で削除され、新しく作成できます。",
     "site_export.screen.ready_other": "ファイルの準備ができました（作成：:made）。:until まで保存されます。",
     "site_export.screen.ready_many": "書き出しは :count 個のファイルです（作成：:made）。:until までにダウンロードしてください。その後ファイルは自動で削除され、新しく作成できます。",
-    "site_export.screen.ready_many_other": "書き出しは :count 個のファイルです（作成：:made）。:until まで保存されます。",
     "site_export.screen.many_sub": "ファイルを1つずつダウンロードしてください。それぞれ単独で開けます。接続が切れた場合は、そのファイルだけをもう一度ダウンロードしてください。",
     "site_export.screen.files_label": "書き出しのファイル",
     "site_export.screen.file_name": "ファイル :n/:total",

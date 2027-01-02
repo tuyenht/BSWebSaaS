@@ -17564,7 +17564,6 @@
     "site_export.screen.ready": "文件已准备好，生成于 :made。请在 :until 之前下载；之后文件会自动删除，您可以创建新的导出。",
     "site_export.screen.ready_other": "文件已准备好，生成于 :made，保留至 :until。",
     "site_export.screen.ready_many": "本次导出共 :count 个文件，生成于 :made。请在 :until 之前下载；之后文件会自动删除，您可以创建新的导出。",
-    "site_export.screen.ready_many_other": "本次导出共 :count 个文件，生成于 :made，保留至 :until。",
     "site_export.screen.many_sub": "请逐个下载文件；每个文件都可单独打开。如果网络中断，只需重新下载该文件。",
     "site_export.screen.files_label": "导出的文件",
     "site_export.screen.file_name": "文件 :n/:total",

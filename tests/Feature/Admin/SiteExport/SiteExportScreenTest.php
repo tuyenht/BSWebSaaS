@@ -680,19 +680,24 @@ it('says why «Tải về» of an export of one file does nothing for a member w
         ->and(dxsScreen(dxsMember(1, DXS_ALL))['html'])->not->toContain('data-not-yours');
 });
 
-it('promises no «Tải về» to a member who may not take out the export, from the wait to the files', function (string $status, int $files, string $says): void {
+it('promises no «Tải về» to a member who may not take out the export, from the wait to the files', function (string $status, int $files, string $says, string $told): void {
     dxsExport($status, ['scope' => 'site', 'files' => $files === 0 ? null : array_fill(0, $files, ['bytes' => 10, 'pictures' => 1]), 'counts' => ['pictures' => 1, 'pictures_total' => 4]]);
 
     $when = ['count' => $files, 'made' => '10:00, 01/01/2027', 'until' => '10:00, 02/01/2027'];
     $other = dxsMember();
-    expect(dxsRow($other)['says'])->toBe(__('site_export.screen.'.$says.'_other', $when).' '.__('site_export.screen.not_yours'))
+    expect(dxsRow($other)['says'])->toBe(__('site_export.screen.'.$told, $when).' '.__('site_export.screen.not_yours'))
         ->and(dxsScreen($other)['sub'])->not->toContain(__('site_export.screen.many_sub'))
         // whoever may take it out reads how
         ->and(dxsRow(dxsMember(1, DXS_ALL))['says'])->toBe(__('site_export.screen.'.$says, $when));
-})->with([['queued', 0, 'queued'], ['running', 0, 'running'], ['queued', 2, 'running'], ['ready', 1, 'ready'], ['ready', 3, 'ready_many']]);
+})->with([
+    ['queued', 0, 'queued', 'queued_other'], ['running', 0, 'running', 'running_other'], ['queued', 2, 'running', 'running_other'],
+    ['ready', 1, 'ready', 'ready_other'],
+    // not even how many files there are
+    ['ready', 3, 'ready_many', 'ready_other'],
+]);
 
-it('lists the files to a support session without one address', function (): void {
-    $user = dxsMember(1, DXS_ALL);
+it('lists the files to a support session as the member has them, without one address', function (array $rights, bool $listed): void {
+    $user = dxsMember(1, $rights);
     $export = dxsLibrary(3);
     $staff = User::factory()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
@@ -703,8 +708,8 @@ it('lists the files to a support session without one address', function (): void
         'staff_id' => $staff->getKey(), 'staff_label' => 'Hỗ trợ', 'member_id' => $user->getKey(), 'reason' => 'Kiểm tra',
         'site_id' => 1, 'expires_at' => now()->addHour()->getTimestamp(), 'session_ulid' => null,
     ]])->get('http://a.test/admin/settings/backup')->assertOk()
-        ->assertSee('Tệp 3/3')->assertDontSee($export->ulid)->assertDontSee('?tep=', false);
-});
+        ->{$listed ? 'assertSee' : 'assertDontSee'}('Tệp 3/3')->assertDontSee($export->ulid)->assertDontSee('?tep=', false);
+})->with(['whoever may take it out' => [DXS_ALL, true], 'whoever may not' => [DXS_RIGHTS, false]]);
 
 it('says why a library export failed without naming a format it does not have', function (string $scope): void {
     dxsExport('failed', ['scope' => $scope, 'error_code' => 'time']);
