@@ -42,6 +42,12 @@ final class CategoryPicker
         return $prop === 'taxonomy_key' && isset(self::VOCABULARIES[$type]);
     }
 
+    /** Whether the website has a product category at all: one indexed lookup. */
+    public function hasProductCategories(): bool
+    {
+        return Taxonomy::query()->where('vocabulary', 'product_cat')->exists();
+    }
+
     /**
      * The categories a block of $type may pick, in tree order: key, the name shown, and whether the
      * category has a name in $locale.
