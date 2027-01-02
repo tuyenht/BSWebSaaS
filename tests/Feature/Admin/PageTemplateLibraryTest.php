@@ -177,6 +177,23 @@ it('asks only for forms a new website has, so no form block is left empty', func
         ->and(array_diff_key($keys, [$has => true]))->toBe([]);
 });
 
+it('brings no map address of its own, so a new website shows the map of its own places', function (): void {
+    $library = app(PageTemplateLibrary::class);
+    $with = [];
+    foreach ([...$library->templates(), ...$library->presets()] as $card) {
+        $blocks = ($library->template($card['key']) ?? $library->preset($card['key']))['blocks'] ?? [];
+        array_walk_recursive($blocks, function (mixed $value, int|string $name) use (&$with, $card): void {
+            if ($name === 'map_embed') {
+                $with[] = $card['key'];
+            }
+        });
+    }
+
+    expect($with)->toBe([])
+        // the contact page's form takes the places of the website that uses it
+        ->and(collect($library->template('template:av-lien-he')['blocks'] ?? [])->firstWhere('type', 'form')['props']['map_source'] ?? null)->toBe('branches');
+});
+
 it('passes ValidPageJson for every template and block preset once their pictures are library pictures', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = ptlMember();

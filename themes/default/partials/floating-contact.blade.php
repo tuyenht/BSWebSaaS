@@ -92,7 +92,7 @@
                 <li class="sf-fc__item{{ $b['key'] === 'sms' ? ' sf-fc__item--sms' : '' }}{{ $b['tel'] !== null && $b['key'] === 'phone' ? ' sf-fc__item--call' : '' }}{{ $b['pulse'] ? ' sf-fc__item--pulse' : '' }}" style="{{ $fcVars($b) }}"{!! empty($b['pending']) ? '' : ' data-fc-pending' !!}>
                     <a class="sf-fc__btn" href="{{ $b['href'] }}" aria-label="{{ $fcWord($b) }}"{!! $fcRel($b['href']) !!}{!! $fcEv($b['key'], $fc['dial'] ? 'dial' : 'floating', $b['link']) !!}>{!! $fcGlyph($b, 'sf-fc__icon') !!}<span class="sf-fc__tip" aria-hidden="true">{{ $fcWord($b) }}</span></a>
                     @if ($b['tel'] !== null && $b['key'] === 'phone')
-                        <span class="sf-fc__label"><span class="sf-fc__label-in"><span class="sf-fc__label-t">{{ $fcWord($b) }} · <span class="sf-fc__num">{{ $b['tel'] }}</span></span><button type="button" class="sf-fc__copy" data-fc-copy data-done="{{ __('storefront.fc_copied') }}">{!! $fcIcon('ri-file-copy-line', 'sf-fc__copy-i') !!}<span class="sf-fc__copy-t">{{ __('storefront.fc_copy') }}</span></button><span class="sf-fc__sr" role="status"></span></span></span>
+                        <span class="sf-fc__label"><span class="sf-fc__label-in"><span class="sf-fc__label-t">{{ $fcWord($b) }} · <span class="sf-fc__num" dir="ltr">{{ $b['tel'] }}</span></span><button type="button" class="sf-fc__copy" data-fc-copy data-done="{{ __('storefront.fc_copied') }}">{!! $fcIcon('ri-file-copy-line', 'sf-fc__copy-i') !!}<span class="sf-fc__copy-t">{{ __('storefront.fc_copy') }}</span></button><span class="sf-fc__sr" role="status"></span></span></span>
                     @endif
                 </li>
             @endforeach

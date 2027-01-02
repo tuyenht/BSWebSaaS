@@ -21,7 +21,7 @@
             @if ($rwPlace['tel'] !== null || $rwPlace['map'] !== null)
             <p class="sf-rw__place-links">
                 @if ($rwPlace['tel'] !== null)
-                <a class="sf-rw__link" href="{{ $rwPlace['tel'] }}">{{ $rwPlace['phone'] }}</a>
+                <a class="sf-rw__link" href="{{ $rwPlace['tel'] }}" dir="ltr">{{ $rwPlace['phone'] }}</a>
                 @endif
                 @if ($rwPlace['map'] !== null)
                 <a class="sf-rw__link" href="{{ $rwPlace['map'] }}" rel="noopener" aria-label="{{ __('storefront.view_map_of', ['name' => $rwPlace['title']]) }} {{ __('storefront.external') }}">{{ __('storefront.view_map') }}</a>

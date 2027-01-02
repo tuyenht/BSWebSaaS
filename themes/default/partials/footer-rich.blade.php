@@ -15,8 +15,10 @@
     $sfSocials = \App\Modules\Theme\Chrome\StorefrontChrome::socials($brand['social_links'] ?? null);
     $sfName = $brand['name'] ?? null;
     $sfLegal = $brand['legal_name'] ?? $sfName;
-    $sfPhone = $brand['hotline'] ?? $brand['phone'] ?? null;
-    $sfTel = \App\Modules\Shared\Support\SafeLink::tel($sfPhone);
+    // the hotline, else the phone when the hotline cannot be dialled
+    $sfCall = \App\Modules\Theme\Chrome\Printing\RowItems::phones([['number' => $brand['hotline'] ?? null], ['number' => $brand['phone'] ?? null]])[0] ?? null;
+    $sfPhone = $sfCall['number'] ?? null;
+    $sfTel = $sfCall['href'] ?? null;
     $sfMail = \App\Modules\Shared\Support\SafeLink::mailto($brand['email'] ?? null);
     // «Hiện địa chỉ, số điện thoại và email ở chân trang» rules all three
     $sfAddress = $footer['show_contact'] && ! empty($brand['address']) ? $brand['address'] : null;
@@ -116,7 +118,7 @@
                         @if ($footer['show_contact'] && ($sfTel !== null || $sfMail !== null))
                             <li class="sf-footer__fact sf-footer__fact--row">
                                 @if ($sfTel !== null)
-                                    <span class="sf-footer__fact">@include('theme::partials.sf-icon', ['name' => 'phone', 'size' => 20])<span>{{ __('storefront.hotline') }}: <a href="{{ $sfTel }}">{{ $sfPhone }}</a></span></span>
+                                    <span class="sf-footer__fact">@include('theme::partials.sf-icon', ['name' => 'phone', 'size' => 20])<span>{{ __('storefront.hotline') }}: <a href="{{ $sfTel }}" dir="ltr">{{ $sfPhone }}</a></span></span>
                                 @endif
                                 @if ($sfMail !== null)
                                     <span class="sf-footer__fact">@include('theme::partials.sf-icon', ['name' => 'email', 'size' => 20])<span>{{ __('storefront.email') }}: <a href="{{ $sfMail }}">{{ $brand['email'] }}</a></span></span>
