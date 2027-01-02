@@ -118,8 +118,9 @@ export function adding({ layer, send, field, inv }) {
     };
     const over = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
-    // the banner's button in its corner (board 27: 12px from the side, 40px from the top), or, where the
-    // page's words or the builder's own buttons are there, in the first corner that is free of them
+    // the banner's button in its corner (board 27: 12px from the side, 40px from the top; 6px and 6px on a
+    // phone-wide page), or, where the page's words or the builder's own buttons are there, in the first
+    // corner that is free of them
     const corner = (at, b) => {
         const s = inv();
         const box = boxOf(at);
@@ -134,10 +135,12 @@ export function adding({ layer, send, field, inv }) {
             }
         }
         layer.querySelectorAll('.pbx-sl-arr, .pbx-sl-count, .pbx-sl-dot, .pbx-ins.is-on .pbx-pill, .pbx-add--btn').forEach((el) => busy.push(boxOf(el)));
-        const left = box.x + 12 * s;
-        const right = box.x + box.w - w - 12 * s;
+        const phone = window.innerWidth <= 640;
+        const side = (phone ? 6 : 12) * s;
+        const left = box.x + side;
+        const right = box.x + box.w - w - side;
         const foot = box.y + box.h - h - 12 * s;
-        const tries = [[left, box.y + 40 * s], [left, foot], [right, foot], [left, box.y + 8 * s], [right, box.y + 52 * s]]
+        const tries = [[left, box.y + (phone ? 6 : 40) * s], [left, foot], [right, foot], [left, box.y + 8 * s], [right, box.y + 52 * s]]
             .map(([x, y]) => ({ x, y, hit: busy.reduce((sum, r) => sum + over({ x, y, w, h }, r), 0) }));
 
         return tries.find((c) => c.hit === 0) ?? tries.reduce((a, c) => (c.hit < a.hit ? c : a));
@@ -204,7 +207,12 @@ export function adding({ layer, send, field, inv }) {
                 b.innerHTML = at.made ? icon('pic') : '';
             } else {
                 b.innerHTML = icon({ bg: 'edit', part: 'pic' }[a.kind] ?? 'add');
-                b.append(a.text);
+                const words = document.createElement('span');
+                words.textContent = a.text;
+                b.append(words);
+                if (a.kind === 'bg') {
+                    b.title = a.text;
+                }
             }
             if (at.ink) {
                 b.style.color = window.getComputedStyle(at.ink).color;

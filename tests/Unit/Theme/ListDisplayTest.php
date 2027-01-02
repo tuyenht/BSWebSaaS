@@ -92,8 +92,46 @@ it('resolves "auto" per kind of list from one table', function (string $kind, in
     'partners, seven' => ['partners', 7, ['layout' => 'slider', 'columns' => 6, 'interval' => 3000, 'arrows' => 'always']],
     'testimonials, three' => ['testimonial', 3, ['layout' => 'grid', 'columns' => 3]],
     'testimonials, four' => ['testimonial', 4, ['layout' => 'slider', 'columns' => 3, 'interval' => 8000]],
-    'team' => ['team', 9, ['layout' => 'grid', 'columns' => 4, 'interval' => 0]],
+    'team' => ['team', 8, ['layout' => 'grid', 'columns' => 4, 'interval' => 0]],
 ]);
+
+it('leaves no card alone in the last row of a grid whose columns are left to the page', function (string $kind, array $columns): void {
+    foreach ($columns as $count => $expect) {
+        expect(ListDisplay::plan($kind, ['layout' => 'grid'], $count, 50)['columns'])->toBe($expect, "{$count} cards");
+    }
+    // a number of columns somebody chose is theirs
+    expect(ListDisplay::plan($kind, ['layout' => 'grid', 'columns' => '3'], 4, 50)['columns'])->toBe(3);
+})->with([
+    'news' => ['news', [1 => 3, 2 => 3, 3 => 3, 4 => 4, 5 => 3, 6 => 3, 7 => 4, 8 => 3, 10 => 4, 13 => 3]],
+    'icons' => ['icon', [1 => 4, 3 => 4, 4 => 4, 5 => 3, 6 => 4, 7 => 4, 9 => 3, 13 => 4]],
+    'team' => ['team', [5 => 3, 7 => 4, 9 => 3]],
+    'products' => ['product', [4 => 4, 5 => 3, 8 => 4]],
+    'quotes, two side by side rather than four' => ['testimonial', [3 => 3, 4 => 2, 5 => 3, 7 => 3, 10 => 2]],
+]);
+
+it('keeps the number of products that turns a grid into a slider when five of them stand three across', function (): void {
+    expect(ListDisplay::plan('product', ['layout' => 'auto'], 5, 50))->toMatchArray(['layout' => 'grid', 'columns' => 3])
+        ->and(ListDisplay::plan('product', ['layout' => 'auto'], 7, 50))->toMatchArray(['layout' => 'grid', 'columns' => 4])
+        ->and(ListDisplay::fit('product', ['layout' => 'auto']))->toBe(8)
+        ->and(ListDisplay::fit('product', ['layout' => 'auto', 'columns' => '3']))->toBe(6)
+        ->and(ListDisplay::fit('partners', []))->toBe(6);
+});
+
+it('sets partner logos side by side by how many there are, and leaves a row that slides at six', function (): void {
+    $across = fn (int $count): int => ListDisplay::plan('partners', ['layout' => 'grid'], $count, 50)['columns'];
+
+    expect(array_map($across, range(1, 14)))->toBe([1, 2, 3, 4, 5, 6, 4, 4, 5, 5, 6, 6, 6, 6])
+        ->and(ListDisplay::plan('partners', ['layout' => 'auto'], 8, 50))->toMatchArray(['layout' => 'slider', 'columns' => 6])
+        ->and(ListDisplay::plan('partners', ['layout' => 'grid', 'columns' => '3'], 8, 50)['columns'])->toBe(3);
+    // a tablet: four side by side for four or eight, else three
+    foreach ([3 => false, 4 => true, 6 => false, 8 => true] as $count => $four) {
+        expect(str_contains(ListDisplay::plan('partners', ['layout' => 'grid'], $count, 50)['class'], 'sf-rail__list--t4'))->toBe($four);
+    }
+    expect(ListDisplay::plan('news', ['layout' => 'grid'], 4, 50)['class'])->not->toContain('--t4')
+        // three chosen for a computer: a tablet does not show four
+        ->and(ListDisplay::plan('partners', ['layout' => 'grid', 'columns' => '3'], 8, 50)['class'])->not->toContain('--t4')
+        ->and(ListDisplay::plan('partners', ['layout' => 'grid', 'columns' => '4'], 8, 50)['class'])->toContain('--t4');
+});
 
 it('puts a phone on one column for one or two items and on a swipe row from three', function (): void {
     expect(ListDisplay::plan('news', ['layout' => 'auto'], 2, 3)['mobile'])->toBe('one')

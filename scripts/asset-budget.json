@@ -18,7 +18,7 @@
     },
     "resources/css/storefront.css": {
       "js": 0,
-      "css": 12006
+      "css": 12777
     },
     "resources/css/sf-hero.css": {
       "js": 0,
@@ -50,7 +50,7 @@
     },
     "resources/css/sf-cards.css": {
       "js": 0,
-      "css": 3067
+      "css": 3245
     },
     "resources/css/sf-lists.css": {
       "js": 0,
@@ -66,7 +66,7 @@
     },
     "resources/css/sf-rail.css": {
       "js": 0,
-      "css": 2119
+      "css": 2077
     },
     "resources/css/sf-prose.css": {
       "js": 0,
@@ -74,11 +74,11 @@
     },
     "resources/css/sf-post.css": {
       "js": 0,
-      "css": 3291
+      "css": 3401
     },
     "resources/css/sf-product.css": {
       "js": 0,
-      "css": 2142
+      "css": 2212
     },
     "resources/css/sf-form.css": {
       "js": 0,
@@ -126,7 +126,7 @@
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
-      "css": 3325
+      "css": 3372
     },
     "resources/js/app.js": {
       "js": 45902,
@@ -245,7 +245,7 @@
       "css": 0
     },
     "resources/js/storefront.js": {
-      "js": 3922,
+      "js": 4420,
       "css": 0
     }
   },
@@ -335,7 +335,7 @@
       "css": 0
     },
     "resources/js/sf-builder-add.js": {
-      "js": 2843,
+      "js": 2938,
       "css": 0
     },
     "resources/js/sf-builder-type.js": {

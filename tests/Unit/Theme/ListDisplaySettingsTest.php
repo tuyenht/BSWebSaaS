@@ -110,13 +110,13 @@ it('keeps the grid an older list has drawn when its first setting is chosen', fu
     ['testimonial', [], '2'],
     ['testimonial', ['variant' => 'grid-3'], '3'],
     ['entry_grid', ['variant' => 'news-cards'], '4'],
-    ['entry_grid', ['variant' => 'news-cards', 'tabs' => 'auto'], 'auto', true],
+    ['entry_grid', ['variant' => 'news-cards', 'tabs' => 'auto'], '3', true],
     'tabs asked for, not drawn' => ['entry_grid', ['variant' => 'news-cards', 'tabs' => 'auto'], '4'],
-    ['entry_grid', ['variant' => 'icon-cards'], 'auto'],
-    ['product_grid', ['variant' => 'overlay'], 'auto'],
+    ['entry_grid', ['variant' => 'icon-cards'], '4'],
+    ['product_grid', ['variant' => 'overlay'], '3'],
     ['features', ['variant' => 'icon-cards', 'items' => array_fill(0, 8, [])], '4'],
     ['features', ['variant' => 'icon-cards', 'items' => array_fill(0, 5, [])], '3'],
-    ['branches', [], 'auto'],
+    ['branches', [], '3'],
 ]);
 
 it('counts the items of a list as its view draws them', function (string $type, array $props, int $drawn): void {

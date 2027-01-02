@@ -257,6 +257,14 @@
          hence a data var ($card), like latest_posts' $post. url = a stored route path; image = a
          site meta field. Neither is author-injected Page-JSON, so they are not type:url props. --}}
 @php $sfDisplay = $display ?? null; $sfParts = $cardParts ?? \App\Modules\Theme\Components\ListDisplay::cardParts('entry_grid', ['variant' => $variant ?? 'list'] + $props); @endphp
+@php
+    // A card without a photo keeps the photo's place in a product grid, and in any list where another card has a
+    // photo; a list where nobody has one stays plain text. An image value without "/", "." or ":" is an icon key.
+    $sfIsIcon = static fn (array $card): bool => ! empty($card['image']) && ! \Illuminate\Support\Str::contains((string) $card['image'], ['/', '.', ':']);
+    // A value no browser may load counts as no photo.
+    $sfHasPhoto = static fn (array $card): bool => ! $sfIsIcon($card) && \App\Modules\Shared\Support\SafeLink::href($card['image'] ?? null) !== null;
+    $sfTiles = ($productList ?? false) || collect($items)->contains($sfHasPhoto);
+@endphp
     @if (count($items) > 0)
 @if ($sfDisplay !== null)
 @include('theme::partials.sf-rail-open', ['display' => $sfDisplay, 'label' => \App\Modules\Theme\Components\SectionProps::text($props, 'heading', __('storefront.list_rail'))])
@@ -264,16 +272,20 @@
         <ul class="{{ $sfDisplay['class'] ?? 'entry-grid__list' }}"@if ($sfDisplay['scrolls'] ?? false) tabindex="0"@endif>
             @foreach ($items as $card)
                 <li class="entry-grid__card">
-                    @if (! empty($card['image']) && ($sfParts['show_image'] ?? true))
+                    @if (($sfIsIcon($card) || $sfHasPhoto($card)) && ($sfParts['show_image'] ?? true))
                         {{-- Featured image is smart: a path/URL value renders as <img> (CLS-safe via
                              width/height; lazy), otherwise it is a curated glyph key (e.g. a service
                              icon). Same image_url concept across post-type content. --}}
-                        @if (\Illuminate\Support\Str::contains((string) $card['image'], ['/', '.', ':']))
+                        @if (! $sfIsIcon($card))
+                            <div class="entry-grid__photo">
                             @include('theme::partials.sf-img', ['src' => $card['image'], 'srcset' => $card['srcset'] ?? null, 'sizes' => '(min-width:1024px) 22rem, (min-width:640px) 45vw, calc(100vw - 2rem)', 'alt' => $card['title'] ?? '', 'w' => 480, 'h' => 320, 'priority' => $sfHighLeft ? 'high' : 'lazy', 'class' => 'entry-grid__image'])
+                            </div>
                             @php $sfHighLeft = false; @endphp
                         @else
                             @include('theme::partials.icon', ['name' => $card['image']])
                         @endif
+                    @elseif ($sfTiles && ($sfParts['show_image'] ?? true))
+                        <div class="entry-grid__photo sf-nopic"></div>
                     @endif
                     <h3 class="entry-grid__title">
                         @if (! empty($card['url']))

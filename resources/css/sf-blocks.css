@@ -330,6 +330,7 @@
 }
 
 .sf-quote__avatar {
+    --nopic-glyph: 1.25rem;
     flex: none;
     width: 2.375rem;
     height: 2.375rem;

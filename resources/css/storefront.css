@@ -4103,6 +4103,78 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     animation-name: sf-in-rise;
 }
 
+/* The place of a picture that is not there: the brand colour as a pale tint with hills along its foot and a picture
+   glyph that reads at least 3:1 on it whatever the brand colour is (each takes the brand's hue at a lightness
+   of its own). A card without a photo is printed so (sf-cards.css); a picture that could not be
+   loaded turns its frame into this (storefront.js). A browser that cannot take a colour apart mixes the tint. */
+:root {
+    --nopic-bg: color-mix(in srgb, var(--color-primary) 16%, #fff);
+    --nopic-hill: color-mix(in srgb, var(--color-primary) 26%, #fff);
+    --nopic-ink: #475569;
+}
+
+@supports (color: oklch(from #fff l c h)) {
+    :root {
+        --nopic-bg: oklch(from var(--color-primary) 0.87 min(c, 0.055) h);
+        --nopic-hill: oklch(from var(--color-primary) 0.8 min(c, 0.07) h);
+        --nopic-ink: oklch(from var(--color-primary) 0.5 min(c, 0.1) h);
+    }
+}
+
+/* The tint and the glyph stand on the frame. No weight, so a frame that has a place of its own (sticky beside the text) keeps it. */
+:where(.sf-nopic) {
+    position: relative;
+}
+
+/* twice the class: a frame's own background is in a stylesheet that comes later */
+.sf-nopic.sf-nopic {
+    overflow: hidden;
+    background: var(--nopic-bg);
+}
+
+.sf-nopic img {
+    opacity: 0;
+}
+
+.sf-nopic::before,
+.sf-nopic::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+}
+
+.sf-nopic::before {
+    inset: auto 0 0;
+    height: 38%;
+    background: var(--nopic-hill);
+    clip-path: polygon(0 100%, 37% 0, 53% 44%, 67% 9%, 100% 100%);
+}
+
+.sf-nopic::after {
+    inset: 0;
+    background: var(--nopic-ink);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 21q-.8 0-1.4-.6T3 19V5q0-.8.6-1.4T5 3h14q.8 0 1.4.6T21 5v14q0 .8-.6 1.4T19 21zm1-4h12l-3.75-5-3 4L9 13z'/%3E%3C/svg%3E") center / var(--nopic-glyph, 2rem) no-repeat;
+}
+
+/* An empty drawing takes the place of the file that did not come, so no browser draws its broken-picture mark over
+   the two kinds below (their alt is empty). */
+img.sf-nopic-self.sf-nopic-self,
+img.sf-nopic-ground.sf-nopic-ground {
+    display: block;
+    content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E");
+}
+
+/* A picture with no frame of its own (a face, a small thumb; its alt is empty) carries the tint and the glyph
+   itself. The glyph's grey is fixed in the drawing and reads at least 3:1 on the tint of any brand colour. */
+img.sf-nopic-self.sf-nopic-self {
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23475569' d='M5 21q-.8 0-1.4-.6T3 19V5q0-.8.6-1.4T5 3h14q.8 0 1.4.6T21 5v14q0 .8-.6 1.4T19 21zm1-4h12l-3.75-5-3 4L9 13z'/%3E%3C/svg%3E") center / var(--nopic-glyph, 2rem) no-repeat var(--nopic-bg);
+}
+
+/* A large picture with words on it: a calm dark ground under the same overlay, and no glyph behind the words. */
+img.sf-nopic-ground.sf-nopic-ground {
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath fill='%2346556e' d='M0 100L37 0L53 44L67 9L100 100z'/%3E%3C/svg%3E") bottom / 100% 38% no-repeat #5b6b85;
+}
+
 /* A lazy photo below the first screen waits transparent over its frame's tint (storefront.js) until
    it is decoded, then fades in; its width and height already hold its space. */
 .sf-img--wait {

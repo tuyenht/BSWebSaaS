@@ -44,7 +44,9 @@
         <article class="post post--project">
 @if ($sfOwnBand && $sfHero)
             <figure class="post-cover post-cover--hero">
+                <div class="post-cover__frame">
                 @include('theme::partials.sf-img', ['src' => $sfCover['src'], 'srcset' => $sfCover['srcset'], 'sizes' => '100vw', 'alt' => $sfCover['alt'], 'w' => $sfCover['width'], 'h' => $sfCover['height'], 'priority' => $sfCoverPriority, 'class' => 'post-cover__img'])
+                </div>
 @if ($sfCover['caption'] !== '')
                 <figcaption class="post-cover__caption">{{ $sfCover['caption'] }}</figcaption>
 @endif

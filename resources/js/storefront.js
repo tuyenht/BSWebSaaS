@@ -1,6 +1,7 @@
 /*
  * Storefront header behaviour, no framework: submenus as disclosures (button + panel, no
- * role=menu), the mobile menu panel, the text-size button; and the fade-in of lazy photos.
+ * role=menu), the mobile menu panel, the text-size button; the place of a picture that cannot be loaded; and the
+ * fade-in of lazy photos.
  * Everything here is an addition — without it the submenus still open on hover and keyboard focus
  * (CSS), the menu panel is shown open (noscript style) and photos show as they arrive.
  */
@@ -331,6 +332,47 @@ if (sizeButtons.length > 0 || sizeRadios.length > 0) {
         }
     }));
 }
+
+// A picture that cannot be loaded leaves no empty hole and no browser's broken-picture mark. Its frame takes the brand
+// tint and a picture glyph (CSS `sf-nopic`), and its alternative text stays. A picture with words on it takes a calm
+// dark ground, one with no frame carries the tint itself, and a partner's logo gives way to the partner's name. One
+// that failed before this script ran is found by having no size; an SVG may have none and be fine, so it is asked for again.
+const FRAMES = '.sf-card__frame, .sf-gallery__zoom, .about__media, .sf-zigzag__media, .sf-cols__picture, .sf-ha__item, .entry-grid__photo, .sf-hc__pic, .sf-branch__photo, .sf-cap__photo, .product__main, .product__thumb, .post-cover__frame, .post-band__media';
+const GROUNDS = '.hero__bg, .sf-slide__img, .sf-s__img, .page-band__bg, .sf-video__poster';
+const BARE = '.sf-member__photo, .sf-quote__avatar, .slot-recent__img, .sf-search__img';
+const noPicture = (img) => {
+    if (img.matches('.partners__logo')) {
+        if (!img.alt.trim()) {
+            return img.classList.add('sf-nopic-gone');
+        }
+        const name = document.createElement('span');
+        name.className = `partners__name${[...img.alt].length > 24 ? ' partners__name--long' : ''}`;
+        name.textContent = img.alt;
+        return img.replaceWith(name);
+    }
+    const own = (img.matches(GROUNDS) && 'sf-nopic-ground') || (img.matches(BARE) && 'sf-nopic-self');
+    return own ? img.classList.add(own) : img.parentElement?.closest(FRAMES)?.classList.add('sf-nopic');
+};
+document.addEventListener('error', ({ target }) => target.tagName === 'IMG' && noPicture(target), true);
+// The next file that loads in the same place (another photo of the product, another size after the window widened) takes the mark away.
+document.addEventListener('load', ({ target }) => {
+    if (target.tagName === 'IMG') {
+        target.classList.remove('sf-nopic-ground', 'sf-nopic-self', 'sf-nopic-gone');
+        target.parentElement?.closest(FRAMES)?.classList.remove('sf-nopic');
+    }
+}, true);
+document.querySelectorAll('img').forEach((img) => {
+    if (!img.complete || img.naturalWidth) {
+        return;
+    }
+    if (/\.svg\b/.test(img.currentSrc)) {
+        const again = new Image();
+        again.onerror = () => noPicture(img);
+        again.src = img.currentSrc;
+    } else {
+        noPicture(img);
+    }
+});
 
 // A lazy photo out of view (below the first screen, or further along a rail) that is not loaded yet
 // waits transparent over its frame's tint and fades in once decoded (CSS `sf-img--wait` /

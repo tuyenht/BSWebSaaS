@@ -62,6 +62,12 @@
     transform: translateY(-2px);
 }
 
+/* The photo's own frame: it keeps the place when there is no photo or it cannot be loaded (sf-nopic). */
+.entry-grid__photo {
+    height: 12rem;
+    overflow: hidden;
+}
+
 .entry-grid__image {
     width: 100%;
     height: 12rem;
@@ -322,27 +328,15 @@
     aspect-ratio: 8 / 5;
 }
 
-/* A card without a photo: the frame keeps its ratio, in the soft brand tint, with a picture glyph in the middle
-   (at the top on the overlay card, whose caption covers the lower part; that frame stays dark so its white title keeps
-   its contrast). */
-.sf-card__frame--empty {
-    background: color-mix(in srgb, var(--color-primary) 16%, var(--color-surface));
+/* On the overlay card the caption lies on the picture's place: a calm dark one, no glyph behind the words. */
+.sf-card--product-overlay .sf-card__frame.sf-nopic {
+    --nopic-bg: #5b6b85;
+    --nopic-hill: #46556e;
+    background: var(--nopic-bg);
 }
 
-.sf-card__nophoto {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--color-primary-text);
-    opacity: 0.55;
-}
-
-.sf-card--product-overlay .sf-card__nophoto {
-    align-items: flex-start;
-    padding-top: 2.5em;
-    color: var(--color-on-dark, #fff);
+.sf-card--product-overlay .sf-nopic::after {
+    display: none;
 }
 
 .sf-card__img {
@@ -420,6 +414,11 @@
 
 .sf-card--project .sf-card__shade {
     background: linear-gradient(to top, rgb(0 0 0 / 0.8), transparent);
+}
+
+/* no photo to darken: the shade would swallow the glyph of the missing picture (the category tag has a ground of its own) */
+.sf-card--project .sf-nopic .sf-card__shade {
+    display: none;
 }
 
 .sf-card__hover {
