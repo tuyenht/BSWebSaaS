@@ -517,6 +517,9 @@ test('a page left before the answer, or a dropped file refused, leaves no file f
     page.innerHTML = ''; // the storage is full, or the cover may not be changed
     assert.equal(await window.bsOpenPickerFiles(wire, [photo], async () => false), false);
     assert.equal(window.__pendingPickerFiles, null);
+    const refused = window.bsOpenPickerFiles(wire, Object.assign(Object.create(window.FileList.prototype, { length: { value: 1 } }), { 0: photo }), async () => false);
+    assert.equal(await refused, false);
+    assert.equal(window.__pendingPickerFiles, null);
     let asked = 0;
     assert.equal(await window.bsOpenPickerFiles(wire, [text], async () => { asked++; }, 'image/'), false);
     assert.equal(asked, 0);
@@ -538,6 +541,19 @@ test('a second drop while the uploader is on its way joins the first; leaving th
 
     drop(one);
     assert.equal(answers.length, 2); // the first call is over
+    const other = document.createElement('div');
+    window.bsOpenPickerFiles({ $el: other }, [two], async () => {}); // another part of the page has its own call
+    assert.equal(window.__pendingPickerFiles.length, 2);
+    await tick();
+    assert.deepEqual(window.__pendingPickerFiles, [one]);
+    let paneAsked = 0;
+    const self = parts.pickerQuickUpload(); // so has the picker itself, which may be closed while it waits
+    self.$wire = { $el: document.body, openPickerSource: () => { paneAsked++; return new Promise(() => {}); } };
+    self.onDrop({ dataTransfer: { files: [two] } });
+    assert.equal(paneAsked, 1);
+    drop(two);
+    assert.equal(answers.length, 3);
+    answers.pop();
     document.dispatchEvent(new window.Event('livewire:navigating'));
     assert.equal(window.__pendingPickerFiles, null); // before the answer: the next page's uploader may open first
     drop(two);

@@ -217,10 +217,12 @@ function unstage(files) {
 // Opens the uploader for files just staged, by the call that draws it; one call serves the files staged while it
 // is on its way (a second one would draw the uploader anew and end the first uploads). False when it did not
 // open: no answer, an answer that draws no uploader (the storage is full), or a page left before the answer came.
+// `open`: the page's own call, which opens the picker too; without it the picker, open already, changes its pane.
 let opening = null;
-function openStaged(wire, files, open = () => wire.openPickerSource('device')) {
-    if (opening?.on !== wire.$el) {
-        const call = { on: wire.$el, answer: Promise.resolve(open()) };
+function openStaged(wire, files, open = null) {
+    const byPage = open !== null;
+    if (opening?.on !== wire.$el || opening.byPage !== byPage) {
+        const call = { on: wire.$el, byPage, answer: Promise.resolve(byPage ? open() : wire.openPickerSource('device')) };
         const over = () => { opening = opening === call ? null : opening; };
         call.answer.then(over, over);
         opening = call;
