@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Support\Rows;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Support\ContactPhone;
 use App\Modules\Theme\Chrome\BranchMap;
 use App\Modules\Theme\Chrome\Printing\Arrangement;
 use App\Modules\Theme\Chrome\Printing\RowItems;
@@ -17,6 +18,7 @@ use App\Modules\Theme\Chrome\Rows\ChromeRows;
 use App\Modules\Theme\Chrome\Rows\ItemType;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Components\ButtonLink;
+use ArrayObject;
 use DateTimeImmutable;
 
 /**
@@ -38,6 +40,9 @@ final readonly class RowsView
         ItemType::Hours, ItemType::Address, ItemType::Language, ItemType::Form, ItemType::App, ItemType::TradeSeal,
     ];
 
+    /** @var ArrayObject<string, string> the codes already drawn, by link: a page asks for each once */
+    private ArrayObject $codes;
+
     /**
      * @param  array<string, mixed>  $brand  the business identity with its images, in the page's language
      * @param  array<string, string>  $roles  the website's colours (ThemeResolver::cssVariables)
@@ -55,7 +60,9 @@ final readonly class RowsView
         private array $menus = [],
         private array $languages = [],
         private ?string $issuer = null,
-    ) {}
+    ) {
+        $this->codes = new ArrayObject;
+    }
 
     /**
      * The footer's rows, the page scripts they need, and its last line: how it is set, whom it names and
@@ -212,7 +219,7 @@ final readonly class RowsView
             ItemType::Map => $this->map($item, $bg),
             ItemType::Block, ItemType::Form => $this->block($item, $bg, $narrow),
             ItemType::Phone => $this->phones($item, $end),
-            ItemType::App => $this->apps(),
+            ItemType::App => $this->apps($end),
             ItemType::Email => $this->email(),
             ItemType::Address => self::filled('rwText', self::text($this->brand['address'] ?? null)),
             ItemType::Hours => self::filled('rwText', $this->hours()),
@@ -277,7 +284,8 @@ final readonly class RowsView
 
     /**
      * The website's phone numbers that can be dialled, the main one first, then the further ones in their
-     * order, a number written twice listed once. The one place the rows read them from.
+     * order. A number written twice, also once with 0 and once with +84 or 0084, is listed once, as first
+     * written. The one place the rows read them from.
      *
      * @return list<array{key: string, label: string|null, number: string, href: string}>
      */
@@ -286,7 +294,7 @@ final readonly class RowsView
         $numbers = [];
         // a hotline that cannot be dialled leaves the place to the phone
         foreach (array_slice(RowItems::phones([['number' => $this->brand['hotline'] ?? null], ['number' => $this->brand['phone'] ?? null]]), 0, 1) as $main) {
-            $numbers[$main['href']] = ['key' => 'main', ...$main, 'label' => self::text($this->brand['phone_label'] ?? null)];
+            $numbers[self::dialled($main)] = ['key' => 'main', ...$main, 'label' => self::text($this->brand['phone_label'] ?? null)];
         }
         foreach (Cast::arr($this->brand['more_phones'] ?? null) as $entry) {
             $entry = Cast::arr($entry);
@@ -295,11 +303,17 @@ final readonly class RowsView
                 continue;
             }
             foreach (RowItems::phones([$entry]) as $further) {
-                $numbers[$further['href']] ??= ['key' => $key, ...$further];
+                $numbers[self::dialled($further)] ??= ['key' => $key, ...$further];
             }
         }
 
         return array_values($numbers);
+    }
+
+    /** @param  array{number: string, href: string}  $phone */
+    private static function dialled(array $phone): string
+    {
+        return ContactPhone::normalize($phone['number'], '84') ?? $phone['href'];
     }
 
     /**
@@ -327,19 +341,24 @@ final readonly class RowsView
         return $numbers === [] ? null : ['rwPhones' => $numbers, 'rwLook' => $item->style ?? 'auto', 'rwHeader' => false, 'rwEnd' => $end];
     }
 
-    /** @return array<string, mixed>|null the business's own app: each store it has a link for, under the store's name, which no language translates */
-    private function apps(): ?array
+    /**
+     * The business's own app: each store it has a link for, under the store's name, which no language
+     * translates. As given here the code stands under its link; RowsHeader says otherwise for a header row.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function apps(bool $end): ?array
     {
         $links = Cast::arr($this->brand['apps'] ?? null);
         $apps = [];
         foreach (['app_store' => 'App Store', 'google_play' => 'Google Play'] as $store => $name) {
             $href = self::text($links[$store] ?? null);
             if ($href !== null) {
-                $apps[] = ['name' => $name, 'href' => $href, 'qr' => AppQr::svg($href)];
+                $apps[] = ['name' => $name, 'href' => $href, 'qr' => $this->codes[$href] ??= AppQr::svg($href)];
             }
         }
 
-        return $apps === [] ? null : ['rwApps' => $apps];
+        return $apps === [] ? null : ['rwApps' => $apps, 'rwHeader' => false, 'rwEnd' => $end];
     }
 
     /** @return array<string, mixed>|null */

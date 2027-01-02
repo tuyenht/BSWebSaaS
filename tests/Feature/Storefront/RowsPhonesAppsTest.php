@@ -4,6 +4,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
+use App\Modules\Storefront\Support\Rows\AppQr;
 use App\Modules\Storefront\Support\Rows\RowsData;
 use App\Modules\Storefront\Support\Rows\RowsHeader;
 use App\Modules\Storefront\Support\Rows\RowsView;
@@ -16,10 +17,13 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\Rows\ChromeItem;
 use App\Modules\Theme\Chrome\Rows\ChromeRows;
 use App\Modules\Theme\Chrome\Rows\ItemType;
+use BaconQrCode\Common\ErrorCorrectionLevel;
+use BaconQrCode\Encoder\Encoder;
 use BaconQrCode\Renderer\Image\SvgImageBackEnd;
 use BaconQrCode\Renderer\ImageRenderer;
 use BaconQrCode\Renderer\RendererStyle\RendererStyle;
 use BaconQrCode\Writer;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /*
@@ -90,7 +94,7 @@ function rpaDials(string $html): array
  *
  * @return array<string, mixed>
  */
-function rpaHeader(array $brand, array $row, array $phoneRow = [], array $drawer = [], bool $barCalls = false): array
+function rpaHeader(array $brand, array $row, array $phoneRow = [], array $drawer = [], bool $barCalls = false, array $floating = []): array
 {
     $n = 0;
     $items = static function (array $cell) use (&$n): array {
@@ -105,7 +109,7 @@ function rpaHeader(array $brand, array $row, array $phoneRow = [], array $drawer
         'drawer' => ['items' => $items($drawer)],
     ];
 
-    return (new RowsHeader(new RowsView(new RowsData, $brand, [], 'vi'), [], barCalls: $barCalls))->print(ChromeRows::header($saved, 'vi', 'vi'), null);
+    return (new RowsHeader(new RowsView(new RowsData, $brand, [], 'vi'), [], floating: $floating, barCalls: $barCalls))->print(ChromeRows::header($saved, 'vi', 'vi'), null);
 }
 
 /** @return list<array<string, mixed>> the phone items of the first header row, the phone row or the phone menu */
@@ -144,7 +148,7 @@ it('prints every number with its name in the footer and the header, the long lis
 it('prints a website with no further number and no name exactly as before', function (): void {
     $plain = ['name' => 'Xưởng Mẫu', 'hotline' => '0901 234 567', 'phone' => '0902 000 000'];
     $empty = [...$plain, 'phone_label' => null, 'more_phones' => null, 'apps' => null];
-    $expected = '<ul class="sf-rw__phones sf-rw__phones--plain" role="list"><li><a class="sf-rw__phone" href="tel:0901234567"><span class="sf-rw__phone-text"><span class="sf-rw__number">0901 234 567</span></span></a></li></ul>';
+    $expected = '<ul class="sf-rw__phones sf-rw__phones--plain" role="list"><li><a class="sf-rw__phone" href="tel:0901234567"><span class="sf-rw__phone-text"><span class="sf-rw__number" dir="ltr">0901 234 567</span></span></a></li></ul>';
 
     foreach ([$plain, $empty] as $brand) {
         foreach (['', 'main', 'all'] as $pick) {
@@ -321,7 +325,161 @@ it('prints the numbers and the app on a page of the website, with no further que
     [$after, $html, $footer] = $read();
     expect(rpaDials($footer))->toBe(['0901000001', '0901000002', '0901000003'])
         ->and($footer)->toContain('sf-rw__apps')
-        ->and(substr_count($html, 'class="sf-rw__apps"'))->toBe(2)
+        ->and(substr_count($html, 'class="sf-rw__apps'))->toBe(2)
         ->and($html)->toContain('<span class="sf-rw__label">Kho</span>')
         ->and($after)->toBe($before);
 });
+
+/** The first item of this kind in a header row, the phone row or the phone menu, as its HTML. */
+function rpaPlaced(array $printed, string $place, string $view): string
+{
+    $items = match ($place) {
+        'row' => array_merge(...array_column($printed['rows'][0]['cells'] ?? [], 'items')),
+        'phone' => array_merge(...array_column($printed['phone']['cells'] ?? [], 'items')),
+        default => $printed['drawer'],
+    };
+    foreach ($items as $item) {
+        if (str_ends_with($item['view'], '.'.$view)) {
+            return trim((string) preg_replace('~>\s*\n\s*<~', '><', view($item['view'], $item['data'])->render()));
+        }
+    }
+
+    return '';
+}
+
+it('calls only the main number the hotline, and keeps the line of an unnamed further one empty', function (): void {
+    $brand = rpaBrand(3, true);
+    $brand['more_phones'][1]['label'] = null;
+    $html = rpaPlaced(rpaHeader($brand, [['t' => 'phone', 'pick' => 'all']]), 'row', 'phone');
+
+    expect($html)->not->toContain('Hotline')
+        ->toContain('<span class="sf-rw__label" aria-hidden="true">&nbsp;</span> <span class="sf-rw__number" dir="ltr">0901 000 003</span>');
+
+    unset($brand['phone_label']);
+    expect(mb_substr_count(rpaPlaced(rpaHeader($brand, [['t' => 'phone', 'pick' => 'all']]), 'row', 'phone'), 'Hotline'))->toBe(1);
+});
+
+it('says which way every printed number runs', function (): void {
+    $brand = [...rpaBrand(5, true), 'email' => 'a@mau.test'];
+    $lines = rpaPrint($brand, rpaItem(ItemType::Contact, lines: ['phone', 'email']));
+    $header = rpaPlaced(rpaHeader($brand, [['t' => 'phone', 'pick' => 'all']], drawer: [['t' => 'phone']]), 'row', 'phone');
+    $drawer = rpaPlaced(rpaHeader($brand, [['t' => 'nav']], drawer: [['t' => 'phone']]), 'drawer', 'call');
+
+    expect($lines)->toContain('href="tel:0901000001" dir="ltr">')->toContain('href="mailto:a@mau.test">')
+        ->and(mb_substr_count($header, '<span class="sf-rw__number" dir="ltr">0901'))->toBe(5)
+        ->and($drawer)->toContain('<bdi dir="ltr">0901 000 001</bdi>');
+});
+
+it('opens the codes of a header row from a button, and keeps them under the links in a footer', function (): void {
+    $brand = ['name' => 'Xưởng Mẫu', 'phone' => '0901 000 001', 'apps' => RPA_APPS];
+    $row = rpaPlaced(rpaHeader($brand, [['t' => 'app']]), 'row', 'app');
+    [$links, $panel] = explode('<li class="sf-rw__codes">', $row, 2);
+
+    expect($links)->toContain('sf-rw__apps--row')->not->toContain('<svg class="sf-rw__qr"')
+        ->and(mb_substr_count($links, '<a '))->toBe(2)
+        ->and($panel)->toContain('<details class="sf-rw__pop">')->toContain('<summary class="sf-rw__phone sf-rw__icon">')
+        ->toContain('<span class="sr-only">Mã QR tải ứng dụng</span></summary>')->toContain('<span>Google Play</span><svg class="sf-rw__qr"')
+        ->and(mb_substr_count($panel, '<svg class="sf-rw__qr"'))->toBe(2);
+
+    $footer = rpaPrint($brand, rpaItem(ItemType::App));
+    expect(mb_substr_count($footer, '<svg class="sf-rw__qr"'))->toBe(2)
+        ->and($footer)->not->toContain('<details')->not->toContain('sf-rw__apps--row');
+});
+
+it('draws the code of a long link larger, so that no square is under two pixels', function (): void {
+    $link = RPA_APPS['google_play'].'&referrer='.str_repeat('a', 160);
+    $modules = Encoder::encode($link, ErrorCorrectionLevel::L())->getMatrix()->getWidth();
+    preg_match('~ width="(\d+)"~', AppQr::svg($link), $wide);
+    preg_match('~ width="(\d+)"~', AppQr::svg(RPA_APPS['app_store']), $short);
+
+    expect((int) $wide[1])->toBe(2 * ($modules + 8))->toBeGreaterThan(84)
+        ->and((int) $short[1])->toBe(84);
+});
+
+it('reads a code drawn before from the cache, and asks the cache once per link for a view', function (): void {
+    $link = RPA_APPS['app_store'];
+    AppQr::svg($link);
+    $key = 'storefront:app-qr:v2:'.hash('sha256', $link);
+    expect(Cache::has($key))->toBeTrue();
+    Cache::put($key, '<svg>kept</svg>');
+    expect(AppQr::svg($link))->toBe('<svg>kept</svg>');
+
+    Cache::shouldReceive('remember')->twice()->andReturn('<svg/>');
+    $view = new RowsView(new RowsData, ['name' => 'Xưởng Mẫu', 'apps' => RPA_APPS], [], 'vi');
+    foreach (range(1, 3) as $time) {
+        expect($view->item(rpaItem(ItemType::App), 'light', false, false, false)['rwApps'])->toHaveCount(2);
+    }
+});
+
+it('gives the phone row and the phone menu of a website without a main number the numbers the item picks', function (string $pick, array $row, array $menu): void {
+    $brand = array_diff_key(rpaBrand(3, true), ['phone' => true, 'phone_label' => true]);
+    $printed = rpaHeader($brand, [['t' => 'nav']], [['t' => 'phone', 'pick' => $pick]], [['t' => 'phone', 'pick' => $pick]]);
+    $keys = static fn (string $place): array => array_map(static fn (array $item): array => array_column($item['data']['rwPhones'], 'key'), rpaPhones($printed, $place));
+
+    expect($keys('phone'))->toBe($row === [] ? [] : [$row])
+        ->and($keys('drawer'))->toBe($menu === [] ? [] : [$menu]);
+})->with([
+    'all' => ['all', ['p2'], ['p2', 'p3']],
+    'one of them' => ['p3', ['p3'], ['p3']],
+    'the main one, which it has not' => ['main', [], []],
+]);
+
+it('takes a number written with its country code for the same number', function (): void {
+    $brand = ['name' => 'Xưởng Mẫu', 'phone' => '0901 000 001', 'more_phones' => [
+        ['key' => 'a', 'number' => '0084 901 000 001', 'label' => 'Lại số chính'],
+        ['key' => 'b', 'number' => '+84 901 000 002', 'label' => 'Kho'],
+        ['key' => 'c', 'number' => '0901 000 002', 'label' => 'Kho lần hai'],
+    ]];
+    $html = rpaPrint($brand, rpaItem(ItemType::Phone, 'all'));
+
+    expect(substr_count($html, 'href="tel:'))->toBe(2)
+        ->and($html)->toContain('href="tel:+84901000002"')->toContain('>+84 901 000 002<')->not->toContain('lần hai')->not->toContain('Lại');
+});
+
+it('counts for a row what it really shows of the numbers and the app', function (): void {
+    $width = static function (ChromeItem $item, array $data): float {
+        $header = new RowsHeader(new RowsView(new RowsData, [], [], 'vi'), []);
+
+        return (new ReflectionMethod($header, 'width'))->invoke($header, $item, ['data' => $data]);
+    };
+    $app = $width(rpaItem(ItemType::App), ['rwApps' => [['name' => 'App Store'], ['name' => 'Google Play']]]);
+    // five numbers of 12 letters: two shown, the button «+3 số» beside them, 16px before it
+    $phones = array_fill(0, 5, ['label' => null, 'number' => '0901 000 001']);
+    $look = static fn (string $style): float => $width(new ChromeItem('i', ItemType::Phone, 'all', $style, null, null, null, null, 'all', [], [], false, false), ['rwPhones' => $phones]);
+
+    // two links of icon and name, the button, and the gaps between the three
+    expect($app)->toBe(24 + 9 * 7.5 + 24 + 11 * 7.5 + 16 + 16 + 44)
+        ->and($look('plain'))->toBe(2 * (24 + 90.0) + 16 + 24 + 5 * 7.5)
+        ->and($look('btn'))->toBe(2 * (34 + 90.0) + 16 + 34 + 5 * 7.5);
+});
+
+it('keeps the phone menu’s main number out where a floating button calls it, and lists every number still', function (): void {
+    $menu = static fn (string $pick): array => rpaPhones(rpaHeader(rpaBrand(3, true), [['t' => 'nav']], drawer: [['t' => 'phone', 'pick' => $pick]], floating: ['phone']), 'drawer');
+
+    expect($menu('main'))->toBe([])
+        ->and($menu('all')[0]['data']['rwPhones'])->toHaveCount(3);
+});
+
+it('prints a website with one number and no name in the header, the phone row and the phone menu as before', function (): void {
+    $printed = rpaHeader(['name' => 'Xưởng Mẫu', 'phone' => '0901 234 567'], [['t' => 'phone']], [['t' => 'phone']], [['t' => 'phone']]);
+
+    expect(rpaPlaced($printed, 'row', 'phone'))->toStartWith('<ul class="sf-rw__phones sf-rw__phones--plain sf-rw__phones--head" role="list"><li><a class="sf-rw__phone" href="tel:0901234567"><svg ')
+        ->toEndWith('</svg><span class="sf-rw__phone-text"><span class="sf-rw__number" dir="ltr">0901 234 567</span></span></a></li></ul>')
+        ->and(rpaPlaced($printed, 'phone', 'call'))->toStartWith('<a class="sf-rw__social" href="tel:0901234567" aria-label="Gọi 0901 234 567"><svg ')
+        ->and(rpaPlaced($printed, 'drawer', 'call'))->toStartWith('<a class="sf-drawer__call" href="tel:0901234567"><svg ')
+        ->toEndWith('<span>Gọi <bdi dir="ltr">0901 234 567</bdi></span></a>');
+});
+
+it('names the main number in the page’s language, else in the main one', function (bool $english): void {
+    $site = rpaSite('ten-so-chinh.platform.test');
+    app(Tenancy::class)->enter($site['id'], function () use ($english): void {
+        $profile = SiteProfile::query()->firstOrFail();
+        $profile->translations()->updateOrCreate(['locale' => 'vi'], ['phone_label' => 'Tổng đài']);
+        if ($english) {
+            $profile->translations()->updateOrCreate(['locale' => 'en'], ['phone_label' => 'Switchboard']);
+        }
+    });
+    $brand = app(Tenancy::class)->enter($site['id'], fn (): array => (array) app(SiteIdentity::class)->for('en'));
+
+    expect(rpaData($brand, rpaItem(ItemType::Phone, 'main'))['rwPhones'][0]['label'])->toBe($english ? 'Switchboard' : 'Tổng đài');
+})->with(['with its own name' => true, 'without one' => false]);

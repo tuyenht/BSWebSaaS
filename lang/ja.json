@@ -7101,6 +7101,7 @@
     "storefront.copyright": "著作権 © :year :name",
     "storefront.credit": "ウェブサイト制作: :name",
     "storefront.external": "(外部サイトを開きます)",
+    "storefront.app_codes": "アプリをダウンロードするQRコード",
     "storefront.slider": "注目の画像",
     "storefront.list_rail": "リスト",
     "storefront.branch_map_heading": "地図と経路",
