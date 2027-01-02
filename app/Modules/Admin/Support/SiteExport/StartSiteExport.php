@@ -21,7 +21,7 @@ use Throwable;
 /**
  * «Tạo bản xuất»: one export asked for by a member of the website, in the request's own transaction.
  *
- * Refused without the rights (SiteExportAccess) and in a support session: staff never take a website's
+ * Refused without the rights to what it holds (SiteExportAccess) and in a support session: staff never take a website's
  * content out on a member's behalf. One a website a calendar day in its own time zone, a failed one not
  * counted: the unique index decides, so two presses at once make one row. After MAX_FAILED failed ones of a day the
  * next waits for tomorrow, since each may hold the platform's one place for minutes. Without its audit row there is
@@ -44,22 +44,29 @@ final readonly class StartSiteExport
 
     /**
      * @param  string|null  $screenUrl  the settings screen at this website's address, for the mail
+     * @param  string  $scope  what goes out (SiteExport::SCOPES); only the content can be tables alone
      * @return bool false: today's export was asked for already, or its tries are used up
      *
      * @throws AuthorizationException
      */
-    public function start(User $user, string $format, ?string $screenUrl = null): bool
+    public function start(User $user, string $format, ?string $screenUrl = null, string $scope = SiteExport::CONTENT): bool
     {
-        if (! $this->access->allows($user)) {
+        if (! in_array($scope, SiteExport::SCOPES, true)) {
+            throw new InvalidArgumentException('An export holds the content, the library or both.');
+        }
+        if (! $this->access->allows($user, $scope)) {
             throw new AuthorizationException;
         }
         $this->support->forbid();
         if (! in_array($format, [SiteExport::ARCHIVE, SiteExport::CSV], true)) {
             throw new InvalidArgumentException('An export is an archive or tables.');
         }
+        if ($format === SiteExport::CSV && $scope !== SiteExport::CONTENT) {
+            throw new InvalidArgumentException('Pictures only go out in an archive.');
+        }
 
         $siteId = $this->current->id();
-        $id = DB::transaction(function () use ($siteId, $user, $format): ?int {
+        $id = DB::transaction(function () use ($siteId, $user, $format, $scope): ?int {
             if ($this->isOutOfTries()) {
                 return null;
             }
@@ -68,7 +75,7 @@ final readonly class StartSiteExport
             $made = DB::table('site_exports')->insertOrIgnore([
                 'site_id' => $siteId,
                 'ulid' => $ulid,
-                'scope' => SiteExport::CONTENT,
+                'scope' => $scope,
                 'format' => $format,
                 'status' => SiteExport::QUEUED,
                 'requested_by' => $user->id,
@@ -85,7 +92,7 @@ final readonly class StartSiteExport
             Audit::recordOrFail('settings.content_export.created', [
                 'auditable_type' => SiteExport::class,
                 'auditable_id' => $export->id,
-                'meta' => ['format' => $format],
+                'meta' => ['format' => $format, 'scope' => $scope],
             ]);
 
             return $export->id;

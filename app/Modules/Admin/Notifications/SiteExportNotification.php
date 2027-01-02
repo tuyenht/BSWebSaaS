@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Notifications;
 
+use App\Modules\Admin\Models\SiteExport;
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Admin\Support\SiteExport\SiteExportAccess;
+use App\Modules\Admin\Support\SiteExport\SiteExportOutcome;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteTime;
 use Carbon\CarbonImmutable;
@@ -30,6 +32,12 @@ final class SiteExportNotification extends Notification implements ShouldQueue
     /** An asker whose account is gone by the time the job runs gets nothing, and no fault. */
     public bool $deleteWhenMissingModels = true;
 
+    /** What the export holds. Not promoted: a mail queued without it reads this value. */
+    public string $scope = SiteExport::CONTENT;
+
+    /** How many items of the library are missing in a ready export. Not promoted, as above. */
+    public int $leftOut = 0;
+
     /**
      * @param  string|null  $error  why it failed (SiteExportOutcome::CODES); null: the file is ready
      * @param  string|null  $keptUntil  when the file goes (ISO 8601)
@@ -40,8 +48,12 @@ final class SiteExportNotification extends Notification implements ShouldQueue
         public readonly ?string $error,
         public readonly ?string $keptUntil = null,
         public readonly ?string $url = null,
+        string $scope = SiteExport::CONTENT,
+        int $leftOut = 0,
     ) {
         $this->tenantSiteId = $siteId;
+        $this->scope = $scope;
+        $this->leftOut = $leftOut;
     }
 
     /** @return list<int> */
@@ -65,7 +77,7 @@ final class SiteExportNotification extends Notification implements ShouldQueue
     /** Read when the job runs, in the website's context. */
     public function shouldSend(object $notifiable, string $channel): bool
     {
-        return $notifiable instanceof User && app(SiteExportAccess::class)->allows($notifiable);
+        return $notifiable instanceof User && app(SiteExportAccess::class)->allows($notifiable, $this->scope);
     }
 
     public function toMail(object $notifiable): MailMessage
@@ -74,15 +86,19 @@ final class SiteExportNotification extends Notification implements ShouldQueue
         $time = app(SiteTime::class);
         $until = $this->keptUntil === null ? null : CarbonImmutable::parse($this->keptUntil);
         $ready = $this->error === null;
+        $what = $this->scope === SiteExport::CONTENT ? '' : '_'.$this->scope;
 
         $mail = (new MailMessage)
-            ->subject(__($ready ? 'site_export.mail.ready_subject' : 'site_export.mail.failed_subject'))
+            ->subject(__(($ready ? 'site_export.mail.ready_subject' : 'site_export.mail.failed_subject').$what))
             ->greeting(__('rbac.invitation.mail_greeting'));
         if ($ready) {
-            $mail->line(__('site_export.mail.ready_line'))
-                ->line(__('site_export.mail.ready_until', ['time' => (string) $time->forDisplay($until)?->format('H:i'), 'day' => $time->day($until, app()->getLocale())]));
+            $mail->line(__('site_export.mail.ready_line'.$what));
+            if ($this->leftOut > 0) {
+                $mail->line(__('site_export.mail.left_out', ['count' => $this->leftOut]));
+            }
+            $mail->line(__('site_export.mail.ready_until', ['time' => (string) $time->forDisplay($until)?->format('H:i'), 'day' => $time->day($until, app()->getLocale())]));
         } else {
-            $mail->line(__('site_export.mail.failed_line'))->line(__('site_export.error.'.$this->error));
+            $mail->line(__('site_export.mail.failed_line'.$what))->line(SiteExportOutcome::sentence($this->error, $this->scope));
         }
 
         return $this->url === null

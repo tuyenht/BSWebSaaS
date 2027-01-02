@@ -30,10 +30,11 @@ const vis = (e) => {
 const nrm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
-// a control's label: its first line of text, without a count or a ▾ after it
+// a control's label: its first line of text, without a count or a ▾ after it. One that shows an icon alone is
+// called by its name: the words hidden in it may be those of several widths.
 const lab = (e) => {
     const t =
-        String((e && (e.innerText || e.textContent)) || '')
+        String((e && (e.innerText || e.getAttribute('aria-label') || e.title || e.textContent)) || '')
             .split('\n')
             .map((x) => x.trim())
             .filter(Boolean)[0] || '';
