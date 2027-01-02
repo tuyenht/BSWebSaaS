@@ -79,6 +79,8 @@
                         <p @class(['m-0', 'text-danger-text' => $row['state'] === 'failed', 'text-text-muted' => $row['state'] !== 'failed'])>{{ $row['says'] }}</p>
                         @if ($support)
                             <p class="m-0 text-text">{{ __('admin.support.locked') }}</p>
+                        @elseif ($notYours)
+                            <p data-not-yours class="m-0 text-text">{{ __('site_export.screen.not_yours') }}</p>
                         @endif
                     </div>
                     <x-bs-admin::sr-live>{{ $row['says'] }}</x-bs-admin::sr-live>

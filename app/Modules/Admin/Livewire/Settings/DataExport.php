@@ -133,6 +133,7 @@ final class DataExport extends Component
         return self::page([
             'refusal' => null,
             'support' => $support,
+            'notYours' => $row['state'] === 'ready' && ! $support && ! $mayGet,
             'scopes' => $this->offered(),
             'row' => $row,
             // the button does what the row says; a support session presses nothing

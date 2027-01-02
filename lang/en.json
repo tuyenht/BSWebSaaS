@@ -17495,6 +17495,7 @@
     "site_export.screen.holds_pictures": "Pictures",
     "site_export.screen.got": "Download pressed",
     "site_export.screen.left_out": "Pictures that could not be read from storage, so they are not in the export: :count. The picture list in the export says which ones they are.",
+    "site_export.screen.not_yours": "This export holds data you have no right to export, so you cannot download it. Ask the website's owner to download it if you need it.",
     "site_export.screen.failed": "The export of :when did not succeed. :why You can still try again today.",
     "site_export.screen.expired": "The file of the export of :when has expired and can no longer be downloaded. You can create a new one.",
     "site_export.screen.used": "This website has already created an export today. You can create a new one tomorrow.",
@@ -17506,6 +17507,6 @@
     "site_export.screen.already": "This website already has an export. See the Create an export row.",
     "site_export.screen.gone": "This file can no longer be downloaded.",
     "site_export.screen.noperm_title": "You cannot export data yet",
-    "site_export.screen.noperm_body": "The file holds every page, post and product, other people’s drafts included, so it also needs the rights to view content, to edit any post and to view products. Ask the website's owner if you need them.",
+    "site_export.screen.noperm_body": "The file holds every page, post and product, other people’s drafts included, so it also needs the rights to view content, to edit any post and to view products. To export the picture library alone, you need the right to view it. Ask the website's owner if you need them.",
     "site_export.screen.noperm_limited": "The file holds every post and product, while you may work in some categories only. Ask the website's owner to create the export if you need it."
 }

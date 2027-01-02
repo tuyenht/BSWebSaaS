@@ -17495,6 +17495,7 @@
     "site_export.screen.holds_pictures": "图片",
     "site_export.screen.got": "已点击下载",
     "site_export.screen.left_out": "有 :count 张图片无法从存储中读取，因此未包含在导出中。随附的图片清单表格注明了是哪些图片。",
+    "site_export.screen.not_yours": "此导出包含您无权导出的数据，因此您无法下载。如有需要，请联系网站所有者代为下载。",
     "site_export.screen.failed": ":when 的导出未成功。:why今天还可以再试。",
     "site_export.screen.expired": ":when 导出的文件已过期，无法再下载。您可以创建新的导出。",
     "site_export.screen.used": "该网站今天已创建过导出。您可以明天再创建。",
@@ -17506,6 +17507,6 @@
     "site_export.screen.already": "该网站已有一个导出，请查看“创建导出”一行。",
     "site_export.screen.gone": "该文件已无法下载。",
     "site_export.screen.noperm_title": "您还没有导出数据的权限",
-    "site_export.screen.noperm_body": "导出文件包含全部页面、文章和产品，也包括他人的草稿，因此还需要查看内容、编辑所有文章和查看产品的权限。如有需要，请联系网站所有者。",
+    "site_export.screen.noperm_body": "导出文件包含全部页面、文章和产品，也包括他人的草稿，因此还需要查看内容、编辑所有文章和查看产品的权限。若只导出图片库，则需要查看图片库的权限。如有需要，请联系网站所有者。",
     "site_export.screen.noperm_limited": "导出文件包含全部文章和产品，而您只能处理部分分类。如有需要，请联系网站所有者创建导出。"
 }

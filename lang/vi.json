@@ -17495,6 +17495,7 @@
     "site_export.screen.holds_pictures": "Ảnh",
     "site_export.screen.got": "Đã bấm tải",
     "site_export.screen.left_out": "Có :count ảnh không đọc được từ kho lưu trữ nên không có trong bản xuất. Bảng danh sách ảnh đi kèm ghi rõ đó là những ảnh nào.",
+    "site_export.screen.not_yours": "Bản xuất này có phần dữ liệu bạn chưa có quyền xuất, nên bạn không tải về được. Nhờ Chủ website tải giúp nếu bạn cần.",
     "site_export.screen.failed": "Lần xuất lúc :when chưa thành công. :why Hôm nay bạn còn thử lại được.",
     "site_export.screen.expired": "Tệp của lần xuất lúc :when đã hết hạn và không còn tải được. Bạn có thể tạo bản mới.",
     "site_export.screen.used": "Hôm nay website đã tạo một bản xuất rồi. Bạn có thể tạo bản mới vào ngày mai.",
@@ -17506,6 +17507,6 @@
     "site_export.screen.already": "Website đang có một bản xuất rồi. Hãy xem ở dòng Tạo bản xuất.",
     "site_export.screen.gone": "Tệp này không còn tải được nữa.",
     "site_export.screen.noperm_title": "Bạn chưa có quyền xuất dữ liệu",
-    "site_export.screen.noperm_body": "Tệp xuất chứa toàn bộ trang, bài viết và sản phẩm, gồm cả bản nháp của người khác, nên cần thêm quyền xem nội dung, sửa mọi bài và xem sản phẩm. Nhờ Chủ website cấp quyền nếu bạn cần.",
+    "site_export.screen.noperm_body": "Tệp xuất chứa toàn bộ trang, bài viết và sản phẩm, gồm cả bản nháp của người khác, nên cần thêm quyền xem nội dung, sửa mọi bài và xem sản phẩm. Muốn xuất riêng thư viện ảnh thì cần quyền xem thư viện ảnh. Nhờ Chủ website cấp quyền nếu bạn cần.",
     "site_export.screen.noperm_limited": "Tệp xuất chứa toàn bộ bài viết và sản phẩm, còn bạn chỉ được làm việc trong một số chuyên mục. Nhờ Chủ website tạo bản xuất nếu bạn cần."
 }

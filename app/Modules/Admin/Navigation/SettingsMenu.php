@@ -223,9 +223,9 @@ final class SettingsMenu
         ]);
         $groups[] = self::group('advanced', [
             $advanced ? self::item('advanced', 'admin.settings.advanced', 'admin.adv.title', 'ri-lock-2') : null,
-            // Dữ liệu & Phục hồi: only for who may take the content out; the page tells another holder of
-            // settings.manage what is missing.
-            $manage && Gate::check(SiteExportAccess::PERMISSIONS) ? self::item('backup', 'admin.settings.backup', 'site_export.screen.title', 'ri-history') : null,
+            // Dữ liệu & Phục hồi: only for who may take the content or the library out; the page tells another
+            // holder of settings.manage what is missing.
+            $manage && (Gate::check(SiteExportAccess::PERMISSIONS) || Gate::check(SiteExportAccess::LIBRARY_PERMISSIONS)) ? self::item('backup', 'admin.settings.backup', 'site_export.screen.title', 'ri-history') : null,
         ], fold: true);
 
         return $groups;

@@ -202,7 +202,13 @@ it('starts nothing for a scope the member is not offered, or a format that does 
     'tables of the library' => [[...DXS_RIGHTS, 'media.view'], ['scope' => 'media', 'format' => 'csv']],
 ]);
 
-it('lists the entry only for who may take the content out, and tells another settings manager what is missing', function (array $rights): void {
+it('lists the entry for who may take out the content, the library or both', function (array $rights): void {
+    $this->actingAs(dxsMember(1, $rights));
+
+    expect(app(Tenancy::class)->enter(1, fn (): array => array_column(SettingsMenu::sections(), 'key')))->toContain('backup');
+})->with(['the content' => [DXS_RIGHTS], 'the library' => [['settings.manage', 'media.view']], 'both' => [[...DXS_RIGHTS, 'media.view']]]);
+
+it('lists the entry not for who may take nothing out, and tells another settings manager what is missing', function (array $rights): void {
     $user = dxsMember(1, $rights);
     $this->actingAs($user);
     $keys = app(Tenancy::class)->enter(1, fn (): array => array_column(SettingsMenu::sections(), 'key'));
@@ -596,7 +602,14 @@ it('gives no address of an export the member may not take out', function (): voi
     $user = dxsMember();
 
     expect(dxsScreen($user))->toMatchArray(['links' => [], 'scope' => 'media', 'names' => ['Tệp 1/3', 'Tệp 2/3', 'Tệp 3/3']])
-        ->and(dxsScreen($user)['html'])->not->toContain($export->ulid);
+        ->and(dxsScreen($user)['html'])->not->toContain($export->ulid)->toContain('data-not-yours');
+});
+
+it('says why «Tải về» of an export of one file does nothing for a member who may not take it out, and only to them', function (): void {
+    dxsLibrary(1);
+
+    expect(dxsScreen(dxsMember())['html'])->toContain('data-not-yours')
+        ->and(dxsScreen(dxsMember(1, DXS_ALL))['html'])->not->toContain('data-not-yours');
 });
 
 it('lists the files to a support session without one address', function (): void {
