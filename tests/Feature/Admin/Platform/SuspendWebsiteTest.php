@@ -226,7 +226,7 @@ it('suspends an open website with the reason and who gave it on record, and touc
     $dialog = suspDialog($staff, 'suspend', [1])
         ->assertSet('isOpen', true)
         ->assertSee('Tạm ngưng website “Tiệm bánh An”?')
-        ->assertSee('Khách không vào được website, dữ liệu giữ nguyên. Mở lại bất cứ lúc nào; nếu gói của website hết trong lúc tạm ngưng thì mở lại theo luật dùng thử.')
+        ->assertSee('Khách không vào được website, dữ liệu giữ nguyên. Mở lại bất cứ lúc nào; riêng website hết gói trong lúc tạm ngưng có thể chưa mở lại được theo luật dùng thử.')
         ->assertSeeHtml('placeholder="Quá hạn thanh toán 45 ngày"')
         ->set('reason', '  Quá hạn thanh toán 45 ngày  ')
         ->call('submit')
@@ -397,8 +397,8 @@ it('pauses a website whose plan ended while it was suspended when the trial\'s r
         ->and(DB::connection('pgsql_admin')->table('trial_claims')->count())->toBe($claims)
         ->and(in_array(['warning', ['site_id' => 1]], $logged, true))->toBe($why === TrialSiteGuard::UNCHECKED);
 })->with([
-    'another trial open' => [fn () => suspOtherTrial(), TrialSiteGuard::OVER_LIMIT, '“Tiệm bánh An” đã hết tạm ngưng nhưng chưa mở lại được: website không có gói trả phí, mà luật dùng thử chưa cho mở. Website chuyển sang tạm dừng, khách mua gói trả phí cho website này thì website tự mở lại.'],
-    'the owner\'s trial used' => [fn () => suspTrialUsed(), TrialSiteGuard::CLAIMED, '“Tiệm bánh An” đã hết tạm ngưng nhưng chưa mở lại được: website không có gói trả phí, mà luật dùng thử chưa cho mở. Website chuyển sang tạm dừng, khách mua gói trả phí cho website này thì website tự mở lại.'],
+    'another trial open' => [fn () => suspOtherTrial(), TrialSiteGuard::OVER_LIMIT, '“Tiệm bánh An” đã hết tạm ngưng nhưng chưa mở lại được: website không có gói trả phí, mà luật dùng thử chưa cho mở. Website chuyển sang tạm dừng và tự mở lại khi có gói trả phí. Bấm «Mở lại» để xem lý do.'],
+    'the owner\'s trial used' => [fn () => suspTrialUsed(), TrialSiteGuard::CLAIMED, '“Tiệm bánh An” đã hết tạm ngưng nhưng chưa mở lại được: website không có gói trả phí, mà luật dùng thử chưa cho mở. Website chuyển sang tạm dừng và tự mở lại khi có gói trả phí. Bấm «Mở lại» để xem lý do.'],
     'the claims cannot be read' => [function (): void {
         suspTrialUsed();
         config(['billing.trial_claim_keys.current' => ['version' => 0, 'key' => '']]);
@@ -468,6 +468,18 @@ it('says beforehand that a website opens by the trial\'s rules, and offers no un
     expect(suspSite('status'))->toBe('active')->and(suspRecords())->toHaveCount(2);
 });
 
+it('does not read the trial\'s rules again after a try that failed', function (): void {
+    $staff = suspStaff();
+    app(SuspendSite::class)->suspend(1, $staff, 'Quá hạn');
+    suspPlan('cancelled', now());
+    $dialog = suspDialog($staff, 'resume', [1])->assertSet('byTrial', true);
+    suspAuditDown();
+    // what the dialog said when it came up stays: one more read here could fail and lose what was already done
+    DB::connection('pgsql_admin')->table('subscriptions')->where('site_id', 1)->delete();
+
+    $dialog->set('reason', 'Khách gọi')->call('submit')->assertSet('failure', 'failed')->assertSet('byTrial', true);
+});
+
 it('undoes no suspension of a website whose plan ended since when the trial\'s rules allow no other trial', function (): void {
     $dialog = suspDialog(suspStaff(), 'suspend', [1])->set('reason', 'Nhầm')->call('submit');
     suspPlan('cancelled', now());
@@ -504,7 +516,7 @@ it('suspends several websites, each in a transaction of its own and in the order
     });
 
     suspDialog(suspStaff(), 'suspend', [$third, 1, 2])
-        ->assertSee('Tạm ngưng 3 website?')->assertSee('Khách không vào được website nào trong số này, dữ liệu giữ nguyên. Mở lại bất cứ lúc nào; nếu gói của website hết trong lúc tạm ngưng thì mở lại theo luật dùng thử.')
+        ->assertSee('Tạm ngưng 3 website?')->assertSee('Khách không vào được website nào trong số này, dữ liệu giữ nguyên. Mở lại bất cứ lúc nào; riêng website hết gói trong lúc tạm ngưng có thể chưa mở lại được theo luật dùng thử.')
         ->assertSee('Tiệm bánh An · Nha khoa Bình · Quán Ba')->assertSee('Tạm ngưng 3 website')
         ->set('reason', 'Quá hạn')->call('submit')
         ->assertSet('toast', 'Đã tạm ngưng 3 website.');
@@ -533,7 +545,7 @@ it('opens a mixed selection each by its own rule', function (): void {
 
     suspDialog(suspStaff(), 'resume', [1, 2, $held])
         ->assertSee('Mở lại 3 website?')
-        ->assertSee('Website đang tạm dừng hoặc không có gói trả phí có thể chưa mở lại được theo luật dùng thử, ví dụ khi khách đang mở một website dùng thử khác.')
+        ->assertSee('Website đang tạm dừng hoặc không có gói trả phí có thể chưa mở lại được theo luật dùng thử, ví dụ khi khách đang mở một website dùng thử khác. Khi đó website ở trạng thái tạm dừng.')
         ->set('reason', 'Khách đã thanh toán đủ')->call('submit')
         ->assertSet('toast', 'Đã mở lại 2 website. Còn 1 website vẫn chưa mở vì luật dùng thử chưa cho mở. Bấm «Mở lại» ở từng website để xem lý do.')
         // opening a trial may use it up, which no undo gives back: none is offered
