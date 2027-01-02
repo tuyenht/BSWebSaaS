@@ -359,6 +359,28 @@ it('saves a draft, copies, renames, assigns and restores through the screen', fu
         ->and(MenuAssignment::query()->where('region_key', 'handheld')->value('same_as_region'))->toBe('primary'));
 });
 
+it('ignores a group code or a next number the browser sends', function (): void {
+    $menu = msIn(1, fn () => app(SaveMenu::class)->handle(null, 'Menu chính'));
+    $version = msCall($this->editor, 'load', $menu->ulid)['menu']['version'];
+
+    $smuggled = ['code' => 'g9', 'meta' => ['code' => 'g9'], 'next_group' => 90];
+    $saved = msCall($this->editor, 'saveDraft', $menu->ulid, [
+        ...$smuggled, 'version' => $version, 'tree' => [['key' => 'new:1', 'parent' => null, ...$smuggled]],
+        'creates' => [['key' => 'new:1', 'link' => ['type' => 'special', 'key' => 'home'], 'options' => $smuggled, ...$smuggled]],
+    ]);
+    expect($saved['ok'])->toBeTrue();
+
+    $row = $saved['keys']['new:1'];
+    $again = msCall($this->editor, 'saveDraft', $menu->ulid, [
+        'version' => $saved['version'], 'tree' => [['key' => $row, 'parent' => null]],
+        'updates' => [['key' => $row, 'options' => [...$smuggled, 'cta' => true], ...$smuggled]],
+    ]);
+    expect($again['ok'])->toBeTrue();
+
+    msIn(1, fn () => expect(MenuItem::query()->where('ulid', $row)->firstOrFail()->meta)->toEqual(['code' => 'g1', 'cta' => true])
+        ->and($menu->fresh()?->meta)->toBe(['next_group' => 2]));
+});
+
 it('refuses a rename or an auto-add switch made on a draft older than the menu, and opens the first menu again after a delete', function (): void {
     [$menu, $other] = msIn(1, fn (): array => [app(SaveMenu::class)->handle(null, 'ồ Menu chính ạ'), app(SaveMenu::class)->handle(null, 'ồ Menu phụ ạ')]);
     $held = msCall($this->editor, 'load', $menu->ulid)['menu']['version'];

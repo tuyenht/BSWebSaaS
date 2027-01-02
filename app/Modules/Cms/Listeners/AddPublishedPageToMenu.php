@@ -37,6 +37,7 @@ final class AddPublishedPageToMenu
             if ($held || ! $this->hasRoom($menu->id, 1)) {
                 continue;   // already there (or removed by an editor), or the menu is full
             }
+            $codes = $this->settleCodes($menu->id);
             $last = MenuItem::query()->where('menu_id', $menu->id)->whereNull('parent_id')->max('position');
             $item = MenuItem::query()->create([
                 'menu_id' => $menu->id,
@@ -47,6 +48,7 @@ final class AddPublishedPageToMenu
                 'routable_id' => $event->entryId,
                 'meta' => [],
             ]);
+            $this->codeNewGroups($menu->id, $codes);
 
             Audit::record('cms.menu_item.auto_added', [
                 'auditable_type' => MenuItem::class,

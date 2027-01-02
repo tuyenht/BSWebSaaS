@@ -61,6 +61,9 @@ use Illuminate\Support\Facades\Gate;
  * Where the menu's large panels place shared blocks is rewritten in the same transaction, for every
  * live item of the menu (BlockUsageIndex), when a panel showed or shows one; the items sent to the
  * trash keep theirs.
+ *
+ * The codes a footer names the groups of links by are saved with the draft, after the version check (the
+ * token hashes them), and never read from it: a `code` in the draft is dropped like any unknown key.
  */
 final readonly class ApplyMenuDraft
 {
@@ -120,6 +123,13 @@ final readonly class ApplyMenuDraft
             $targets = $this->targetsFor([...$creates, ...$updates]);
             $this->checkPanelBlocks($creates, $updates, $live);
             $zone = $this->siteTime->zone();
+
+            $codes = $this->settleCodes($menu->id);
+            foreach ($items as $item) {
+                if (isset($codes[$item->id])) {
+                    $item->meta = [...$item->meta ?? [], 'code' => $codes[$item->id]];   // an edited row's meta is written back whole below
+                }
+            }
 
             // To the trash first: one UPDATE, one removal time for every row.
             $removed = $removes === [] ? 0 : MenuItem::query()->where('menu_id', $menu->id)->whereIn('ulid', $removes)->delete();
@@ -187,6 +197,9 @@ final readonly class ApplyMenuDraft
                     ));
                 }
             }
+
+            $this->codeNewGroups($menu->id, $codes);
+            $menu->refresh();   // its next number is part of the version returned
 
             $this->saveLabels($menu, [...$creates, ...$updates], $ids, $locales);
 
