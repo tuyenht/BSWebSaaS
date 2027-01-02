@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, focusShown, fold, followSort, formsKeeper, freshFrame, frameOf, history, idsOf, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, SETTLE, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, focusShown, fold, followSort, formsKeeper, freshFrame, frameOf, history, dialogSections, idsOf, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, placeCards, rankTemplates, record, SETTLE, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 
 const ORIGIN = 'https://admin.example.test';
@@ -4924,4 +4924,57 @@ test('«Soạn thảo» and what it opens leave the focus where the member put i
         assert.deepEqual([log.filter((x) => Array.isArray(x)), taken], [away ? [] : [['focus', 1]], []], act);
         document.activeElement = was;
     }
+});
+
+const DIALOG = {
+    'p:a': ['bang gia', 'bang gia ban hang', 0, 2],
+    'p:b': ['lien he', 'lien he ban hang', 0, 0],
+    'p:c': ['ban do', 'ban do lien he', 1, 1],
+    'type:cta': ['keu goi', 'keu goi hanh dong lien he', 'blank', 0],
+};
+const drawn = (v) => v.sections.map((s) => [s.head, s.keys]);
+
+test('lists the most picked first, in their places, then by group, empty blocks or everything', () => {
+    assert.deepEqual(drawn(dialogSections(DIALOG, 'hot', '')), [['hot', ['p:c', 'p:a']]]);
+    assert.deepEqual(drawn(dialogSections(DIALOG, '0', '')), [['0', ['p:a', 'p:b']]]);
+    assert.deepEqual(drawn(dialogSections(DIALOG, 'blank', '', true)), [['blank', ['type:cta']]]);
+    assert.deepEqual(drawn(dialogSections(DIALOG, 'all', '', true)), [['0', ['p:a', 'p:b']], ['1', ['p:c']], ['blank', ['type:cta']]]);
+    // nothing marked as often picked: everything, never an empty dialog
+    assert.deepEqual(drawn(dialogSections({ x: ['x', 'x', 0, 0] }, 'hot', '')), [['0', ['x']]]);
+});
+
+test('a search looks through everything whatever chip is pressed, empty blocks under their own heading', () => {
+    const v = dialogSections(DIALOG, 'blank', 'Liên hệ', true);
+    assert.deepEqual(drawn(v), [['results', ['p:b', 'p:c']], ['blank', ['type:cta']]]);
+    assert.equal(v.n, 3);
+    assert.deepEqual(drawn(dialogSections(DIALOG, 'hot', 'lien he')), [['0', ['p:b']], ['1', ['p:c']]]);
+    assert.equal(dialogSections(DIALOG, 'hot', 'khong co', true).n, 0);
+});
+
+test('moves the headings and cards into the order drawn and hides the rest', () => {
+    const el = (data) => ({ dataset: data, hidden: false });
+    const grid = { children: [el({ head: '0' }), el({ key: 'p:a' }), el({ key: 'p:b' }), el({ head: 'hot' }), el({ key: 'p:c' })] };
+    grid.appendChild = (node) => grid.children.push(...grid.children.splice(grid.children.indexOf(node), 1));
+    placeCards(grid, [{ head: 'hot', keys: ['p:c', 'p:a'] }]);
+    const seen = grid.children.filter((node) => !node.hidden).map((node) => node.dataset.key ?? node.dataset.head);
+    assert.deepEqual(seen, ['hot', 'p:c', 'p:a']);
+});
+
+test('draws a picture from the kinds of a block, for a whole page or the first three of a block', async () => {
+    const { thumbSvg, thumbStyle } = await import('../../resources/js/builder-thumbs.js');
+    const page = thumbSvg([['hero'], ['features', { heading: 1, items: 6 }], ['hero_slider', { list: 1, ads: 2 }], ['no_such_kind']], 190, { image: '#123456' });
+    assert.match(page, /viewBox="0 0 160 190"/);
+    assert.ok(page.includes('#123456'), 'the website colours are the ones drawn');
+    assert.ok(!/NaN|undefined/.test(page));
+    for (const file of ['templates.json', 'block-presets.json']) {
+        const items = JSON.parse(readFileSync(new URL(`../../database/page-templates/${file}`, import.meta.url), 'utf8')).items;
+        items.forEach((item) => assert.ok(!/NaN|undefined/.test(thumbSvg(item.body.vi.map((b) => [b.type, {}]), 90)), item.key));
+    }
+    assert.match(thumbStyle([['cta']], 90, {}), /^background:#fff url\("data:image\/svg\+xml,[^'"]+"\)/);
+});
+
+test('keeps the sentence about the page frame in the question, only when the editor sent one', () => {
+    const say = { ask_title: 'a', ask_text: 'b', ask_text_some: 'c', ask_replace: 'd' };
+    assert.equal(askFor('k', { n: 1, m: 2, frame: 'Khung đổi' }, say).frame, 'Khung đổi');
+    assert.ok(!('frame' in askFor('k', { n: 1, m: 2 }, say)));
 });

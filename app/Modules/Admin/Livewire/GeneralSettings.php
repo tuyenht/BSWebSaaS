@@ -60,7 +60,7 @@ final class GeneralSettings extends Component
             ['licenseNo', 'text', false, false], ['licenseDate', 'text', false, false], ['license_text', 'text', true, false],
             ['moitOn', 'toggle', false, false], ['moitUrl', 'text', false, false]],
         'contact' => [['phone', 'text', false, false], ['zalo', 'text', false, false], ['email', 'text', false, false], ['provinceId', 'select', false, false],
-            ['wardId', 'select', false, false], ['address_line', 'textarea', true, false]],
+            ['wardId', 'select', false, false], ['address_line', 'textarea', true, false], ['address_label', 'text', true, false]],
         'hours' => [['days', 'select', false, false], ['opens', 'select', false, false], ['closes', 'select', false, false], ['hours_note', 'text', true, false]],
         'region' => [['timezone', 'select', false, false], ['dateFormat', 'select', false, false], ['region_note', 'note', false, false]],
         'social' => [['facebook', 'text', false, false], ['youtube', 'text', false, false], ['tiktok', 'text', false, false],
@@ -224,6 +224,7 @@ final class GeneralSettings extends Component
             'stamp' => $this->stampText(),
             'places' => count(Cast::arr($footer['factories'] ?? null)),
             'placesInFooter' => StorefrontChrome::hasFooter($footer),
+            'addressInFooter' => StorefrontChrome::hasFooter($footer) && data_get($footer, 'legal.show_contact', true) !== false,
         ]);
         $view->title(__('admin.gs.title'));
 

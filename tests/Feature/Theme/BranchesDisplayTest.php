@@ -189,6 +189,12 @@ it('loads the chooser script for a form drawn in a page slot', function (): void
     expect($html)->toContain('data-sf-bmap')->and($html)->toContain('src="/resources/js/sf-branch-map.js"');
 });
 
+it('draws the chooser in one row while a row can name every place, and in several once it cannot', function (int $places, bool $rows): void {
+    $html = branchesPage([['type' => 'form', 'props' => ['form_key' => 'contact', 'map_source' => 'branches']]], footer: ['factories' => array_map(static fn (int $i): array => ['key' => "kho-{$i}", 'title' => ['vi' => "Kho {$i}"], 'map_query' => "Kho {$i}"], range(1, $places))]);
+
+    expect(substr_count($html, '<button type="button" class="sf-bmap__tab"'))->toBe($places)->and(str_contains($html, 'sf-bmap__tabs--many'))->toBe($rows);
+})->with([[4, false], [5, true], [200, true]]);
+
 it('draws a single branch with no chooser, its copy button and its links', function (): void {
     $html = branchesPage([branchFormBlock()], true, ['factories' => [
         ['key' => 'tru-so', 'title' => ['vi' => 'TRỤ SỞ'], 'full_name' => ['vi' => 'Trụ sở chính'], 'address' => ['vi' => 'Số 1, phố Mẫu'], 'map_query' => 'Cơ khí An Vinh'],

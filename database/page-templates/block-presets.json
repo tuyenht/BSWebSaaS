@@ -14,7 +14,7 @@
        "heading": "Giải pháp trọn gói, uy tín cho doanh nghiệp",
        "subheading": "Hơn 10 năm kinh nghiệm, phục vụ hơn 1.000 khách hàng trên toàn quốc. Tư vấn miễn phí, báo giá nhanh.",
        "image_url": {
-        "media": "hero"
+        "media": "biz-team"
        },
        "cta_label": "Nhận báo giá",
        "cta_url": "/lien-he",
@@ -31,6 +31,7 @@
    "label": "Băng chuyển ảnh 3 ảnh",
    "hint": "Trang chủ: 3 ảnh lớn, mỗi ảnh một thông điệp",
    "icon": "ri-slideshow-3-line",
+   "hot": 1,
    "body": {
     "vi": [
      {
@@ -39,7 +40,7 @@
        "slides": [
         {
          "image_url": {
-          "media": "sl-s1"
+          "media": "biz-building"
          },
          "heading": "GIẢI PHÁP TRỌN GÓI CHO DOANH NGHIỆP",
          "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng.",
@@ -50,7 +51,7 @@
         },
         {
          "image_url": {
-          "media": "sl-s2"
+          "media": "biz-team"
          },
          "heading": "SẢN PHẨM & DỊCH VỤ CHẤT LƯỢNG",
          "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng.",
@@ -61,7 +62,7 @@
         },
         {
          "image_url": {
-          "media": "sl-s3"
+          "media": "biz-windows"
          },
          "heading": "CAM KẾT CHẤT LƯỢNG",
          "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi.",
@@ -84,6 +85,7 @@
    "label": "Danh mục sản phẩm + băng ảnh",
    "hint": "Trang chủ bán hàng: danh mục bên trái, ảnh chạy bên phải",
    "icon": "ri-layout-left-2-line",
+   "hot": 2,
    "body": {
     "vi": [
      {
@@ -218,7 +220,7 @@
        "title": "Tiêu đề trang",
        "subtitle": "Một dòng mô tả ngắn cho trang này.",
        "image_url": {
-        "media": "header"
+        "media": "biz-tower"
        }
       }
      }
@@ -250,6 +252,7 @@
    "label": "Giới thiệu công ty",
    "hint": "Ảnh cạnh đoạn văn + nút xem thêm",
    "icon": "ri-layout-left-line",
+   "hot": 3,
    "body": {
     "vi": [
      {
@@ -261,7 +264,7 @@
         "Đội ngũ hơn 50 nhân sự, văn phòng tại Hà Nội và TP. Hồ Chí Minh."
        ],
        "image_url": {
-        "media": "about"
+        "media": "biz-office"
        },
        "cta_label": "Tìm hiểu thêm",
        "cta_url": "/gioi-thieu"
@@ -302,6 +305,7 @@
    "label": "Số liệu nổi bật",
    "hint": "4 con số: năm kinh nghiệm, khách hàng, dự án…",
    "icon": "ri-bar-chart-box-line",
+   "hot": 4,
    "body": {
     "vi": [
      {
@@ -344,6 +348,7 @@
    "label": "Vì sao chọn chúng tôi",
    "hint": "4 thẻ có biểu tượng: lý do tin chọn",
    "icon": "ri-thumb-up-line",
+   "hot": 5,
    "body": {
     "vi": [
      {
@@ -452,6 +457,7 @@
    "label": "Logo đối tác / khách hàng",
    "hint": "Lưới logo các đơn vị đã hợp tác",
    "icon": "ri-building-line",
+   "hot": 10,
    "body": {
     "vi": [
      {
@@ -542,11 +548,232 @@
    }
   },
   {
+   "key": "preset:certs",
+   "group": "Giới thiệu & uy tín",
+   "label": "Chứng chỉ & tiêu chuẩn",
+   "hint": "Dải hình chứng chỉ, tải ảnh lên là xong",
+   "icon": "ri-layout-masonry-line",
+   "hot": 11,
+   "body": {
+    "vi": [
+     {
+      "type": "partners",
+      "props": {
+       "heading": "Chứng chỉ & tiêu chuẩn",
+       "logos": [
+        {
+         "image_url": null,
+         "name": "Chứng chỉ 1"
+        },
+        {
+         "image_url": null,
+         "name": "Chứng chỉ 2"
+        },
+        {
+         "image_url": null,
+         "name": "Chứng chỉ 3"
+        },
+        {
+         "image_url": null,
+         "name": "Chứng chỉ 4"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:branches",
+   "group": "Giới thiệu & uy tín",
+   "label": "Văn phòng & nhà máy",
+   "hint": "Lấy từ Chi nhánh trong Cài đặt",
+   "icon": "ri-layout-masonry-line",
+   "hot": 12,
+   "body": {
+    "vi": [
+     {
+      "type": "branches",
+      "props": {
+       "heading": "Văn phòng & nhà máy",
+       "description": "Địa chỉ, điện thoại và bản đồ của từng cơ sở."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:miles",
+   "group": "Giới thiệu & uy tín",
+   "label": "Mốc phát triển",
+   "hint": "4 chặng của công ty",
+   "icon": "ri-layout-masonry-line",
+   "body": {
+    "vi": [
+     {
+      "type": "features",
+      "props": {
+       "variant": "top-rule",
+       "heading": "Chặng đường phát triển",
+       "items": [
+        {
+         "title": "Năm thành lập",
+         "text": "Bắt đầu từ đâu, với bao nhiêu người."
+        },
+        {
+         "title": "Mở rộng nhà xưởng",
+         "text": "Thêm diện tích, thêm dây chuyền nào."
+        },
+        {
+         "title": "Đạt chứng chỉ đầu tiên",
+         "text": "Tên chứng chỉ, đơn vị cấp."
+        },
+        {
+         "title": "Hôm nay",
+         "text": "Quy mô, thị trường đang phục vụ."
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:esg",
+   "group": "Giới thiệu & uy tín",
+   "label": "Phát triển bền vững",
+   "hint": "Môi trường, con người, quản trị",
+   "icon": "ri-layout-masonry-line",
+   "body": {
+    "vi": [
+     {
+      "type": "features",
+      "props": {
+       "variant": "icon-cards",
+       "heading": "Phát triển bền vững",
+       "items": [
+        {
+         "icon": "home",
+         "title": "Môi trường",
+         "text": "Giảm nước, điện, chất thải: nêu con số đã đạt."
+        },
+        {
+         "icon": "users",
+         "title": "Con người",
+         "text": "An toàn lao động, đào tạo, phúc lợi."
+        },
+        {
+         "icon": "shield",
+         "title": "Quản trị",
+         "text": "Tuân thủ pháp luật, chống tham nhũng."
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:trust",
+   "group": "Giới thiệu & uy tín",
+   "label": "Số liệu + khách hàng + chứng chỉ",
+   "hint": "Ba khối tạo niềm tin đi liền nhau",
+   "icon": "ri-layout-masonry-line",
+   "body": {
+    "vi": [
+     {
+      "type": "stats",
+      "props": {
+       "items": [
+        {
+         "kind": "years",
+         "value": 2010,
+         "suffix": "",
+         "label": "Năm kinh nghiệm"
+        },
+        {
+         "kind": "number",
+         "value": 500,
+         "suffix": "+",
+         "label": "Khách hàng"
+        },
+        {
+         "kind": "number",
+         "value": 1200,
+         "suffix": "+",
+         "label": "Dự án hoàn thành"
+        },
+        {
+         "kind": "number",
+         "value": 98,
+         "suffix": "%",
+         "label": "Khách hàng hài lòng"
+        }
+       ]
+      }
+     },
+     {
+      "type": "partners",
+      "props": {
+       "heading": "Khách hàng của chúng tôi",
+       "logos": [
+        {
+         "image_url": null,
+         "name": "Khách hàng 1"
+        },
+        {
+         "image_url": null,
+         "name": "Khách hàng 2"
+        },
+        {
+         "image_url": null,
+         "name": "Khách hàng 3"
+        },
+        {
+         "image_url": null,
+         "name": "Khách hàng 4"
+        },
+        {
+         "image_url": null,
+         "name": "Khách hàng 5"
+        }
+       ]
+      }
+     },
+     {
+      "type": "partners",
+      "props": {
+       "heading": "Chứng chỉ & tiêu chuẩn",
+       "logos": [
+        {
+         "image_url": null,
+         "name": "Chứng chỉ 1"
+        },
+        {
+         "image_url": null,
+         "name": "Chứng chỉ 2"
+        },
+        {
+         "image_url": null,
+         "name": "Chứng chỉ 3"
+        },
+        {
+         "image_url": null,
+         "name": "Chứng chỉ 4"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
    "key": "preset:services",
    "group": "Dịch vụ & sản phẩm",
    "label": "Lưới dịch vụ",
    "hint": "6 dịch vụ, mỗi dịch vụ một liên kết",
    "icon": "ri-apps-2-line",
+   "hot": 6,
    "body": {
     "vi": [
      {
@@ -603,6 +830,7 @@
    "label": "Sản phẩm nổi bật",
    "hint": "Lấy tự động từ mục Sản phẩm",
    "icon": "ri-shopping-bag-line",
+   "hot": 7,
    "body": {
     "vi": [
      {
@@ -623,6 +851,7 @@
    "label": "Dự án tiêu biểu",
    "hint": "Lấy tự động từ chuyên mục Dự án",
    "icon": "ri-building-3-line",
+   "hot": 9,
    "body": {
     "vi": [
      {
@@ -645,6 +874,7 @@
    "label": "Quy trình 4 bước",
    "hint": "Các bước làm việc với khách hàng",
    "icon": "ri-route-line",
+   "hot": 13,
    "body": {
     "vi": [
      {
@@ -719,11 +949,180 @@
    }
   },
   {
+   "key": "preset:industries",
+   "group": "Dịch vụ & sản phẩm",
+   "label": "Ngành hàng phục vụ",
+   "hint": "6 ngành, mỗi ngành một dòng",
+   "icon": "ri-layout-masonry-line",
+   "hot": 8,
+   "body": {
+    "vi": [
+     {
+      "type": "features",
+      "props": {
+       "variant": "icon-cards",
+       "heading": "Ngành hàng phục vụ",
+       "items": [
+        {
+         "icon": "cog",
+         "title": "Ô tô & xe máy",
+         "text": "Chi tiết, cụm lắp ráp theo bản vẽ."
+        },
+        {
+         "icon": "shield",
+         "title": "Điện & điện tử",
+         "text": "Vỏ hộp, giá đỡ, linh kiện chính xác."
+        },
+        {
+         "icon": "home",
+         "title": "Xây dựng",
+         "text": "Vật tư và cấu kiện cho công trình."
+        },
+        {
+         "icon": "check",
+         "title": "Thực phẩm & đồ uống",
+         "text": "Thiết bị, bao bì theo tiêu chuẩn vệ sinh."
+        },
+        {
+         "icon": "users",
+         "title": "Y tế",
+         "text": "Sản phẩm cần độ sạch và truy xuất lô."
+        },
+        {
+         "icon": "document",
+         "title": "Đóng gói & kho vận",
+         "text": "Giải pháp cho kho và dây chuyền."
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:pcat",
+   "group": "Dịch vụ & sản phẩm",
+   "label": "Sản phẩm theo chuyên mục",
+   "hint": "Có nút lọc từng chuyên mục",
+   "icon": "ri-layout-masonry-line",
+   "body": {
+    "vi": [
+     {
+      "type": "product_grid",
+      "props": {
+       "heading": "Sản phẩm theo chuyên mục",
+       "limit": 8,
+       "view_all_label": "Xem tất cả sản phẩm",
+       "view_all_url": "/san-pham",
+       "tabs": "filter"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:promise",
+   "group": "Dịch vụ & sản phẩm",
+   "label": "Yên tâm khi mua hàng",
+   "hint": "4 cam kết: giao, kiểm tra, bảo hành, hỗ trợ",
+   "icon": "ri-layout-masonry-line",
+   "body": {
+    "vi": [
+     {
+      "type": "features",
+      "props": {
+       "variant": "icon-head",
+       "heading": "Yên tâm khi mua hàng",
+       "items": [
+        {
+         "icon": "map",
+         "title": "Giao hàng toàn quốc",
+         "text": "Nêu thời gian và phí giao từng khu vực."
+        },
+        {
+         "icon": "check",
+         "title": "Kiểm tra trước khi trả tiền",
+         "text": "Khách mở hàng, đúng mới thanh toán."
+        },
+        {
+         "icon": "shield",
+         "title": "Bảo hành chính hãng",
+         "text": "Nêu thời hạn và nơi tiếp nhận."
+        },
+        {
+         "icon": "phone",
+         "title": "Hỗ trợ sau bán",
+         "text": "Gọi hoặc nhắn, có người trả lời."
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:problem",
+   "group": "Dịch vụ & sản phẩm",
+   "label": "Vấn đề và cách giải quyết",
+   "hint": "Cho trang quảng cáo: nỗi lo, rồi lời giải",
+   "icon": "ri-layout-masonry-line",
+   "body": {
+    "vi": [
+     {
+      "type": "features",
+      "props": {
+       "variant": "top-rule",
+       "heading": "Bạn đang gặp vấn đề này?",
+       "items": [
+        {
+         "title": "Chờ báo giá quá lâu",
+         "text": "Gửi yêu cầu nhiều nơi mà không ai trả lời rõ."
+        },
+        {
+         "title": "Hàng về không đúng mẫu",
+         "text": "Phải đổi trả, chậm tiến độ của bạn."
+        },
+        {
+         "title": "Không biết hỏi ai khi có lỗi",
+         "text": "Sau khi bán, không còn đầu mối hỗ trợ."
+        }
+       ]
+      }
+     },
+     {
+      "type": "features",
+      "props": {
+       "variant": "icon-cards",
+       "heading": "Chúng tôi giải quyết thế nào",
+       "items": [
+        {
+         "icon": "document",
+         "title": "Báo giá có hẹn giờ",
+         "text": "Nêu rõ trong bao lâu khách nhận được."
+        },
+        {
+         "icon": "check",
+         "title": "Duyệt mẫu trước khi làm",
+         "text": "Khách xác nhận mẫu rồi mới sản xuất."
+        },
+        {
+         "icon": "users",
+         "title": "Một người phụ trách",
+         "text": "Cùng một đầu mối từ đầu tới bảo hành."
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
    "key": "preset:reviews",
    "group": "Khách hàng & hỏi đáp",
    "label": "Cảm nhận khách hàng",
    "hint": "3 ô trích lời khách (thay bằng lời thật)",
    "icon": "ri-chat-quote-line",
+   "hot": 14,
    "body": {
     "vi": [
      {
@@ -762,6 +1161,7 @@
    "label": "Câu hỏi thường gặp",
    "hint": "5 câu hỏi, đóng/mở từng câu",
    "icon": "ri-question-answer-line",
+   "hot": 16,
    "body": {
     "vi": [
      {
@@ -801,6 +1201,7 @@
    "label": "Tin tức mới",
    "hint": "Thẻ tin, lấy từ chuyên mục Tin tức",
    "icon": "ri-newspaper-line",
+   "hot": 15,
    "body": {
     "vi": [
      {
@@ -831,7 +1232,7 @@
        "heading": "Video giới thiệu",
        "url": "",
        "poster": {
-        "media": "poster"
+        "media": "biz-office"
        },
        "player_width": "wide",
        "caption": ""
@@ -856,37 +1257,37 @@
        "images": [
         {
          "image": {
-          "media": "g1"
+          "media": "biz-campus"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "g2"
+          "media": "biz-meeting"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "g3"
+          "media": "warehouse"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "g4"
+          "media": "shop-shelf"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "g5"
+          "media": "build-site"
          },
          "caption": ""
         },
         {
          "image": {
-          "media": "g6"
+          "media": "factory-2"
          },
          "caption": ""
         }
@@ -936,11 +1337,52 @@
    }
   },
   {
+   "key": "preset:downloads",
+   "group": "Tin tức & nội dung",
+   "label": "Tải tài liệu",
+   "hint": "Hồ sơ năng lực, catalogue, chứng chỉ",
+   "icon": "ri-layout-masonry-line",
+   "body": {
+    "vi": [
+     {
+      "type": "quick_links",
+      "props": {
+       "variant": "grid-2x2",
+       "heading": "Tải tài liệu",
+       "items": [
+        {
+         "icon": "document",
+         "label": "Hồ sơ năng lực",
+         "url": "/ho-so-nang-luc"
+        },
+        {
+         "icon": "document",
+         "label": "Catalogue sản phẩm",
+         "url": "/catalogue"
+        },
+        {
+         "icon": "document",
+         "label": "Chứng chỉ",
+         "url": "/chung-chi"
+        },
+        {
+         "icon": "document",
+         "label": "Bảng giá",
+         "url": "/bang-gia"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
    "key": "preset:cta-quote",
    "group": "Kêu gọi & liên hệ",
    "label": "Băng nhận báo giá",
    "hint": "Một câu kêu gọi + nút",
    "icon": "ri-megaphone-line",
+   "hot": 17,
    "body": {
     "vi": [
      {
@@ -1028,6 +1470,7 @@
    "label": "Liên hệ + bản đồ",
    "hint": "Biểu mẫu cạnh bản đồ chi nhánh",
    "icon": "ri-map-2-line",
+   "hot": 18,
    "body": {
     "vi": [
      {
@@ -1036,6 +1479,88 @@
        "form_key": "contact",
        "heading": "Gửi yêu cầu cho chúng tôi",
        "map_source": "branches"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:market",
+   "group": "Kêu gọi & liên hệ",
+   "label": "Nơi mua hàng",
+   "hint": "Cửa hàng, gọi đặt, gian hàng trên sàn",
+   "icon": "ri-layout-masonry-line",
+   "body": {
+    "vi": [
+     {
+      "type": "quick_links",
+      "props": {
+       "variant": "pill",
+       "heading": "Mua hàng tại",
+       "items": [
+        {
+         "icon": "map",
+         "label": "Cửa hàng gần bạn",
+         "url": "/lien-he"
+        },
+        {
+         "icon": "phone",
+         "label": "Gọi đặt hàng",
+         "url": "/lien-he"
+        },
+        {
+         "icon": "document",
+         "label": "Gian hàng trên sàn",
+         "url": "/lien-he"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:faq-form",
+   "group": "Kêu gọi & liên hệ",
+   "label": "Hỏi đáp + biểu mẫu",
+   "hint": "Giải đáp rồi mời để lại thông tin",
+   "icon": "ri-layout-masonry-line",
+   "body": {
+    "vi": [
+     {
+      "type": "faq",
+      "props": {
+       "heading": "Câu hỏi thường gặp",
+       "items": [
+        {
+         "q": "Thời gian thực hiện mất bao lâu?",
+         "a": "Thường từ 3–7 ngày làm việc tuỳ quy mô; lịch cụ thể được gửi ngay khi chốt phương án."
+        },
+        {
+         "q": "Chi phí được tính như thế nào?",
+         "a": "Theo khối lượng công việc thực tế; báo giá chi tiết từng hạng mục, không phát sinh ngoài thoả thuận."
+        },
+        {
+         "q": "Có bảo hành không?",
+         "a": "Có. Thời hạn bảo hành ghi rõ trong hợp đồng, hỗ trợ tận nơi khi cần."
+        },
+        {
+         "q": "Thanh toán bằng hình thức nào?",
+         "a": "Chuyển khoản hoặc tiền mặt, chia theo từng giai đoạn ghi trong hợp đồng."
+        },
+        {
+         "q": "Làm việc ở những khu vực nào?",
+         "a": "Trên toàn quốc; khu vực xa được báo trước chi phí đi lại."
+        }
+       ]
+      }
+     },
+     {
+      "type": "form",
+      "props": {
+       "form_key": "contact",
+       "heading": "Đăng ký nhận tư vấn",
+       "description": "Điền thông tin, chúng tôi sẽ gọi lại cho bạn."
       }
      }
     ]

@@ -32,6 +32,8 @@ use Illuminate\Database\Eloquent\Builder;
  * list saved again): it stays while it still names a picture of this site, the trash included,
  * and is dropped otherwise, so a list whose picture was purged still saves, that item without it.
  *
+ * It also gives every place a key it did not have (StorefrontChrome::keyed), so a stored place always has one.
+ *
  * syncUsage() writes the library's "in use" rows of the pictures (`mediables`, owner the setting
  * row `site_setting`, collection COLLECTION), in the caller's transaction, so a factory photo is
  * never shown unused or offered for purging while the list names it.
@@ -96,7 +98,7 @@ final class BranchList
 
             $key = $item['key'] ?? null;
             if ($key !== null) {
-                if (! is_string($key) || preg_match(StorefrontChrome::BRANCH_KEY_PATTERN, $key) !== 1) {
+                if (! StorefrontChrome::isPlaceKey($key)) {
                     throw new SettingsChangeRejected('key_invalid', "{$at}.key");
                 }
                 if (isset($keys[$key])) {
@@ -207,7 +209,10 @@ final class BranchList
             }
         }
 
-        return $items;
+        /** @var list<array<string, mixed>> $keyed */
+        $keyed = StorefrontChrome::keyed($items);
+
+        return $keyed;
     }
 
     /**
