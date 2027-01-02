@@ -279,6 +279,10 @@ rel_switches() { # rel_switches <what a stop says>: parts of the platform that a
 rel_before() { # steps 0 and 5, while the old code serves: a stop here leaves the website as it was
     local s x old='Website vẫn chạy bản cũ. Nhắn AI: anh quyết tắt rồi chạy lại từ bước này, hay làm tệp khai báo cho lúc nó bật'
     rel_switches "$old"
+    # the shared places are counted in the cache server: with another store each of those waits would be answered as busy
+    s=$(rel_config cache.default) || die "không đọc được cache.default"
+    [ "$s" = redis ] || die "cache.default là '${s:-không đọc được}', cần redis. Website vẫn chạy bản cũ. Nhắn AI"
+    echo "OK   cache.default là redis"
     # names only, never a value. The file is read itself, since a line added after the last reload is not in the
     # configuration the old code runs on, and step 7 would switch it on
     s=$(sed -nE "$REL_ENV_ON" "$PROD/.env" | paste -sd' ') || die "không đọc được tên các khóa trong .env"
@@ -389,6 +393,8 @@ release_smoke() { # after the engine asked every address of PAGES again
         s=$(rel_posted "$u") || die "không gọi được $u trong máy chủ"
         expect "người chưa đăng nhập gửi tới $u bị từ chối" "$s" "419"
     done
+    s=$(rel_config cache.default) || die "không đọc được cache.default"
+    expect "cache.default trong cấu hình đang dùng" "$s" "redis"
     # ---- the configuration in service holds the times of this release: numbers the code itself writes, the same on every server
     for u in 'mail.mailers.smtp.timeout 10' 'mail.mailers.smtp.whole 25' 'filesystems.disks.r2.http.connect_timeout 3' 'filesystems.disks.leads.http.connect_timeout 3' 'filesystems.disks.exports.http.connect_timeout 3'; do
         s=$(rel_config "${u% *}") || die "không đọc được ${u% *}"
