@@ -79,10 +79,25 @@ final readonly class GoogleDrivePickController
             return $this->page($request, false, 404);
         }
 
-        return $this->trip->begin(
+        $toGoogle = $this->trip->begin(
             $request, $request->getSchemeAndHttpHost(), PictureSources::PROVIDER, PictureSources::DRIVE_PURPOSE,
             $app[0], $member->id, $member->signInFingerprint(), PickTickets::keyOf($code),
         );
+        $hint = $this->googleAddress($member);
+
+        return $hint === null ? $toGoogle : $toGoogle->setTargetUrl($toGoogle->getTargetUrl().'&login_hint='.rawurlencode($hint));
+    }
+
+    /**
+     * The address of the Google account the member linked, for Google to offer that account first; null unless it
+     * is the proved address of their own account. A link keeps the address as Google gave it, proved or not.
+     */
+    private function googleAddress(User $member): ?string
+    {
+        $email = $member->email_verified_at === null ? null
+            : $member->socialIdentities()->where('provider', PictureSources::PROVIDER)->value('email');
+
+        return is_string($email) && mb_strtolower($email) === mb_strtolower($member->email) ? $email : null;
     }
 
     /**
@@ -91,7 +106,8 @@ final readonly class GoogleDrivePickController
      * meanwhile gets the same small page as anyone else.
      *
      * The answer is a page of its own for the window Google was opened in: whether the files arrived, and a
-     * button that closes it. It names no account, file or code, and is kept by no cache.
+     * button that closes it. It names no account, file or code, and is kept by no cache. After files that
+     * arrived it carries the hash of the pick's code, by which the picker tells it that it may close itself.
      */
     public function finish(Request $request): Response
     {
@@ -102,21 +118,22 @@ final readonly class GoogleDrivePickController
         $received = $request->query('token') === null && $request->query('done') === '1';
         if ($data !== null && $ticket !== null) {
             $this->settle($ticket, $data);
-            $received = $this->tickets->ofKey($request, Cast::string($data['ticket'] ?? null))?->state === PickState::Ready;
+            $received = $this->tickets->ofKey($request, $ticket->key)?->state === PickState::Ready;
         }
 
-        $answer = $this->page($request, $received);
+        $answer = $this->page($request, $received, pick: $received ? $ticket?->key : null);
 
         return $cookie === null ? $answer : $answer->withCookie($cookie);
     }
 
     /** The small page of the window Google was, or was to be, opened in. */
-    private function page(Request $request, bool $received, int $status = 200): Response
+    private function page(Request $request, bool $received, int $status = 200, ?string $pick = null): Response
     {
         $member = $request->user();
 
         return response()->view('admin::drive-return', [
             'received' => $received,
+            'pick' => $pick,
             'chrome' => app(AdminChromeResolver::class)->attributes($member instanceof User ? $member : null),
         ], $status)->withHeaders(['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer', 'X-Robots-Tag' => 'noindex, nofollow']);
     }

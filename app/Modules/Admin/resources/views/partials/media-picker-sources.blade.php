@@ -1,7 +1,8 @@
 {{-- Upload tab — source-select screen (board 13 «Chọn ảnh»). Two big buttons «Ảnh trong máy» /
      «Chụp ảnh» sit above the drop zone at every width; the grid below holds only the six cloud
      sources. A cloud tile stays visibly inert (muted + tooltip) until its OAuth keys are wired —
-     never a silent no-op. Narrow box (<600px, a container query in admin-upload.css): the drop
+     never a silent no-op. Google Drive's opens Google's window in the click itself, before the
+     same click asks the server (.capture, app.js). Narrow box (<600px, a container query in admin-upload.css): the drop
      block hides and the line «Hoặc lấy từ nguồn khác bên dưới» shows under the two buttons. --}}
 @php($sources = [
     ['key' => 'dropbox',  'icon' => 'ri-dropbox',       'label' => 'Dropbox',       'color' => '#0061FF'],
@@ -42,7 +43,7 @@
             @foreach ($sources as $source)
                 <div role="listitem" wire:key="mp-src-{{ $source['key'] }}" class="flex min-w-0">
                 @php($open = $source['key'] === 'gdrive' && $driveOpen)
-                <button type="button" @if ($open) wire:click="openPickerSource('gdrive')" @else disabled title="{{ __('media.picker_source_soon') }}" @endif
+                <button type="button" @if ($open) x-data="pickerDriveTile" x-on:click.capture="open()" wire:click="openPickerSource('gdrive')" @else disabled title="{{ __('media.picker_source_soon') }}" @endif
                         class="relative flex min-w-0 flex-1 flex-col items-center gap-2 rounded-[13px] border border-border bg-surface px-2 py-[13px] {{ $open ? 'cursor-pointer hover:bg-surface-hover' : 'cursor-not-allowed opacity-60' }}">
                     <span class="flex size-11 items-center justify-center rounded-xl"
                           style="background: {{ $source['color'] }}1a; color: {{ $source['color'] }};">
