@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Support\Rows;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Support\ContactPhone;
 use App\Modules\Theme\Chrome\BranchMap;
 use App\Modules\Theme\Chrome\Printing\Arrangement;
 use App\Modules\Theme\Chrome\Printing\RowItems;
@@ -18,6 +19,7 @@ use App\Modules\Theme\Chrome\Rows\ItemType;
 use App\Modules\Theme\Chrome\SitePlaces;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Components\ButtonLink;
+use ArrayObject;
 use DateTimeImmutable;
 
 /**
@@ -40,6 +42,9 @@ final readonly class RowsView
         ItemType::Hours, ItemType::Address, ItemType::Language, ItemType::Form, ItemType::App, ItemType::TradeSeal,
     ];
 
+    /** @var ArrayObject<string, string> the codes already drawn, by link: a page asks for each once */
+    private ArrayObject $codes;
+
     /**
      * @param  array<string, mixed>  $brand  the business identity with its images, in the page's language
      * @param  array<string, string>  $roles  the website's colours (ThemeResolver::cssVariables)
@@ -57,14 +62,18 @@ final readonly class RowsView
         private array $menus = [],
         private array $languages = [],
         private ?string $issuer = null,
-    ) {}
+    ) {
+        /** @var ArrayObject<string, string> $codes */
+        $codes = new ArrayObject;
+        $this->codes = $codes;
+    }
 
     /**
      * The footer's rows, the page scripts they need, and its last line: how it is set, whom it names and
      * what it still has to say: the company's name and number, and the mark of the Ministry of Industry
      * and Trade, each left out only where an item every visitor sees already shows it.
      *
-     * @return array{rows: list<PrintedRow>, scripts: array<string, true>, last: array{style: string, align: string, legal: list<string>, links: array<string, mixed>|null, holder: string|null, from: int|null, credit: array{label: string, url: string|null}|null, seal: string|null}}
+     * @return array{rows: list<PrintedRow>, scripts: array<string, true>, last: array{style: string, align: string, legal: list<string>, links: array<string, mixed>|null, holder: string|null, owner: string|null, from: int|null, credit: array{label: string, url: string|null}|null, seal: string|null}}
      */
     public function footer(ChromeRows $rows): array
     {
@@ -85,6 +94,8 @@ final readonly class RowsView
             'legal' => $this->showsCompany($rows) ? [] : $legal,
             'links' => $line === null || $line->links === '' ? null : $this->policies($line->links),
             'holder' => $line->holder ?? self::text($this->brand['name'] ?? null),
+            // the small footer says nothing else of the company: its legal name, unless a holder was saved
+            'owner' => $line->holder ?? $this->company(),
             'from' => $line?->startYear,
             'credit' => $line?->creditLabel === null ? null : ['label' => $line->creditLabel, 'url' => $line->creditUrl],
             'seal' => $this->everywhere($rows, ItemType::TradeSeal) === [] ? $this->seal() : null,
@@ -198,6 +209,25 @@ final readonly class RowsView
     }
 
     /**
+     * The same website with its logo as a header not made of rows prints it: one logo, straight on that header's
+     * dark ground, never on a plate.
+     */
+    public function withOneLogo(): self
+    {
+        $logos = Cast::arr($this->brand['logos'] ?? null);
+        $src = self::text($this->brand['logo'] ?? null);
+        $logo = $logos['logo'] ?? ($src === null ? null : ['src' => $src]);
+
+        return new self($this->data, [...$this->brand, 'logos' => ['logo' => $logo, 'logo_dark' => $logo]], $this->roles, $this->locale, $this->places, $this->menus, $this->languages, $this->issuer);
+    }
+
+    /** The company's main number, never a further one in its place; null when it has none that can be dialled. */
+    public function mainNumber(): ?string
+    {
+        return RowItems::phones([['number' => $this->brand['hotline'] ?? null], ['number' => $this->brand['phone'] ?? null]])[0]['number'] ?? null;
+    }
+
+    /**
      * What one item is drawn from, null when the website has nothing for it. A kind not listed here is
      * not printed.
      *
@@ -214,6 +244,7 @@ final readonly class RowsView
             ItemType::Map => $this->map($item, $bg),
             ItemType::Block, ItemType::Form => $this->block($item, $bg, $narrow),
             ItemType::Phone => $this->phones($item, $end),
+            ItemType::App => $this->apps($end),
             ItemType::Email => $this->email(),
             ItemType::Address => self::filled('rwText', self::text($this->brand['address'] ?? null)),
             ItemType::Hours => self::filled('rwText', $this->hours()),
@@ -253,8 +284,8 @@ final readonly class RowsView
                 'rep' => $line(self::text($this->brand['representative'] ?? null), Cast::string(__('storefront.representative'))),
                 'lic' => $line($this->licence()),
                 'address' => $line(self::text($this->brand['address'] ?? null)),
-                'phone' => $this->numberLines(array_slice($this->numbers(), 0, 1), $line),
-                'more' => $this->numberLines(array_slice($this->numbers(), 1), $line),
+                'phone' => $this->numberLines($this->main(), $line),
+                'more' => $this->numberLines(array_values(array_filter($this->numbers(), static fn (array $number): bool => $number['key'] !== 'main')), $line),
                 'email' => $line(self::text($this->brand['email'] ?? null), Cast::string(__('storefront.contact_email')), SafeLink::mailto($this->brand['email'] ?? null)),
                 'hours' => $line($this->hours(), Cast::string(__('storefront.hours_label'))),
                 default => [],
@@ -267,7 +298,7 @@ final readonly class RowsView
     /**
      * @template TLine
      *
-     * @param  list<array{label: string|null, number: string, href: string}>  $numbers
+     * @param  list<array{key: string, label: string|null, number: string, href: string}>  $numbers
      * @param  callable(string, string, string): list<TLine>  $line
      * @return list<TLine>
      */
@@ -277,24 +308,91 @@ final readonly class RowsView
     }
 
     /**
-     * The website's phone numbers that can be dialled, the main one first. The one place the rows read
-     * them from.
+     * The numbers as a visitor reads them in a list: one written twice, also once with 0 and once with +84 or
+     * 0084, stands there once, as first written.
      *
-     * @return list<array{label: string|null, number: string, href: string}>
+     * @return list<array{key: string, label: string|null, number: string, href: string}>
      */
     private function numbers(): array
     {
+        $numbers = [];
+        foreach ($this->saved() as $number) {
+            $numbers[ContactPhone::normalize($number['number'], '84') ?? $number['href']] ??= $number;
+        }
+
+        return array_values($numbers);
+    }
+
+    /**
+     * The website's phone numbers that can be dialled, the main one first, then the further ones in their
+     * order, each with the key an item picks it by. The one place the rows read them from.
+     *
+     * @return list<array{key: string, label: string|null, number: string, href: string}>
+     */
+    private function saved(): array
+    {
+        $numbers = [];
         // a hotline that cannot be dialled leaves the place to the phone
-        return array_slice(RowItems::phones([['number' => $this->brand['hotline'] ?? null], ['number' => $this->brand['phone'] ?? null]]), 0, 1);
+        foreach (array_slice(RowItems::phones([['number' => $this->brand['hotline'] ?? null], ['number' => $this->brand['phone'] ?? null]]), 0, 1) as $main) {
+            $numbers[] = ['key' => 'main', ...$main, 'label' => self::text($this->brand['phone_label'] ?? null)];
+        }
+        foreach (Cast::arr($this->brand['more_phones'] ?? null) as $entry) {
+            $entry = Cast::arr($entry);
+            $key = self::text($entry['key'] ?? null);
+            if ($key === null) {
+                continue;
+            }
+            foreach (RowItems::phones([$entry]) as $further) {
+                $numbers[] = ['key' => $key, ...$further];
+            }
+        }
+
+        return $numbers;
+    }
+
+    /**
+     * The company's main number, never a further one in its place.
+     *
+     * @return list<array{key: string, label: string|null, number: string, href: string}> one, or none
+     */
+    private function main(): array
+    {
+        return $this->keyed('main');
+    }
+
+    /** @return list<array{key: string, label: string|null, number: string, href: string}> the number with this key: one, or none */
+    private function keyed(string $key): array
+    {
+        return array_slice(array_values(array_filter($this->saved(), static fn (array $number): bool => $number['key'] === $key)), 0, 1);
     }
 
     /** @return array<string, mixed>|null */
     private function phones(ChromeItem $item, bool $end): ?array
     {
         // a picked number that is gone gives way to the main one, so the place never loses its call
-        $numbers = $item->pick === 'all' ? $this->numbers() : array_slice($this->numbers(), 0, 1);
+        $numbers = $item->pick === 'all' ? $this->numbers() : ($this->keyed($item->pick) ?: $this->main());
 
         return $numbers === [] ? null : ['rwPhones' => $numbers, 'rwLook' => $item->style ?? 'auto', 'rwHeader' => false, 'rwEnd' => $end];
+    }
+
+    /**
+     * The business's own app: each store it has a link for, under the store's name, which no language
+     * translates. As given here the code stands under its link; RowsHeader says otherwise for a header row.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function apps(bool $end): ?array
+    {
+        $links = Cast::arr($this->brand['apps'] ?? null);
+        $apps = [];
+        foreach (['app_store' => 'App Store', 'google_play' => 'Google Play'] as $store => $name) {
+            $href = self::text($links[$store] ?? null);
+            if ($href !== null) {
+                $apps[] = ['name' => $name, 'href' => $href, 'qr' => $this->codes[$href] ??= AppQr::svg($href)];
+            }
+        }
+
+        return $apps === [] ? null : ['rwApps' => $apps, 'rwHeader' => false, 'rwEnd' => $end];
     }
 
     /** @return array<string, mixed>|null */
@@ -319,7 +417,7 @@ final readonly class RowsView
         };
 
         // the headquarters are reached by the main number
-        return array_map(fn (array $place): array => $place['key'] === SitePlaces::HEAD_OFFICE ? [...$place, 'phone' => $this->numbers()[0]['number'] ?? null] : $place, array_values($places));
+        return array_map(fn (array $place): array => $place['key'] === SitePlaces::HEAD_OFFICE ? [...$place, 'phone' => $this->main()[0]['number'] ?? null] : $place, array_values($places));
     }
 
     /** @return array<string, mixed>|null the map with its chooser; a place nobody can find on a map is not in it */
@@ -327,7 +425,7 @@ final readonly class RowsView
     {
         $places = BranchMap::mapped($this->picked($item), $this->locale);
 
-        return $places === [] ? null : ['rwPlaces' => $places, 'rwCall' => $this->numbers()[0]['href'] ?? null, 'rwGround' => $bg === 'light' ? '' : ' sf-rw__ground'];
+        return $places === [] ? null : ['rwPlaces' => $places, 'rwCall' => $this->main()[0]['href'] ?? null, 'rwGround' => $bg === 'light' ? '' : ' sf-rw__ground'];
     }
 
     private function hasMap(ChromeRows $rows): bool
@@ -436,7 +534,7 @@ final readonly class RowsView
     {
         unset($do[ButtonLink::RESOLVED]);
         $kind = $do['k'] ?? null;
-        $own = $this->numbers()[0]['number'] ?? null;
+        $own = $this->main()[0]['number'] ?? null;
         $filled = match ($kind) {
             'page' => [ButtonLink::RESOLVED => $this->data->pages[Cast::string($do['page'] ?? null)] ?? null],
             'file' => [ButtonLink::RESOLVED => $this->data->files[ButtonLink::fileRef($do) ?? ''] ?? null],

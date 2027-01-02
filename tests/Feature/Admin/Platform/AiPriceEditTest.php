@@ -550,6 +550,10 @@ it('gives a model its first price', function (): void {
 });
 
 it('records a call at the price added, its prompt cache part at the prices entered or at their estimates, and never touches it again', function (string $write, string $read, int $cost): void {
+    // the ledger takes a call only in the month the database's own clock is in
+    $this->travelBack();
+    $this->travelTo(now()->startOfSecond());
+    $today = now('Asia/Ho_Chi_Minh')->toDateString();
     config(['bs-ai.translate.provider' => 'anthropic', 'bs-ai.translate.model' => 'claude-haiku-4-5', 'bs-ai.translate.platform' => 3]);
     resetAiLedger();
     $call = function (): void {
@@ -562,12 +566,12 @@ it('records a call at the price added, its prompt cache part at the prices enter
         $slot->release();
     };
     $costs = fn (): array => DB::connection('pgsql_admin')->table('ai_usage_events')->orderBy('id')->pluck('cost_micro_usd')->map(fn (mixed $micro): int => (int) $micro)->all();
-    apxTyped($this->admin, $this->haiku, ['in' => '2', 'out' => '10', 'write' => $write, 'read' => $read])->call('savePrice')->assertHasNoErrors();
+    apxTyped($this->admin, $this->haiku, ['in' => '2', 'out' => '10', 'write' => $write, 'read' => $read], $today)->call('savePrice')->assertHasNoErrors();
     $call();
     expect($costs())->toBe([$cost]);
 
     $this->travel(2)->seconds();
-    apxTyped($this->admin, $this->haiku, ['in' => '4', 'out' => '20', 'write' => '5', 'read' => '0,4'])->call('savePrice')->assertHasNoErrors();
+    apxTyped($this->admin, $this->haiku, ['in' => '4', 'out' => '20', 'write' => '5', 'read' => '0,4'], $today)->call('savePrice')->assertHasNoErrors();
     $call();
     // 4,000 plain × 4 + 2,000 written × 5 + 4,000 read × 0.4 + 1,000 out × 20
     expect($costs())->toBe([$cost, 47_600]);

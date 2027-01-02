@@ -281,8 +281,8 @@ it('hides the menu button from lg (xl for a wide menu) and the text-size control
     }
     // the desktop menu and the phone panel switch at the same width as the menu button: lg, or xl
     // for a menu too wide for a laptop; nothing squeezes a wide menu into 1024–1279 any more
-    expect($css)->toContain("@media (min-width: 1024px) {\n    .sf-header:not(.sf-header--menu-xl) .sf-nav--desk {\n        display: flex;\n        align-items: center;\n        margin-left: auto;")
-        ->toContain("@media (min-width: 1280px) {\n    .sf-header--menu-xl .sf-nav--desk {\n        display: flex;\n        align-items: center;\n        margin-left: auto;")
+    expect($css)->toContain("@media (min-width: 1024px) {\n    .sf-header:not(.sf-header--menu-xl) .sf-nav--desk {\n        display: flex;\n        align-items: center;\n        margin-inline-start: auto;")
+        ->toContain("@media (min-width: 1280px) {\n    .sf-header--menu-xl .sf-nav--desk {\n        display: flex;\n        align-items: center;\n        margin-inline-start: auto;")
         ->toContain("@media (min-width: 1024px) {\n    .sf-header:not(.sf-header--menu-xl) .sf-nav--mob {\n        visibility: hidden;")
         ->toContain("@media (min-width: 1280px) {\n    .sf-header--menu-xl .sf-nav--mob {\n        visibility: hidden;")
         ->not->toContain('@media (min-width: 1024px) and (max-width: 1279.98px)')
@@ -331,12 +331,12 @@ it('keeps every menu and top-bar target 40px with a mouse and 44px on touch, at 
 
     expect($touch[1] ?? '')->toContain(".sf-nav__link,\n    .sf-nav__chev,\n    .sf-nav__sublink,\n    .sf-footer__link,\n    .sf-factory__map {\n        min-height: max(44px, 2.75rem);")
         ->toContain(".sf-nav__chev {\n        min-width: max(44px, 2.75rem);")
-        ->toContain(".sf-nav--desk .sf-nav__item--parent > .sf-nav__chev::after {\n        inset: 0 calc(100% - max(44px, 2.75rem)) 0 0;");
+        ->toContain(".sf-nav--desk .sf-nav__item--parent > .sf-nav__chev::after {\n        inset-inline-end: calc(100% - max(44px, 2.75rem));");
     // a theme root below 16px (14 or 15px) must not shrink a touch target under 44px
     expect($touch[1] ?? '')->not->toMatch('/:\s*2\.75rem;/');
     // a parent's chevron draws narrow (spaced like a plain item) and reaches 40px through its extension
-    expect($css)->toContain(".sf-nav--desk .sf-nav__item--parent > .sf-nav__chev {\n    position: relative;\n    z-index: 1;\n    min-width: 0;\n    padding: 0 0.75rem 0 0.25rem;")
-        ->toContain(".sf-nav--desk .sf-nav__item--parent > .sf-nav__chev::after {\n    content: \"\";\n    position: absolute;\n    inset: 0 calc(100% - 2.5rem) 0 0;");
+    expect($css)->toContain(".sf-nav--desk .sf-nav__item--parent > .sf-nav__chev {\n    position: relative;\n    z-index: 1;\n    min-width: 0;\n    padding-block: 0;\n    padding-inline: 0.25rem 0.75rem;")
+        ->toContain(".sf-nav--desk .sf-nav__item--parent > .sf-nav__chev::after {\n    content: \"\";\n    position: absolute;\n    inset-block: 0;\n    inset-inline: 0 calc(100% - 2.5rem);");
     // from lg the top bar draws 32px (2rem), after the touch rule; its links reach 40 / 44px below it
     $touchAt = (int) strpos($css, '@media (any-pointer: coarse) {'."\n".'    .sf-header--topbar {');
     $barAt = (int) strpos($css, "@media (min-width: 1024px) {\n    .sf-header--topbar:not(.sf-header--top-off-lg) {\n        --sf-topbar-h: 2rem;");

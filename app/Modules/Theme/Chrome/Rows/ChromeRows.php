@@ -22,6 +22,17 @@ final readonly class ChromeRows
      */
     private function __construct(public array $rows, public ?ChromeRow $phoneRow, public array $drawer, public ?ChromeCopyright $copyright) {}
 
+    /**
+     * Rows made here, not read from what a website saved (FrameRows).
+     *
+     * @param  list<ChromeRow>  $rows
+     * @param  list<ChromeItem>  $drawer
+     */
+    public static function of(array $rows, ?ChromeRow $phoneRow, ?ChromeCopyright $copyright = null, array $drawer = []): self
+    {
+        return new self($rows, $phoneRow, $drawer, $copyright);
+    }
+
     public static function header(mixed $raw, string $locale, string $default): ?self
     {
         if (! self::saved($raw)) {

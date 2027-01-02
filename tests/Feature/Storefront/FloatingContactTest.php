@@ -457,7 +457,7 @@ it('shows the call button’s number with a “Chép số” button on a compute
     $part = flcPart($this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent());
 
     expect($part)->toContain('<li class="sf-fc__item sf-fc__item--call sf-fc__item--pulse"')
-        ->toContain('<span class="sf-fc__label-t">Gọi điện · <span class="sf-fc__num">0912 345 678</span></span><button type="button" class="sf-fc__copy" data-fc-copy data-done="Đã chép">')
+        ->toContain('<span class="sf-fc__label-t">Gọi điện · <span class="sf-fc__num" dir="ltr">0912 345 678</span></span><button type="button" class="sf-fc__copy" data-fc-copy data-done="Đã chép">')
         ->toContain('<span class="sf-fc__copy-t">Chép số</span>')
         ->toContain('<li class="sf-fc__item sf-fc__item--sms"')
         ->and(substr_count($part, 'sf-fc__copy"'))->toBe(1);
