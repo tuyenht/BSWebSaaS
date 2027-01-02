@@ -106,7 +106,8 @@ trait EditsMenuTree
      * Delete every row of the menu for good, its trash included, and let $write put the new ones. A group keeps its
      * code when one new row is it beyond doubt (MenuGroupMatch), whether it was shown, trashed or under another row.
      * Where two old groups, shown or trashed, are as like a row as each other, the row gets a number never given in
-     * this menu, as every other row does: a footer that shows no links is better than one that shows the wrong ones.
+     * this menu, as every other row does (a row exactly like both takes the code of one, a shown one first): a footer
+     * that shows no links is better than one that shows the wrong ones.
      *
      * @template TResult
      *
