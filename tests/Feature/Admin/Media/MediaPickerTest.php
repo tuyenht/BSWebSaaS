@@ -1466,7 +1466,7 @@ it('draws «Tự thu nhỏ ảnh lớn» on, between the drop zone and the uploa
             ->and(trim((string) $doc->querySelector('[data-rz-hint="on"]')?->textContent))->toBe('JPG, PNG, WebP, GIF hoặc PDF · ảnh lớn được tự thu nhỏ · GIF, PDF và ảnh động tối đa 10 MB')
             ->and($doc->querySelector('[data-rz-hint="off"]')?->hasAttribute('hidden'))->toBeTrue()
             ->and(json_decode((string) $doc->querySelector('[data-picker-uploader]')?->getAttribute('data-msgs'), true)['resize_failed'])
-            ->toBe('Ảnh này quá lớn nên trình duyệt không thu nhỏ được. Hãy giảm kích thước ảnh trên máy xuống dưới 10 MB rồi tải lên lại.');
+            ->toBe('Ảnh này quá lớn nên trình duyệt không thu nhỏ được. Hãy giảm kích thước ảnh xuống dưới 10 MB rồi tải lên lại.');
     });
 });
 

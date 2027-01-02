@@ -3918,7 +3918,7 @@
     "media.up_err_unsupported_type": "この形式は受け付けていません。JPG・PNG・WebP・GIF 画像と PDF のみです。JPG か PNG で保存し直してからアップロードしてください。",
     "media.up_err_unsupported_svg": "SVG 画像は受け付けていません。JPG・PNG・WebP・GIF・PDF のみです。ロゴを PNG で書き出してからアップロードしてください。",
     "media.up_err_too_large": "ファイルは :size で、上限 :max を超えています。画像を圧縮するか小さくしてから、もう一度アップロードしてください。",
-    "media.up_err_resize_failed": "この画像は大きすぎるため、ブラウザーで縮小できませんでした。端末で画像を :max 未満に小さくしてから、もう一度アップロードしてください。",
+    "media.up_err_resize_failed": "この画像は大きすぎるため、ブラウザーで縮小できませんでした。画像を :max 未満に小さくしてから、もう一度アップロードしてください。",
     "media.up_err_image_too_large": "画像が :max を超えています。サイズを小さく（例：横 2000 ピクセル）してから、もう一度アップロードしてください。",
     "media.up_err_file_invalid": "ファイルが壊れているか保存が完了していないため開けません。パソコンで開いて保存し直してから、もう一度アップロードしてください。",
     "media.up_err_upload_session_invalid": "時間がかかりすぎたためアップロードが止まりました。「再試行」を押してもう一度アップロードしてください。",

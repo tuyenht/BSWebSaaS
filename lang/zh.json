@@ -3918,7 +3918,7 @@
     "media.up_err_unsupported_type": "暂不支持此格式，仅支持 JPG、PNG、WebP、GIF 图片和 PDF 文件。请另存为 JPG 或 PNG 后再上传。",
     "media.up_err_unsupported_svg": "暂不支持 SVG 图片，仅支持 JPG、PNG、WebP、GIF 或 PDF。请将标志导出为 PNG 后再上传。",
     "media.up_err_too_large": "文件大小为 :size，超过 :max 的上限。请压缩图片或缩小尺寸后重新上传。",
-    "media.up_err_resize_failed": "这张图片太大，浏览器无法缩小。请先在设备上把图片缩小到 :max 以下，然后重新上传。",
+    "media.up_err_resize_failed": "这张图片太大，浏览器无法缩小。请先把图片缩小到 :max 以下，然后重新上传。",
     "media.up_err_image_too_large": "图片大于 :max。请缩小图片尺寸（例如宽 2000 像素）后重新上传。",
     "media.up_err_file_invalid": "文件已损坏或未完整保存，无法打开。请在电脑上打开并重新保存后再上传。",
     "media.up_err_upload_session_invalid": "本次上传耗时过长，已停止。请点击“重试”重新上传。",
