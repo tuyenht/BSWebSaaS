@@ -30,6 +30,16 @@ test('the words of the menu\'s dark lists take the lighter colour a website is g
     assert.match(named('.sf-nav__sublink'), /color: var\(--sf-menu-on-dark, var\(--color-on-dark, /);
 });
 
+test('words of the menu that lead nowhere take no hover, no press and no hand', () => {
+    const fills = rules.filter((rule) => /\.(site-nav__link|sf-nav__sublink).*:(hover|active)/.test(rule.selector));
+    assert.ok(fills.length >= 5);
+    for (const { selector } of fills) {
+        assert.match(selector, /:where\(a, button\)/, selector);
+    }
+    const row = rules.find((rule) => rule.selector === '.sf-nav--mob :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__sublink)' && rule.body.includes('min-height: 48px'));
+    assert.doesNotMatch(row.body, /cursor/);
+});
+
 test('a long address in a header row leaves the number opposite its room', () => {
     const rows = read('resources/css/sf-rows.css').replace(/\/\*[\s\S]*?\*\//g, '');
     assert.match(rows, /@media \(min-width: 1024px\) \{\s*\.sf-rw__line \{\s*flex-wrap: nowrap;\s*\}\s*\.sf-rw__side \{\s*min-width: min-content;/);

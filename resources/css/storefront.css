@@ -2185,7 +2185,6 @@ html.sf-menu-open {
     text-align: start;
     white-space: normal;
     overflow-wrap: anywhere;
-    cursor: pointer;
     transition: none;
     -webkit-tap-highlight-color: transparent;
 }
@@ -2212,6 +2211,7 @@ html.sf-menu-open {
 }
 
 .sf-nav--mob :is(.sf-nav__link, .sf-nav__sublink).sf-nav__toggle {
+    cursor: pointer;
     padding-inline-end: 52px;
 }
 
