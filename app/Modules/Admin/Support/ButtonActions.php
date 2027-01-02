@@ -103,7 +103,8 @@ final class ButtonActions
     /**
      * Whether $path still names in $now the button it named in $was: the same block stands there and, for a button of an
      * item, neither is the item that stood there found at another place now, nor did the one there now stand at another.
-     * An item written in where it stands matches neither; of two alike, the one that stays where it was counts.
+     * An item written in where it stands matches neither; of two alike, the one that stays where it was counts. With an item
+     * taken out in the same request nothing tells the two apart: it does not stand.
      *
      * @param  array<array-key, mixed>  $was
      * @param  array<array-key, mixed>  $now
@@ -127,6 +128,9 @@ final class ButtonActions
         }
         if ($items[$item] === $after[$item]) {
             return true;
+        }
+        if (count($after) < count($items)) {
+            return false;
         }
         $changed = array_filter(array_keys($items + $after), static fn (int|string $n): bool => ($items[$n] ?? null) !== ($after[$n] ?? null));
         $moved = static fn (int|string $n): bool => ($after[$n] ?? null) === $items[$item] || ($items[$n] ?? null) === $after[$item];

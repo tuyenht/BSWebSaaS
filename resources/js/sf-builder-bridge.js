@@ -884,7 +884,7 @@ if (nonce && window.parent !== window && error) {
 
             return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
         };
-        const bare = !!el && !area && el.tagName !== 'IMG' && !el.closest('a, button') && (el.matches('[data-pb-i]') || !spoken(el))
+        const bare = !!el && !area && el.tagName !== 'IMG' && !el.closest('a, button, select, textarea') && (el.matches('[data-pb-i]') || !spoken(el))
             && !Array.from(el.querySelectorAll('input, select, textarea, iframe, video[controls]')).some(on);
         send({ ...(say?.text || say?.card ? { type: 'text', i, ...say } : { type: 'select', i, kb: false, ...(bare && { bare }) }), ...(hint && { hint }), ...(area && { area }) });
     };

@@ -963,6 +963,8 @@ it('tells an item that moved from one written in where it stands', function (arr
     'the one taken out before it is back' => [['B', 'C'], ['A', 'B', 'C'], false],
     'another is back in its place' => [['A', 'C'], ['A', 'B', 'C'], false],
     'one before it taken out' => [['A', 'B', 'C'], ['B', 'C'], false],
+    'written in, and the one before it taken out' => [['A', 'B'], ['B2'], false],
+    'the next one written in, and one before it taken out' => [['A', 'B', 'C'], ['B', 'C2'], false],
     'the last one, taken out' => [['A', 'B'], ['A'], false],
     'two that changed places' => [['A', 'B', 'C'], ['A', 'C', 'B'], false],
     'two others that did' => [['A', 'B', 'C', 'D'], ['A', 'B', 'D', 'C'], true],

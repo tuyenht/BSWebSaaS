@@ -292,7 +292,7 @@ test('the words on a button with no link begin inside the page, however narrow t
 test('a press beside the words of the chosen block lets it go, one on its words, a picture or a button keeps it', async (t) => {
     const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400"><div data-r="0,0,600,200"><p data-r="0,0,500,50">Xin <b data-r="40,0,40,50">chào</b></p></div>
 <img src="/m/may.jpg" data-r="700,0,200,200"><a href="/x" data-r="0,250,200,50"><span data-r="20,260,100,30">Gọi ngay</span></a>
-<input data-r="0,320,200,40"><video controls data-r="300,320,200,60"></video></section></main>`);
+<input data-r="0,320,200,40"><select data-r="550,320,100,40"><option>Hà Nội</option></select><video controls data-r="300,320,200,60"></video></section></main>`);
     const win = {};
     const b = builder({ preview: '/p', say: {}, lib: {} });
     b.$wire = { $id: 'ed', locale: 'vi', title: 'Trang', blocks: [{ type: 'cta' }] };
@@ -309,7 +309,7 @@ test('a press beside the words of the chosen block lets it go, one on its words,
 
         return b.sel;
     };
-    assert.deepEqual([[950, 380], [300, 150], [10, 10], [750, 100], [180, 290], [10, 330], [310, 330]].map(([x, y]) => after(x, y)), [null, null, 0, 0, 0, 0, 0]);
+    assert.deepEqual([[950, 380], [300, 150], [10, 10], [750, 100], [180, 290], [10, 330], [310, 330], [560, 330]].map(([x, y]) => after(x, y)), [null, null, 0, 0, 0, 0, 0, 0]);
 });
 
 test('a card with nothing but its title is typed in: of boxes of one size the inner one holds the words', async (t) => {
