@@ -101,7 +101,9 @@ it('counts an item that only opens a large panel as the button and chevron it dr
     $lists = array_map(static fn (array $item): array => ['children' => [['label' => 'Một', 'url' => '/1']], 'panel' => null] + $item, $panel);
     $page = ['label' => 'Sản phẩm', 'url' => '/san-pham', 'children' => []];
 
-    expect(StorefrontChrome::menuNeedsXl($panel))->toBeTrue()
+    // the phone menu does not list them, so they never send a laptop there; the same buttons with a list do
+    expect(StorefrontChrome::menuNeedsXl($panel))->toBeFalse()
+        ->and(StorefrontChrome::menuNeedsXl($lists))->toBeTrue()
         // as wide as the same buttons with a list, and counted once when they have both
         ->and(StorefrontChrome::menuWidth($panel))->toBe(StorefrontChrome::menuWidth($lists))
         ->and(StorefrontChrome::menuWidth(array_map(static fn (array $item): array => ['panel' => $item['panel']] + $item, $lists)))->toBe(StorefrontChrome::menuWidth($lists))
