@@ -927,26 +927,23 @@
     top: 0;
 }
 
-html:has(.sf-rw__stick.sf-rw--l) {
+/* A large row, or a row with the large logo, is taller than a header without rows. */
+html:has(.sf-rw__stick.sf-rw--l, .sf-rw__stick .sf-rw__logo--l) {
     scroll-padding-top: 7rem;
 }
 
-/* A page's bar of links (sf-frame.css) stays right under the row that stays: no strip of the page between them. */
+html:has(.sf-rw__stick.sf-rw--l, .sf-rw__stick .sf-rw__logo--l):has(.sf-ptoc) {
+    scroll-padding-top: 11rem;
+}
+
+/* A page's bar of links (sf-frame.css) stays under the row that stays; sf-toc.js gives it that row's own height. */
 html:has(.sf-rw__head > .sf-rw__stick) .sf-ptoc {
     --sf-ptoc-top: 3.5rem;
 }
 
 @media (min-width: 1024px) {
-    html:has(.sf-rw__head:not(.sf-rw__head--mob) > .sf-rw--s.sf-rw__stick) .sf-ptoc {
-        --sf-ptoc-top: 2.75rem;
-    }
-
     html:has(.sf-rw__head:not(.sf-rw__head--mob) > .sf-rw--l.sf-rw__stick) .sf-ptoc {
         --sf-ptoc-top: 5rem;
-    }
-
-    html:has(.sf-rw__head:not(.sf-rw__head--mob) > .sf-rw--l.sf-rw__stick .sf-rw__logo--l) .sf-ptoc {
-        --sf-ptoc-top: 6.25rem;
     }
 }
 

@@ -48,7 +48,7 @@ function rkSaved(array $rows, ?array $phone = null, array $drawer = []): array
 /**
  * The header as it is worked out, and as it is printed: the whole, the phone row and the phone menu.
  *
- * @param  array<string, mixed>  $site  brand, quote, floating, barCalls, textSize, atHome
+ * @param  array<string, mixed>  $site  brand, products, quote, floating, barCalls, textSize, atHome
  * @return array{printed: array<string, mixed>, html: string, phone: string, drawer: string, rows: string}
  */
 function rkHeader(array $saved, array $menu = [], array $site = []): array
@@ -56,7 +56,7 @@ function rkHeader(array $saved, array $menu = [], array $site = []): array
     $brand = $site['brand'] ?? ['name' => 'Xưởng Mẫu', 'phone' => RK_CALL];
     $printed = (new RowsHeader(
         new RowsView(new RowsData, $brand, RK_ROLES, 'vi', [], [], []), RK_ROLES, $menu, $menu !== [], '/', '/tim-kiem',
-        quote: $site['quote'] ?? null, floating: $site['floating'] ?? [], barCalls: $site['barCalls'] ?? false,
+        products: $site['products'] ?? null, quote: $site['quote'] ?? null, floating: $site['floating'] ?? [], barCalls: $site['barCalls'] ?? false,
         textSize: $site['textSize'] ?? false, atHome: $site['atHome'] ?? false,
     ))->print(ChromeRows::header($saved, 'vi', 'vi'), null);
     $html = (string) preg_replace('~>\s*\n\s*<~', '><', view('theme::partials.header', [
@@ -186,6 +186,17 @@ it('keeps large panels within reach of a wide screen that has no room for the me
         ->and($html)->toContain('Khối 1')->toContain('Khối 9')->toMatch('~sf-rw__rest.*href="/muc-2"~s');
     // panels alone: no «Thêm» with nothing in it
     expect(rkHeader(rkSaved(RK_ROWS), array_map($panel, range(1, 9)))['rows'])->toContain('Khối 9')->not->toContain('sf-rw__rest');
+});
+
+it('leaves the menu less room beside a search box that offers the product groups', function (): void {
+    $rows = [['cells' => [[['t' => 'logo']], [], [['t' => 'nav'], ['t' => 'sbox', 'cat' => true]]]]];
+    $group = static fn (string $name): array => ['label' => $name, 'url' => '/'.$name, 'active' => false, 'value' => $name];
+    $plain = rkHeader(rkSaved($rows), rkMenu(9));
+    $groups = rkHeader(rkSaved($rows), rkMenu(9), ['products' => ['url' => '/san-pham', 'items' => [$group('may-cua'), $group('may-tien')], 'below' => []]]);
+    $kept = static fn (string $html): int => substr_count(explode('sf-rw__rest', $html)[0], 'href="/muc-');
+
+    expect($plain['rows'])->not->toContain('<select')->and($groups['rows'])->toContain('<select')
+        ->and($kept($groups['rows']))->toBeLessThan($kept($plain['rows']))->toBeGreaterThanOrEqual(3);
 });
 
 it('shows the phone row at every width when no row has the logo or the menu', function (): void {
