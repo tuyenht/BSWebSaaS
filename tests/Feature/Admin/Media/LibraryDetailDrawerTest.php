@@ -361,6 +361,7 @@ it('links «Tải xuống» to the download route, which hands out a signed link
     $user = drwUser(['media.view']);
     $file = drwFile('Bản vẽ máy.png', ['storage_key' => 's1/library/ban-ve-may-ab12.png']);   // a key is a clean ASCII path; the name the person sees is not
     $signed = new ArrayObject;
+    $this->freezeSecond();   // the seconds of the link are counted from now(), which may pass into the next one meanwhile
     Storage::disk('r2')->buildTemporaryUrlsUsing(function (string $path, DateTimeInterface $expires, array $options) use ($signed): string {
         $signed[] = ['path' => $path, 'seconds' => $expires->getTimestamp() - now()->getTimestamp(), 'options' => $options];
 
