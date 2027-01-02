@@ -209,7 +209,7 @@ final readonly class RowsView
         $src = self::text($this->brand['logo'] ?? null);
         $logo = $logos['logo'] ?? ($src === null ? null : ['src' => $src]);
 
-        return new self($this->data, [...$this->brand, 'logos' => ['logo' => $logo, 'logo_dark' => $logo]], $this->roles, $this->locale, $this->branches, $this->menus, $this->languages, $this->issuer);
+        return new self($this->data, [...$this->brand, 'logos' => ['logo' => $logo, 'logo_dark' => $logo]], $this->roles, $this->locale, $this->places, $this->menus, $this->languages, $this->issuer);
     }
 
     /** The company's main number, null when it has none that can be dialled. */
