@@ -17,6 +17,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\Rows\ChromeItem;
 use App\Modules\Theme\Chrome\Rows\ChromeRows;
 use App\Modules\Theme\Chrome\Rows\ItemType;
+use App\Modules\Theme\Chrome\SitePlaces;
 use BaconQrCode\Common\ErrorCorrectionLevel;
 use BaconQrCode\Encoder\Encoder;
 use BaconQrCode\Renderer\Image\SvgImageBackEnd;
@@ -183,6 +184,19 @@ it('lists a number once, and leaves out what is no number', function (): void {
         ->and($html)->toContain('<span>Chính:</span>')->toContain('<span>Kho:</span>')->not->toContain('Trùng')->not->toContain('lần hai')
         // left out of the list only: an item that picked the second writing dials that number, never another one
         ->and(rpaDials(rpaPrint($brand, rpaItem(ItemType::Phone, 'd'))))->toBe(['0901000002']);
+});
+
+it('gives the head office the main number, and none when the company has only further ones', function (): void {
+    $office = static function (array $brand): array {
+        $brand += ['address' => 'Số 1 Đường Thử'];
+        $item = new ChromeItem('i', ItemType::Branch, 'all', null, null, null, null, null, 'hq', [], [], false, false);
+
+        return array_column((new RowsView(new RowsData, $brand, [], 'vi', SitePlaces::of(null, $brand, 'allhq', 'vi', 'vi')))->item($item, 'light', false, false, false)['rwPlaces'] ?? [], 'phone');
+    };
+    $further = ['more_phones' => [['key' => 'kho', 'number' => '0901 000 009', 'label' => 'Kho']]];
+
+    expect($office(['phone' => '0901 000 001'] + $further))->toBe(['0901 000 001'])
+        ->and($office($further))->toBe([null]);
 });
 
 it('splits the contact lines into the main number and the others, and never makes a further one the main one', function (): void {
