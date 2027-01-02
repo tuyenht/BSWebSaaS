@@ -44,6 +44,17 @@ final readonly class SiteExportLimits
         return $bytes <= $this->maxFiles * min($this->pictureRoom(), $this->pictureBytes + $largest);
     }
 
+    /**
+     * Whether the files an export has left may take the rest of a library of $total pictures, after $files that took
+     * $handled together and the last of them $inLast, for want of time. Judged by the better of the two paces, and
+     * only once a tenth of the files is made: one slow moment, or larger pictures at the start, end no export.
+     */
+    public function mayFinish(int $files, int $handled, int $inLast, int $total): bool
+    {
+        return $files * 10 < $this->maxFiles
+            || $total - $handled <= ($this->maxFiles - $files) * max($inLast, $handled / max(1, $files));
+    }
+
     /** The folder every export has its own folder in. */
     public function root(): string
     {

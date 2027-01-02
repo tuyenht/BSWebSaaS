@@ -62,8 +62,14 @@ final class MakeSiteExport implements ShouldQueue
 
     private const int LOCK_SECONDS = 360;
 
-    /** The least and the most seconds one is put back for. */
-    private const array PUT_BACK_SECONDS = [30, 60];
+    /**
+     * The least seconds one is put back for, at first and after a long wait; the most is twice that. The place goes to
+     * whoever asks first once it is free, so one that waits longer asks more often: a second less for each ASK_SOONER
+     * seconds. Else, with many at once, the same one could lose every turn, and its finished files with them.
+     */
+    private const array PUT_BACK_SECONDS = [30, 2];
+
+    private const int ASK_SOONER = 180;
 
     /** How often one file with pictures is tried again, and the seconds before each. */
     private const int RETRIES = 2;
@@ -298,12 +304,15 @@ final class MakeSiteExport implements ShouldQueue
 
     private function putBack(Tenancy $tenancy, SiteExportOutcome $outcome): void
     {
-        if (now()->getTimestamp() - $this->since >= self::WAIT_SECONDS) {
+        $waited = now()->getTimestamp() - $this->since;
+        if ($waited >= self::WAIT_SECONDS) {
             $this->fail($tenancy, $outcome, SiteExportOutcome::BUSY);
 
             return;
         }
+        [$first, $last] = self::PUT_BACK_SECONDS;
+        $least = min($first, max($last, $first - intdiv($waited, self::ASK_SOONER)));
         // a new job rather than release(): a release would count as the one try this job has
-        self::dispatch($this->siteId, $this->exportId, $this->since, $this->screenUrl, $this->file, $this->attempt)->delay(random_int(...self::PUT_BACK_SECONDS));
+        self::dispatch($this->siteId, $this->exportId, $this->since, $this->screenUrl, $this->file, $this->attempt)->delay($least + random_int(0, $least));
     }
 }

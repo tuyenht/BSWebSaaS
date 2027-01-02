@@ -944,8 +944,9 @@ it('says at once that a library is larger than all the files an export may be', 
         ->and(Storage::disk('exports')->allFiles())->toBe([]);
 })->with([SiteExport::MEDIA, SiteExport::SITE]);
 
-it('fails a library that needs more files than an export may be for the time it takes', function (): void {
-    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 2]);
+it('fails a library whose last file may hold no more, and pictures are left', function (): void {
+    // by their bytes three might fit two files; the first of each fills it
+    selLimits($this->folder, ['pictureBytes' => 100_000, 'maxFiles' => 2]);
     foreach (range(1, 3) as $n) {
         selPicture("anh-{$n}.png");
     }
@@ -953,6 +954,31 @@ it('fails a library that needs more files than an export may be for the time it 
 
     expect(selWork())->toBe(2)->and(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('too_many')
         ->and(Storage::disk('exports')->allFiles())->toBe([]);
+});
+
+it('ends a library of too many pictures for the time they take after a tenth of the files, not after them all', function (int $pictures, int $runs, string $status): void {
+    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 11]);   // one picture a file
+    foreach (range(1, $pictures) as $n) {
+        selPicture("anh-{$n}.png");
+    }
+    selPress(selMember());
+
+    expect(selWork())->toBe($runs)->and(selLast()->status)->toBe($status)->and(selLast()->error_code)->toBe($status === SiteExport::FAILED ? 'too_many' : null)
+        ->and(Storage::disk('exports')->allFiles())->toHaveCount($status === SiteExport::FAILED ? 0 : $runs);
+})->with([
+    'one more than the files may hold' => [12, 2, SiteExport::FAILED],
+    'just as many' => [11, 11, SiteExport::READY],
+]);
+
+it('takes the better pace for what the files left may still hold', function (): void {
+    $limits = new SiteExportLimits(maxFiles: 60);
+
+    expect($limits->mayFinish(6, 14_400, 2_400, 144_000))->toBeTrue()
+        ->and($limits->mayFinish(6, 14_400, 2_400, 144_001))->toBeFalse()
+        // one slow file after quick ones, and quick ones after the large pictures of the start
+        ->and($limits->mayFinish(6, 14_400, 10, 144_000))->toBeTrue()
+        ->and($limits->mayFinish(6, 2_450, 2_400, 132_050))->toBeTrue()
+        ->and($limits->mayFinish(5, 10, 2, 1_000_000))->toBeTrue();   // too soon to tell
 });
 
 it('sweeps every file of an export, the one that was on its way included, and no export that still works', function (): void {

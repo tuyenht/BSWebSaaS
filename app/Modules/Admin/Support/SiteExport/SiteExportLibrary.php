@@ -106,6 +106,10 @@ final readonly class SiteExportLibrary
         // handled, and at the end just those
         $handled = $counts['pictures'] + $counts['pictures_unread'];
         $counts['pictures_total'] = $part['last'] ? $handled : max($counts['pictures_total'], $handled);
+        if (! $part['last'] && $file->ranOutOfTime()
+            && ! $this->limits->mayFinish($number, $handled, $part['pictures'] + $part['unread'], $counts['pictures_total'])) {
+            throw new SiteExportStopped(SiteExportStopped::TOO_MANY);
+        }
 
         $says = self::about($locale, $number, $part);
         $title = $whole ? 'readme_site_title' : 'readme_library_title';
@@ -124,7 +128,7 @@ final readonly class SiteExportLibrary
 
     /**
      * How many pictures the library holds, and the last of them. A library larger than all the files an export
-     * may be stops here, before hours of work.
+     * may be stops here, before hours of work; one of too many small ones, a few files later (mayFinish()).
      *
      * @return array{int, int|null}
      */
