@@ -94,11 +94,11 @@ function dxsAudits(): array
     return DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'like', 'settings.content_export.%')->orderBy('id')->pluck('action')->all();
 }
 
-function dxsDownload(User $user, SiteExport $export, string $host = 'a.test'): TestResponse
+function dxsDownload(User $user, SiteExport $export, string $query = ''): TestResponse
 {
     app(TeamContext::class)->forget();
 
-    return test()->actingAs($user)->get('http://'.$host.'/admin/settings/backup/download/'.$export->ulid);
+    return test()->actingAs($user)->get('http://a.test/admin/settings/backup/download/'.$export->ulid.$query);
 }
 
 it('says in the action row how the newest export stands, and asks again by itself only while one is waited for', function (): void {
@@ -129,7 +129,7 @@ it('gives the reason of a failed export in words, with a new press', function (s
     $row = dxsRow(dxsMember());
     expect($row)->toMatchArray(['state' => 'failed', 'act' => 'create', 'button' => 'Tạo bản xuất'])
         ->and($row['says'])->toContain(__('site_export.error.'.$code), '10:00, ');
-})->with(['disk', 'size', 'time', 'storage', 'fault', 'busy', 'right']);
+})->with(['disk', 'size', 'time', 'storage', 'fault', 'busy', 'right', 'too_many']);
 
 it('says before the press that today is used up, when a file of today is gone already', function (): void {
     dxsExport('expired', ['expires_at' => now()->subMinute()]);
@@ -180,7 +180,19 @@ it('refuses a scope or a format sent by hand', function (string $field, mixed $v
     $user = dxsMember();
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(DataExport::class)->set($field, $value)->assertStatus(422));
     expect(DB::connection('pgsql_admin')->table('site_exports')->count())->toBe(0);
-})->with([['format', 'pdf'], ['format', ['archive']], ['format', null], ['scope', 'everything'], ['scope', ['content']]]);
+})->with([['format', 'pdf'], ['format', ['archive']], ['format', null], ['scope', 'everything'], ['scope', ['content']], ['scope', 'media'], ['scope', 'site']]);
+
+it('starts the content only, whatever scope the browser sends beside the press', function (string $scope): void {
+    $user = dxsMember(1, [...DXS_RIGHTS, 'media.view']);
+    $html = (string) $this->actingAs($user)->withSession(['locale' => 'vi'])->get('http://a.test/admin/settings/backup')->assertOk()->getContent();
+    expect(preg_match('/wire:snapshot="([^"]*data-export[^"]*)"/', $html, $found))->toBe(1);
+    $this->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
+        'snapshot' => html_entity_decode($found[1]), 'updates' => ['scope' => $scope], 'calls' => [['method' => 'createExport', 'params' => [$scope], 'metadata' => []]],
+    ]]])->assertStatus(422);
+
+    expect(DB::connection('pgsql_admin')->table('site_exports')->count())->toBe(0);
+    Queue::assertNothingPushed();
+})->with(['media', 'site']);
 
 it('lists the entry only for who may take the content out, and tells another settings manager what is missing', function (array $rights): void {
     $user = dxsMember(1, $rights);
@@ -244,6 +256,59 @@ it('writes the audit row, then hands out a short signed address that saves the f
     // the address is nowhere on the page
     expect((string) $this->actingAs($user)->get('http://a.test/admin/settings/backup')->getContent())
         ->not->toContain('X-Amz-Signature')->not->toContain($export->storage_key);
+});
+
+/** An export of the library in $files files, offered now. */
+function dxsLibrary(int $files, string $scope = 'media'): SiteExport
+{
+    return dxsExport('ready', ['scope' => $scope, 'files' => array_fill(0, $files, ['bytes' => 10, 'pictures' => 1])]);
+}
+
+it('hands out the file the address names, and knows no other', function (): void {
+    $user = dxsMember(1, ['settings.manage', 'media.view']);
+    $export = dxsLibrary(3);
+    $asked = [];
+    Storage::disk('exports')->buildTemporaryUrlsUsing(function (string $path, DateTimeInterface $until, array $options) use (&$asked): string {
+        $asked[] = [$path, Str::after($options['ResponseContentDisposition'], 'filename=')];
+
+        return 'https://store.example.test/signed';
+    });
+    foreach (['', '?tep=1', '?tep=2', '?tep=3'] as $query) {
+        dxsDownload($user, $export, $query)->assertRedirect('https://store.example.test/signed');
+    }
+    expect($asked)->toBe([
+        [$export->storage_key, 'a-2027-01-01-1.zip'], [$export->storage_key, 'a-2027-01-01-1.zip'],
+        [$export->storage_key.'-2', 'a-2027-01-01-2.zip'], [$export->storage_key.'-3', 'a-2027-01-01-3.zip'],
+    ]);
+    $rows = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'settings.content_export.downloaded')->orderBy('id')->pluck('meta')
+        ->map(fn (string $meta): array => json_decode($meta, true))->all();
+    expect(array_column($rows, 'file'))->toBe([1, 1, 2, 3])->and($rows[0])->toMatchArray(['scope' => 'media', 'format' => 'archive']);
+
+    foreach (['?tep=0', '?tep=4', '?tep=99', '?tep=abc', '?tep=-1', '?tep=01', '?tep=1.5', '?tep=', '?tep[]=1', '?tep=99999999999999999999'] as $query) {
+        $this->travel(1)->minutes();   // past the limit of downloads a minute
+        dxsDownload($user, $export, $query)->assertNotFound();
+    }
+    expect($asked)->toHaveCount(4)->and(dxsAudits())->toHaveCount(4);
+});
+
+it('offers an export made before files were counted as its one file', function (): void {
+    $user = dxsMember();
+    $export = dxsExport('ready');
+    Storage::disk('exports')->buildTemporaryUrlsUsing(fn (string $path, DateTimeInterface $until, array $options): string => 'https://store.example.test/'.$path.'?'.$options['ResponseContentDisposition']);
+
+    expect((string) dxsDownload($user, $export, '?tep=1')->headers->get('Location'))->toContain($export->storage_key.'?')->toContain('filename=a-2027-01-01.zip');
+    dxsDownload($user, $export, '?tep=2')->assertNotFound();
+});
+
+it('gives the library to no member who does not see it, nor the content beside it', function (): void {
+    dxsDownload(dxsMember(), $export = dxsLibrary(1))->assertForbidden();
+    app(Tenancy::class)->enter(1, fn () => $export->update(['scope' => 'site']));
+    dxsDownload(dxsMember(), $export)->assertForbidden();
+    dxsDownload(dxsMember(1, ['settings.manage', 'media.view']), $export)->assertForbidden();
+    expect(dxsAudits())->toBe([]);
+
+    Storage::disk('exports')->buildTemporaryUrlsUsing(fn (): string => 'https://store.example.test/signed');
+    dxsDownload(dxsMember(1, [...DXS_RIGHTS, 'media.view']), $export)->assertRedirect('https://store.example.test/signed');
 });
 
 /** The download rows this request has written, seen from its own transaction. */

@@ -385,6 +385,7 @@ it('names the platform for the older screen saved in a support session too', fun
 });
 
 it('names for a version who saved last of the header and the footer', function (Closure $first, Closure $second, ?bool $byPlatform): void {
+    $this->freezeSecond();
     $this->actingAs(crAdmin());
     $first();
     $this->travel(2)->days();
@@ -406,6 +407,7 @@ it('names for a version who saved last of the header and the footer', function (
 ]);
 
 it('does not name who saved only the places for the header of a website without a footer of its own', function (): void {
+    $this->freezeSecond();
     $this->actingAs($author = crAdmin());
     crSave(['header' => crHeader()]);
     $savedAt = now()->toIso8601String();
@@ -422,6 +424,7 @@ it('does not name who saved only the places for the header of a website without 
 });
 
 it('names nobody, but keeps the time, for a version that holds only places', function (): void {
+    $this->freezeSecond();
     $this->actingAs(crAdmin());
     crIn(1, fn () => app(SetPlaces::class)->handle([['key' => 'kho', 'title' => 'Kho']], SetSiteChrome::fingerprint([])));
     $savedAt = now()->toIso8601String();

@@ -113,6 +113,20 @@ test('the drawer opens from its button, lists only the steps on the screen, and 
     assert.equal(document.activeElement, opener);
 });
 
+test('a button that shows its icon alone is called by its name, not by the words hidden in it', () => {
+    const sort = $('[data-guide="sort"]');
+    const before = sort.innerHTML;
+    sort.innerHTML = '<svg></svg><span style="display:none">Lọc</span><span style="display:none">Lọc thêm</span>';
+    sort.setAttribute('aria-label', 'Lọc danh sách');
+    Object.defineProperty(sort, 'innerText', { value: '', configurable: true }); // as a browser reads hidden words
+    g.openPanel(opener);
+    assert.match(g.state().panel.querySelectorAll('#bg-ch-0 li')[1].textContent, /Bấm «Lọc danh sách» để đổi thứ tự\./);
+    esc();
+    delete sort.innerText;
+    sort.removeAttribute('aria-label');
+    sort.innerHTML = before;
+});
+
 test('the drawer ends with the support channels the page carries, and has no such part without them', () => {
     const opened = () => {
         g.openPanel(opener);
