@@ -954,3 +954,30 @@ it('closes the link being set when another button comes to stand in its place, a
         $open($item)->set('blocks.2.props.items.1.label', 'Bê')->assertSet('buttonEditing', $item);
     });
 });
+
+it('tells an item that moved from one written in where it stands', function (array $was, array $now, bool $stays): void {
+    $blocks = static fn (array $labels): array => [['id' => 'khoi', 'type' => 'quick_links', 'props' => ['items' => array_map(static fn (string $label): array => ['label' => $label], $labels)]]];
+
+    expect(ButtonActions::stands('0.props.items.1.url', $blocks($was), $blocks($now)))->toBe($stays);
+})->with([
+    'the one taken out before it is back' => [['B', 'C'], ['A', 'B', 'C'], false],
+    'another is back in its place' => [['A', 'C'], ['A', 'B', 'C'], false],
+    'one before it taken out' => [['A', 'B', 'C'], ['B', 'C'], false],
+    'the last one, taken out' => [['A', 'B'], ['A'], false],
+    'two that changed places' => [['A', 'B', 'C'], ['A', 'C', 'B'], false],
+    'two others that did' => [['A', 'B', 'C', 'D'], ['A', 'B', 'D', 'C'], true],
+    'the words of two written at once' => [['', '', 'C'], ['A', 'B', 'C'], true],
+    'its own words, now as those of another' => [['A', 'B', 'C'], ['A', 'C', 'C'], true],
+    'one more after it' => [['A', 'B'], ['A', 'B', ''], true],
+]);
+
+it('says at once of an older address that the page does not draw what is wrong with it, and nothing of one it draws', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $say = 'Liên kết chưa đúng: cần bắt đầu bằng https://';
+        $list = static fn (string $url): array => [['type' => 'entry_grid', 'props' => ['variant' => 'news-cards', 'layout' => 'grid', 'view_all' => 'show', 'view_all_label' => 'Xem tất cả', 'view_all_url' => $url]]];
+        actionBuilder()->set('blocks', $list('www.example.com'))->assertSee($say);
+        actionBuilder()->set('blocks', $list('https://example.com/a'))->assertDontSee($say);
+        // a button's own older address of that shape is drawn as it always was
+        actionBuilder()->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Xem', 'button_url' => 'www.example.com']]])->assertDontSee($say);
+    });
+});

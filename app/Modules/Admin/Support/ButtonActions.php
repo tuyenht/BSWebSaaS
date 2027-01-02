@@ -16,6 +16,7 @@ use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\StyleProps;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\JoinClause;
@@ -101,7 +102,8 @@ final class ButtonActions
 
     /**
      * Whether $path still names in $now the button it named in $was: the same block stands there and, for a button of an
-     * item, the items before the new ones are the same but for one, which was written in. Two that differ changed places.
+     * item, neither is the item that stood there found at another place now, nor did the one there now stand at another.
+     * An item written in where it stands matches neither; of two alike, the one that stays where it was counts.
      *
      * @param  array<array-key, mixed>  $was
      * @param  array<array-key, mixed>  $now
@@ -120,9 +122,16 @@ final class ButtonActions
         }
         $items = Cast::arr(data_get($old, ['props', $prop]));
         $after = Cast::arr(data_get($new, ['props', $prop]));
-        $other = array_filter($items, static fn (mixed $one, int|string $n): bool => $one !== ($after[$n] ?? null), ARRAY_FILTER_USE_BOTH);
+        if (! isset($items[$item], $after[$item])) {
+            return false;
+        }
+        if ($items[$item] === $after[$item]) {
+            return true;
+        }
+        $changed = array_filter(array_keys($items + $after), static fn (int|string $n): bool => ($items[$n] ?? null) !== ($after[$n] ?? null));
+        $moved = static fn (int|string $n): bool => ($after[$n] ?? null) === $items[$item] || ($items[$n] ?? null) === $after[$item];
 
-        return count($after) >= count($items) && count($other) <= 1;
+        return ! array_any($changed, $moved);
     }
 
     /**
@@ -285,7 +294,9 @@ final class ButtonActions
             }
 
             $problem = $this->problem($view, $gone);
-            $view['error'] = $problem !== null && ($problem['now'] || ($state['touched'][$fid] ?? false)) ? $problem['text'] : null;
+            // an older address the page does not draw is said at once: the frame marks it as one that does not open
+            $drawn = ! $auto || (str_ends_with($path, '.view_all_url') ? ListDisplay::hasViewAllLink(['view_all_url' => $raw]) : ButtonLink::legacy($raw) !== null);
+            $view['error'] = $problem !== null && ($problem['now'] || ! $drawn || ($state['touched'][$fid] ?? false)) ? $problem['text'] : null;
             $view['shown'] = self::shown($view);
             $views[$path] = $view;
         }

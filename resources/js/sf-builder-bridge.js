@@ -606,22 +606,29 @@ if (nonce && window.parent !== window && error) {
                     seen.set(card, led.add(a.href));
                 }
                 const right = Math.min(r.right, to, wide - 4 * inv) + window.scrollX;
-                found.push({ said, left: round(right - box.x) + 'px', top: round(r.top + window.scrollY - box.y) + 'px' });
+                found.push({ said, right, left: round(right - box.x) + 'px', top: round(r.top + window.scrollY - box.y) + 'px' });
             }
 
             return [pick, found];
         });
+        const told = [];
         for (const [pick, found] of all) {
             const made = Array.from(pick.querySelectorAll('.pbx-link'));
-            found.forEach(({ said, left, top }, n) => {
+            found.forEach(({ said, right, left, top }, n) => {
                 const mark = made[n] ?? pick.appendChild(document.createElement('span'));
                 mark.className = 'pbx-link' + (said === null ? '' : ' pbx-link--none');
                 mark.setAttribute('aria-hidden', 'true');
                 mark.textContent = said ?? '';
                 Object.assign(mark.style, { left, top });
+                if (said !== null) {
+                    told.push([mark, right, parseFloat(left)]);
+                }
             });
             made.slice(found.length).forEach((el) => el.remove());
         }
+        // the words end at the button's right edge: where the frame is drawn small they would begin left of the page
+        const over = told.map(([mark, right]) => 4 * inv - (right + 8 - mark.offsetWidth * inv - window.scrollX));
+        told.forEach(([mark, , left], n) => over[n] > 0 && (mark.style.left = round(left + over[n]) + 'px'));
     };
 
     let queued = false;
@@ -871,8 +878,14 @@ if (nonce && window.parent !== window && error) {
         // the block's formatted text (themes' about, richtext and richtext_html views): written in the panel's area
         const area = !held && !!el?.closest?.('.about__text, .about__signature, .richtext > :not(h2), .sf-prose:not(.sf-prose--article)');
         const say = i === chosen && el ? type?.about(i, el, x, y) : null;
-        // the block itself or a box between its parts, and not words, a picture or a button: a press there lets a chosen block go
-        const bare = !!el && !area && el.tagName !== 'IMG' && !el.closest('a, button') && (el.matches('[data-pb-i]') || !spoken(el));
+        // the block itself or a box between its parts, and not words, a picture, a button or a field: a press there lets a chosen block go
+        const on = (part) => {
+            const r = part.getBoundingClientRect();
+
+            return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+        };
+        const bare = !!el && !area && el.tagName !== 'IMG' && !el.closest('a, button') && (el.matches('[data-pb-i]') || !spoken(el))
+            && !Array.from(el.querySelectorAll('input, select, textarea, iframe, video[controls]')).some(on);
         send({ ...(say?.text || say?.card ? { type: 'text', i, ...say } : { type: 'select', i, kb: false, ...(bare && { bare }) }), ...(hint && { hint }), ...(area && { area }) });
     };
     // the part that types on the page, loaded once: `type` when it is here; where it cannot be loaded a click
