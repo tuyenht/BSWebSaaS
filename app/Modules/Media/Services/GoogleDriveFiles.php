@@ -38,9 +38,10 @@ final readonly class GoogleDriveFiles
 
     /**
      * How much of a large picture part() gives at once, in bytes. Small enough for the system to take the whole
-     * answer at once, so that a browser that reads slowly does not keep a worker, and to arrive in time on a slow line.
+     * answer at once, as a rule, so that a browser that stops reading does not keep a worker, and to arrive in
+     * time on a slow line.
      */
-    public const int PART = 2 * 1024 * 1024;
+    public const int PART = 1024 * 1024;
 
     /** The longest name kept, in characters: that of the column it goes in. */
     private const int NAME_MAX = 255;

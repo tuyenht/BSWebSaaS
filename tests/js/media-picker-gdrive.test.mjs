@@ -221,6 +221,47 @@ test('a file Google did not describe at first is asked about once more, and a la
     assert.deepEqual([rows()[0][0], sent('import').map((c) => c.body.index), sent('files').length], ['ảnh 1.jpg', [1], 4]);
 });
 
+test('a file Google stays silent about is asked about again by «Thử lại», a large one then named and made smaller', async () => {
+    const silent = { name: null, size: null, error: 'fetch_failed' };
+    ready(silent);
+    answers.files.push(files(silent), files(large));
+    answers.import = [reply(422, { reason: 'fetch_failed', message: 'chưa lấy' })];
+    await go();
+    assert.deepEqual([rows()[0][1], asked()], ['Chưa thêm được', []]);
+    let held;
+    answers.picture = [() => new Promise((res) => { held = () => res(cut(jpeg(5 * MB))()); }), lost, cut(jpeg(5 * MB)), cut(jpeg(5 * MB))];
+    q('.mp-upx.rt').click();
+    await run();
+    assert.deepEqual(rows(), [['ảnh 1.jpg', 'Đang thu nhỏ']]);
+    held();
+    await run(12);
+    q('.mp-upx.rt').click(); // the line dropped: on from the part that is missing, the file known by now
+    await run(12);
+    assert.deepEqual([rows()[0][1], sent('import').length, wentUp()], ['Xong', 1, SENT]);
+    assert.deepEqual([sent('files').length, asked()], [3, [[0, 0], [0, 1], [0, 1], [0, 2]]]);
+});
+
+test('a locked screen holds the second question about a file until it is open', async () => {
+    ready({ name: null, size: null, error: 'fetch_failed' });
+    answers.files.push(() => { document.documentElement.setAttribute('data-bs-covered', ''); return reply(423, {}); }, files(large));
+    answers.picture = [cut(jpeg(5 * MB)), cut(jpeg(5 * MB)), cut(jpeg(5 * MB))];
+    await go();
+    assert.deepEqual([rows()[0][1], sent('import').length], ['Đang chờ', 0]);
+    document.documentElement.removeAttribute('data-bs-covered');
+    await run(12);
+    assert.deepEqual([rows()[0][1], sent('import').length, asked().length], ['Xong', 0, 3]);
+});
+
+test('a picture made smaller at Google halfway comes whole at the next try', async () => {
+    ready(large);
+    answers.picture = [cut(jpeg(5 * MB)), reply(422, { reason: 'fetch_failed', message: 'chưa lấy' }), cut(jpeg(3 * MB)), cut(jpeg(3 * MB))];
+    await go();
+    assert.deepEqual([rows()[0][1], asked()], ['Chưa thêm được', [[0, 0], [0, 1]]]);
+    q('.mp-upx.rt').click();
+    await run(12);
+    assert.deepEqual([rows()[0][1], asked().slice(2)], ['Xong', [[0, 0], [0, 1]]]);
+});
+
 test('with the switch off a file without a description goes straight to its import', async () => {
     q('[data-rz]').click();
     ready({ name: null, size: null, error: 'fetch_failed' });

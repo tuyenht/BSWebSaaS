@@ -24,6 +24,10 @@ export async function bringSmaller(job, o) {
         for (let got = weigh(job); job.whole === null || got < job.whole; got = weigh(job)) {
             const answer = await o.part(job.parts.length);
             if (answer?.kind !== 'ok' || answer.status !== 200) {
+                if (answer?.status === 422) { // the file may be another one by now: the next try begins anew
+                    Object.assign(job, { parts: [], whole: null });
+                }
+
                 return answer;
             }
             const { bytes, whole } = answer.data;

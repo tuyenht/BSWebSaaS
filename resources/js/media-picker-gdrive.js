@@ -447,11 +447,11 @@ export function createPickerGdrive(el, win) {
         if (!answer || answer.kind === 'locked' || answer.kind === 'busy') {
             return answer;
         }
-        row.ask = false;
         const f = answer.kind === 'ok' && answer.status === 200 && Array.isArray(answer.data.files) ? answer.data.files.find((said) => said.index === row.index) : null;
         if (f && !f.error) {
-            Object.assign(row, { name: f.name || row.name, size: f.size });
+            Object.assign(row, { ask: false, name: f.name || row.name, size: f.size });
             row.job = jobOf(f, row);
+            draw(row);
         }
 
         return undefined; // what is wrong with the file, or with the pick, its import says
