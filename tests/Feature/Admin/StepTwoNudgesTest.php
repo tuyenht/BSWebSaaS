@@ -5,7 +5,6 @@ use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\EmailOtp;
-use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Support\SupportSession;
@@ -187,28 +186,6 @@ it('goes back to the console\'s own sign-in page when its emailed step is drawn 
     $page->dispatch('auth-locale', code: 'en')->assertRedirect(route('platform.login'))
         ->assertDontSeeHtml('class="auth-step-sub"');
 });
-
-it('draws only the way back while the emailed step leaves for the sign-in page, for a member with a passkey too', function (bool $list): void {
-    $user = ndSiteMember(User::factory()->create());
-    Passkey::query()->create(['user_id' => $user->id, 'rp_id' => 'site-a.test', 'credential_id' => Str::random(22), 'credential' => [], 'name' => 'Khóa 1']);
-    ndStage($user);
-    app(Tenancy::class)->enter(1, function () use ($list): void {
-        $page = Livewire::test(EmailOtpChallenge::class)->set('pkSupported', true)->assertSet('phase', 'code')->assertSeeHtml('id="step2-pk"');
-        $list
-            ? $page->call('openMethods')->assertSeeHtml('class="auth-step-list"')
-            : $page->call('useMethod', 'code')->assertSeeHtml('id="step2-send"');
-
-        $this->travel(16)->minutes();
-
-        // no address is left: nothing offers to send a code to one, or lists the ways of the step
-        $page->dispatch('auth-locale', code: 'vi')->assertRedirect(route('admin.login'))
-            ->assertDontSeeHtml('id="step2-send"')
-            ->assertDontSeeHtml('class="auth-step-list"')
-            ->assertDontSeeHtml('id="step2-pk"')
-            ->assertDontSeeHtml('id="code"')
-            ->assertSeeHtml('href="'.route('admin.login').'"');
-    });
-})->with(['the code\'s button' => false, 'the list of ways' => true]);
 
 it('hands the reminder that stays on screen the form token of the new session', function (string $by): void {
     session()->regenerateToken();

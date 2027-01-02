@@ -609,6 +609,29 @@ it('sends a passkey holder the code when they ask, said in a toast, once within 
     $this->assertAuthenticatedAs($user);
 });
 
+it('draws only the way back while the emailed step leaves for the sign-in page, for a member with a passkey too', function (bool $list): void {
+    [$user] = s2Member(false);
+    s2Key($user);
+    s2Stage($user);
+
+    s2InSite(function () use ($list): void {
+        $page = Livewire::test(EmailOtpChallenge::class)->assertSet('phase', 'code')->assertSeeHtml('id="step2-pk"');
+        $list
+            ? $page->call('openMethods')->assertSeeHtml('class="auth-step-list"')
+            : $page->call('useMethod', 'code')->assertSeeHtml('id="step2-send"');
+
+        $this->travel(16)->minutes();
+
+        // no address is left: nothing offers to send a code to one, or lists the ways of the step
+        $page->dispatch('auth-locale', code: 'vi')->assertRedirect(route('admin.login'))
+            ->assertDontSeeHtml('id="step2-send"')
+            ->assertDontSeeHtml('class="auth-step-list"')
+            ->assertDontSeeHtml('id="step2-pk"')
+            ->assertDontSeeHtml('id="code"')
+            ->assertSeeHtml('href="'.route('admin.login').'"');
+    });
+})->with(['the code\'s button' => false, 'the list of ways' => true]);
+
 it('does not mail a second code while the last one is still within its wait', function (): void {
     Notification::fake();
     [$user] = s2Member(false);
