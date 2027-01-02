@@ -217,7 +217,8 @@ body {
 }
 
 /* A word longer than a phone is wide (a long compound word, a model code, very large letters) breaks instead of
-   widening the page. A block whose columns or buttons grow with their longest word asks for `anywhere` itself. */
+   widening the page. A box that grows with its longest word is held to its place by its own sheet (max-width or
+   min-width): `anywhere` here would let a flex row squeeze ordinary words to single letters. */
 main {
     overflow-wrap: break-word;
 }

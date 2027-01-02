@@ -27,6 +27,7 @@
     padding-bottom: 0.625rem;
     border-bottom: 3px solid var(--color-primary);
     display: inline-block;
+    max-width: 100%;
 }
 
 .category__list {
@@ -85,7 +86,10 @@
     border-radius: var(--rb, 0.5rem);
     background: var(--color-surface);
     color: var(--color-text);
-    overflow-wrap: anywhere;
+}
+
+.sf-empty-state > * {
+    max-width: 100%;
 }
 
 .sf-empty-state__icon {
@@ -107,6 +111,7 @@
     font-weight: 700;
     line-height: 1.4;
     text-wrap: balance;
+    overflow-wrap: break-word;
 }
 
 .sf-empty-state__text {

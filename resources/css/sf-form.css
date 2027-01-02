@@ -11,7 +11,6 @@
     max-width: 80rem;
     margin-inline: auto;
     padding: 3rem 1.5rem;
-    overflow-wrap: anywhere;
 }
 
 @media (min-width: 1024px) {
@@ -28,6 +27,7 @@
     padding-bottom: 0.625rem;
     border-bottom: 3px solid var(--sch-rule, var(--color-primary));
     display: inline-block;
+    max-width: 100%;
 }
 
 .contact__address {
@@ -43,6 +43,7 @@
     font-weight: 700;
     color: var(--sch-link, var(--color-primary-text));
     margin: 0 1.5rem 0.5rem 0;
+    max-width: 100%;
 }
 
 /* Hover underlines and keeps the colour: on a dark or brand colour set (light link text) a darker

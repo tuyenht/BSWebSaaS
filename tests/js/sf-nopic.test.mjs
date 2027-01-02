@@ -166,10 +166,14 @@ test('a picture with words on it takes the calm ground, one with no frame takes 
 
 test('a word longer than the page is wide breaks in every page body', () => {
     assert.match(css, /\nmain \{\n    overflow-wrap: break-word;\n\}/);
-    // these grow with their longest word, so only `anywhere` lets them stay as wide as the page
-    for (const [file, selector] of [['sf-about', '.about'], ['sf-lists', '.sf-empty-state'], ['sf-cards', '.entry-grid__heading'], ['sf-cards', '.latest-posts'], ['sf-cta', '.cta__button'], ['sf-form', '.contact']]) {
+    // a box that grows with its longest word is held to its place
+    for (const [file, selector, held] of [
+        ['sf-about', '.about > *', 'min-width: 0;'], ['sf-lists', '.sf-empty-state > *', 'max-width: 100%;'], ['sf-lists', '.category__title', 'max-width: 100%;'],
+        ['sf-cards', '.entry-grid__heading', 'max-width: 100%;'], ['sf-cards', '.latest-posts h2', 'max-width: 100%;'],
+        ['sf-form', '.contact__heading', 'max-width: 100%;'], ['sf-form', '.contact__email', 'max-width: 100%;'],
+    ]) {
         const sheet = readFileSync(new URL(`../../resources/css/${file}.css`, import.meta.url), 'utf8');
-        assert.match(sheet.split(`\n${selector} {`)[1]?.split('}')[0] ?? '', /overflow-wrap: anywhere;/, selector);
+        assert.ok((sheet.split(`\n${selector} {`)[1]?.split('}')[0] ?? '').includes(held), selector);
     }
 });
 

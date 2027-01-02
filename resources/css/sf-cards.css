@@ -27,7 +27,7 @@
     padding-bottom: 0.625rem;
     border-bottom: 3px solid var(--sch-rule, var(--color-primary));
     display: inline-block;
-    overflow-wrap: anywhere;
+    max-width: 100%;
 }
 
 .entry-grid__list {
@@ -134,7 +134,6 @@
     max-width: 80rem;
     margin-inline: auto;
     padding: 3rem 1.5rem;
-    overflow-wrap: anywhere;
 }
 
 @media (min-width: 1024px) {
@@ -151,11 +150,16 @@
     padding-bottom: 0.625rem;
     border-bottom: 3px solid var(--sch-rule, var(--color-primary));
     display: inline-block;
+    max-width: 100%;
 }
 
 .latest-posts__list {
     display: grid;
     gap: 0.625rem;
+}
+
+.latest-posts__list > * {
+    min-width: 0;
 }
 
 .latest-posts__item {
