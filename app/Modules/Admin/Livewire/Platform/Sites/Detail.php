@@ -5,6 +5,7 @@ namespace App\Modules\Admin\Livewire\Platform\Sites;
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Sites\SiteDirectory;
 use App\Modules\Admin\Support\Sites\SitePermissions;
+use App\Modules\Billing\Actions\SuspendSite;
 use App\Modules\Billing\Support\PauseReason;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Contracts\WebsiteConnections;
@@ -35,7 +36,8 @@ use Throwable;
  * skips the route middleware). `sites`, `tenants`, `plans`, `site_types` and `domains` are
  * platform-wide tables (D6): no tenant context is entered.
  *
- * A paused free trial says since when and why, with «Mở lại» (ReopenDialog) for who may change websites.
+ * A paused free trial says since when and why, with «Mở lại» (ReopenDialog) for who may change websites; a suspended
+ * one says the reason staff gave (StatusDialog).
  * «Tổng quan» also says how many outside applications (Claude Code) are connected to it, which ConnectionsDialog
  * lists and stops; Mcp counts them in the website's own context.
  *
@@ -76,8 +78,8 @@ final class Detail extends Component
     public function domainsChanged(): void {}
 
     /**
-     * «Mở lại» changed the website, or found it changed (ReopenDialog): the render reads it again. The button
-     * goes with its alert, so the focus goes to the website's name.
+     * A dialog changed the website's status, or found it changed (ReopenDialog, StatusDialog): the render reads
+     * it again. The button goes with its alert, so the focus goes to the website's name.
      */
     #[On(ReopenDialog::CHANGED)]
     public function siteChanged(): void
@@ -117,6 +119,7 @@ final class Detail extends Component
         // when and why it was paused, read only for a paused website
         $pause = $site->status === 'paused' ? app(PauseReason::class)->latest(Cast::int($site->getKey())) : null;
 
+        $notes = $permissions->viewOnlyNotes($user);
         $view = view('admin::livewire.platform.sites.detail', [
             'site' => $site,
             'plan' => $plan,
@@ -126,18 +129,27 @@ final class Detail extends Component
             'siteTime' => app(SiteTime::class),
             'canOpenCustomers' => $permissions->canOpenCustomers($user),
             'canImpersonate' => $permissions->canImpersonate($user),
-            'roleStrip' => $permissions->roleStrip($user),
+            'roleStrip' => $notes['strip'],
             'pause' => $pause,
             'lastVisit' => $pause === null ? null : app(PauseReason::class)
                 ->visitBefore($pause, Cast::int($site->getKey()), Cast::int($site->tenant_id), $site->last_admin_seen_at),
-            // the lock on «Mở lại» (the board's manageWhy)
-            'manageLock' => $site->status === 'paused' ? $permissions->manageLock($user) : null,
+            'suspendReason' => $site->status === 'suspended' ? $this->suspendReason(Cast::int($site->getKey())) : null,
+            // the lock on «Tạm ngưng website» and «Mở lại» (the board's manageWhy); an archived website has neither
+            'manageLock' => $site->status === 'archived' ? null : $notes['lock'],
             'canManage' => $permissions->canManage($user),
             'connections' => $this->tab === 'tong-quan' ? $this->connections(Cast::int($site->getKey())) : null,
         ]);
         $view->title($site->name);
 
         return $view;
+    }
+
+    /** Why staff suspended it, as the end of a sentence; null when nothing on record says so. */
+    private function suspendReason(int $siteId): ?string
+    {
+        $reason = rtrim((string) app(SuspendSite::class)->reasonOf($siteId), " .\n");
+
+        return $reason === '' ? null : $reason;
     }
 
     /** How many applications are connected to the website; false when that could not be read, null when there is no card for it. */
