@@ -47,6 +47,7 @@ final class GeneralSettingsStore
         'description' => 'short_description',
         'license_text' => 'license_text',
         'address_line' => 'address_line',
+        'address_label' => 'address_label',
         'hours_note' => 'opening_hours_text',
     ];
 

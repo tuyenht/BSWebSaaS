@@ -82,7 +82,7 @@
     },
     "resources/css/sf-form.css": {
       "js": 0,
-      "css": 3896
+      "css": 4018
     },
     "resources/css/sf-media.css": {
       "js": 0,
@@ -251,7 +251,7 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 64890,
+      "js": 66844,
       "css": 0
     },
     "resources/js/admin-categories.js": {
@@ -327,7 +327,11 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 28410,
+      "js": 30002,
+      "css": 0
+    },
+    "resources/js/builder-thumbs.js": {
+      "js": 2500,
       "css": 0
     },
     "resources/js/sf-builder-add.js": {

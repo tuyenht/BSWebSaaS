@@ -43,11 +43,12 @@ final class SetPlaces
         SettingsWrite::run('places', function () use ($places, $seen, $default): void {
             $row = SetSiteChrome::row('footer');
             $value = Cast::arr($row->getAttribute('value'));
-            if (SetSiteChrome::fingerprint(array_values(Cast::arr($value['factories'] ?? null))) !== $seen) {
+            $stored = array_values(Cast::arr($value['factories'] ?? null));
+            if (SetSiteChrome::fingerprint($stored) !== $seen) {
                 throw new SettingsChangeRejected('conflict', 'factories');
             }
             $next = [...$value, 'factories' => BranchList::stored($places, $default)];
-            if (SetSiteChrome::fingerprint($next['factories']) === $seen) {
+            if (SetSiteChrome::fingerprint($next['factories']) === SetSiteChrome::fingerprint(StorefrontChrome::keyed($stored))) {
                 return;   // the same places: no row is made for an empty list either
             }
             if (! $row->exists) {

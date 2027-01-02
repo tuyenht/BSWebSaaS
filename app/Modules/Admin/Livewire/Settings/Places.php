@@ -37,10 +37,13 @@ use Livewire\Component;
  * blocks and the contact page read. The form is a draft (PlaceDraft reads and writes it); «Lưu» sends the whole
  * list to SetPlaces, and only when it differs from what the page opened with.
  *
- * A row is named by an id of this visit («b3»), whose order and whose place in the stored list are kept in
+ * A row is named by an id of this visit («b3»), whose order and whose key in the stored list are kept in
  * locked properties: the browser fills in fields, the actions move, add and remove. A picture is held by its
- * library key, never by its row id. One row at a time is open, and only its fields are drawn, so a long list
- * stays as light as a short one.
+ * library key, never by its row id. One row at a time is open, and only its fields are drawn. The page carries
+ * the words of the open row and of the changed ones alone; every other row is read from the stored list when it
+ * is drawn, so what goes back and forth stays as small with two hundred places as with two. Changed rows do add up,
+ * and a request over the server's limit would be refused, «Lưu» too: past MAX_DRAFT no further row opens before a save,
+ * but for one the save is refused for.
  */
 #[Layout('admin::layouts.app')]
 final class Places extends Component
@@ -51,22 +54,25 @@ final class Places extends Component
     /** From this many places on, a box above the list finds one. */
     public const int SEARCH_ABOVE = 8;
 
-    /** @var array<string, array<string, mixed>> row id => PlaceDraft::row() */
+    /** Characters of changed rows a visit may hold unsaved: well within one request (livewire.payload.max_size, 1 MB), with room for the last row opened. */
+    public const int MAX_DRAFT = 600_000;
+
+    /** @var array<string, array<string, mixed>> row id => PlaceDraft::row(), of the open row and the changed ones */
     public array $places = [];
 
     /** @var list<string> the row ids, in the order shown */
     #[Locked]
     public array $order = [];
 
-    /** @var array<string, int> row id => its place in the stored list; a new row has none */
+    /** @var array<string, string> row id => its key in the stored list; a new row has none */
     #[Locked]
     public array $origin = [];
 
-    /** @var array<string, string> row id => the library key of its picture */
+    /** @var array<string, string> row id => the library key of its picture, of the rows in $places */
     #[Locked]
     public array $images = [];
 
-    /** @var array<string, mixed> places, order and images as the page opened */
+    /** @var array<string, mixed> the order as the page opened; the rows in $places and their pictures as they were read */
     #[Locked]
     public array $loaded = [];
 
@@ -94,6 +100,9 @@ final class Places extends Component
 
     #[Locked]
     public bool $failed = false;
+
+    /** @var array<string, array<array-key, mixed>>|null the stored places by key, read once per request */
+    private ?array $byKey = null;
 
     /** «HH:MM» of the last save in this visit. */
     #[Locked]
@@ -134,8 +143,7 @@ final class Places extends Component
     public function toggle(string $id): void
     {
         if ($this->place($id) !== null) {
-            $this->open = $this->open === $id ? '' : $id;
-            $this->byHand = '';
+            $this->openRow($this->open === $id ? '' : $id);
         }
     }
 
@@ -149,6 +157,9 @@ final class Places extends Component
     public function add(): void
     {
         if ($this->failed || count($this->order) >= BranchList::MAX_ITEMS) {
+            return;
+        }
+        if ($this->draftIsFull()) {
             return;
         }
         $id = 'b'.$this->nextRow++;
@@ -184,7 +195,8 @@ final class Places extends Component
             return;
         }
         $this->clean();
-        $row = $this->places[$id];
+        $row = $this->places[$id] ?? null;
+        $name = $this->nameOf($this->rowOf($id) ?? []);
         $this->order = array_values(array_diff($this->order, [$id]));
         unset($this->places[$id]);
         if ($this->open === $id) {
@@ -196,7 +208,7 @@ final class Places extends Component
                 $this->resetErrorBag($key);
             }
         }
-        $this->notify(__('admin.places.removed', ['name' => $this->nameOf($row)]));
+        $this->notify(__('admin.places.removed', ['name' => $name]));
         $this->undo = ['id' => $id, 'at' => $i, 'row' => $row];
         $next = $this->order[$i] ?? $this->order[$i - 1] ?? null;
         $this->dispatch('places-focus', ids: $next === null ? ['pl-add'] : ["pl-{$next}-edit", 'pl-add']);
@@ -212,7 +224,9 @@ final class Places extends Component
         if ($undo === null || $id === '' || in_array($id, $this->order, true) || count($this->order) >= BranchList::MAX_ITEMS) {
             return;
         }
-        $this->places[$id] = SiteChromeDraft::clean($undo['row'] ?? null, $this->shape($id));
+        if (is_array($undo['row'] ?? null)) {   // one nobody had opened is still as it is stored
+            $this->places[$id] = SiteChromeDraft::clean($undo['row'], $this->shape($id));
+        }
         $ids = $this->order;
         array_splice($ids, max(0, Cast::int($undo['at'] ?? null)), 0, [$id]);
         $this->order = $ids;
@@ -243,7 +257,7 @@ final class Places extends Component
     protected function pickedSingleImage(Media $media): void
     {
         $id = $this->imageFor;
-        if ($this->place($id) === null) {
+        if ($this->place($id) === null || ! $this->bringRow($id)) {   // another row may have been opened while the library was
             return;
         }
         $this->resetErrorBag("places.{$id}.image_media_id");
@@ -262,7 +276,7 @@ final class Places extends Component
         foreach ($this->order as $id) {
             foreach ($this->errorKeys() as $key) {
                 if (str_starts_with($key, "places.{$id}.")) {
-                    $this->open = $id;
+                    $this->openRow($id, toMend: true);
                     $this->showLanguageOf($key);
                     $this->dispatch('places-first-error', asked: true);
 
@@ -289,7 +303,7 @@ final class Places extends Component
 
             return false;
         }
-        $problems = $this->problems($items);
+        $problems = $this->accepted($items) ? [] : $this->problems($items);
         if ($problems !== []) {
             return $this->refuse($problems);
         }
@@ -309,7 +323,7 @@ final class Places extends Component
         $open = (int) array_search($this->open, $this->order, true);
         $keep = $this->open !== '';
         $this->load();
-        $this->open = $keep ? ($this->order[$open] ?? '') : '';
+        $this->openRow($keep ? ($this->order[$open] ?? '') : '');
         $this->savedAt = app(SiteTime::class)->now()->format('H:i');
         $this->notify(__('admin.places.toast_saved'));
 
@@ -333,14 +347,15 @@ final class Places extends Component
     public function render(): View
     {
         $locales = app(SiteLocale::class);
-        $phone = '';
+        $business = [];
         if (! $this->failed) {
             $this->clean();
-            if ($this->open !== '') {
-                $business = app(SiteIdentity::class)->for($this->locale);
-                $phone = Cast::string($business['hotline'] ?? null) ?: Cast::string($business['phone'] ?? null);
-            }
+            $business = app(SiteIdentity::class)->for($this->locale) ?? [];
         }
+        $phone = Cast::string($business['hotline'] ?? null) ?: Cast::string($business['phone'] ?? null);
+        $address = Cast::string($business['address'] ?? null);
+        // a name without an address names nothing
+        $named = $address !== '' ? Cast::string($business['address_label'] ?? null) : '';
 
         $view = view('admin::livewire.settings.places', [
             'changes' => $this->failed ? 0 : $this->changeCount(),
@@ -348,8 +363,10 @@ final class Places extends Component
             'defaultLocale' => $locales->default(),
             'mapHosts' => implode(', ', Cast::strings(config('cms.map_hosts'))),
             'sitePhone' => $phone,
+            'headOffice' => ['title' => $named ?: Cast::string(__('storefront.head_office', [], $this->locale)), 'address' => $address, 'phone' => $phone],
             'canPick' => Gate::allows('media.view'),
             'wrongLocales' => $this->wrongLocales(...),
+            'rowOf' => $this->rowOf(...),
             // the classic footer lists no place: nothing here may say that it does
             'inFooter' => ! $this->failed && StorefrontChrome::hasFooter(app(SettingsRepository::class)->get('storefront', 'footer')),
         ]);
@@ -364,18 +381,10 @@ final class Places extends Component
         $this->resetErrorBag();
         $this->savedAt = $this->open = $this->byHand = $this->imageFor = '';
         $locales = app(SiteLocale::class);
+        $this->byKey = null;
         try {
             // a savepoint inside the request's tenancy transaction: a failed read leaves it usable
-            [$stored, $pictures, $codes, $default] = DB::transaction(function () use ($locales): array {
-                $stored = $this->stored();
-                $ids = array_filter(array_map(static fn (mixed $item): mixed => Cast::arr($item)['image_media_id'] ?? null, $stored), is_int(...));
-                $pictures = [];
-                foreach ($ids === [] ? [] : Media::withTrashed()->whereIn('id', array_values($ids))->pictures()->get(['id', 'storage_key']) as $media) {
-                    $pictures[$media->id] = $media->storage_key;
-                }
-
-                return [$stored, $pictures, $locales->enabled(), $locales->default()];
-            });
+            [$stored, $codes, $default] = DB::transaction(fn (): array => [$this->stored(), $locales->enabled(), $locales->default()]);
         } catch (QueryException $e) {
             report($e);
             $this->failed = true;
@@ -388,20 +397,92 @@ final class Places extends Component
             $this->locale = $default;
         }
         $this->places = $this->order = $this->origin = $this->images = [];
-        foreach ($stored as $i => $item) {
-            if (! is_array($item)) {
-                continue;
-            }
+        foreach (array_keys($this->byKey()) as $key) {
             $id = 'b'.$this->nextRow++;
-            ['row' => $this->places[$id], 'image' => $image] = PlaceDraft::row($item, $codes, $pictures);
-            if ($image !== '') {
-                $this->images[$id] = $image;
-            }
             $this->order[] = $id;
-            $this->origin[$id] = $i;
+            $this->origin[$id] = $key;
         }
         $this->seen = SetSiteChrome::fingerprint($stored);
-        $this->loaded = ['places' => $this->places, 'order' => $this->order, 'images' => $this->images];
+        $this->loaded = ['places' => [], 'order' => $this->order, 'images' => []];
+    }
+
+    /** One row open, or none (''); its words come to the page, to be changed. */
+    private function openRow(string $id, bool $toMend = false): void
+    {
+        $this->byHand = '';
+        if ($id === '' || $this->bringRow($id, $toMend)) {
+            $this->open = $id;
+        }
+    }
+
+    /**
+     * The words of a row come to the page, to be changed; false when they cannot, and a message says why. A row
+     * that keeps the save from going through ($toMend) always comes: «save first» would be no way out of it.
+     */
+    private function bringRow(string $id, bool $toMend = false): bool
+    {
+        if (! isset($this->places[$id])) {
+            if (! $toMend && $this->draftIsFull()) {
+                return false;
+            }
+            $row = $this->rowOf($id);
+            if ($row === null) {   // somebody took it off the list meanwhile
+                $this->notify(__('admin.places.err.conflict'), 'error');
+
+                return false;
+            }
+            $loaded = $this->loaded;
+            $this->places[$id] = $row;
+            $loaded['places'] = [$id => $row] + Cast::arr($loaded['places']);
+            $picture = $this->byKey()[$this->origin[$id] ?? '']['image_media_id'] ?? null;
+            $media = is_int($picture) ? Media::withTrashed()->whereKey($picture)->pictures()->first(['id', 'storage_key']) : null;
+            if ($media !== null) {
+                $this->images[$id] = $media->storage_key;
+                $loaded['images'] = [$id => $media->storage_key] + Cast::arr($loaded['images']);
+            }
+            $this->loaded = $loaded;
+        }
+
+        return true;
+    }
+
+    private function draftIsFull(): bool
+    {
+        $this->clean();
+        if (strlen((string) json_encode([$this->places, $this->loaded])) <= self::MAX_DRAFT) {
+            return false;
+        }
+        $this->notify(__('admin.places.err.save_first'), 'error');
+
+        return true;
+    }
+
+    /**
+     * A row as the page shows it: with the changes of this visit, else as it is stored. Null for one that is no
+     * longer in the stored list.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function rowOf(string $id): ?array
+    {
+        $row = $this->places[$id] ?? null;
+
+        return is_array($row) ? $row : $this->loadedRow($id);
+    }
+
+    /** @return array<string, array<array-key, mixed>> the stored places by key, each key a place's own (StorefrontChrome::keyed) */
+    private function byKey(): array
+    {
+        if ($this->byKey === null) {
+            $this->byKey = [];
+            foreach (StorefrontChrome::keyed($this->stored()) as $item) {
+                if (is_array($item)) {
+                    $this->byKey[Cast::string($item['key'] ?? null)] = $item;
+                }
+            }
+        }
+
+        return $this->byKey;
     }
 
     /** @return list<mixed> the list as stored now */
@@ -414,14 +495,19 @@ final class Places extends Component
     private function changeCount(): int
     {
         $was = Cast::strings($this->loaded['order'] ?? null);
-        $images = Cast::arr($this->loaded['images'] ?? null);
         $count = count(array_diff($was, $this->order));
-        foreach ($this->order as $id) {
-            $same = SiteChromeDraft::same($this->places[$id] ?? null, $this->loadedRow($id)) && ($this->images[$id] ?? '') === ($images[$id] ?? '');
-            $count += $same ? 0 : 1;
+        foreach (array_intersect($this->order, array_keys($this->places)) as $id) {
+            $count += $this->untouched($id) ? 0 : 1;
         }
 
         return $count > 0 || $was === $this->order ? $count : 1;
+    }
+
+    /** Whether a row in $places still says what it said when it was read. */
+    private function untouched(string $id): bool
+    {
+        return isset($this->origin[$id]) && SiteChromeDraft::same($this->places[$id] ?? null, $this->loadedRow($id))
+            && ($this->images[$id] ?? '') === (Cast::arr($this->loaded['images'] ?? null)[$id] ?? '');
     }
 
     /**
@@ -431,19 +517,23 @@ final class Places extends Component
      */
     private function items(): ?array
     {
-        $stored = $this->stored();
-        if (SetSiteChrome::fingerprint($stored) !== $this->seen) {
+        if (SetSiteChrome::fingerprint($this->stored()) !== $this->seen) {
             return null;
         }
+        $stored = $this->byKey();
         $default = app(SiteLocale::class)->default();
         $was = Cast::arr($this->loaded['images'] ?? null);
         $items = [];
         foreach ($this->order as $id) {
             $image = $this->images[$id] ?? '';
-            $items[$id] = PlaceDraft::item(isset($this->origin[$id]) ? Cast::arr($stored[$this->origin[$id]] ?? null) : [], $this->places[$id],
-                $this->loadedRow($id), $image !== '' && $image !== ($was[$id] ?? '') ? $image : null, $default);
+            $item = isset($this->origin[$id]) ? $stored[$this->origin[$id]] ?? [] : [];
+            /** @var array<string, mixed> $item */
+            $items[$id] = isset($this->places[$id])
+                ? PlaceDraft::item($item, $this->places[$id], $this->loadedRow($id), $image !== '' && $image !== ($was[$id] ?? '') ? $image : null, $default)
+                : $item;
         }
-        $taken = array_values(array_filter(array_column($items, 'key'), is_string(...)));
+        // also the keys of the places taken off since the last save: what pointed at one of them must not show a new one
+        $taken = array_values(array_unique([...array_map(strval(...), array_keys($stored)), ...array_filter(array_column($items, 'key'), is_string(...))]));
         foreach ($items as $id => $item) {
             if (! isset($this->origin[$id])) {
                 $taken[] = $items[$id]['key'] = PlaceDraft::newKey($item['title'] ?? null, $taken, $default);
@@ -451,6 +541,18 @@ final class Places extends Component
         }
 
         return $items;
+    }
+
+    /** @param  array<string, array<string, mixed>>  $items */
+    private function accepted(array $items): bool
+    {
+        try {
+            BranchList::checked(array_values($items), app(SiteLocale::class)->default());
+        } catch (SettingsChangeRejected) {
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -499,8 +601,8 @@ final class Places extends Component
         }
         $first = array_key_first($problems);
         $id = explode('.', $first)[1] ?? '';
-        if (isset($this->places[$id])) {
-            $this->open = $id;
+        if ($this->place($id) !== null) {
+            $this->openRow($id, toMend: true);
             $this->showLanguageOf($first);
         }
         $this->notify(__('admin.places.toast_invalid', ['count' => count($problems)]), 'error');
@@ -530,7 +632,7 @@ final class Places extends Component
         if (! in_array($field, PlaceDraft::TEXTS, true)) {
             return [];
         }
-        $texts = array_map(static fn (mixed $text): string => trim(Cast::string($text)), Cast::arr(Cast::arr($this->places[$id] ?? null)[$field] ?? null));
+        $texts = array_map(static fn (mixed $text): string => trim(Cast::string($text)), Cast::arr(($this->rowOf($id) ?? [])[$field] ?? null));
         $locales = app(SiteLocale::class);
         $long = array_values(array_filter($locales->enabled(), static fn (string $code): bool => mb_strlen($texts[$code] ?? '') > StorefrontChrome::MAX_FOOTER_TEXT));
 
@@ -548,9 +650,11 @@ final class Places extends Component
     /** After a field is left: its own error shows, and errors that are fixed go away. */
     private function recheck(string $name): void
     {
-        $problems = $this->problems($this->items() ?? []);
         $field = preg_replace('/\A(places\.[^.]+\.[^.]+).*\z/', '$1', $name) ?? $name;
         $shown = $this->errorKeys();
+        // the rows on the page and those that show an error; the others are as they are stored
+        $ids = $this->places + array_flip(array_map(static fn (string $key): string => explode('.', $key)[1] ?? '', $shown));
+        $problems = $this->problems(array_intersect_key($this->items() ?? [], $ids));
         $this->resetErrorBag();
         foreach ($problems as $key => $message) {
             if ($key === $field || in_array($key, $shown, true)) {
@@ -595,7 +699,9 @@ final class Places extends Component
     {
         $row = Cast::arr($this->loaded['places'] ?? null)[$id] ?? null;
         if (! is_array($row)) {
-            return null;
+            $item = isset($this->origin[$id]) ? $this->byKey()[$this->origin[$id]] ?? null : null;
+
+            return $item === null ? null : PlaceDraft::row($item, app(SiteLocale::class)->enabled(), [])['row'];
         }
 
         /** @var array<string, mixed> $row */
@@ -612,14 +718,28 @@ final class Places extends Component
         return $this->loadedRow($id) ?? PlaceDraft::row([], app(SiteLocale::class)->enabled(), [])['row'];
     }
 
-    /** The form comes from the browser: only its own rows and fields stay. */
+    /**
+     * The form comes from the browser: only the rows it was given and their fields stay. A row that is closed again
+     * and says what it said goes back to being read from the stored list.
+     */
     private function clean(): void
     {
+        $given = Cast::arr($this->loaded['places'] ?? null);
         $places = [];
         foreach ($this->order as $id) {
-            $places[$id] = SiteChromeDraft::clean($this->places[$id] ?? null, $this->shape($id));
+            if (isset($given[$id]) || ! isset($this->origin[$id])) {
+                $places[$id] = SiteChromeDraft::clean($this->places[$id] ?? null, $this->shape($id));
+            }
         }
         $this->places = $places;
+        $images = Cast::arr($this->loaded['images'] ?? null);
+        foreach (array_keys($places) as $id) {
+            if ($id !== $this->open && $this->untouched($id)) {
+                unset($this->places[$id], $this->images[$id], $given[$id], $images[$id]);
+            }
+        }
+        $this->loaded['places'] = $given;
+        $this->loaded['images'] = $images;
     }
 
     /** @param  array<string, mixed>  $row */
@@ -645,7 +765,8 @@ final class Places extends Component
         }
         $done = array_fill_keys($codes, 0);
         $total = 0;
-        foreach ($this->places as $row) {
+        foreach ($this->order as $id) {
+            $row = $this->rowOf($id) ?? [];
             foreach (PlaceDraft::TEXTS as $field) {
                 $texts = array_filter(array_map(static fn (mixed $text): string => trim(Cast::string($text)), Cast::arr($row[$field] ?? null)), static fn (string $text): bool => $text !== '');
                 $total += $texts === [] ? 0 : 1;

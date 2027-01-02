@@ -698,7 +698,7 @@ it('keeps a governed post\'s lock when the main category field is emptied', func
     expect(eccCategoriesOf($post))->toBe([$events->id]);
 });
 
-it('holds the categories in order and the fields added later (cover words, look, shown day, job card, focus keyword, share image, page kind) last in what it compares, so a fresh form has nothing unsaved', function (): void {
+it('holds the categories in order and the fields added later (cover words, look, shown day, job card, focus keyword, share image, page kind, what stands around the page) last in what it compares, so a fresh form has nothing unsaved', function (): void {
     $root = eccSection('tin-tuc', 'Tin tức');
     $events = eccCategory('Sự kiện', $root);
     $notices = eccCategory('Thông báo', $root);

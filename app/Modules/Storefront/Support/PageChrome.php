@@ -116,11 +116,10 @@ final readonly class PageChrome
 
         // Every public language, links from PathBuilder (the page's own translation, else that language's home page).
         $languages = StorefrontChrome::languages($hreflang, $locale, $this->siteLocale->public(), fn (string $to): string => $this->paths->publicUrl('/', $to));
-        $branches = StorefrontChrome::branches($footerRaw, $locale, $default, $mapHosts);
         // The footer's rows ready to print; null = this website's footer is not made of rows.
         $printedRows = $footerRows === null ? null : (new RowsView(
             RowsData::load($rowsNeeds, $locale), $brand ?? [], app(ThemeResolver::class)->cssVariables(), $locale,
-            $branches, $footerMenu, $languages, $footer['about'] ?? null, $footer['license_issuer'] ?? null,
+            StorefrontChrome::branches($footerRaw, $locale, $default, $mapHosts), $footerMenu, $languages, $footer['about'] ?? null, $footer['license_issuer'] ?? null,
         ))->footer($footerRows);
 
         return [
@@ -150,8 +149,8 @@ final readonly class PageChrome
             'dir' => StorefrontChrome::dir($locale),
             'languages' => $languages,
             'brand' => $brand,
-            // The branches with an address or a position, for the business's structured data (no query: the footer setting is already read).
-            'branchPlaces' => self::branchPlaces($branches),
+            // The first branches with an address or a position, for the business's structured data (every page carries it; no query: the footer setting is already read).
+            'branchPlaces' => self::branchPlaces(StorefrontChrome::branches(StorefrontChrome::located($footerRaw, $locale, $default), $locale, $default, $mapHosts, StorefrontChrome::MAX_LINKED_PLACES)),
             // Site-ownership meta tags (Google, Bing, Facebook), read with the other storefront settings.
             'verification' => SiteVerification::tags($this->settings->get('storefront', 'verification')),
             // The site's Cloudflare Web Analytics token, for the beacon that closes the page (null = none,
