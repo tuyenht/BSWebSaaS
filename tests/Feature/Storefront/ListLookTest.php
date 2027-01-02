@@ -204,11 +204,13 @@ it('leaves the price sentence out where the product page prints the website\'s o
  */
 function lookPriceWords(array $places): void
 {
-    app(Tenancy::class)->enter(lookSite(), function () use ($places): void {
+    // made first: it ends by dropping the scoped instances, the tenancy one among them
+    $siteId = lookSite();
+    app(Tenancy::class)->enter($siteId, function () use ($places): void {
         $words = [['type' => 'richtext_html', 'props' => ['html' => '<p>Chế tạo theo bản vẽ.</p>']]];
         $ref = fn (string $ulid): array => ['vi' => ['blocks' => [['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => $ulid]]]]];
         $shared = function () use ($words): string {
-            $block = ContentBlock::query()->create(['key' => 'gia-'.Str::random(6), 'name' => 'Khối giá', 'region' => 'inline', 'status' => 'published']);
+            $block = ContentBlock::query()->create(['key' => 'gia-'.Str::lower(Str::random(6)), 'name' => 'Khối giá', 'region' => 'inline', 'status' => 'published']);
             ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => $words]]);
 
             return $block->ulid;
