@@ -173,7 +173,9 @@ const MEASURE = async (opened) => {
                 range.setStart(node, m.index);
                 range.setEnd(node, m.index + m[0].length);
                 const rects = [...range.getClientRects()].filter((r) => r.width > 0);
-                const long = rects.reduce((n, q) => n + q.width, 0) > line;
+                // in a panel or a card of a set width a longer word must break too: its line ends with what holds it
+                const held = el.closest('.sf-drawer__panel, .sf-rw__drawer, .sf-bmap__card');
+                const long = rects.reduce((n, q) => n + q.width, 0) > (held ? Math.min(line, content(held).right - box(el).left) : line);
                 if (!long && !/[〜～]/.test(m[0]) && rects.length > 1 && rects.at(-1).top - rects[0].top > rects[0].height / 2) { add('broken word', el, `«${words(m[0])}» in ${name(el)}`); }
             }
             for (let p = el; p; p = p === region ? null : p.parentElement) {
@@ -272,6 +274,8 @@ const MEASURE = async (opened) => {
         } else {
             for (const [what, text, style] of [['typed', e.value, cs], ['placeholder', e.placeholder, ghost]]) {
                 const need = wide(text, style);
+                // an example that ends with «…» in a field that has a name of its own says enough from some ten letters on
+                if (what === 'placeholder' && cs.textOverflow === 'ellipsis' && room >= 80 && (e.labels?.length || e.getAttribute('aria-label') || e.getAttribute('aria-labelledby'))) { continue; }
                 if (need > room + 1.5) { add('cut words', e, `${what} «${text.trim()}» needs ${Math.round(need)} of ${Math.round(room)}px in ${label}`); }
             }
         }

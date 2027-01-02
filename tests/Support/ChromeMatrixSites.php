@@ -390,6 +390,9 @@ final class ChromeMatrixSites
         for ($n = 0; $n < $count; $n++) {
             $item = self::menuItem($main, null, $n, array_combine($spec['languages'], array_map(static fn (string $locale): string => self::menuWords($spec, $locale)[$n], $spec['languages'])));
             if ($spec['lists'] && $n % 3 === 1) {
+                if ($n === 1) { // the first of them opens a large panel of columns, the others a plain list
+                    $item->update(['meta' => ['mega' => ['type' => 'columns', 'columns' => 3]]]);
+                }
                 foreach (range(1, 4) as $child) {
                     self::menuItem($main, $item, $child, array_combine($spec['languages'], array_map(static fn (string $locale): string => self::menuWords($spec, $locale)[$n].' '.$child, $spec['languages'])));
                 }
