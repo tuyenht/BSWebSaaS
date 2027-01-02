@@ -103,6 +103,12 @@ final class SiteExportFile
         return $this->seconds() >= $this->limits->pictureSeconds || $this->bytes >= $this->limits->pictureBytes;
     }
 
+    /** What it holds so far, before packing. */
+    public function bytes(): int
+    {
+        return $this->bytes;
+    }
+
     /** Whether it took its pictures until the time for them was over, with room left for more. */
     public function ranOutOfTime(): bool
     {

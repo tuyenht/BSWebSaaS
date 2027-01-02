@@ -973,20 +973,29 @@ it('ends a library of too many pictures for the time they take after a tenth of 
 it('ends an export for its rest only when that is too much by pictures and by bytes', function (): void {
     $limits = new SiteExportLimits(maxFiles: 60);
     $mb = 1_000_000;
-    $small = [14_400, 1_440 * $mb];   // six files of 2400 pictures of 100 KB
+    $small = [2_400, 240 * $mb];   // pictures of 100 KB
 
-    expect($limits->mayFinish(6, $small, [2_400, 240 * $mb], [129_600, 12_960 * $mb]))->toBeTrue()
-        ->and($limits->mayFinish(6, $small, [2_400, 240 * $mb], [129_601, 12_961 * $mb]))->toBeFalse()
-        // one slow file after quick ones: enough by pictures alone, then by bytes alone
-        ->and($limits->mayFinish(6, $small, [10, 1 * $mb], [129_600, 99_000 * $mb]))->toBeTrue()
-        ->and($limits->mayFinish(6, $small, [10, 1 * $mb], [990_000, 12_960 * $mb]))->toBeTrue()
-        // a quick one after slow files, the same
-        ->and($limits->mayFinish(6, [2_450, 245 * $mb], [2_400, 240 * $mb], [129_600, 99_000 * $mb]))->toBeTrue()
-        ->and($limits->mayFinish(6, [2_450, 245 * $mb], [2_400, 240 * $mb], [990_000, 12_960 * $mb]))->toBeTrue()
-        // 20,000 small pictures after 1,500 large ones
-        ->and($limits->mayFinish(6, [1_440, 2_160 * $mb], [240, 360 * $mb], [20_060, 2_090 * $mb]))->toBeTrue()
-        // a few large pictures after many small ones
-        ->and($limits->mayFinish(6, $small, [2_400, 240 * $mb], [2_000, 16_000 * $mb]))->toBeTrue();
+    expect($limits->mayFinish(6, $small, [129_601, 12_961 * $mb]))->toBeFalse()
+        // enough by pictures alone: a few large ones after many small ones; then by bytes alone: many small after a few large
+        ->and($limits->mayFinish(6, $small, [129_600, 99_000 * $mb]))->toBeTrue()
+        ->and($limits->mayFinish(6, $small, [990_000, 12_960 * $mb]))->toBeTrue()
+        ->and($limits->mayFinish(7, $small, [129_600, 12_960 * $mb]))->toBeFalse();
+});
+
+it('does not end an export for one slow file', function (): void {
+    foreach (range(1, 7) as $n) {
+        selPicture("anh-{$n}.png");
+    }
+    selLimits($this->folder, ['pictureBytes' => 200_000, 'maxFiles' => 4]);   // two pictures a file
+    selPress(selMember());
+    selRun(selNext());
+    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 4]);   // one: the two files left take the four others at the pace of the first
+    selRun(selNext());
+    expect(selLast()->status)->toBe(SiteExport::QUEUED)->and(array_column(selLast()->files ?? [], 'pictures'))->toBe([2, 1]);
+
+    // and the next one, just as slow, leaves three for the last
+    selRun(selNext());
+    expect(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('too_many');
 });
 
 it('goes on with many small pictures after a large one', function (): void {

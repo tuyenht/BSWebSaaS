@@ -45,24 +45,22 @@ final readonly class SiteExportLimits
     }
 
     /**
-     * Whether the files an export has left may take the rest of a library, after $files of them. Each argument is
-     * pictures and bytes: what all files so far took, what the last one took, what is left.
+     * Whether the files an export has left after $files of them may take the rest of a library. Both are pictures and
+     * bytes: the most that one file took so far, and what is left.
      *
      * A picture costs the time of asking for it and the time of its bytes. So the rest is judged too much only when
-     * it is more than the files left take at this pace both by pictures and by bytes: many small ones after a few
-     * large ones are not. The pace is the better of the last file's and of all so far. No may still prove wrong when
-     * the store was slow for all of them and is quick later, or when the rest is only just too much.
+     * it is more than the files left take both by pictures and by bytes: many small ones after a few large ones are
+     * not. By the best file, so that no slow moment ends an export; no may still prove wrong when the store was slow
+     * for every file and is quick later, or when the rest is only just too much.
      *
-     * @param  array{int, int}  $done
-     * @param  array{int, int}  $last
+     * @param  array{int, int}  $best
      * @param  array{int, int}  $rest
      */
-    public function mayFinish(int $files, array $done, array $last, array $rest): bool
+    public function mayFinish(int $files, array $best, array $rest): bool
     {
         $left = $this->maxFiles - $files;
 
-        return $rest[0] <= $left * max($last[0], $done[0] / max(1, $files))
-            || $rest[1] <= $left * max($last[1], $done[1] / max(1, $files));
+        return $rest[0] <= $left * $best[0] || $rest[1] <= $left * $best[1];
     }
 
     /** The folder every export has its own folder in. */
