@@ -45,10 +45,16 @@ final class SiteExportFile
     /** @var array<string, int> how often a path (lower case) was asked for */
     private array $taken = [];
 
-    /** @var array<string, resource> */
+    /** @var array<string, resource> tables and lists of records, by their path in the ZIP */
     private array $tables = [];
 
-    public function __construct(string $ulid, private readonly SiteExportLimits $limits)
+    /** @var array<string, array{place: int, lines: int}> the lists of records */
+    private array $records = [];
+
+    /** Bytes still to be written here whatever the pictures take. */
+    private int $promised = 0;
+
+    public function __construct(public readonly string $ulid, private readonly SiteExportLimits $limits)
     {
         $this->startedAt = microtime(true);
         $this->folder = $limits->root().'/'.$ulid;
@@ -115,10 +121,16 @@ final class SiteExportFile
         return $this->seconds() >= $this->limits->pictureSeconds && $this->bytes < $this->limits->pictureBytes;
     }
 
-    /** Whether a picture of $bytes still fits, the room of the tables and the read-me kept. */
+    /** Keep room for $bytes that are written after the pictures; a negative number gives some of it back. */
+    public function promise(int $bytes): void
+    {
+        $this->promised += $bytes;
+    }
+
+    /** Whether a picture of $bytes still fits, the room of the tables, the read-me and what was promised kept. */
     public function hasRoomFor(int $bytes): bool
     {
-        return $this->bytes + $bytes <= $this->limits->pictureRoom();
+        return $this->bytes + $this->promised + $bytes <= $this->limits->pictureRoom();
     }
 
     /** Whether the run is so old that no picture may still be on its way. */
@@ -197,13 +209,7 @@ final class SiteExportFile
     public function row(string $name, array $cells): void
     {
         if (! isset($this->tables[$name])) {
-            $out = @fopen($this->folder.'/'.count($this->names), 'wb');
-            if ($out === false) {
-                throw new SiteExportStopped(SiteExportStopped::STORAGE, 'A table of the export cannot be written.');
-            }
-            $this->names[] = $name;
-            $this->tables[$name] = $out;
-            $opened = @fwrite($out, SpreadsheetText::BOM) === strlen(SpreadsheetText::BOM);
+            $opened = @fwrite($this->open($name), SpreadsheetText::BOM) === strlen(SpreadsheetText::BOM);
         }
         $before = (int) ftell($this->tables[$name]);
         // a table that breaks off would leave out content without a word
@@ -211,6 +217,61 @@ final class SiteExportFile
             throw new SiteExportStopped(SiteExportStopped::STORAGE, 'A line of a table cannot be written.');
         }
         $this->bytes += (int) ftell($this->tables[$name]) - $before;
+    }
+
+    /** Begin the list of records $name: a file of one JSON object a line, which may stay empty. */
+    public function list(string $name): void
+    {
+        $this->records[$name] = ['place' => count($this->names), 'lines' => 0];
+        $this->open($name);
+    }
+
+    /** One line, as line() makes it, at the end of the list $name. */
+    public function record(string $name, string $line): void
+    {
+        // a list that breaks off would leave out content without a word
+        if (@fwrite($this->tables[$name], $line) !== strlen($line)) {
+            throw new SiteExportStopped(SiteExportStopped::STORAGE, 'A line of a list cannot be written.');
+        }
+        $this->bytes += strlen($line);
+        $this->records[$name]['lines']++;
+    }
+
+    /**
+     * A record as one line.
+     *
+     * @param  array<string, mixed>  $record
+     */
+    public static function line(array $record): string
+    {
+        return json_encode($record, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION)."\n";
+    }
+
+    /**
+     * End every list of records, and say what each holds, read back from the disk a piece at a time.
+     *
+     * @return array<string, array{sha256: string, bytes: int, lines: int}> by its path in the ZIP
+     */
+    public function sealed(): array
+    {
+        $sealed = [];
+        foreach ($this->records as $name => $record) {
+            $closed = true;
+            if (isset($this->tables[$name])) {
+                $closed = @fclose($this->tables[$name]);
+                unset($this->tables[$name]);
+            }
+            $path = $this->folder.'/'.$record['place'];
+            clearstatcache(true, $path);
+            $hash = $closed ? @hash_file('sha256', $path) : false;
+            $bytes = @filesize($path);
+            if ($hash === false || $bytes === false) {
+                throw new SiteExportStopped(SiteExportStopped::STORAGE, 'A list of the export cannot be read back.');
+            }
+            $sealed[$name] = ['sha256' => $hash, 'bytes' => $bytes, 'lines' => $record['lines']];
+        }
+
+        return $sealed;
     }
 
     /** Pack everything written so far; the path of the ZIP on disk. */
@@ -260,6 +321,18 @@ final class SiteExportFile
     public static function clear(string $ulid, SiteExportLimits $limits): void
     {
         File::deleteDirectory($limits->root().'/'.$ulid);
+    }
+
+    /** @return resource the new file $name, to be written line by line */
+    private function open(string $name)
+    {
+        $out = @fopen($this->folder.'/'.count($this->names), 'wb');
+        if ($out === false) {
+            throw new SiteExportStopped(SiteExportStopped::STORAGE, 'A table of the export cannot be written.');
+        }
+        $this->names[] = $name;
+
+        return $this->tables[$name] = $out;
     }
 
     private function isOutOfTime(): bool

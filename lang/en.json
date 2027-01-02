@@ -17494,6 +17494,7 @@
     "site_export.file.readme_counts": "It holds :pages pages, :posts posts, :products products, and :categories categories and tags.",
     "site_export.file.readme_tables": "Open the .csv files in Excel: each line is one language version of one item, drafts included.",
     "site_export.file.readme_texts": "The full text is in the folder “content”: one HTML file for each version, which any browser opens.",
+    "site_export.file.readme_data": "The folder “data” is for loading the content back into a website. Please do not change the files in it.",
     "site_export.file.readme_no_texts": "This copy holds the tables only. For the full text of each item, make a copy in the archive format.",
     "site_export.file.readme_pictures": "Pictures are not in this file; the address of each picture in use is in “picture-addresses.csv”.",
     "site_export.file.readme_left_out": "Not in this file: items in the Trash, unpublished changes to live pages and posts, unpublished language versions of products, the text of blocks placed above and below the list on category pages, customers, orders, settings, passwords and connection keys.",
