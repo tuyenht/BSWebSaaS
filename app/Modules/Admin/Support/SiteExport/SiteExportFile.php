@@ -34,7 +34,11 @@ final class SiteExportFile
 
     private readonly float $startedAt;
 
+    /** Everything written here. */
     private int $bytes = 0;
+
+    /** Those of them in the lists of records, and in the texts beside these. */
+    private int $listBytes = 0;
 
     /** @var list<string> paths inside the ZIP; the file at place is `$folder/$n` */
     private array $names = [];
@@ -45,10 +49,10 @@ final class SiteExportFile
     /** @var array<string, int> how often a path (lower case) was asked for */
     private array $taken = [];
 
-    /** @var array<string, resource> tables and lists of records, by their path in the ZIP */
+    /** @var array<string, resource> tables and lists of records, by their name */
     private array $tables = [];
 
-    /** @var array<string, array{place: int, lines: int}> the lists of records */
+    /** @var array<string, array{place: int, lines: int}> the lists of records, by their name */
     private array $records = [];
 
     /** Bytes still to be written here whatever the pictures take. */
@@ -69,7 +73,7 @@ final class SiteExportFile
         if ($this->isOutOfTime()) {
             throw new SiteExportStopped(SiteExportStopped::TIME);
         }
-        if ($this->bytes > $this->limits->maxBytes) {
+        if (max($this->listBytes, $this->bytes - $this->listBytes) > $this->limits->maxBytes) {
             throw new SiteExportStopped(SiteExportStopped::SIZE);
         }
         $free = @disk_free_space($this->folder);
@@ -193,12 +197,26 @@ final class SiteExportFile
 
     public function text(string $name, string $content): void
     {
+        $this->bytes += $this->put($name, $content);
+    }
+
+    /** A text that belongs to the lists of records, and counts with them. */
+    public function besideLists(string $name, string $content): void
+    {
+        $written = $this->put($name, $content);
+        $this->bytes += $written;
+        $this->listBytes += $written;
+    }
+
+    private function put(string $name, string $content): int
+    {
         $written = @file_put_contents($this->folder.'/'.count($this->names), $content);
-        if ($written !== strlen($content)) {
+        if ($written === false || $written !== strlen($content)) {
             throw new SiteExportStopped(SiteExportStopped::STORAGE, 'A file of the export cannot be written.');
         }
         $this->names[] = $name;
-        $this->bytes += $written;
+
+        return $written;
     }
 
     /**
@@ -209,7 +227,7 @@ final class SiteExportFile
     public function row(string $name, array $cells): void
     {
         if (! isset($this->tables[$name])) {
-            $opened = @fwrite($this->open($name), SpreadsheetText::BOM) === strlen(SpreadsheetText::BOM);
+            $opened = @fwrite($this->open($name, $name), SpreadsheetText::BOM) === strlen(SpreadsheetText::BOM);
         }
         $before = (int) ftell($this->tables[$name]);
         // a table that breaks off would leave out content without a word
@@ -219,11 +237,11 @@ final class SiteExportFile
         $this->bytes += (int) ftell($this->tables[$name]) - $before;
     }
 
-    /** Begin the list of records $name: a file of one JSON object a line, which may stay empty. */
-    public function list(string $name): void
+    /** Begin the list of records $name, $path in the ZIP: a file of one JSON object a line, which may stay empty. */
+    public function list(string $name, string $path): void
     {
         $this->records[$name] = ['place' => count($this->names), 'lines' => 0];
-        $this->open($name);
+        $this->open($name, $path);
     }
 
     /** One line, as line() makes it, at the end of the list $name. */
@@ -234,6 +252,7 @@ final class SiteExportFile
             throw new SiteExportStopped(SiteExportStopped::STORAGE, 'A line of a list cannot be written.');
         }
         $this->bytes += strlen($line);
+        $this->listBytes += strlen($line);
         $this->records[$name]['lines']++;
     }
 
@@ -250,7 +269,7 @@ final class SiteExportFile
     /**
      * End every list of records, and say what each holds, read back from the disk a piece at a time.
      *
-     * @return array<string, array{sha256: string, bytes: int, lines: int}> by its path in the ZIP
+     * @return array<string, array{sha256: string, bytes: int, lines: int}> by its name
      */
     public function sealed(): array
     {
@@ -323,14 +342,14 @@ final class SiteExportFile
         File::deleteDirectory($limits->root().'/'.$ulid);
     }
 
-    /** @return resource the new file $name, to be written line by line */
-    private function open(string $name)
+    /** @return resource the new file $name, $path in the ZIP, to be written line by line */
+    private function open(string $name, string $path)
     {
         $out = @fopen($this->folder.'/'.count($this->names), 'wb');
         if ($out === false) {
             throw new SiteExportStopped(SiteExportStopped::STORAGE, 'A table of the export cannot be written.');
         }
-        $this->names[] = $name;
+        $this->names[] = $path;
 
         return $this->tables[$name] = $out;
     }

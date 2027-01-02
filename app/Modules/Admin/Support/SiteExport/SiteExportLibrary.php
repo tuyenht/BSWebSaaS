@@ -104,7 +104,7 @@ final readonly class SiteExportLibrary
         }
 
         if ($gathered === null) {
-            $this->data->begin($file, false);
+            $this->data->begin($file, $number, false);
         }
         $file->promise($named->bytes());   // what the texts name is described after the pictures
 
@@ -135,7 +135,7 @@ final readonly class SiteExportLibrary
         $file->text(
             self::word('readme_name', $locale).($number === 1 ? '' : '-'.$number).'.txt',
             SiteExportContent::readme($gathered === null
-                ? [self::word($title, $locale, ['time' => $this->content->madeAt($siteId)]), '', ...$says, self::word('readme_data', $locale)]
+                ? [self::word($title, $locale, ['time' => $this->content->madeAt($siteId)]), '', ...$says, self::word('readme_data', $locale, ['folder' => SiteExportData::folder($number)])]
                 : $this->content->about($siteId, $locale, $export->format === SiteExport::ARCHIVE, $counts, $gathered['unread'], $says, $title)),
         );
 

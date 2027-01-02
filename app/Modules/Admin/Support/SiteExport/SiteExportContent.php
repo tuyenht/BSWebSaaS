@@ -106,7 +106,7 @@ final class SiteExportContent
     {
         $texts = $format === SiteExport::ARCHIVE;
         if ($texts) {
-            $this->data->begin($file, true);
+            $this->data->begin($file, 1, true);
         }
         $counts = [];
         $unread = false;
@@ -237,7 +237,7 @@ final class SiteExportContent
             ? ProductTranslation::query()->where('site_id', $siteId)->whereIn('product_id', $ids)->orderBy('product_id')->orderBy('locale')
                 ->selectRaw('id, product_id as item_id, locale, name as title, slug, summary as excerpt, seo_title, seo_description, null as author_name, null as status, coalesce(octet_length(description), 0) as size')
             : EntryTranslation::query()->where('site_id', $siteId)->whereIn('entry_id', $ids)->orderBy('entry_id')->orderBy('locale')
-                ->selectRaw('id, entry_id as item_id, locale, title, slug, excerpt, seo_title, seo_description, author_name, status, og_image_id, octet_length(body::text) as size'));
+                ->selectRaw('id, entry_id as item_id, locale, title, slug, excerpt, seo_title, seo_description, author_name, status, og_image_id, cover_alt, focus_keyword, octet_length(body::text) as size'));
         $slugs = [];
         foreach ($versions as $version) {
             $slugs[Cast::int($version->item_id)] ??= Cast::string($version->slug);
@@ -538,7 +538,7 @@ final class SiteExportContent
             self::word('readme_counts', $locale, $counts),
             self::word('readme_tables', $locale),
             self::word($texts ? 'readme_texts' : 'readme_no_texts', $locale),
-            ...$texts ? [self::word('readme_data', $locale)] : [],
+            ...$texts ? [self::word('readme_data', $locale, ['folder' => SiteExportData::folder(1)])] : [],
             ...$pictures,
             ...$unread ? [self::word('readme_unread', $locale)] : [],
             self::word('readme_left_out', $locale),

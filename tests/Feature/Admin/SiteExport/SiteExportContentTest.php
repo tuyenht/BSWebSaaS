@@ -113,6 +113,8 @@ it('holds the website\'s own content only, never a row of another website', func
             'dia-chi-anh.csv', 'trang.csv', 'bai-viet.csv', 'san-pham.csv', 'chuyen-muc.csv', 'DOC-TRUOC.txt',
             'noi-dung/bai-viet/vi/aaa-cua-mot.html', 'noi-dung/trang/vi/aaa-cua-mot-trang.html',
             'noi-dung/san-pham/vi/aaa-cua-mot.html', 'noi-dung/khoi-dung-chung/vi/aaa-cua-mot-khoi.html',
+            'data/media.ndjson', 'data/categories.ndjson', 'data/blocks.ndjson', 'data/products.ndjson', 'data/entries.ndjson', 'data/menus.ndjson',
+            'data/manifest.json', 'data/signature.txt',
         ])
         ->and($one['noi-dung/bai-viet/vi/aaa-cua-mot.html'])->toContain('<meta charset="utf-8">')->toContain('<title>AAA-cua-mot bài</title>')->toContain('<p>AAA-cua-mot chữ</p>')
         ->and($one['san-pham.csv'])->toContain('120000')->toContain('Bản nháp')

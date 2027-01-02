@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\SiteExport\SiteExportData;
 use App\Modules\Admin\Support\SiteExport\SiteExportFile;
 use App\Modules\Admin\Support\SiteExport\SiteExportLimits;
 use App\Modules\Admin\Support\SiteExport\SiteExportSignature;
+use App\Modules\Admin\Support\SiteExport\SiteExportStopped;
 use App\Modules\Admin\Support\SiteExport\SiteExportStorage;
 use App\Modules\Admin\Support\SiteExport\StartSiteExport;
 use App\Modules\Catalog\Models\Product;
@@ -25,6 +26,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -189,9 +191,9 @@ function sedSorted(mixed $value): mixed
 }
 
 /** @param  array<string, string>  $zip @return list<array<string, mixed>> the lines of one list */
-function sedLines(array $zip, string $list): array
+function sedLines(array $zip, string $list, string $folder = 'data'): array
 {
-    $text = $zip["data/{$list}.ndjson"];
+    $text = $zip["{$folder}/{$list}.ndjson"];
     expect($text === '' || str_ends_with($text, "\n"))->toBeTrue();
 
     return array_map(fn (string $line): array => json_decode($line, true, flags: JSON_THROW_ON_ERROR), $text === '' ? [] : explode("\n", substr($text, 0, -1)));
@@ -237,11 +239,11 @@ function sedPart(SiteExport $export, int $file = 1): array
 it('writes every kind of row by its public name, in each language', function (): void {
     sedEnglish();
     $author = User::factory()->create(['id' => sedId(), 'name' => 'Nguyễn Tác Giả']);
-    [$cover, $share, $second, $mark] = [sedMedia('bia.png', ['alt' => ['vi' => 'Ảnh bìa', 'en' => 'Cover']]), sedMedia('chia-se.png'), sedMedia('hang-hai.png'), sedMedia('muc.png')];
+    [$cover, $share, $second, $mark] = [sedMedia('bia.png', ['alt' => ['vi' => 'Ảnh bìa', 'en' => 'Cover'], 'title' => ['vi' => 'Nhan đề']]), sedMedia('chia-se.png'), sedMedia('hang-hai.png'), sedMedia('muc.png')];
     $menu = sedIn(fn (): Menu => Menu::query()->create(['id' => sedId(), 'handle' => 'menu-chinh', 'name' => 'Tên trong nhà']));
     sedIn(fn (): Menu => Menu::query()->create(['id' => sedId(), 'handle' => 'khong-ai-nhac', 'name' => 'X']));
     $term = sedTerm('Tin tức', ['position' => 3, 'cover_media_id' => $mark->id, 'list_template' => 'luoi', 'detail_template' => 'rong']);
-    sedIn(fn () => $term->translations()->create(['locale' => 'en', 'name' => 'News', 'slug' => 'news', 'description' => 'All', 'seo_title' => 'N', 'seo_description' => 'D']));
+    sedIn(fn () => $term->translations()->create(['locale' => 'en', 'name' => 'News', 'slug' => 'news', 'description' => 'All', 'card_label' => 'Read', 'seo_title' => 'N', 'seo_description' => 'D']));
     $group = sedTerm('Máy', ['vocabulary' => 'product_cat']);
     $home = sedEntry(['type' => 'page', 'page_kind' => 'about', 'position' => 4, 'template_override' => 'rong', 'published_at' => '2026-05-01 00:00:00+00', 'expires_at' => '2027-05-01 00:00:00+00'], [
         'vi' => ['title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'body' => sedBody([['id' => 'bk1', 'type' => 'hero_slider', 'props' => ['cat_from' => 'menu', 'cat_menu' => $menu->ulid]]])],
@@ -249,7 +251,7 @@ it('writes every kind of row by its public name, in each language', function ():
     $post = sedEntry(['status' => 'draft', 'parent_id' => null, 'author_id' => $author->id, 'cover_media_id' => $cover->id, 'meta' => [
         'display_date' => '2026-04-30', 'badge' => ['vi' => 'Gấp'], 'facts' => [['text' => ['vi' => 'Hà Nội'], 'tone' => 'accent']], 'frame' => ['head' => 'mini'],
     ]], [
-        'vi' => ['title' => 'Bài «một»', 'slug' => 'bai-mot', 'excerpt' => 'Tóm', 'author_name' => 'Ban biên tập', 'seo_title' => 'ST', 'seo_description' => 'SD', 'og_image_id' => $share->id, 'body' => sedBody([['id' => 'bk2', 'type' => 'richtext_html', 'props' => ['html' => '<p>Chữ / tiếng Việt</p>']]])],
+        'vi' => ['title' => 'Bài «một»', 'slug' => 'bai-mot', 'excerpt' => 'Tóm', 'author_name' => 'Ban biên tập', 'seo_title' => 'ST', 'seo_description' => 'SD', 'focus_keyword' => 'máy tiện', 'cover_alt' => 'Ảnh của bài', 'og_image_id' => $share->id, 'body' => sedBody([['id' => 'bk2', 'type' => 'richtext_html', 'props' => ['html' => '<p>Chữ / tiếng Việt</p>']]])],
         'en' => ['title' => 'Post one', 'slug' => 'post-one', 'status' => 'draft'],
     ]);
     $child = sedEntry(['type' => 'page', 'parent_id' => $home->id], ['vi' => ['title' => 'Con', 'slug' => 'con']]);
@@ -277,7 +279,7 @@ it('writes every kind of row by its public name, in each language', function ():
     $zip = sedExport();
     $file = fn (Media $media): array => [
         'ulid' => $media->ulid, 'sha256' => $media->hash, 'collection' => 'library', 'name' => $media->original_filename, 'mime' => 'image/png', 'bytes' => 10,
-        'alt' => $media->alt ?? [], 'address' => app(MediaUrlResolver::class)->fileUrl($media->storage_key), 'trashed' => false, 'path' => null,
+        'alt' => $media->alt ?? [], 'title' => $media->title ?? [], 'address' => app(MediaUrlResolver::class)->fileUrl($media->storage_key), 'trashed' => false, 'path' => null,
     ];
     $entries = array_column(sedLines($zip, 'entries'), null, 'ulid');
 
@@ -285,11 +287,11 @@ it('writes every kind of row by its public name, in each language', function ():
         ->and(sedLines($zip, 'menus'))->toBe([['ulid' => $menu->ulid, 'handle' => 'menu-chinh']])
         ->and(sedLines($zip, 'categories'))->toBe([
             ['ulid' => $term->ulid, 'vocabulary' => 'post_cat', 'parent' => null, 'position' => 3, 'cover' => $mark->ulid, 'list_template' => 'luoi', 'detail_template' => 'rong', 'layout_blocks' => [], 'versions' => [
-                'en' => ['name' => 'News', 'slug' => 'news', 'description' => 'All', 'seo_title' => 'N', 'seo_description' => 'D'],
-                'vi' => ['name' => 'Tin tức', 'slug' => 'tin-tuc', 'description' => null, 'seo_title' => null, 'seo_description' => null],
+                'en' => ['name' => 'News', 'slug' => 'news', 'description' => 'All', 'card_label' => 'Read', 'seo_title' => 'N', 'seo_description' => 'D'],
+                'vi' => ['name' => 'Tin tức', 'slug' => 'tin-tuc', 'description' => null, 'card_label' => null, 'seo_title' => null, 'seo_description' => null],
             ]],
             ['ulid' => $group->ulid, 'vocabulary' => 'product_cat', 'parent' => null, 'position' => 0, 'cover' => null, 'list_template' => null, 'detail_template' => null, 'layout_blocks' => [], 'versions' => [
-                'vi' => ['name' => 'Máy', 'slug' => 'may', 'description' => null, 'seo_title' => null, 'seo_description' => null],
+                'vi' => ['name' => 'Máy', 'slug' => 'may', 'description' => null, 'card_label' => null, 'seo_title' => null, 'seo_description' => null],
             ]],
         ])
         ->and(sedLines($zip, 'blocks'))->toBe([['ulid' => $shared->ulid, 'key' => 'lien-he', 'name' => 'Khối liên hệ', 'region' => 'inline', 'status' => 'published', 'versions' => [
@@ -307,7 +309,7 @@ it('writes every kind of row by its public name, in each language', function ():
         ->and($entries[$home->ulid])->toBe([
             'ulid' => $home->ulid, 'type' => 'page', 'page_kind' => 'about', 'parent' => null, 'status' => 'published', 'published_at' => '2026-05-01T00:00:00Z', 'expires_at' => '2027-05-01T00:00:00Z',
             'position' => 4, 'template' => 'rong', 'cover' => null, 'old_cover' => null, 'author' => null, 'terms' => [], 'meta' => [], 'document' => null, 'versions' => ['vi' => [
-                'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'excerpt' => null, 'status' => 'published', 'author_name' => null, 'seo_title' => null, 'seo_description' => null, 'og_image' => null,
+                'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'excerpt' => null, 'status' => 'published', 'author_name' => null, 'seo_title' => null, 'seo_description' => null, 'focus_keyword' => null, 'cover_alt' => null, 'og_image' => null,
                 'body' => ['blocks' => [['type' => 'hero_slider', 'id' => 'bk1', 'props' => ['cat_from' => 'menu', 'cat_menu' => $menu->ulid]]]],
             ]],
         ])
@@ -317,8 +319,8 @@ it('writes every kind of row by its public name, in each language', function ():
             'cover' => $cover->ulid, 'old_cover' => null, 'author' => 'Nguyễn Tác Giả', 'terms' => [['ulid' => $term->ulid, 'position' => 2]],
             'meta' => ['frame' => ['head' => 'mini'], 'display_date' => '2026-04-30', 'facts' => [['text' => ['vi' => 'Hà Nội'], 'tone' => 'accent']], 'badge' => ['vi' => 'Gấp']],
             'document' => null, 'versions' => [
-                'en' => ['title' => 'Post one', 'slug' => 'post-one', 'excerpt' => null, 'status' => 'draft', 'author_name' => null, 'seo_title' => null, 'seo_description' => null, 'og_image' => null, 'body' => ['blocks' => []]],
-                'vi' => ['title' => 'Bài «một»', 'slug' => 'bai-mot', 'excerpt' => 'Tóm', 'status' => 'published', 'author_name' => 'Ban biên tập', 'seo_title' => 'ST', 'seo_description' => 'SD', 'og_image' => $share->ulid,
+                'en' => ['title' => 'Post one', 'slug' => 'post-one', 'excerpt' => null, 'status' => 'draft', 'author_name' => null, 'seo_title' => null, 'seo_description' => null, 'focus_keyword' => null, 'cover_alt' => null, 'og_image' => null, 'body' => ['blocks' => []]],
+                'vi' => ['title' => 'Bài «một»', 'slug' => 'bai-mot', 'excerpt' => 'Tóm', 'status' => 'published', 'author_name' => 'Ban biên tập', 'seo_title' => 'ST', 'seo_description' => 'SD', 'focus_keyword' => 'máy tiện', 'cover_alt' => 'Ảnh của bài', 'og_image' => $share->ulid,
                     'body' => ['blocks' => [['type' => 'richtext_html', 'id' => 'bk2', 'props' => ['html' => '<p>Chữ / tiếng Việt</p>']]]]],
             ],
         ]))
@@ -571,6 +573,91 @@ it('knows its seal by the application\'s key and its older ones, and is made wit
         ->and($seal)->not->toBe(hash_hmac('sha256', '{"format":1}', $old));
 });
 
+/**
+ * Every column of the website's content: where it stands in the lists (`carried`), or why it stays out (`left`).
+ *
+ * @return array<string, array{carried: array<string, string>, left: array<string, string>}>
+ */
+function sedColumns(): array
+{
+    $row = ['id' => 'a database id', 'site_id' => 'a database id', 'created_at' => 'when the row was written', 'updated_at' => 'when the row was written'];
+    $within = fn (string $owner): array => [$owner => 'a database id: the version stands in its item'];
+    $fields = fn (string $at, string ...$names): array => array_combine($names, array_map(fn (string $name): string => $at.'.'.$name, $names));
+
+    return [
+        'entries' => [
+            'carried' => ['parent_id' => 'entries.parent', 'template_override' => 'entries.template', 'author_id' => 'entries.author', 'cover_media_id' => 'entries.cover',
+                ...$fields('entries', 'ulid', 'type', 'page_kind', 'status', 'published_at', 'expires_at', 'position', 'meta')],
+            'left' => [...$row, 'workflow_state' => 'the state of the work', 'assigned_to' => 'a person at work', 'scheduled_by' => 'a person at work', 'view_count' => 'counted', 'deleted_at' => 'nothing in the Trash is written'],
+        ],
+        'entry_translations' => [
+            'carried' => ['locale' => 'entries.versions.vi', 'og_image_id' => 'entries.versions.vi.og_image',
+                ...$fields('entries.versions.vi', 'title', 'slug', 'body', 'excerpt', 'seo_title', 'seo_description', 'status', 'author_name', 'cover_alt', 'focus_keyword')],
+            'left' => [...$row, ...$within('entry_id'), 'content_changed_at' => 'worked out from the changes here'],
+        ],
+        'products' => [
+            'carried' => ['meta' => 'products.videos',
+                ...$fields('products', 'ulid', 'sku', 'price', 'sale_price', 'sale_starts_at', 'sale_ends_at', 'stock', 'is_featured', 'is_bestseller', 'status', 'published_at', 'expires_at')],
+            'left' => [...$row, 'deleted_at' => 'nothing in the Trash is written'],
+        ],
+        'product_translations' => [
+            'carried' => ['locale' => 'products.versions.vi', ...$fields('products.versions.vi', 'name', 'slug', 'summary', 'description', 'seo_title', 'seo_description')],
+            'left' => [...$row, ...$within('product_id'), 'content_changed_at' => 'worked out from the changes here'],
+        ],
+        'taxonomies' => [
+            'carried' => ['parent_id' => 'categories.parent', 'cover_media_id' => 'categories.cover', 'meta' => 'categories.layout_blocks', ...$fields('categories', 'ulid', 'vocabulary', 'position', 'list_template', 'detail_template')],
+            'left' => [...$row, 'path' => 'made from the parents, of database ids', 'items_count' => 'counted'],
+        ],
+        'taxonomy_translations' => [
+            'carried' => ['locale' => 'categories.versions.vi', ...$fields('categories.versions.vi', 'name', 'slug', 'description', 'card_label', 'seo_title', 'seo_description')],
+            'left' => [...$row, ...$within('taxonomy_id'), 'public_own_count' => 'counted', 'public_tree_count' => 'counted'],
+        ],
+        'content_blocks' => ['carried' => $fields('blocks', 'ulid', 'key', 'name', 'region', 'status'), 'left' => $row],
+        'content_block_translations' => ['carried' => ['locale' => 'blocks.versions.vi', 'body' => 'blocks.versions.vi.body'], 'left' => [...$row, ...$within('content_block_id')]],
+        'legal_document_details' => [
+            'carried' => $fields('entries.document', 'doc_number', 'issued_on', 'effective_on', 'issuer', 'validity'),
+            'left' => [...array_diff_key($row, ['id' => 1]), ...$within('entry_id'), 'issuer_key' => 'made from the issuer'],
+        ],
+        'product_images' => ['carried' => ['media_id' => 'products.gallery.0', 'position' => 'products.gallery'], 'left' => [...$row, ...$within('product_id')]],
+        'entry_taxonomies' => ['carried' => ['taxonomy_id' => 'entries.terms.0.ulid', 'position' => 'entries.terms.0.position'], 'left' => [...$row, ...$within('entry_id')]],
+        'product_taxonomies' => ['carried' => ['taxonomy_id' => 'products.terms.0.ulid', 'position' => 'products.terms.0.position'], 'left' => [...$row, ...$within('product_id')]],
+        'media' => [
+            'carried' => ['hash' => 'media.sha256', 'original_filename' => 'media.name', 'size' => 'media.bytes', 'storage_key' => 'media.address', 'deleted_at' => 'media.trashed', ...$fields('media', 'ulid', 'collection', 'mime', 'alt', 'title')],
+            'left' => [...$row, 'slug' => 'in the address', 'disk' => 'where the platform keeps it', 'width' => 'read from the file', 'height' => 'read from the file', 'folder_id' => 'how the staff keep the library',
+                'position' => 'how the staff keep the library', 'meta' => 'the history and the camera of the file', 'created_by' => 'a person at work', 'deleted_by' => 'a person at work'],
+        ],
+    ];
+}
+
+it('carries every column of the content, or leaves it out for a reason', function (): void {
+    $media = sedMedia('anh.png');
+    $term = sedTerm('Mục');
+    $post = sedEntry([]);
+    sedIn(function () use ($media, $term, $post): void {
+        LegalDocumentDetail::query()->create(['entry_id' => $post->id, 'validity' => 'in_force']);
+        ContentBlock::query()->create(['key' => 'k', 'name' => 'K', 'region' => 'inline', 'status' => 'published'])->translations()->create(['locale' => 'vi', 'body' => sedBody([])]);
+        $product = Product::query()->create(['status' => 'published']);
+        $product->translations()->create(['locale' => 'vi', 'name' => 'H', 'slug' => 'h']);
+        DB::table('entry_taxonomies')->insert(['site_id' => 1, 'entry_id' => $post->id, 'taxonomy_id' => $term->id, 'position' => 0]);
+        DB::table('product_taxonomies')->insert(['site_id' => 1, 'product_id' => $product->id, 'taxonomy_id' => $term->id, 'position' => 0]);
+        DB::table('product_images')->insert(['site_id' => 1, 'product_id' => $product->id, 'media_id' => $media->id, 'position' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    });
+    $zip = sedExport();
+    $first = [];
+    foreach (['entries', 'products', 'categories', 'blocks', 'media'] as $list) {
+        $first[$list] = sedLines($zip, $list)[0];
+    }
+
+    foreach (sedColumns() as $table => ['carried' => $carried, 'left' => $left]) {
+        $real = DB::connection('pgsql_admin')->table('information_schema.columns')->where('table_schema', 'public')->where('table_name', $table)->pluck('column_name')->all();
+        // a new column: write it in SiteExportData, or say here why it stays out
+        expect([...array_keys($carried), ...array_keys($left)])->toEqualCanonicalizing($real, "the columns of {$table}");
+        foreach ($carried as $column => $at) {
+            expect(Arr::has($first, $at))->toBeTrue("{$table}.{$column} is not at {$at}");
+        }
+    }
+});
+
 it('leaves an export of tables alone as it was', function (): void {
     sedEntry([]);
     $zip = sedExport(1, SiteExport::CSV);
@@ -589,14 +676,15 @@ it('lists in each file of a library exactly the pictures packed there, by their 
     $listed = [];
     foreach ([1, 2] as $part) {
         $zip = sedPart($export, $part);
-        $lines = sedLines($zip, 'media');
+        $folder = ['', 'data', 'data-2'][$part];   // unpacked into one place, neither takes the other's
+        $lines = sedLines($zip, 'media', $folder);
         $pictures = array_values(array_filter(array_keys($zip), fn (string $name): bool => str_starts_with($name, 'thu-vien/')));
-        $manifest = json_decode($zip['data/manifest.json'], true);
+        $manifest = json_decode($zip[$folder.'/manifest.json'], true);
         expect(array_column($lines, 'path'))->toBe($pictures)
-            ->and(array_values(array_filter(array_keys($zip), fn (string $name): bool => str_starts_with($name, 'data/'))))->toBe(['data/media.ndjson', 'data/manifest.json', 'data/signature.txt'])
+            ->and(array_values(array_filter(array_keys($zip), fn (string $name): bool => str_starts_with($name, 'data'))))->toBe([$folder.'/media.ndjson', $folder.'/manifest.json', $folder.'/signature.txt'])
             ->and([$manifest['export'], $manifest['scope'], $manifest['part'], $manifest['files']['media.ndjson']['lines']])->toBe([$export->ulid, 'media', $part, count($lines)])
-            ->and(app(SiteExportSignature::class)->check($zip['data/manifest.json'], $zip['data/signature.txt']))->toBeTrue()
-            ->and($zip[$part === 1 ? 'DOC-TRUOC.txt' : 'DOC-TRUOC-2.txt'])->toContain('Thư mục data');
+            ->and(app(SiteExportSignature::class)->check($zip[$folder.'/manifest.json'], $zip[$folder.'/signature.txt']))->toBeTrue()
+            ->and($zip[$part === 1 ? 'DOC-TRUOC.txt' : 'DOC-TRUOC-2.txt'])->toContain("Thư mục {$folder} dùng");
         foreach ($lines as $line) {
             expect(strlen($zip[$line['path']]))->toBe($line['bytes']);
         }
@@ -636,6 +724,61 @@ it('keeps room for what the texts name, so that no file passes its limit', funct
         ->and($export->files[0]['pictures'])->toBeGreaterThan(10)->toBeLessThan(40);
 });
 
+it('fails a file for what people read or for its lists, each by the same limit, and not for both together', function (int $read, int $lists, int $beside, bool $fits): void {
+    $file = new SiteExportFile('LIMIT', sedLimits($this->folder, ['maxBytes' => 1_000, 'roomBytes' => 0]));
+    $file->list('a', 'data/a.ndjson');
+    $file->text('doc.txt', str_repeat('x', $read));
+    $file->record('a', str_repeat('x', $lists));
+    $file->besideLists('data/b.txt', str_repeat('x', $beside));
+
+    $fits ? $file->check() : expect(fn () => $file->check())->toThrow(SiteExportStopped::class);
+    expect($file->bytes())->toBe($read + $lists + $beside);
+    $file->remove();
+})->with([
+    'both at their limit' => [1_000, 900, 100, true],
+    'a byte too much to read' => [1_001, 0, 0, false],
+    'a byte too much in the lists' => [0, 1_001, 0, false],
+    'a byte too much beside the lists' => [0, 900, 101, false],
+]);
+
+it('counts its lists in the room a file has for pictures', function (): void {
+    $file = new SiteExportFile('ROOM', sedLimits($this->folder, ['maxBytes' => 1_000, 'roomBytes' => 100]));
+    $file->list('a', 'data/a.ndjson');
+    $file->text('doc.txt', str_repeat('x', 300));
+    $file->record('a', str_repeat('x', 300));
+
+    expect($file->hasRoomFor(300))->toBeTrue()->and($file->hasRoomFor(301))->toBeFalse();
+    $file->remove();
+});
+
+it('still takes content whose readable part alone is within the limit', function (): void {
+    sedEntry([], ['vi' => ['body' => sedBody([['type' => 'richtext_html', 'props' => ['html' => '<p>'.str_repeat('chữ dài ', 20_000).'</p>']]])]]);
+    $sizes = array_map(strlen(...), sedExport());
+    $read = array_sum(array_filter($sizes, fn (string $name): bool => ! str_starts_with($name, 'data/'), ARRAY_FILTER_USE_KEY));
+    expect(array_sum($sizes))->toBeGreaterThan(1.9 * $read);
+
+    sedLimits($this->folder, ['maxBytes' => $read]);
+    expect(sedExport())->toHaveCount(count($sizes));
+
+    sedLimits($this->folder, ['maxBytes' => $read - 1_000]);
+    expect(fn () => sedExport())->toThrow(SiteExportStopped::class);
+});
+
+it('says truly where the text of a category\'s own blocks is', function (string $locale, string $words): void {
+    sedTerm('Mục', ['meta' => ['layout_blocks' => ['before_list' => ['vi' => ['blocks' => [['type' => 'about', 'props' => ['heading' => 'CHU-CUA-MUC']]]]]]]]);
+    $zip = sedExport();
+    $read = array_filter($zip, fn (string $name): bool => ! str_starts_with($name, 'data/'), ARRAY_FILTER_USE_KEY);
+
+    expect(implode("\n", array_map(fn (string $bytes): string => str_replace("\0", '', $bytes), $read)))->not->toContain('CHU-CUA-MUC')
+        ->and($zip['data/categories.ndjson'])->toContain('CHU-CUA-MUC')
+        ->and(__('site_export.file.readme_left_out', [], $locale))->toEndWith($words);
+})->with([
+    ['vi', 'Chữ trong các khối đặt riêng cho một chuyên mục không nằm trong các bảng và các tệp HTML để đọc.'],
+    ['en', 'The text of blocks set for one category only is not in the tables or in the HTML files to read.'],
+    ['ja', '1 つのカテゴリー専用に置いたブロックの文章は、表と、読むための HTML ファイルには含まれません。'],
+    ['zh', '为某个分类单独设置的区块中的文字，不在表格和供阅读的 HTML 文件中。'],
+]);
+
 it('makes a whole file again after a try that failed, with each line once', function (): void {
     $picture = sedMedia('mot.png', [], 1, 50_000);
     sedEntry(['cover_media_id' => $picture->id]);
@@ -649,7 +792,7 @@ it('makes a whole file again after a try that failed, with each line once', func
     Storage::set('exports', $real);
     // and what a killed worker left of this very export
     $left = new SiteExportFile(sedIn(fn (): string => SiteExport::query()->firstOrFail()->ulid), app(SiteExportLimits::class));
-    $left->list(SiteExportData::ENTRIES);
+    $left->list(SiteExportData::ENTRIES, 'data/entries.ndjson');
     $left->record(SiteExportData::ENTRIES, "{\"con\":\"lai\"}\n");
     $export = sedRun(sedNext());
     $zip = sedPart($export);

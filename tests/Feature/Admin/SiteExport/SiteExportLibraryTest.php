@@ -135,8 +135,9 @@ function selZip(int $file = 1, int $site = 1): array
     for ($i = 0; $i < $zip->numFiles; $i++) {
         $name = (string) $zip->getNameIndex($i);
         $bytes = (string) $zip->getFromIndex($i);
-        $picture = ! str_ends_with($name, '.csv') && ! str_ends_with($name, '.txt') && ! str_ends_with($name, '.html');
-        expect($zip->statIndex($i)['comp_method'] === ZipArchive::CM_STORE)->toBe($picture);
+        $picture = ! str_ends_with($name, '.csv') && ! str_ends_with($name, '.txt') && ! str_ends_with($name, '.html') && ! preg_match('~\Adata(-\d+)?/~', $name);
+        // an empty list a machine reads is stored as it is, whatever was asked
+        expect($zip->statIndex($i)['comp_method'] === ZipArchive::CM_STORE)->toBe($picture || (str_ends_with($name, '.ndjson') && $bytes === ''));
         $out[$name] = str_ends_with($name, '.csv') ? mb_convert_encoding(substr($bytes, 2), 'UTF-8', 'UTF-16LE') : $bytes;
     }
     $zip->close();

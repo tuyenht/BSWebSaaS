@@ -26,11 +26,10 @@ use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use stdClass;
 
 /**
- * The part of an archive that a machine reads: the folder FOLDER, lists of one JSON object a line, a manifest that
+ * The part of an archive that a machine reads: the folder folder(), lists of one JSON object a line, a manifest that
  * says what each list holds, and its seal (SiteExportSignature). SiteExportContent and SiteExportLibrary read the
  * website and hand over what they read.
  *
@@ -56,23 +55,22 @@ final readonly class SiteExportData
     /** What the file is, for whoever reads one back. */
     public const string KIND = 'website-export';
 
-    public const string FOLDER = 'data/';
+    /** Names inside folder(), the same in every language. */
+    public const string MANIFEST = 'manifest.json';
 
-    public const string MANIFEST = self::FOLDER.'manifest.json';
+    public const string SIGNATURE = 'signature.txt';
 
-    public const string SIGNATURE = self::FOLDER.'signature.txt';
+    public const string MEDIA = 'media.ndjson';
 
-    public const string MEDIA = self::FOLDER.'media.ndjson';
+    public const string CATEGORIES = 'categories.ndjson';
 
-    public const string CATEGORIES = self::FOLDER.'categories.ndjson';
+    public const string BLOCKS = 'blocks.ndjson';
 
-    public const string BLOCKS = self::FOLDER.'blocks.ndjson';
+    public const string PRODUCTS = 'products.ndjson';
 
-    public const string PRODUCTS = self::FOLDER.'products.ndjson';
+    public const string ENTRIES = 'entries.ndjson';
 
-    public const string ENTRIES = self::FOLDER.'entries.ndjson';
-
-    public const string MENUS = self::FOLDER.'menus.ndjson';
+    public const string MENUS = 'menus.ndjson';
 
     /** facts() of a batch that names nothing beside its texts. */
     public const array NO_FACTS = ['media' => [], 'terms' => [], 'parents' => [], 'documents' => [], 'gallery' => []];
@@ -94,11 +92,17 @@ final readonly class SiteExportData
         private SiteLocale $locales,
     ) {}
 
-    /** Begin the lists of a file that holds the content ($content), or pictures alone. */
-    public function begin(SiteExportFile $file, bool $content): void
+    /** The folder of the how manieth file of an export, each its own: files unpacked into one place keep apart. */
+    public static function folder(int $part): string
+    {
+        return $part === 1 ? 'data' : 'data-'.$part;
+    }
+
+    /** Begin the lists of file $part of an export, which holds the content ($content), or pictures alone. */
+    public function begin(SiteExportFile $file, int $part, bool $content): void
     {
         foreach ($content ? [self::MEDIA, self::CATEGORIES, self::BLOCKS, self::PRODUCTS, self::ENTRIES, self::MENUS] : [self::MEDIA] as $list) {
-            $file->list($list);
+            $file->list($list, self::folder($part).'/'.$list);
         }
     }
 
@@ -184,7 +188,7 @@ final readonly class SiteExportData
             default => [
                 'title' => Cast::string($version->title), 'slug' => Cast::string($version->slug), 'excerpt' => Cast::stringOrNull($version->excerpt),
                 'status' => Cast::string($version->status), 'author_name' => Cast::stringOrNull($version->author_name), ...$seo(),
-                'og_image' => self::named($media, $version->og_image_id), 'body' => $body,
+                'focus_keyword' => Cast::stringOrNull($version->focus_keyword), 'cover_alt' => Cast::stringOrNull($version->cover_alt), 'og_image' => self::named($media, $version->og_image_id), 'body' => $body,
             ],
         };
     }
@@ -283,16 +287,12 @@ final readonly class SiteExportData
         }
 
         [$default, $locales] = $this->tenancy->enter($siteId, fn (): array => [$this->locales->default(), $this->locales->enabled()]);
-        $files = [];
-        foreach ($file->sealed() as $name => $holds) {
-            $files[Str::after($name, self::FOLDER)] = $holds;
-        }
         $manifest = json_encode([
             'format' => self::FORMAT, 'kind' => self::KIND, 'export' => $file->ulid, 'scope' => $scope, 'part' => $part,
-            'made_at' => self::moment(now()->toIso8601String()), 'default_locale' => $default, 'locales' => $locales, 'files' => $files,
+            'made_at' => self::moment(now()->toIso8601String()), 'default_locale' => $default, 'locales' => $locales, 'files' => $file->sealed(),
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        $file->text(self::MANIFEST, $manifest);
-        $file->text(self::SIGNATURE, $this->signature->make($manifest));
+        $file->besideLists(self::folder($part).'/'.self::MANIFEST, $manifest);
+        $file->besideLists(self::folder($part).'/'.self::SIGNATURE, $this->signature->make($manifest));
     }
 
     /**
@@ -327,7 +327,7 @@ final readonly class SiteExportData
     /** @return Builder<Media> */
     private function media(int $siteId): Builder
     {
-        return Media::withTrashed()->where('site_id', $siteId)->select(['id', 'ulid', 'hash', 'collection', 'original_filename', 'mime', 'size', 'alt', 'storage_key', 'deleted_at']);
+        return Media::withTrashed()->where('site_id', $siteId)->select(['id', 'ulid', 'hash', 'collection', 'original_filename', 'mime', 'size', 'alt', 'title', 'storage_key', 'deleted_at']);
     }
 
     /** One file of the library; $path: its name in this ZIP, null when it is not packed here. */
@@ -335,7 +335,7 @@ final readonly class SiteExportData
     {
         return SiteExportFile::line([
             'ulid' => Cast::string($media->ulid), 'sha256' => Cast::string($media->hash), 'collection' => Cast::string($media->collection), 'name' => Cast::stringOrNull($media->original_filename),
-            'mime' => Cast::string($media->mime), 'bytes' => $bytes, 'alt' => (object) self::words(self::decoded($media->alt)),
+            'mime' => Cast::string($media->mime), 'bytes' => $bytes, 'alt' => (object) self::words(self::decoded($media->alt)), 'title' => (object) self::words(self::decoded($media->title)),
             'address' => $this->urls->fileUrl(Cast::string($media->storage_key)), 'trashed' => $media->deleted_at !== null, 'path' => $path,
         ]);
     }
@@ -412,9 +412,9 @@ final readonly class SiteExportData
         }
         $versions = [];
         foreach (TaxonomyTranslation::query()->where('site_id', $siteId)->whereIn('taxonomy_id', $ids)->orderBy('taxonomy_id')->orderBy('locale')
-            ->toBase()->get(['taxonomy_id', 'locale', 'name', 'slug', 'description', 'seo_title', 'seo_description']) as $row) {
+            ->toBase()->get(['taxonomy_id', 'locale', 'name', 'slug', 'description', 'card_label', 'seo_title', 'seo_description']) as $row) {
             $versions[Cast::int($row->taxonomy_id)][Cast::string($row->locale)] = [
-                'name' => Cast::string($row->name), 'slug' => Cast::string($row->slug), 'description' => Cast::stringOrNull($row->description),
+                'name' => Cast::string($row->name), 'slug' => Cast::string($row->slug), 'description' => Cast::stringOrNull($row->description), 'card_label' => Cast::stringOrNull($row->card_label),
                 'seo_title' => Cast::stringOrNull($row->seo_title), 'seo_description' => Cast::stringOrNull($row->seo_description),
             ];
         }
