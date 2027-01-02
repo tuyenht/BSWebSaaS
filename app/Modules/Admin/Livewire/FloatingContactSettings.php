@@ -672,7 +672,7 @@ final class FloatingContactSettings extends Component
      * The directions link of the site's first branch or factory that has one, read as the footer and the branch
      * map read them (titled items, the allowed map hosts): its own map link, else a route planner to its
      * coordinates or map search text. The head office comes last, for a site whose list has none; '' when it has no
-     * street either.
+     * street either. A link longer than a channel may hold (FloatingContact::MAX_VALUE) is passed over.
      *
      * @param  array<array-key, mixed>  $brand  SiteIdentity::for() in the default language
      */

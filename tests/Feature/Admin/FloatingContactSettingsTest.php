@@ -1265,6 +1265,8 @@ it('fills directions on a first visit from the head office when no place of the 
     });
 })->with([
     'no place at all' => ['Số 1 Đường Thử, Tỉnh Thử', [], 'https://www.google.com/maps/dir/?api=1&destination='.rawurlencode('Số 1 Đường Thử, Tỉnh Thử')],
+    'a place without a map, and an address with signs of its own' => ['Số 1 & 3 Đường Thử #2, Tỉnh Thử', [['title' => 'A']], 'https://www.google.com/maps/dir/?api=1&destination='.rawurlencode('Số 1 & 3 Đường Thử #2, Tỉnh Thử')],
+    'an address too long for a link' => [str_repeat('Đường Thử ', 40).', Tỉnh Thử', [], ''],
     'a place with a link comes first' => ['Số 1 Đường Thử, Tỉnh Thử', [['title' => 'B', 'map_url' => 'https://maps.google.com/?q=1']], 'https://maps.google.com/?q=1'],
     'a province alone is no place to drive to' => ['Tỉnh Thử', [], ''],
 ]);
