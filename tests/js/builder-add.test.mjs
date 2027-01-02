@@ -521,6 +521,23 @@ test('the buttons follow the block’s own in the tab order, say their field, an
     assert.equal(p.doc.querySelector('[data-pb-i]').outerHTML, before);
 });
 
+test('the banner’s button stands 12px and 40px in from its corner, 6px and 6px on a phone-wide page, and always has its words', (t) => {
+    const p = page(t, '<section data-pb-i="0"><section class="hero"></section></section>');
+    const view = p.doc.defaultView;
+    const box = (width, height) => ({ left: 0, top: 0, right: width, bottom: height, width, height });
+    view.Element.prototype.getBoundingClientRect = function () {
+        return this.classList.contains('hero') ? box(view.innerWidth, 400) : this.classList.contains('pbx-add') ? box(44, 44) : box(0, 0);
+    };
+    for (const [wide, at] of [[1280, ['12px', '40px']], [641, ['12px', '40px']], [640, ['6px', '6px']], [390, ['6px', '6px']]]) {
+        view.innerWidth = wide;
+        p.set(['bg', 'image_url', 'Đổi ảnh nền']);
+        p.add.place();
+        const [b] = p.own();
+        assert.deepEqual([b.style.left, b.style.top], at, `${wide}px`);
+        assert.deepEqual([b.textContent, b.querySelector('span').textContent, b.title], ['Đổi ảnh nền', 'Đổi ảnh nền', 'Đổi ảnh nền']);
+    }
+});
+
 test('only the slide shown has buttons', (t) => {
     const slide = (n, on) => `<div class="sf-slide${on ? ' is-active' : ''}" data-pb-slide="${n}"><div class="sf-slide__content"></div></div>`;
     const p = page(t, `<div data-pb-i="0"><section class="sf-slider" data-sf-slider>${slide(0, false)}${slide(1, true)}</section></div>`);

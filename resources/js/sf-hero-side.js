@@ -116,7 +116,7 @@ for (const list of document.querySelectorAll('[data-sf-side]')) {
             tell();
         });
         row.addEventListener('focusout', (event) => {
-            if (!row.contains(event.relatedTarget)) {
+            if (!row.contains(event.relatedTarget) && row !== over) {
                 row.classList.remove('is-shut');
             }
             setTimeout(tell); // once the focus is where it goes

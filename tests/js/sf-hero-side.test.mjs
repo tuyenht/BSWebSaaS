@@ -241,3 +241,24 @@ test('a panel closed with Esc stays closed when the mouse moves off it, while th
     fire($('#a'), 'mouseenter');
     assert.equal($('#a').classList.contains('is-shut'), false);
 });
+
+test('the row under the mouse stays shut when the focus moves on to the row opened over it', async () => {
+    const { $, fire } = await start(true);
+    fire($('[data-sf-side]'), 'mouseenter');
+    fire($('#a'), 'mouseenter');
+    $('#a .sf-hc__link').focus();
+    fire($('#b .sf-hc__link'), 'click');
+    $('#b a').focus();
+    assert.equal($('#b').classList.contains('is-open'), true);
+    assert.equal($('#a').classList.contains('is-shut'), true);
+});
+
+test('closing a row does not shut the one the mouse came to meanwhile', async () => {
+    const { $, fire } = await start(true);
+    fire($('#a'), 'mouseenter');
+    fire($('#b .sf-hc__link'), 'click');
+    fire($('#a'), 'mouseleave');
+    fire($('#a'), 'mouseenter');
+    fire(document.body, 'pointerdown');
+    assert.equal($('#a').classList.contains('is-shut'), false);
+});

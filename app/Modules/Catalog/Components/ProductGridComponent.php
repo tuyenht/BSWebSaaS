@@ -167,7 +167,7 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
             ];
         })->all();
 
-        return ['props' => $props, 'items' => $items, 'variant' => $variant, 'display' => $display, 'cardParts' => $parts];
+        return ['props' => $props, 'items' => $items, 'variant' => $variant, 'display' => $display, 'cardParts' => $parts, 'productList' => true];
     }
 
     /**
