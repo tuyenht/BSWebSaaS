@@ -101,10 +101,8 @@ final class ChromeDraftEdits
         if (($options['over'] ?? false) === true && $at !== array_key_last($rows)) {
             return new RowsProblem(RowsFault::Misplaced, "rows.{$at}.over");
         }
-        // a row for phones alone cannot stay at the top: one that does is not made one without a word
-        if (($options['dev'] ?? null) === 'phone' && ($rows[$at]['sticky'] ?? false) === true && ($options['sticky'] ?? true) !== false) {
-            return new RowsProblem(RowsFault::Misplaced, "rows.{$at}.sticky");
-        }
+        // a row at the top stays there unless the change says otherwise
+        $keeps = ['sticky' => array_key_exists('sticky', $options) ? $options['sticky'] : ($rows[$at]['sticky'] ?? false)];
         foreach (array_keys($rows) as $i) {
             if (($options['sticky'] ?? false) === true) {
                 unset($rows[$i]['sticky']);   // one row stays at the top: the one chosen last
@@ -112,7 +110,7 @@ final class ChromeDraftEdits
         }
         $rows[$at] = [...$rows[$at], ...$options];
 
-        return self::sticking(self::settled($draft, $part, self::allSeen([...$value, 'rows' => $rows], $part, $row)), $part, $at, $options);
+        return self::sticking(self::settled($draft, $part, self::allSeen([...$value, 'rows' => $rows], $part, $row)), $part, $at, $keeps);
     }
 
     /**

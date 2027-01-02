@@ -221,8 +221,17 @@ it('leaves no item of a changed row on no screen, and no row loses its place at 
         ->and($screen(ChromeDraftEdits::rowOptions($draft, 'header', 'r1', ['dev' => 'desk'])))->toBe('all')
         ->and($screen(ChromeDraftEdits::rowOptions($draft, 'header', 'r1', ['bg' => 'dark'])))->toBe('phone');
 
-    $stuck = ChromeDraftEdits::rowOptions($draft, 'header', 'r0', ['sticky' => true]);
+    // a row without the logo or the menu can be for phones alone, and then cannot stay at the top
+    $stuck = ChromeDraftEdits::rowOptions($draft, 'header', 'r1', ['sticky' => true]);
     expect($stuck)->toBeInstanceOf(ChromeDraft::class)
-        ->and(cdeSeen(ChromeDraftEdits::rowOptions($stuck, 'header', 'r0', ['dev' => 'phone'])))->toStartWith('misplaced')
-        ->and(ChromeDraftEdits::rowOptions($stuck, 'header', 'r0', ['dev' => 'phone', 'sticky' => false]))->toBeInstanceOf(ChromeDraft::class);
+        ->and(cdeSeen(ChromeDraftEdits::rowOptions($stuck, 'header', 'r1', ['dev' => 'phone'])))->toStartWith('misplaced');
+    $freed = ChromeDraftEdits::rowOptions($stuck, 'header', 'r1', ['dev' => 'phone', 'sticky' => false]);
+    expect($freed)->toBeInstanceOf(ChromeDraft::class)
+        ->and($freed->header['rows'][1]['dev'])->toBe('phone')->and($freed->header['rows'][1])->not->toHaveKey('sticky')
+        ->and(ChromeDraftEdits::rowOptions($stuck, 'header', 'r1', ['dev' => 'phone', 'sticky' => null]))->toBeInstanceOf(ChromeDraft::class);
+
+    // the row with the logo is never for phones alone: the choice is left out and it stays at the top, each time
+    $logo = ChromeDraftEdits::rowOptions($draft, 'header', 'r0', ['sticky' => true, 'dev' => 'phone']);
+    $again = ChromeDraftEdits::rowOptions($logo, 'header', 'r0', ['dev' => 'phone']);
+    expect($again)->toBeInstanceOf(ChromeDraft::class)->and($again->header['rows'][0]['sticky'])->toBeTrue();
 });
