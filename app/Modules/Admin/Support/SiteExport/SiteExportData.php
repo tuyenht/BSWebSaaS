@@ -187,7 +187,7 @@ final readonly class SiteExportData
             'blocks' => ['body' => $body],
             'products' => [
                 'name' => Cast::string($version->title), 'slug' => Cast::string($version->slug), 'summary' => Cast::stringOrNull($version->excerpt),
-                'description' => is_string($text) ? SiteExportLabels::html($text, self::ulid($media), product: true) : null, ...$seo(),
+                'description' => is_string($text) ? SiteExportLabels::html($text, null) : null, ...$seo(),
             ],
             default => [
                 'title' => Cast::string($version->title), 'slug' => Cast::string($version->slug), 'excerpt' => Cast::stringOrNull($version->excerpt),

@@ -69,7 +69,6 @@ final readonly class SiteExportLabels
             $this->named($this->blocks($blocks, $name)['blocks'], $refs);
         }
         foreach ($htmls as $html) {
-            self::html($html, $name, product: true);
             $this->named([$html], $refs);
         }
 
@@ -108,29 +107,26 @@ final readonly class SiteExportLabels
 
     /**
      * Formatted text with each picture tag naming its file by ulid. A text that mentions the attribute and has not
-     * the shape the sanitizer prints is from before it, and is cleaned first. The description of a product always is:
-     * its sanitizer keeps a picture by address and drops the number beside it.
+     * the shape the sanitizer prints is from before it, and is cleaned first.
      *
-     * @param  Closure(int): (string|null)  $name
-     * @param  bool  $product  whether it is the description of a product, which keeps pictures by address
+     * @param  (Closure(int): (string|null))|null  $name  null for the description of a product, which keeps its pictures by address: a number beside one goes
      */
-    public static function html(string $html, Closure $name, bool $product = false): string
+    public static function html(string $html, ?Closure $name): string
     {
         if (stripos($html, self::NAMED) === false) {
             return $html;
         }
-        $out = $product
-            ? self::tags(app(RichTextSanitizer::class)->full($html), $name)
-            : self::tags($html, $name) ?? self::tags(app(RichTextSanitizer::class)->cms($html), $name);
+        $clean = static fn (): string => $name === null ? app(RichTextSanitizer::class)->full($html) : app(RichTextSanitizer::class)->cms($html);
 
-        return $out ?? strip_tags($html);   // words alone when even that cannot be read: no id may leave
+        // words alone when even that cannot be read: no id may leave
+        return self::tags($html, $name) ?? self::tags($clean(), $name) ?? strip_tags($html);
     }
 
     /**
-     * @param  Closure(int): (string|null)  $name
+     * @param  (Closure(int): (string|null))|null  $name
      * @return string|null null when $html has a `<` that opens no TAG
      */
-    private static function tags(string $html, Closure $name): ?string
+    private static function tags(string $html, ?Closure $name): ?string
     {
         $out = preg_replace_callback(self::TAG, static function (array $tag) use ($name): string {
             $named = null;
@@ -147,8 +143,8 @@ final readonly class SiteExportLabels
                 return $tag[0];
             }
             $id = MediaRefs::id(trim($named));
-            $ulid = $tag[1] !== 'img' || $id === null ? null : $name($id);
-            if ($tag[1] === 'img' && $ulid === null) {
+            $ulid = $tag[1] !== 'img' || $id === null || $name === null ? null : $name($id);
+            if ($tag[1] === 'img' && $ulid === null && $name !== null) {
                 return '';
             }
 

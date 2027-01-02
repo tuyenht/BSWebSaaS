@@ -303,7 +303,7 @@ it('writes every kind of row by its public name, in each language', function ():
             'sale_starts_at' => '2026-12-01T00:00:00Z', 'sale_ends_at' => null, 'stock' => 7, 'is_featured' => true, 'is_bestseller' => false, 'gallery' => [$second->ulid, $cover->ulid],
             'terms' => [['ulid' => $group->ulid, 'position' => 0]], 'videos' => [['yt' => 'abcdefghijk', 'title' => 'Chạy thử']], 'versions' => [
                 'en' => ['name' => 'Lathe', 'slug' => 'lathe', 'summary' => null, 'description' => null, 'seo_title' => null, 'seo_description' => null],
-                'vi' => ['name' => 'Máy tiện', 'slug' => 'may-tien', 'summary' => 'Ngắn', 'description' => '<p>Dài</p>', 'seo_title' => null, 'seo_description' => null],
+                'vi' => ['name' => 'Máy tiện', 'slug' => 'may-tien', 'summary' => 'Ngắn', 'description' => '<p>Dài</p><img alt="">', 'seo_title' => null, 'seo_description' => null],
             ],
         ]])
         ->and($entries)->toHaveCount(3)
@@ -769,19 +769,18 @@ it('takes a file\'s number out of every tag, and leaves words that only name the
     'in a comment' => ['<!-- data-media-id="{id}" --><p>x</p>', '<p>x</p>'],
 ]);
 
-it('keeps the pictures an old description of a product names by their address', function (string $html): void {
-    $ids = [];
-    $out = SiteExportLabels::html($html, function (int $id) use (&$ids): ?string {
-        $ids[] = $id;
-
-        return null;
-    }, product: true);
-
-    expect($out)->toContain('src="https://anh.example/x.png"')->not->toContain('data-media-id=')->and($ids)->toBe([])
+it('keeps the pictures a description of a product names by their address, without a number beside one', function (string $html, string $written): void {
+    expect(SiteExportLabels::html($html, null))->toBe($written)
         ->and(app(SiteExportLabels::class)->refs([], [$html])['ids'])->toBe([]);
 })->with([
-    'not in the shape of today' => '<p>data-media-id<img data-media-id=7 alt=a><img src="https://anh.example/x.png" alt="b"></p>',
-    'in the shape of today' => '<p><img src="https://anh.example/x.png" data-media-id="7" alt="b" /></p>',
+    'not in the shape of today' => [
+        '<p>data-media-id<img data-media-id=7 alt=a><img src="https://anh.example/x.png" alt="b"></p>',
+        '<p>data-media-id<img src="https://anh.example/x.png" alt="b" /></p>',
+    ],
+    'in the shape of today' => [
+        '<h1 class="ten">Máy</h1><p><img src="https://anh.example/x.png" data-media-id="7" alt="b" /></p>',
+        '<h1 class="ten">Máy</h1><p><img src="https://anh.example/x.png" alt="b" /></p>',
+    ],
 ]);
 
 it('describes in the first file of a whole website what its texts name beside what it holds, each once', function (): void {
