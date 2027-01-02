@@ -106,6 +106,18 @@ final readonly class SiteExportLibrary
         // handled, and at the end just those
         $handled = $counts['pictures'] + $counts['pictures_unread'];
         $counts['pictures_total'] = $part['last'] ? $handled : max($counts['pictures_total'], $handled);
+        // not before a tenth of the files is made: the first may all meet a slow store
+        if (! $part['last'] && $file->ranOutOfTime() && $number * 10 >= $this->limits->maxFiles) {
+            $files = $export->files ?? [];
+            $best = [
+                // those that could not be taken cost their time too; which file met them is not kept, so all count
+                max([$part['pictures'], ...array_column($files, 'pictures')]) + $counts['pictures_unread'],
+                max([$file->bytes(), ...array_column($files, 'bytes')]),
+            ];
+            if (! $this->limits->mayFinish($number, $best, $this->rest($siteId, $part['next'] ?? 0, $through ?? 0))) {
+                throw new SiteExportStopped(SiteExportStopped::TOO_MANY);
+            }
+        }
 
         $says = self::about($locale, $number, $part);
         $title = $whole ? 'readme_site_title' : 'readme_library_title';
@@ -124,7 +136,7 @@ final readonly class SiteExportLibrary
 
     /**
      * How many pictures the library holds, and the last of them. A library larger than all the files an export
-     * may be stops here, before hours of work.
+     * may be stops here, before hours of work; one of too many small ones, a few files later (mayFinish()).
      *
      * @return array{int, int|null}
      */
@@ -140,6 +152,20 @@ final readonly class SiteExportLibrary
         }
 
         return [Cast::int($library?->pictures), $library?->last === null ? null : Cast::int($library->last)];
+    }
+
+    /**
+     * The pictures after $next an export still takes, and their bytes; without those too big for any file.
+     *
+     * @return array{int, int}
+     */
+    private function rest(int $siteId, int $next, int $through): array
+    {
+        $rest = $this->tenancy->enter($siteId, fn (): ?stdClass => Media::query()->where('site_id', $siteId)
+            ->where('id', '>', $next)->where('id', '<=', $through)->where('size', '<=', $this->limits->pictureRoom())->toBase()
+            ->selectRaw('count(*) as pictures, sum(size) as bytes')->first());
+
+        return [Cast::int($rest?->pictures), Cast::int($rest?->bytes)];
     }
 
     /**

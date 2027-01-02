@@ -41,7 +41,9 @@
     $box = $sizes[$size] ?? $sizes['md'];
     $sheetBoxes = ['sm' => 'min-[600px]:max-w-sm', 'md' => 'min-[600px]:max-w-lg', 'lg' => 'min-[600px]:max-w-2xl', 'wide' => 'min-[600px]:max-w-160', 'wider' => 'min-[600px]:max-w-205', 'narrow' => 'min-[600px]:max-w-120', 'mid' => 'min-[600px]:max-w-180', 'form' => 'min-[600px]:max-w-140', 'xmid' => 'min-[600px]:max-w-225', 'xwide' => 'min-[600px]:max-w-250'];
     $sheetBox = $sheetBoxes[$size] ?? $sheetBoxes['md'];
-    $tid = ($model ?? $state) !== null ? 'modal-title-'.substr(md5((string) ($model ?? $state)), 0, 8) : 'modal-title-'.\Illuminate\Support\Str::random(6);
+    // two components of one page may name their dialogs' state alike (`isOpen`): the component is part of the id
+    $owner = app('livewire')->current();
+    $tid = ($model ?? $state) !== null ? 'modal-title-'.substr(md5(($owner instanceof \Livewire\Component ? $owner->getId() : '').($model ?? $state)), 0, 8) : 'modal-title-'.\Illuminate\Support\Str::random(6);
     $alpine = $state !== null;
     // resources/js/admin-opener.js: the opener is often turned off while its request runs, and has lost the focus;
     // it takes the focus again only once the trap has let go

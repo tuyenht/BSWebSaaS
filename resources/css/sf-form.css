@@ -27,6 +27,7 @@
     padding-bottom: 0.625rem;
     border-bottom: 3px solid var(--sch-rule, var(--color-primary));
     display: inline-block;
+    max-width: 100%;
 }
 
 .contact__address {
@@ -42,6 +43,7 @@
     font-weight: 700;
     color: var(--sch-link, var(--color-primary-text));
     margin: 0 1.5rem 0.5rem 0;
+    max-width: 100%;
 }
 
 /* Hover underlines and keeps the colour: on a dark or brand colour set (light link text) a darker
@@ -1173,19 +1175,26 @@
     font-size: 0.75rem;
 }
 
+/*
+ * Two buttons a line. One alone, and the third of three, fills its line; so does one whose longest word does not fit
+ * in half of it. None is wider than the card.
+ */
 .sf-bmap__actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 0.5rem;
     margin-top: 1rem;
 }
 
 .sf-bmap__btn {
     display: inline-flex;
+    flex: 1 1 calc(50% - 0.25rem);
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    min-width: 0;
+    min-width: auto;
+    max-width: 100%;
+    overflow-wrap: break-word;
     min-height: 2.75rem;
     margin: 0;
     padding: 0.5rem 0.75rem;

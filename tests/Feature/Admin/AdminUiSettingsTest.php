@@ -10,7 +10,7 @@ use Dom\HTMLDocument;
 use Livewire\Livewire;
 
 /*
- * "Giao diện mặc định cho thành viên" — the SITE-default tier of the admin theme (site_settings
+ * "Giao diện thành viên" — the SITE-default tier of the admin theme (site_settings
  * group `admin_theme`, gated `settings.manage`). Only explicitly pinned axes persist;
  * '' means inherit, so saving it drops the key (per-field merge in the resolver).
  */

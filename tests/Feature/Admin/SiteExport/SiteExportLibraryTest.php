@@ -944,8 +944,9 @@ it('says at once that a library is larger than all the files an export may be', 
         ->and(Storage::disk('exports')->allFiles())->toBe([]);
 })->with([SiteExport::MEDIA, SiteExport::SITE]);
 
-it('fails a library that needs more files than an export may be for the time it takes', function (): void {
-    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 2]);
+it('fails a library whose last file may hold no more, and pictures are left', function (): void {
+    // by their bytes three might fit two files; the first of each fills it
+    selLimits($this->folder, ['pictureBytes' => 100_000, 'maxFiles' => 2]);
     foreach (range(1, 3) as $n) {
         selPicture("anh-{$n}.png");
     }
@@ -953,6 +954,136 @@ it('fails a library that needs more files than an export may be for the time it 
 
     expect(selWork())->toBe(2)->and(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('too_many')
         ->and(Storage::disk('exports')->allFiles())->toBe([]);
+});
+
+it('ends a library of too many pictures for the time they take after a tenth of the files, not after them all', function (int $pictures, int $runs, string $status): void {
+    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 11]);   // one picture a file
+    foreach (range(1, $pictures) as $n) {
+        selPicture("anh-{$n}.png");
+    }
+    selPress(selMember());
+
+    expect(selWork())->toBe($runs)->and(selLast()->status)->toBe($status)->and(selLast()->error_code)->toBe($status === SiteExport::FAILED ? 'too_many' : null)
+        ->and(Storage::disk('exports')->allFiles())->toHaveCount($status === SiteExport::FAILED ? 0 : $runs);
+})->with([
+    'one more than the files may hold' => [12, 2, SiteExport::FAILED],
+    'just as many' => [11, 11, SiteExport::READY],
+]);
+
+it('ends an export for its rest only when that is too much by pictures and by bytes', function (): void {
+    $limits = new SiteExportLimits(maxFiles: 60);
+    $mb = 1_000_000;
+    $small = [2_400, 240 * $mb];   // pictures of 100 KB
+
+    expect($limits->mayFinish(6, $small, [129_601, 12_961 * $mb]))->toBeFalse()
+        // enough by pictures alone: a few large ones after many small ones; then by bytes alone: many small after a few large
+        ->and($limits->mayFinish(6, $small, [129_600, 99_000 * $mb]))->toBeTrue()
+        ->and($limits->mayFinish(6, $small, [990_000, 12_960 * $mb]))->toBeTrue()
+        ->and($limits->mayFinish(7, $small, [129_600, 12_960 * $mb]))->toBeFalse();
+});
+
+it('does not end an export for one slow file', function (): void {
+    foreach (range(1, 7) as $n) {
+        selPicture("anh-{$n}.png");
+    }
+    selLimits($this->folder, ['pictureBytes' => 200_000, 'maxFiles' => 4]);   // two pictures a file
+    selPress(selMember());
+    selRun(selNext());
+    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 4]);   // one: the two files left take the four others at the pace of the first
+    selRun(selNext());
+    expect(selLast()->status)->toBe(SiteExport::QUEUED)->and(array_column(selLast()->files ?? [], 'pictures'))->toBe([2, 1]);
+
+    // and the next one, just as slow, leaves three for the last
+    selRun(selNext());
+    expect(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('too_many');
+});
+
+it('counts the pictures that could not be taken into the pace, and leaves those too big for any file out of the rest', function (): void {
+    foreach (range(1, 8) as $n) {
+        selPicture("anh-{$n}.png", with: $n === 8 ? ['size' => 10 ** 9] : [], stored: $n > 1);
+    }
+    selLimits($this->folder, ['pictureBytes' => 100_000, 'maxFiles' => 4]);
+    selPress(selMember());
+    selRun(selNext());
+    expect(selLast()->counts)->toMatchArray(['pictures' => 1, 'pictures_unread' => 1]);
+
+    // two at once before: the files left may take the four others
+    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 4]);
+    selRun(selNext());
+    expect(selLast()->status)->toBe(SiteExport::QUEUED);
+});
+
+it('goes on with many small pictures after a large one', function (): void {
+    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 4]);   // one picture a file
+    selPicture('anh-0.png', 500_000);
+    foreach (range(1, 6) as $n) {
+        selPicture("anh-{$n}.png", 1_000);
+    }
+    selPress(selMember());
+
+    selRun(selNext());
+    expect(selLast()->status)->toBe(SiteExport::QUEUED)->and(selLast()->finishedFiles())->toBe(1);
+});
+
+it('counts as left what the export still takes, and nothing that came or went meanwhile', function (): void {
+    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 4]);   // one picture a file
+    $pictures = array_map(fn (int $n): Media => selPicture("anh-{$n}.png"), range(1, 5));
+    selPress(selMember());
+    $once = false;
+    selStore(function (string $key, FilesystemAdapter $real) use (&$once, $pictures) {
+        if (! $once) {
+            $once = true;
+            selPicture('moi.png', stored: false);
+            app(Tenancy::class)->enter(1, fn () => $pictures[4]->delete());
+        }
+
+        return $real->readStream($key);
+    });
+
+    expect(selWork())->toBe(4)->and(selLast()->status)->toBe(SiteExport::READY);
+});
+
+it('keeps its pace when the pictures it took go to the Trash meanwhile', function (): void {
+    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 4]);
+    $pictures = array_map(fn (int $n): Media => selPicture("anh-{$n}.png"), range(1, 4));
+    selPress(selMember());
+    selStore(function (string $key, FilesystemAdapter $real) use ($pictures) {
+        foreach ($pictures as $picture) {
+            if ($picture->storage_key === $key) {
+                app(Tenancy::class)->enter(1, fn () => $picture->delete());
+            }
+        }
+
+        return $real->readStream($key);
+    });
+
+    expect(selWork())->toBe(4)->and(selLast()->status)->toBe(SiteExport::READY);
+});
+
+it('does not take the pictures that were in the Trash before for a better pace', function (): void {
+    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 4]);   // one picture a file
+    foreach (range(1, 9) as $n) {
+        $old = selPicture("cu-{$n}.png");
+        app(Tenancy::class)->enter(1, fn () => $old->delete());
+    }
+    $this->travel(1)->minutes();
+    foreach (range(1, 5) as $n) {
+        selPicture("anh-{$n}.png");
+    }
+    selPress(selMember());
+
+    expect(selWork())->toBe(1)->and(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('too_many');
+});
+
+it('does not judge the pace by a file that its bytes filled', function (): void {
+    selLimits($this->folder, ['pictureSeconds' => 0, 'pictureBytes' => 100_000, 'maxFiles' => 4]);
+    foreach (range(1, 6) as $n) {
+        selPicture("anh-{$n}.png");
+    }
+    selPress(selMember());
+
+    selRun(selNext());
+    expect(selLast()->status)->toBe(SiteExport::QUEUED);
 });
 
 it('sweeps every file of an export, the one that was on its way included, and no export that still works', function (): void {

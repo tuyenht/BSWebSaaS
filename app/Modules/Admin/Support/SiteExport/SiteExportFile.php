@@ -103,6 +103,18 @@ final class SiteExportFile
         return $this->seconds() >= $this->limits->pictureSeconds || $this->bytes >= $this->limits->pictureBytes;
     }
 
+    /** What it holds so far, before packing. */
+    public function bytes(): int
+    {
+        return $this->bytes;
+    }
+
+    /** Whether it took its pictures until the time for them was over, with room left for more. */
+    public function ranOutOfTime(): bool
+    {
+        return $this->seconds() >= $this->limits->pictureSeconds && $this->bytes < $this->limits->pictureBytes;
+    }
+
     /** Whether a picture of $bytes still fits, the room of the tables and the read-me kept. */
     public function hasRoomFor(int $bytes): bool
     {

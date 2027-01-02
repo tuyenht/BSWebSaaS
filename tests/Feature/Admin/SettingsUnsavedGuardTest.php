@@ -68,7 +68,7 @@ it('renders the dialog on a section that passes its change count, named after th
     'header and footer' => ['/admin/settings/header-footer', 'Đầu trang & chân trang', null, fn () => udSuperAdmin()],
     'places' => ['/admin/settings/places', 'Địa điểm & chi nhánh'],
     'integrations' => ['/admin/settings/integrations', 'Tích hợp & Theo dõi'],
-    'admin panel appearance' => ['/admin/settings/admin-ui', 'Giao diện mặc định cho thành viên'],
+    'admin panel appearance' => ['/admin/settings/admin-ui', 'Giao diện thành viên'],
     'catalog' => ['/admin/settings/catalog', 'Sản phẩm'],
     // with something stored the page is there whether AI may write or not
     'brand writing style' => ['/admin/settings/ai-voice', 'Văn phong thương hiệu', fn () => app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(

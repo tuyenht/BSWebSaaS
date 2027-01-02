@@ -361,7 +361,7 @@ if (sizeButtons.length > 0 || sizeRadios.length > 0) {
 // that failed before this script ran is found by having no size; an SVG may have none and be fine, so it is asked for again.
 const FRAMES = '.sf-card__frame, .sf-gallery__zoom, .about__media, .sf-zigzag__media, .sf-cols__picture, .sf-ha__item, .entry-grid__photo, .sf-hc__pic, .sf-branch__photo, .sf-cap__photo, .product__main, .product__thumb, .post-cover__frame, .post-band__media';
 const GROUNDS = '.hero__bg, .sf-slide__img, .sf-s__img, .page-band__bg, .sf-video__poster';
-const BARE = '.sf-member__photo, .sf-quote__avatar, .slot-recent__img, .sf-search__img';
+const BARE = '.sf-member__photo, .sf-quote__avatar, .slot-recent__img, .sf-search__img, .sf-rw__pics img';
 const noPicture = (img) => {
     if (img.matches('.partners__logo')) {
         if (!img.alt.trim()) {

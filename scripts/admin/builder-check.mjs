@@ -36,8 +36,8 @@
 //     put together by an input method and Vietnamese words land in the panel's own field once, the page is not
 //     drawn again and nothing is sent while typing, Enter ends and sends the field once; Escape puts the old
 //     words back and sends nothing; a button's text is typed without its link opening; words two
-//     items say are typed each in its own field; when the page draws only one of them, and for the words the theme
-//     says for a missing price, no text box opens and every field stays as it was; a double click opens the text it was on; a text of several lines keeps its lines and ends when left; a space in
+//     items say are typed each in its own field; when the page draws only one of them, no text box opens and
+//     every field stays as it was; the words the theme says for a missing price open the price's own field; a double click opens the text it was on; a text of several lines keeps its lines and ends when left; a space in
 //     a question types a space and folds nothing; a button's words have their small bar (a heading none), «Xong»
 //     and «Liên kết tới…» (to the button's control in the right panel) keep the words as one step, at 1366, 390
 //     and 320 with the largest text; it stands under a block's own button and over a slide's; Tab goes from the
@@ -341,13 +341,14 @@ const clickBlock = async (i) => {
     }
 };
 const HOST = `Alpine.$data(document.querySelector('[data-pb-host]'))`;
-const watchCalls = `(()=>{if(!window.__calls){window.__calls=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&o&&typeof o.body==='string'){for(const c of JSON.parse(o.body).components||[]){for(const x of c.calls||[]){window.__calls.push([x.method,x.params])}}}}catch(e){}return of.apply(this,arguments)}}window.__calls.length=0;return true})()`;
+const watchCalls = `(()=>{if(!window.__calls){window.__calls=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&o&&typeof o.body==='string'){for(const c of JSON.parse(o.body).components||[]){for(const x of c.calls||[]){if(x.method!=='autosave')window.__calls.push([x.method,x.params])}}}}catch(e){}return of.apply(this,arguments)}}window.__calls.length=0;return true})()`;
 const calls = async () => JSON.parse(await evaluate('JSON.stringify(window.__calls)'));
 const idle = () => until(`(()=>{const d=${HOST};return !d.busy&&d.state==='ready'&&d.loading===null&&d.typeCurrent(d.frames[d.shown],d.rev)})()`, 'the builder at rest');
 const toastNow = `(()=>{const t=document.querySelector('.pb-ov [data-toast-spot] [data-tone]');if(!t)return null;const r=t.getBoundingClientRect();const top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);const u=t.querySelector('[data-toast-undo]');return {text:t.textContent.replace(/\s+/g,' ').trim(),tone:t.dataset.tone,undo:!!u&&(${shown})(u),onTop:!!top&&t.contains(top)}})()`;
 // typing on the page itself (board 27, .pb3-ie). The frame's saved page is answered whatever is typed, so
 // each case opens the page again; what is typed is read off the panel's own fields and the updates sent
-const watchUpdates = `(()=>{window.__ups=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&typeof o?.body==='string'){for(const c of JSON.parse(o.body).components||[]){window.__ups.push(c.updates??{})}}}catch{}return of.apply(this,arguments)};return true})()`;
+// (the editor's own autosave, which runs on a clock, is not one of them)
+const watchUpdates = `(()=>{window.__ups=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&typeof o?.body==='string'){for(const c of JSON.parse(o.body).components||[]){if(!(c.calls?.length>0&&c.calls.every(x=>x.method==='autosave')&&Object.keys(c.updates??{}).length===0))window.__ups.push(c.updates??{})}}}catch{}return of.apply(this,arguments)};return true})()`;
 const ups = async () => JSON.parse(await evaluate('JSON.stringify(window.__ups)'));
 const field = (path) => evaluate(`(()=>{const e=[...document.querySelectorAll('#pb-right input, #pb-right textarea')].find(x=>[...x.attributes].some(a=>a.name.startsWith('wire:model')&&a.value===${JSON.stringify(path)}));return e?e.value:null})()`);
 // the middle of the nth element of block i whose own words are `text`, on the editor's screen
@@ -581,8 +582,8 @@ async function pagePart() {
         const place = await evaluate(`Alpine.$data(document.querySelector('[data-ins-picker]')).at`);
         check(`Enter on «Chèn khối vào đây» opens the insert dialog at ${w}`, place === 1, { place });
         await noScroll(`at ${w} insert dialog`);
-        const cols = await evaluate(`getComputedStyle(document.querySelector('[data-ins-picker] .ins-pick__grid')).gridTemplateColumns.split(' ').length`);
-        check(`the insert dialog has two cards a row at ${w} (board 27:937)`, cols === 2, { cols });
+        const cols = await evaluate(`getComputedStyle(document.querySelector('[data-ins-picker] .pick-grid')).gridTemplateColumns.split(' ').length`);
+        check(`the insert dialog has ${w < 1024 ? 'two' : 'three'} cards a row at ${w}`, cols === (w < 1024 ? 2 : 3), { cols });
         await axe(`insert dialog ${w}`, '[data-ins-picker] [role=dialog]');
         await shot(`insert-${w}`);
         await press('Escape');
@@ -1319,7 +1320,7 @@ async function barPart() {
     }
 
     // «Biểu tượng»: the words kept, then the icon dialog for that button (board 27 iconPopOpen with `btn`)
-    const watchIcon = `(()=>{window.__calls=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&typeof o?.body==='string'){for(const c of JSON.parse(o.body).components||[]){for(const x of c.calls||[]){window.__calls.push([x.method,x.params])}}}}catch(e){}return of.apply(this,arguments)};return true})()`;
+    const watchIcon = `(()=>{window.__calls=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&typeof o?.body==='string'){for(const c of JSON.parse(o.body).components||[]){for(const x of c.calls||[]){if(x.method!=='autosave')window.__calls.push([x.method,x.params])}}}}catch(e){}return of.apply(this,arguments)};return true})()`;
     const dialog = `document.querySelector('[data-icon-dialog=button] [role=dialog]')`;
     const inDialog = () => evaluate(`(()=>{const d=${dialog};if(!(${shown})(d))return null;const at=(s)=>d.querySelector(s);const box=(e)=>{const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,w:r.width,h:r.height}};const pos=[...d.querySelectorAll('[data-icon-pos]')].map((e)=>({...box(e),text:e.textContent.trim(),on:e.getAttribute('aria-pressed')}));const off=at('[data-icon-remove]');const icon=[...d.querySelectorAll('[data-icon]')].find((e)=>(${shown})(e));const x=at('h2').parentElement.parentElement.querySelector('button');const line=document.createRange();line.selectNodeContents(at('h2'));const t=line.getBoundingClientRect();return {title:at('h2').textContent.trim(),shut:x.getAttribute('aria-label'),apart:Math.abs(t.y+t.height/2-box(x).y),fills:[...d.querySelectorAll('[data-icon-pos]')].map((e)=>getComputedStyle(e).backgroundColor),search:document.activeElement===at('[data-icon-search]'),pos,off:off&&{...box(off),text:off.textContent.trim()},icon:icon&&box(icon)}})()`);
     const iconCalls = async () => JSON.parse(await evaluate(`JSON.stringify(window.__calls.filter(([m])=>m==='setButtonIcon'))`));
@@ -1499,7 +1500,7 @@ async function wordsPart() {
 
     await typePage(1366, 900, 4);
     const price = await none(4, 'Liên hệ');
-    check('the words the theme says for a missing price open no text box, though a label that is not drawn holds the same', price.of === 1 && price.box === null && price.sel === 4 && price.typing && price.sent === 0
+    check('the words the theme says for a missing price open the price itself, though a label holds the same words; nothing is sent', price.box?.name === 'Giá (đồng)' && price.sel === 4 && price.sent === 0
         && await field('blocks.4.props.plans.0.cta_label') === 'Liên hệ', price);
     check('no mark of a field is left in the page', await evaluate(`!(${FRAME}).contentDocument.documentElement.outerHTML.includes(String.fromCharCode(0x2063))`));
 
