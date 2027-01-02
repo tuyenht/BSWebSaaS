@@ -436,6 +436,20 @@ it('takes a number written with its country code for the same number', function 
         ->and($html)->toContain('href="tel:+84901000002"')->toContain('>+84 901 000 002<')->not->toContain('lần hai')->not->toContain('Lại');
 });
 
+it('dials the number an item picks, also when it is a second writing of another', function (array $main, string $pick, string $href): void {
+    $brand = ['name' => 'Xưởng Mẫu', ...$main, 'more_phones' => [
+        ['key' => 'b', 'number' => '+84 901 000 002', 'label' => 'Kho'],
+        ['key' => 'c', 'number' => '0901 000 002', 'label' => 'Kho lần hai'],
+        ['key' => 'd', 'number' => '+84 901 000 001', 'label' => 'Lại số chính'],
+    ]];
+
+    expect(rpaPrint($brand, rpaItem(ItemType::Phone, $pick)))->toContain('href="tel:'.$href.'"');
+})->with([
+    'with a main number' => [['phone' => '0901 000 001'], 'c', '0901000002'],
+    'without one' => [[], 'c', '0901000002'],
+    'the main number once more' => [['phone' => '0901 000 001'], 'd', '+84901000001'],
+]);
+
 it('counts for a row what it really shows of the numbers and the app', function (): void {
     $width = static function (ChromeItem $item, array $data): float {
         $header = new RowsHeader(new RowsView(new RowsData, [], [], 'vi'), []);
@@ -445,12 +459,18 @@ it('counts for a row what it really shows of the numbers and the app', function 
     $app = $width(rpaItem(ItemType::App), ['rwApps' => [['name' => 'App Store'], ['name' => 'Google Play']]]);
     // five numbers of 12 letters: two shown, the button «+3 số» beside them, 16px before it
     $phones = array_fill(0, 5, ['label' => null, 'number' => '0901 000 001']);
-    $look = static fn (string $style): float => $width(new ChromeItem('i', ItemType::Phone, 'all', $style, null, null, null, null, 'all', [], [], false, false), ['rwPhones' => $phones]);
+    $look = static function (string $style) use ($width, &$phones): float {
+        return $width(new ChromeItem('i', ItemType::Phone, 'all', $style, null, null, null, null, 'all', [], [], false, false), ['rwPhones' => $phones]);
+    };
 
     // two links of icon and name, the button, and the gaps between the three
     expect($app)->toBe(24 + 9 * 7.5 + 24 + 11 * 7.5 + 16 + 16 + 44)
         ->and($look('plain'))->toBe(2 * (24 + 90.0) + 16 + 24 + 5 * 7.5)
-        ->and($look('btn'))->toBe(2 * (34 + 90.0) + 16 + 34 + 5 * 7.5);
+        ->and($look('btn'))->toBe(2 * (34 + 90.0) + 16 + 34 + 24 + 5 * 7.5);
+
+    // beside its number a name ends in «: »; above it, it does not
+    $phones = [['label' => 'Kho', 'number' => '0901 000 001']];
+    expect($look('plain'))->toBe(24 + 5 * 7.5 + 90.0)->and($look('two'))->toBe(24 + 90.0);
 });
 
 it('keeps the phone menu’s main number out where a floating button calls it, and lists every number still', function (): void {

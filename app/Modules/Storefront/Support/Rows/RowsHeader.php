@@ -799,18 +799,19 @@ final readonly class RowsHeader
     {
         $words = static fn (mixed $text): float => self::CHAR * mb_strlen(Cast::string($text));
         $set = Arrangement::phones(count($phones), true, array_filter(array_column($phones, 'label')) !== [], $look);
-        // a number on a button has its padding and border round it
+        // a number on a button has its padding and border round it, and «+n» the arrow of its list
         $around = $set['look'] === 'btn' ? self::BUTTON : self::ICON;
         $width = 0.0;
         foreach (array_slice($phones, 0, $set['shown']) as $phone) {
             $phone = Cast::arr($phone);
-            $label = $words($phone['label'] ?? null);
+            // beside its number a name ends in a colon and a space
+            $label = $words(($phone['label'] ?? null) === null || $set['look'] === 'two' ? ($phone['label'] ?? null) : Cast::string($phone['label']).': ');
             $number = $words($phone['number'] ?? null);
             $width += $around + ($set['look'] === 'two' ? max($label, $number) : $label + $number);
         }
         $rest = count($phones) - $set['shown'];
 
-        return $rest > 0 ? $width + self::ITEM_GAP + $around + $words(__('storefront.phones_more', ['count' => $rest])) : $width;
+        return $rest > 0 ? $width + self::ITEM_GAP + $around + ($set['look'] === 'btn' ? self::ICON : 0) + $words(__('storefront.phones_more', ['count' => $rest])) : $width;
     }
 
     /** @param  array<string, mixed>  $data */

@@ -259,7 +259,7 @@
 .sf-rw__phones--two .sf-rw__phone-text {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: var(--rw-al, flex-start);
     line-height: 1.3;
 }
 

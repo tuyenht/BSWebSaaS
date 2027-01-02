@@ -283,18 +283,33 @@ final readonly class RowsView
     }
 
     /**
-     * The website's phone numbers that can be dialled, the main one first, then the further ones in their
-     * order. A number written twice, also once with 0 and once with +84 or 0084, is listed once, as first
-     * written. The one place the rows read them from.
+     * The numbers as a visitor reads them in a list: one written twice, also once with 0 and once with +84 or
+     * 0084, stands there once, as first written.
      *
      * @return list<array{key: string, label: string|null, number: string, href: string}>
      */
     private function numbers(): array
     {
         $numbers = [];
+        foreach ($this->saved() as $number) {
+            $numbers[ContactPhone::normalize($number['number'], '84') ?? $number['href']] ??= $number;
+        }
+
+        return array_values($numbers);
+    }
+
+    /**
+     * The website's phone numbers that can be dialled, the main one first, then the further ones in their
+     * order, each with the key an item picks it by. The one place the rows read them from.
+     *
+     * @return list<array{key: string, label: string|null, number: string, href: string}>
+     */
+    private function saved(): array
+    {
+        $numbers = [];
         // a hotline that cannot be dialled leaves the place to the phone
         foreach (array_slice(RowItems::phones([['number' => $this->brand['hotline'] ?? null], ['number' => $this->brand['phone'] ?? null]]), 0, 1) as $main) {
-            $numbers[self::dialled($main)] = ['key' => 'main', ...$main, 'label' => self::text($this->brand['phone_label'] ?? null)];
+            $numbers[] = ['key' => 'main', ...$main, 'label' => self::text($this->brand['phone_label'] ?? null)];
         }
         foreach (Cast::arr($this->brand['more_phones'] ?? null) as $entry) {
             $entry = Cast::arr($entry);
@@ -303,17 +318,11 @@ final readonly class RowsView
                 continue;
             }
             foreach (RowItems::phones([$entry]) as $further) {
-                $numbers[self::dialled($further)] ??= ['key' => $key, ...$further];
+                $numbers[] = ['key' => $key, ...$further];
             }
         }
 
-        return array_values($numbers);
-    }
-
-    /** @param  array{number: string, href: string}  $phone */
-    private static function dialled(array $phone): string
-    {
-        return ContactPhone::normalize($phone['number'], '84') ?? $phone['href'];
+        return $numbers;
     }
 
     /**
@@ -329,7 +338,7 @@ final readonly class RowsView
     /** @return list<array{key: string, label: string|null, number: string, href: string}> the number with this key: one, or none */
     private function keyed(string $key): array
     {
-        return array_values(array_filter($this->numbers(), static fn (array $number): bool => $number['key'] === $key));
+        return array_slice(array_values(array_filter($this->saved(), static fn (array $number): bool => $number['key'] === $key)), 0, 1);
     }
 
     /** @return array<string, mixed>|null */
