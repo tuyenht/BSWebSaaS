@@ -75,6 +75,12 @@ trait EditsButtonActions
         $this->buttonsIn = $named ? $this->blocks : null;
     }
 
+    /** After each field a request brings, so that words typed and a move sent together are told apart. */
+    public function updatedEditsButtonActions(): void
+    {
+        $this->settleButtons();
+    }
+
     public function dehydrateEditsButtonActions(): void
     {
         $this->settleButtons();

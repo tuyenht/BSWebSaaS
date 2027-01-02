@@ -952,6 +952,14 @@ it('closes the link being set when another button comes to stand in its place, a
             $open($path)->call($call, ...$with)->assertSet('buttonEditing', $path);
         }
         $open($item)->set('blocks.2.props.items.1.label', 'Bê')->assertSet('buttonEditing', $item);
+        // the words of two items in one request, alone or with a move: only the move closes it
+        $words = ['blocks.2.props.items.0.label' => 'A mới', 'blocks.2.props.items.1.label' => 'B mới'];
+        $open($item)->update(updates: $words)->assertSet('buttonEditing', $item);
+        foreach ([['moveItemUp', [2, 'items', 1]], ['removeItem', [2, 'items', 0]]] as [$move, $with]) {
+            $open($item)->update(calls: [['method' => $move, 'params' => $with, 'path' => '']], updates: $words)
+                ->assertSet('blocks.2.props.items.0.label', 'B mới')
+                ->assertSet('buttonEditing', null);
+        }
     });
 });
 
@@ -965,6 +973,7 @@ it('tells an item that moved from one written in where it stands', function (arr
     'one before it taken out' => [['A', 'B', 'C'], ['B', 'C'], false],
     'written in, and the one before it taken out' => [['A', 'B'], ['B2'], false],
     'the next one written in, and one before it taken out' => [['A', 'B', 'C'], ['B', 'C2'], false],
+    'the one there taken out, and the next one written in' => [['A', 'B', 'C'], ['A', 'C2'], false],
     'the last one, taken out' => [['A', 'B'], ['A'], false],
     'two that changed places' => [['A', 'B', 'C'], ['A', 'C', 'B'], false],
     'two others that did' => [['A', 'B', 'C', 'D'], ['A', 'B', 'D', 'C'], true],
