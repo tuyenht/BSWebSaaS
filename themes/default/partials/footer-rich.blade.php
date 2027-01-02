@@ -102,7 +102,7 @@
                     @endif
                     <ul class="sf-footer__facts">
                         @if ($sfAddress !== null)
-                            <li class="sf-footer__fact">@include('theme::partials.sf-icon', ['name' => 'address', 'size' => 20])<span>{{ __('storefront.head_office') }}: {{ $sfAddress }}</span></li>
+                            <li class="sf-footer__fact">@include('theme::partials.sf-icon', ['name' => 'address', 'size' => 20])<span>{{ $brand['address_label'] ?? __('storefront.head_office') }}: {{ $sfAddress }}</span></li>
                         @endif
                         @if ($sfLicense !== null)
                             <li class="sf-footer__fact">@include('theme::partials.sf-icon', ['name' => 'license', 'size' => 20])<span>{{ $sfLicense }}</span></li>

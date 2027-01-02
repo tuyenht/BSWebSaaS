@@ -164,7 +164,14 @@ function bsPlaceList() {
         },
 
         get none() {
-            return this.turn >= 0 && fold(this.q) !== '' && ![...this.$root.querySelectorAll('[data-find]')].some((el) => this.hit(el));
+            return this.turn >= 0 && fold(this.q) !== '' && ![...this.$root.querySelectorAll('[data-find]:not([data-hq])')].some((el) => this.hit(el));
+        },
+
+        // Nothing at all is found: said only while the head office's row is not on the page either.
+        get lost() {
+            const office = this.$root.querySelector('[data-hq]');
+
+            return this.none && !(office && this.hit(office));
         },
 
         // The first of the named controls that is shown and can be used (a row the search leaves out is hidden).

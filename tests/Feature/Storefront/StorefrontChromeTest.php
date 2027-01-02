@@ -13,6 +13,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
+use App\Modules\Tenancy\Models\SiteProfileTranslation;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\Rows\RowOptions;
 use App\Modules\Theme\Chrome\StorefrontChrome;
@@ -629,6 +630,26 @@ it('writes the company information in a top bar item that does not keep its own 
         ->toContain('<span>Trụ sở: Số 1 Đường Thử, TP Hà Nội</span>')
         ->toContain('<a class="sf-topbar__link" href="tel:0901234567">')
         ->not->toContain('Đường cũ');
+});
+
+it('writes the name of the address before it in the footer, «Trụ sở chính» when it has none', function (): void {
+    $siteId = sfcSite();
+    $other = sfcSite('Xưởng Khác', 'khac.platform.test');
+    sfcSetting($siteId, 'footer', sfcFooter());
+    sfcSetting($other, 'footer', sfcFooter());
+    $footer = fn (string $host = 'mau'): string => (string) $this->get("http://{$host}.platform.test/gioi-thieu")->assertOk()->getContent();
+    expect($footer())->toContain('<span>Trụ sở chính: Số 1 Đường Thử, TP Hà Nội</span>');
+
+    app(Tenancy::class)->enter($siteId, function (): void {
+        $profile = SiteProfile::query()->firstOrFail();
+        SiteProfileTranslation::query()->updateOrCreate(['site_profile_id' => $profile->id, 'locale' => 'vi'], ['address_label' => ' Cửa hàng <Hà Nội> ']);
+    });
+    expect($footer())->toContain('<span>Cửa hàng &lt;Hà Nội&gt;: Số 1 Đường Thử, TP Hà Nội</span>')->not->toContain('Trụ sở chính:')
+        ->and($footer('khac'))->toContain('<span>Trụ sở chính: ')->not->toContain('Cửa hàng');
+
+    // spaces alone, which a content pack can store, are no name
+    app(Tenancy::class)->enter($siteId, fn () => SiteProfileTranslation::query()->where('locale', 'vi')->update(['address_label' => '   ']));
+    expect($footer())->toContain('<span>Trụ sở chính: Số 1 Đường Thử, TP Hà Nội</span>');
 });
 
 it('picks setting texts in the page language, falling back to the default language', function (): void {
