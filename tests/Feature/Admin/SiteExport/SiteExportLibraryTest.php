@@ -977,10 +977,12 @@ it('ends an export for its rest only when that is too much by pictures and by by
 
     expect($limits->mayFinish(6, $small, [2_400, 240 * $mb], [129_600, 12_960 * $mb]))->toBeTrue()
         ->and($limits->mayFinish(6, $small, [2_400, 240 * $mb], [129_601, 12_961 * $mb]))->toBeFalse()
-        // one slow file after quick ones
-        ->and($limits->mayFinish(6, $small, [10, 1 * $mb], [129_600, 12_960 * $mb]))->toBeTrue()
-        // quick ones after slow files
-        ->and($limits->mayFinish(6, [2_450, 245 * $mb], [2_400, 240 * $mb], [129_600, 12_960 * $mb]))->toBeTrue()
+        // one slow file after quick ones: enough by pictures alone, then by bytes alone
+        ->and($limits->mayFinish(6, $small, [10, 1 * $mb], [129_600, 99_000 * $mb]))->toBeTrue()
+        ->and($limits->mayFinish(6, $small, [10, 1 * $mb], [990_000, 12_960 * $mb]))->toBeTrue()
+        // a quick one after slow files, the same
+        ->and($limits->mayFinish(6, [2_450, 245 * $mb], [2_400, 240 * $mb], [129_600, 99_000 * $mb]))->toBeTrue()
+        ->and($limits->mayFinish(6, [2_450, 245 * $mb], [2_400, 240 * $mb], [990_000, 12_960 * $mb]))->toBeTrue()
         // 20,000 small pictures after 1,500 large ones
         ->and($limits->mayFinish(6, [1_440, 2_160 * $mb], [240, 360 * $mb], [20_060, 2_090 * $mb]))->toBeTrue()
         // a few large pictures after many small ones
@@ -997,6 +999,41 @@ it('goes on with many small pictures after a large one', function (): void {
 
     selRun(selNext());
     expect(selLast()->status)->toBe(SiteExport::QUEUED)->and(selLast()->finishedFiles())->toBe(1);
+});
+
+it('counts as left what the export still takes, and nothing that came or went meanwhile', function (): void {
+    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 4]);   // one picture a file
+    $pictures = array_map(fn (int $n): Media => selPicture("anh-{$n}.png"), range(1, 5));
+    selPress(selMember());
+    $once = false;
+    selStore(function (string $key, FilesystemAdapter $real) use (&$once, $pictures) {
+        if (! $once) {
+            $once = true;
+            selPicture('moi.png', stored: false);
+            app(Tenancy::class)->enter(1, fn () => $pictures[4]->delete());
+        }
+
+        return $real->readStream($key);
+    });
+
+    expect(selWork())->toBe(4)->and(selLast()->status)->toBe(SiteExport::READY);
+});
+
+it('keeps its pace when the pictures it took go to the Trash meanwhile', function (): void {
+    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 4]);
+    $pictures = array_map(fn (int $n): Media => selPicture("anh-{$n}.png"), range(1, 4));
+    selPress(selMember());
+    selStore(function (string $key, FilesystemAdapter $real) use ($pictures) {
+        foreach ($pictures as $picture) {
+            if ($picture->storage_key === $key) {
+                app(Tenancy::class)->enter(1, fn () => $picture->delete());
+            }
+        }
+
+        return $real->readStream($key);
+    });
+
+    expect(selWork())->toBe(4)->and(selLast()->status)->toBe(SiteExport::READY);
 });
 
 it('does not judge the pace by a file that its bytes filled', function (): void {

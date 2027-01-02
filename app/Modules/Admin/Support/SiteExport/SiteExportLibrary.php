@@ -147,7 +147,8 @@ final readonly class SiteExportLibrary
     }
 
     /**
-     * Stop an export whose rest is too much for the files it has left, at the pace of those made.
+     * Stop an export whose rest is too much for the files it has left, at the pace of those made. A picture that
+     * went to the Trash after it was taken still tells the pace.
      *
      * @param  int  $from  the last picture before this file
      * @param  int  $to  the last picture of this file
@@ -155,10 +156,10 @@ final readonly class SiteExportLibrary
      */
     private function checkRest(int $siteId, int $number, int $from, int $to, int $through): void
     {
-        $sums = $this->tenancy->enter($siteId, fn (): ?stdClass => Media::query()->where('site_id', $siteId)->where('id', '<=', $through)->toBase()
+        $sums = $this->tenancy->enter($siteId, fn (): ?stdClass => Media::withTrashed()->where('site_id', $siteId)->where('id', '<=', $through)->toBase()
             ->selectRaw('count(*) filter (where id <= ?) as done, sum(size) filter (where id <= ?) as done_bytes', [$to, $to])
             ->selectRaw('count(*) filter (where id > ? and id <= ?) as last, sum(size) filter (where id > ? and id <= ?) as last_bytes', [$from, $to, $from, $to])
-            ->selectRaw('count(*) filter (where id > ?) as rest, sum(size) filter (where id > ?) as rest_bytes', [$to, $to])
+            ->selectRaw('count(*) filter (where id > ? and deleted_at is null) as rest, sum(size) filter (where id > ? and deleted_at is null) as rest_bytes', [$to, $to])
             ->first());
         $pair = static fn (string $of): array => [Cast::int($sums?->{$of}), Cast::int($sums?->{$of.'_bytes'})];
         if (! $this->limits->mayFinish($number, $pair('done'), $pair('last'), $pair('rest'))) {

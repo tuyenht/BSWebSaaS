@@ -48,10 +48,10 @@ final readonly class SiteExportLimits
      * Whether the files an export has left may take the rest of a library, after $files of them. Each argument is
      * pictures and bytes: what all files so far took, what the last one took, what is left.
      *
-     * A picture costs the time of asking for it and the time of its bytes. So the rest is too much for certain only
-     * when it is more than the files left take at this pace both by pictures and by bytes: many small ones after a
-     * few large ones are not. The pace is the better of the last file's and of all so far; a store that was slow for
-     * all of them and is quick later is the one case where no may prove wrong.
+     * A picture costs the time of asking for it and the time of its bytes. So the rest is judged too much only when
+     * it is more than the files left take at this pace both by pictures and by bytes: many small ones after a few
+     * large ones are not. The pace is the better of the last file's and of all so far. No may still prove wrong when
+     * the store was slow for all of them and is quick later, or when the rest is only just too much.
      *
      * @param  array{int, int}  $done
      * @param  array{int, int}  $last
