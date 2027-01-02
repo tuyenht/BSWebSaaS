@@ -85,7 +85,8 @@ final readonly class ChromeDraft
             $footer === null ? null : RowsParser::footer($footer, $default)['value'] + (($footer['columns_fallback'] ?? null) === 'primary' ? ['columns_fallback' => 'primary'] : []),
             // the year is checked when it is saved; a later one is simply not printed
             $line === null ? null : array_intersect_key(RowsParser::copyright($line, $default, 9999)['value'], $line),
-            isset($raw['notice']) ? self::named(Cast::arr($raw['notice']), ['on', 'texts', 'until', 'do', 'bg']) : null,
+            // a notice with nothing a notice has is the website's own, as an empty one is
+            isset($raw['notice']) ? (self::named(Cast::arr($raw['notice']), ['on', 'texts', 'until', 'do', 'bg']) ?: null) : null,
             self::contact(Cast::arr($raw['contact'] ?? null)),
             self::menu(Cast::arr($raw['menu'] ?? null)),
         );

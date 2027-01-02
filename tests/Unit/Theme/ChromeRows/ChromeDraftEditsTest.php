@@ -239,10 +239,23 @@ it('leaves no item of a changed row on no screen, and no row loses its place at 
 it('refuses a step on a part that is neither the header nor the footer', function (): void {
     $draft = cdeFooter([[[['id' => 'mail', 't' => 'email']]]]);
 
+    $facts = new SiteFacts(languages: ['vi'], default: 'vi');
+
     foreach (['notice', 'menu', 'nope'] as $part) {
-        expect(cdeSeen(ChromeDraftEdits::addRow($draft, $part)))->toStartWith('shape')
-            ->and(cdeSeen(ChromeDraftEdits::remove($draft, $part, 'mail')))->toStartWith('shape')
-            ->and(ChromeDraftEdits::template($draft, $part, 'x', new SiteFacts(languages: ['vi'], default: 'vi')))->toBeNull();
+        $steps = [
+            ChromeDraftEdits::addRow($draft, $part),
+            ChromeDraftEdits::moveRow($draft, $part, 'r0', 0),
+            ChromeDraftEdits::removeRow($draft, $part, 'r0'),
+            ChromeDraftEdits::rowOptions($draft, $part, 'r0', ['bg' => 'light']),
+            ChromeDraftEdits::add($draft, $part, 'r0', 0, ['t' => 'phone']),
+            ChromeDraftEdits::move($draft, $part, 'mail', 'r0', 0),
+            ChromeDraftEdits::remove($draft, $part, 'mail'),
+        ];
+        foreach ($steps as $step) {
+            expect(cdeSeen($step))->toStartWith('shape');
+        }
+        // a template the footer does have, so that only the part is what is refused
+        expect(ChromeDraftEdits::template($draft, $part, 'invitation', $facts))->toBeNull();
     }
 });
 
@@ -251,5 +264,6 @@ it('reads a part given empty as the website\'s own', function (): void {
     $draft = ChromeDraft::of(['notice' => [], 'header' => [], 'footer' => []], 'vi');
 
     expect($draft)->not->toBeNull()->and($draft->noticeValue($stored))->toBe($stored)
-        ->and($draft->header)->toBeNull()->and($draft->footer)->toBeNull();
+        ->and($draft->header)->toBeNull()->and($draft->footer)->toBeNull()
+        ->and(ChromeDraft::of(['notice' => ['x' => 1]], 'vi')?->noticeValue($stored))->toBe($stored);
 });

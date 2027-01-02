@@ -24,7 +24,8 @@ use Symfony\Component\HttpFoundation\Response;
  * inside a draft is left out, as the website's own pages would, and what it points at is looked up on this website alone
  * (global scope + RLS), so the id of another website's block, form, picture or page prints nothing.
  * Every refusal is the page builder frame's small page (BuilderFrameError), those of the middleware too
- * (AdminErrorPages). At most PER_MINUTE a minute per member (LIMITER, AdminServiceProvider).
+ * (AdminErrorPages). At most PER_MINUTE a minute per member, a support session counted apart from its
+ * member (LIMITER, AdminServiceProvider).
  */
 final readonly class ChromePreviewController
 {
