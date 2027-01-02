@@ -107,6 +107,7 @@ export function createPickerCamera(el, handOff) {
         const stale = () => gone || mine !== request;
         stop(); // «Đổi camera» stays off until this camera is on: a second press cannot open a second stream
         show('live');
+        const reopened = locked;
         locked = document.documentElement.hasAttribute(LOCKED);
         if (locked) {
             return; // opens once the page shows again
@@ -135,6 +136,9 @@ export function createPickerCamera(el, handOff) {
             video.hidden = false;
             wait.hidden = true;
             live.hidden = false;
+            if (reopened && document.activeElement === document.body) {
+                shootBtn.focus({ preventScroll: true }); // the button the keyboard was on may still be off
+            }
             const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
             if (!stale()) {
                 switchBtn.disabled = cams.length < 2;

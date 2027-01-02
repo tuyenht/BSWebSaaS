@@ -269,6 +269,25 @@ test('a camera held by another app has its own words; «Thử lại» opens it o
     other.cam.destroy();
 });
 
+test('the keyboard is on the shutter after the locked screen, unless it already has a place', async () => {
+    const { at, cam } = setup();
+    const cover = async (on) => { document.documentElement.toggleAttribute('data-bs-covered', on); await tick(); };
+    await tick();
+    const other = document.body.appendChild(document.createElement('input'));
+    at('switch').focus();
+    await cover(true);
+    other.focus(); // the locked screen takes it, and cannot give it back to a button that is off
+    other.blur();
+    await cover(false);
+    assert.ok(document.activeElement === at('shoot'));
+
+    await cover(true);
+    other.focus();
+    await cover(false);
+    assert.ok(document.activeElement === other);
+    cam.destroy();
+});
+
 test('the camera is off while the locked screen covers the page and comes back with it', async () => {
     const { d, press, state, cam } = setup();
     const cover = async (on) => { document.documentElement.toggleAttribute('data-bs-covered', on); await tick(); };
