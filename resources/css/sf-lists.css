@@ -27,6 +27,7 @@
     padding-bottom: 0.625rem;
     border-bottom: 3px solid var(--color-primary);
     display: inline-block;
+    max-width: 100%;
 }
 
 .category__list {
@@ -85,6 +86,10 @@
     border-radius: var(--rb, 0.5rem);
     background: var(--color-surface);
     color: var(--color-text);
+}
+
+.sf-empty-state > * {
+    max-width: 100%;
 }
 
 .sf-empty-state__icon {
