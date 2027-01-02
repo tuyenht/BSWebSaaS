@@ -17,7 +17,6 @@ use App\Modules\Tenancy\Support\SitesMadeToBePaid;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
-use LogicException;
 use stdClass;
 
 /**
@@ -67,15 +66,21 @@ final readonly class ResumeIdleSite
         return preg_match('/(?![\x{115F}\x{1160}\x{3164}\x{FFA0}])[\p{L}\p{N}]/u', $reason) === 1;
     }
 
-    /** Opens it for a staff member, with their reason on record (trimmed; it says something, REASON_MAX characters at most). */
-    public function reopenForStaff(int $siteId, User $staff, string $reason): ResumeOutcome
+    /**
+     * Opens it for a staff member, with their reason on record (trimmed; it says something, REASON_MAX characters at most).
+     * $record is the ulid of the audit row once it is written, also when what follows throws: the row is there only
+     * when the change was committed.
+     *
+     * @param-out string|null $record
+     */
+    public function reopenForStaff(int $siteId, User $staff, string $reason, ?string &$record = null): ResumeOutcome
     {
         $reason = Str::trim($reason);
         if (! self::saysSomething($reason) || mb_strlen($reason) > self::REASON_MAX) {
             throw new InvalidArgumentException('A staff member reopens a website with a reason in words, of at most '.self::REASON_MAX.' characters.');
         }
 
-        return $this->open($siteId, ['actor_id' => $staff->getKey(), 'actor_label' => $staff->email], ['reason' => $reason]);
+        return $this->open($siteId, ['actor_id' => $staff->getKey(), 'actor_label' => $staff->email], ['reason' => $reason], $record);
     }
 
     /**
@@ -123,10 +128,14 @@ final readonly class ResumeIdleSite
     /**
      * @param  array<string, mixed>  $actor  the audit row's actor (none: whoever is signed in)
      * @param  array<string, string>  $meta
+     *
+     * @param-out string|null $record
      */
-    private function open(int $siteId, array $actor, array $meta): ResumeOutcome
+    private function open(int $siteId, array $actor, array $meta, ?string &$record = null): ResumeOutcome
     {
-        return DB::transaction(function () use ($siteId, $actor, $meta): ResumeOutcome {
+        $record = null;
+
+        return DB::transaction(function () use ($siteId, $actor, $meta, &$record): ResumeOutcome {
             $refused = $this->refused($siteId);
             if ($refused !== null) {
                 return $refused;
@@ -136,7 +145,7 @@ final readonly class ResumeIdleSite
                 [$siteId],
             );
             if ($resumed === 1) {
-                Audit::recordOrFail(self::AUDIT, [...$actor, 'site_id' => $siteId, 'meta' => ['from' => 'paused', ...$meta]]);
+                $record = Audit::recordOrFail(self::AUDIT, [...$actor, 'site_id' => $siteId, 'meta' => ['from' => 'paused', ...$meta]]);
                 event(new PublicSiteChanged($siteId));
 
                 return ResumeOutcome::Opened;
@@ -151,14 +160,6 @@ final readonly class ResumeIdleSite
     /** What the trial's judgement refuses the website for, inside the caller's transaction; null when it may open. */
     private function refused(int $siteId): ?ResumeOutcome
     {
-        $trial = $this->guard->judge($siteId, 'paused');
-
-        return $trial === null ? null : match ($trial['trial']) {
-            TrialSiteGuard::OPEN => null,
-            TrialSiteGuard::OVER_LIMIT => ResumeOutcome::OverLimit,
-            TrialSiteGuard::CLAIMED => ResumeOutcome::TrialUsed,
-            TrialSiteGuard::UNCHECKED => ResumeOutcome::Unchecked,
-            default => throw new LogicException("Unknown trial verdict {$trial['trial']}."),
-        };
+        return ResumeOutcome::refusedBy($this->guard->judge($siteId, 'paused'));
     }
 }

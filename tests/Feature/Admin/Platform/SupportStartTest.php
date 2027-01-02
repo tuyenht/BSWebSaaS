@@ -208,12 +208,16 @@ it('offers only the website\'s own members: the owner first, then by role, then 
     });
     app(TeamContext::class)->forget();
     DB::connection('pgsql_admin')->table('roles')->where('site_id', 1)->where('name', 'thu-tu-cu')->update(['deleted_at' => now()]);
+    // nor is one who holds another website's role here: the link would refuse them
+    $foreign = stMember(2, 'editor', 'Role of B');
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('model_has_roles')->insert(['site_id' => 1] + (array) $admin->table('model_has_roles')->where(['site_id' => 2, 'model_id' => $foreign->id])->first(['role_id', 'model_type', 'model_id']));
 
     $box = stBox($staff)->assertSet('lock', '')->assertSet('memberTotal', 4)->assertSet('member', $owner->ulid);
     $names = array_column($box->get('members'), 'name');
 
     expect($names)->toBe(['Zô Owner', 'An Editor', 'Bình Editor', 'Ánh Viewer'])
-        ->and($names)->not->toContain('Owner of B')->not->toContain('Staff on A')->not->toContain('Billing on A')->not->toContain($gone->name);
+        ->and($names)->not->toContain('Owner of B')->not->toContain('Staff on A')->not->toContain('Billing on A')->not->toContain($gone->name)->not->toContain('Role of B');
     $box->assertSee('Zô Owner')->assertSee($owner->email)->assertDontSee(__('admin.support.start_member_cap', ['n' => 4, 'cap' => 50]));
 });
 

@@ -3,12 +3,15 @@
 use App\Modules\Admin\Livewire\Platform\Sites\ConnectionsDialog;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
+use App\Modules\Admin\Livewire\Platform\Sites\Index as SiteList;
 use App\Modules\Admin\Livewire\Platform\Sites\ReopenDialog;
+use App\Modules\Admin\Livewire\Platform\Sites\StatusDialog;
 use App\Modules\Admin\Livewire\Platform\Support\StartDialog;
 use App\Modules\Admin\Support\PlatformBrandSettings;
 use App\Modules\Admin\Support\PlatformLogo;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
+use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
 use App\Modules\Shared\Support\BoundedRead;
@@ -40,19 +43,24 @@ return function (Preview $preview): void {
     $override = Livewire::actingAs($top)->test(SiteFeaturesTab::class, ['ulid' => $siteUlid])
         ->call('edit', 'locales.max')->set('value', '1')->call('save')->assertSet('tried', true);
     $featuresPage = (string) file_get_contents($dir.'/site-features.html');
-    expect(preg_match('/<div (?:wire:key="[^"]*" )?wire:snapshot="[^"]*platform\.sites\.features/', $featuresPage, $found, PREG_OFFSET_CAPTURE))->toBe(1);
-    $from = $found[0][1];
-    preg_match_all('~<div\b|</div>~', $featuresPage, $tags, PREG_OFFSET_CAPTURE, $from);
-    $depth = 0;
-    $to = null;
-    foreach ($tags[0] as [$tag, $at]) {
-        $depth += $tag === '</div>' ? -1 : 1;
-        if ($depth === 0) {
-            $to = $at + 6;
-            break;
+    // a page with the root of its component $alias (as a pattern) replaced by $root
+    $swapRoot = function (string $page, string $alias, string $root): string {
+        expect(preg_match('/<div (?:wire:key="[^"]*" )?wire:snapshot="[^"]*'.$alias.'/', $page, $found, PREG_OFFSET_CAPTURE))->toBe(1);
+        $from = $found[0][1];
+        preg_match_all('~<div\b|</div>~', $page, $tags, PREG_OFFSET_CAPTURE, $from);
+        $depth = 0;
+        $to = null;
+        foreach ($tags[0] as [$tag, $at]) {
+            $depth += $tag === '</div>' ? -1 : 1;
+            if ($depth === 0) {
+                $to = $at + 6;
+                break;
+            }
         }
-    }
-    expect($to)->not->toBeNull();
+        expect($to)->not->toBeNull();
+
+        return substr($page, 0, $from).$root.substr($page, (int) $to);
+    };
     // and «Hoàn tác» that could not put the value back: the error message, which stays until it is closed
     $this->flushSession();
     $refused = Livewire::actingAs($top)->test(SiteFeaturesTab::class, [
@@ -68,8 +76,7 @@ return function (Preview $preview): void {
         return $root;
     };
     foreach (['site-features-edit' => $override, 'site-features-undo-refused' => $refused] as $name => $component) {
-        $root = $withState($component);
-        file_put_contents($dir.'/'.$name.'.html', substr($featuresPage, 0, $from).$root.substr($featuresPage, (int) $to));
+        file_put_contents($dir.'/'.$name.'.html', $swapRoot($featuresPage, 'platform\.sites\.features', $withState($component)));
     }
     // «Kết nối Claude Code (MCP)» of the website: its card, and its dialog on the list, on the question before one is
     // stopped, and without a connection
@@ -94,6 +101,61 @@ return function (Preview $preview): void {
     } finally {
         $admin->table('mcp_grants')->whereIn('oauth_client_id', $applications)->delete();
         $admin->table('oauth_clients')->whereIn('id', $applications)->delete();
+    }
+
+    // «Tạm ngưng» and «Mở lại»: websites ticked on the list, one suspended with its reason on its page, and the one
+    // dialog of both for a website alone, for several, and after a try that left them
+    $admin = DB::connection('pgsql_admin');
+    $customer = (int) $admin->table('tenants')->insertGetId(['ulid' => (string) str()->ulid(), 'name' => 'Nha khoa An Bình', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $more = [];
+    $audits = (int) $admin->table('audit_logs')->max('id');
+    try {
+        foreach (['Nha khoa An Bình' => 'active', 'Siêu thị điện máy Hoà Bình — chi nhánh Cầu Giấy' => 'active', 'Trường mầm non Hoa Sen' => 'suspended'] as $name => $status) {
+            $more[$name] = (string) str()->ulid();
+            $admin->table('sites')->insert(['ulid' => $more[$name], 'tenant_id' => $customer, 'name' => $name, 'status' => $status, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        [$first, $second, $third] = array_values($more);
+        $this->flushSession();
+        $staff = fn () => Livewire::actingAs($top)->test(StatusDialog::class);
+        $states = [
+            'site-suspend' => $withState($staff()->call('open', 'suspend', [$first])->assertSet('isOpen', true)),
+            'site-suspend-reason' => $withState($staff()->call('open', 'suspend', [$first])->call('submit')->assertSet('tried', true)),
+            'site-suspend-many' => $withState($staff()->call('open', 'suspend', [$first, $second])->assertCount('sites', 2)),
+            'site-resume' => $withState($staff()->call('open', 'resume', [$third])->assertSet('isOpen', true)),
+        ];
+        // the record cannot be written: nothing changes, and the dialog says so
+        $real = Audit::getFacadeRoot();
+        Audit::swap(new class($real)
+        {
+            public function __construct(private object $real) {}
+
+            public function recordOrFail(): never
+            {
+                throw new RuntimeException('The preview lets no change through.');
+            }
+
+            /** @param array<int, mixed> $args */
+            public function __call(string $method, array $args): mixed
+            {
+                return $this->real->{$method}(...$args);
+            }
+        });
+        $states['site-suspend-failed'] = $withState($staff()->call('open', 'suspend', [$first, $second])->set('reason', 'Quá hạn thanh toán 45 ngày')->call('submit')->assertSet('failure', 'failed'));
+        Audit::swap($real);
+        $done = $withState($staff()->call('open', 'suspend', [$first])->set('reason', 'Quá hạn thanh toán 45 ngày')->call('submit')->assertCount('undoable', 1));
+        $page = fn (string $path): string => str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, (string) $this->actingAs($top)->get($platform.$path)->assertOk()->getContent());
+        $list = $page('/sites');
+        foreach ($states as $name => $open) {
+            file_put_contents($dir.'/'.$name.'.html', str_replace('</body>', $open.'</body>', $list));
+        }
+        file_put_contents($dir.'/site-suspended.html', str_replace('</body>', $done.'</body>', $page('/sites/'.$first)));
+        // the ticks live in the component, not in the address: its part put in place of the list's on that page
+        $ticked = $withState(Livewire::actingAs($top)->test(SiteList::class)->call('togglePick', [$first, $second, $third]));
+        file_put_contents($dir.'/sites-ticked.html', $swapRoot($list, 'platform\.sites\.index', $ticked));
+    } finally {
+        $admin->table('sites')->whereIn('ulid', array_values($more))->delete();
+        $admin->table('tenants')->where('id', $customer)->delete();
+        $admin->table('audit_logs')->where('id', '>', $audits)->delete();
     }
 
     // A paused free trial: its group of the list, its page (since when and why), and «Mở lại» open on that page:
