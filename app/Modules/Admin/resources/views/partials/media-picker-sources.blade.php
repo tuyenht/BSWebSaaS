@@ -17,7 +17,7 @@
 <div class="mp-srcwrap flex flex-1 flex-col">
 <div class="mp-srcpad flex flex-1 p-[18px]">
     {{-- The whole dashed box doubles as a quick-upload dropzone for media.upload users: dropped
-         files are staged client-side and handed to the «Ảnh trong máy» pane's uploader. --}}
+         files are handed, in the browser, to the «Ảnh trong máy» pane's uploader. --}}
     <div class="mp-srcbox flex flex-1 flex-col justify-center rounded-md border-2 border-dashed border-[#dfe3ea] bg-surface-muted px-[22px] py-6 transition-colors"
          @if ($canUpload) x-data="pickerQuickUpload" x-on:dragover.prevent x-on:drop.prevent="onDrop($event)" @endif>
         <div class="mp-mob">

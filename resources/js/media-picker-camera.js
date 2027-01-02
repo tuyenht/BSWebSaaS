@@ -46,7 +46,7 @@ function remember(file) {
 
 /**
  * @param {HTMLElement} el the pane's island
- * @param {(files: File[]) => Promise<boolean>} handOff stages the files and opens the device pane's
+ * @param {(files: File[]) => Promise<boolean>} handOff hands the files over and opens the device pane's
  *   uploader; false when that did not work (the photo then stays here, to be used again)
  */
 export function createPickerCamera(el, handOff) {

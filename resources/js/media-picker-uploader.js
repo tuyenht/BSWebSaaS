@@ -233,19 +233,10 @@ export function createPickerUploader(el) {
         window.Livewire?.dispatch('media-uploaded', { failed: rows.filter((r) => r.st === 'err').length });
     });
 
-    // Drain files handed over from the source-screen quick-upload dropzone (they can't survive the
-    // Livewire round-trip that switched to this pane, so app.js stashed the File objects). Must run
-    // AFTER every uppy.on(...) above — autoProceed fires file-added/complete synchronously, so
-    // draining earlier would lose the progress rows and the media-uploaded dispatch.
-    const collect = () => {
-        const handed = window.__pendingPickerFiles;
-        window.__pendingPickerFiles = null;
-        addFiles(handed ?? []);
-    };
-    collect();
-
     return {
-        collect, // for files handed over once the pane is open
+        // For files handed over from outside the pane (app.js), once this function has returned: autoProceed starts
+        // them at once, and the handlers above draw their rows and tell the page.
+        addFiles,
         destroy() {
             (uppy.destroy ?? uppy.close)?.call(uppy);
         },
