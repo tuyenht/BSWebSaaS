@@ -5,7 +5,7 @@
     nonce for the frame's script, which tells the admin page where each part stands (data-ch).
 --}}
 <!doctype html>
-<html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}>
+<html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}{!! empty($motionOff) ? '' : ' data-motion="off"' !!}>
 <head>
 @include('theme::partials.head')
 <meta name="bs-ch" content="{{ $chromeNonce }}">
