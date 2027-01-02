@@ -369,12 +369,15 @@ final readonly class ListPage
                 $lists[$key] = $blocks;
             }
         }
-        /** @param list<array<array-key, mixed>> $blocks */
-        $shown = static fn (array $blocks): bool => app(ReusableBlockExpander::class)->expand([], [$slot => $blocks], $locale)['slots'] !== [];
+        $shared = app(ReusableBlockExpander::class);
         if (count($lists) > 1) {
-            $shown(array_merge(...array_values($lists)));
+            $shared->expand([], [$slot => array_merge(...array_values($lists))], $locale);
         }
-        $lists = array_filter($lists, $shown);
+        foreach ($lists as $key => $blocks) {
+            if ($shared->expand([], [$slot => $blocks], $locale)['slots'] === []) {
+                unset($lists[$key]);
+            }
+        }
 
         return array_map(static fn (): bool => true, array_filter($of, static fn (string $key): bool => isset($lists[$key])));
     }
