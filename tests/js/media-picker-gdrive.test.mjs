@@ -618,7 +618,9 @@ const hooks = [];
 window.Livewire.interceptAction = (fn) => hooks.push(fn);
 const redirects = [];
 window.Livewire.interceptRequest = (fn) => fn({ onRedirect: (cb) => redirects.push(cb) });
+window.name = WINDOW_NAME;
 document.dispatchEvent(new window.Event('livewire:init'));
+const nameLeft = window.name;
 function action(over = {}) {
     const ends = [];
     hooks.forEach((fn) => fn({ action: { name: 'openPickerSource', params: ['gdrive'], isCancelled: () => false, ...over }, onFinish: (cb) => ends.push(cb) }));
@@ -732,26 +734,8 @@ test('a pane the server does not open closes the window, and the tile can be pre
     button.shut = true;
 });
 
-test('a page that runs in the window of an earlier pick gives its name up before it opens another', () => {
-    const open = window.open;
-    const names = [];
-    window.open = (...args) => { names.push(window.name); return open(...args); };
-    try {
-        popup = fresh();
-        window.name = WINDOW_NAME;
-        tile().open();
-        window.dispatchEvent(new window.Event('pagehide'));
-        window.name = WINDOW_NAME;
-        popup = fresh();
-        document.body.append(el);
-        press('start');
-        window.name = 'khac';
-        press('reopen');
-        assert.deepEqual(names, ['', '', 'khac']);
-    } finally {
-        window.open = open;
-        window.name = '';
-    }
+test('a page that runs in the window of an earlier pick has given its name up', () => {
+    assert.equal(nameLeft, '');
 });
 
 test('a picker closed or a page left before the pane is there closes the window', async () => {

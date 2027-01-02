@@ -497,9 +497,6 @@ export function createPickerGdrive(el, win) {
         if (gone || event.detail > 1) {
             return;
         }
-        if (window.name === WINDOW_NAME) {
-            window.name = ''; // this page runs in an earlier Google window: the name would bring itself
-        }
         if (!toGoogle(window.open('', WINDOW_NAME, FEATURES))) {
             startBtn.focus();
         }

@@ -307,6 +307,12 @@ function dropDriveWindow() {
 document.addEventListener('livewire:navigating', dropDriveWindow);
 window.addEventListener('pagehide', dropDriveWindow);
 document.addEventListener('livewire:init', () => {
+    // An admin screen that runs in such a window (signed in again there) gives the name up, or the next pick, here or
+    // in another tab, would take it for Google's window, and close it or send it away. An error page keeps the name:
+    // «Mở lại» then uses its window again.
+    if (window.name === 'bs-drive-pick') {
+        window.name = '';
+    }
     window.Livewire.interceptAction(({ action, onFinish }) => {
         // a second click the guards dropped (admin-click-guard.js) ends at once and says nothing of the first
         if (action.name === 'openPickerSource' && action.params?.[0] === 'gdrive' && !action.isCancelled()) {
@@ -338,10 +344,6 @@ document.addEventListener('alpine:init', () => {
         open() {
             // a busy tile asks nothing more of the server (admin-click-guard.js), so no answer would close this window
             if (this.$el.getAttribute('aria-busy') !== 'true' && (driveWindow === undefined || driveWindow?.closed)) {
-                // an admin page opened in Google's window (signed in again there) would be given itself, and closed
-                if (window.name === 'bs-drive-pick') {
-                    window.name = '';
-                }
                 // name and size as media-picker-gdrive.js has them: not imported, it would come with every page
                 driveWindow = window.open('', 'bs-drive-pick', 'popup,width=600,height=720');
             }
