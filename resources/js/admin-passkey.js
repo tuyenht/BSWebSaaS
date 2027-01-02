@@ -140,9 +140,11 @@ async function ask(kind, json, { signal, mediation, w = globalThis } = {}) {
         if (!cred) {
             return { ok: false, error: 'cancel' };
         }
-        return kind === 'create'
-            ? { ok: true, response: madeJson(cred), discoverable: discoverable(cred) }
-            : { ok: true, response: credentialJson(cred) };
+        if (kind === 'create') {
+            return { ok: true, response: madeJson(cred), discoverable: discoverable(cred) };
+        }
+        const response = credentialJson(cred);
+        return response ? { ok: true, response } : { ok: false, error: 'failed' };
     } catch (error) {
         return { ok: false, error: errorKind(error) };
     }

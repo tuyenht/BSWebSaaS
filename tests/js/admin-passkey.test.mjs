@@ -331,6 +331,13 @@ test('a passkey the device made but nobody can write down goes to the server as 
     assert.deepEqual(offered.sent, [['offerBegin'], ['offerCreated', '{}', null]]);
 });
 
+test('a sign-in answer nobody can write down is a failed prompt, never an empty answer to check', async () => {
+    for (const toJSON of [() => undefined, () => { throw err('TypeError'); }]) {
+        const result = await m.getPasskey(REQUEST, { w: browser({ get: async () => ({ toJSON, response: {} }) }) });
+        assert.deepEqual(result, { ok: false, error: 'failed' });
+    }
+});
+
 test('the step forgets an unknown passkey only where the browser can, and redraws once a lock is over', async () => {
     const seen = [];
     const { p, sent } = stepPart(browser({ PKC: { signalUnknownCredential: async (a) => seen.push(a) } }));
