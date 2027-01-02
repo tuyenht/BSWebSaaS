@@ -212,6 +212,7 @@ final readonly class RowsView
             ItemType::Map => $this->map($item, $bg),
             ItemType::Block, ItemType::Form => $this->block($item, $bg, $narrow),
             ItemType::Phone => $this->phones($item, $end),
+            ItemType::App => $this->apps(),
             ItemType::Email => $this->email(),
             ItemType::Address => self::filled('rwText', self::text($this->brand['address'] ?? null)),
             ItemType::Hours => self::filled('rwText', $this->hours()),
@@ -251,8 +252,8 @@ final readonly class RowsView
                 'rep' => $line(self::text($this->brand['representative'] ?? null), Cast::string(__('storefront.representative'))),
                 'lic' => $line($this->licence()),
                 'address' => $line(self::text($this->brand['address'] ?? null)),
-                'phone' => $this->numberLines(array_slice($this->numbers(), 0, 1), $line),
-                'more' => $this->numberLines(array_slice($this->numbers(), 1), $line),
+                'phone' => $this->numberLines($this->main(), $line),
+                'more' => $this->numberLines(array_values(array_filter($this->numbers(), static fn (array $number): bool => $number['key'] !== 'main')), $line),
                 'email' => $line(self::text($this->brand['email'] ?? null), Cast::string(__('storefront.contact_email')), SafeLink::mailto($this->brand['email'] ?? null)),
                 'hours' => $line($this->hours(), Cast::string(__('storefront.hours_label'))),
                 default => [],
@@ -265,7 +266,7 @@ final readonly class RowsView
     /**
      * @template TLine
      *
-     * @param  list<array{label: string|null, number: string, href: string}>  $numbers
+     * @param  list<array{key: string, label: string|null, number: string, href: string}>  $numbers
      * @param  callable(string, string, string): list<TLine>  $line
      * @return list<TLine>
      */
@@ -275,24 +276,70 @@ final readonly class RowsView
     }
 
     /**
-     * The website's phone numbers that can be dialled, the main one first. The one place the rows read
-     * them from.
+     * The website's phone numbers that can be dialled, the main one first, then the further ones in their
+     * order, a number written twice listed once. The one place the rows read them from.
      *
-     * @return list<array{label: string|null, number: string, href: string}>
+     * @return list<array{key: string, label: string|null, number: string, href: string}>
      */
     private function numbers(): array
     {
+        $numbers = [];
         // a hotline that cannot be dialled leaves the place to the phone
-        return array_slice(RowItems::phones([['number' => $this->brand['hotline'] ?? null], ['number' => $this->brand['phone'] ?? null]]), 0, 1);
+        foreach (array_slice(RowItems::phones([['number' => $this->brand['hotline'] ?? null], ['number' => $this->brand['phone'] ?? null]]), 0, 1) as $main) {
+            $numbers[$main['href']] = ['key' => 'main', ...$main, 'label' => self::text($this->brand['phone_label'] ?? null)];
+        }
+        foreach (Cast::arr($this->brand['more_phones'] ?? null) as $entry) {
+            $entry = Cast::arr($entry);
+            $key = self::text($entry['key'] ?? null);
+            if ($key === null) {
+                continue;
+            }
+            foreach (RowItems::phones([$entry]) as $further) {
+                $numbers[$further['href']] ??= ['key' => $key, ...$further];
+            }
+        }
+
+        return array_values($numbers);
+    }
+
+    /**
+     * The company's main number, never a further one in its place.
+     *
+     * @return list<array{key: string, label: string|null, number: string, href: string}> one, or none
+     */
+    private function main(): array
+    {
+        return $this->keyed('main');
+    }
+
+    /** @return list<array{key: string, label: string|null, number: string, href: string}> the number with this key: one, or none */
+    private function keyed(string $key): array
+    {
+        return array_values(array_filter($this->numbers(), static fn (array $number): bool => $number['key'] === $key));
     }
 
     /** @return array<string, mixed>|null */
     private function phones(ChromeItem $item, bool $end): ?array
     {
         // a picked number that is gone gives way to the main one, so the place never loses its call
-        $numbers = $item->pick === 'all' ? $this->numbers() : array_slice($this->numbers(), 0, 1);
+        $numbers = $item->pick === 'all' ? $this->numbers() : ($this->keyed($item->pick) ?: $this->main());
 
         return $numbers === [] ? null : ['rwPhones' => $numbers, 'rwLook' => $item->style ?? 'auto', 'rwHeader' => false, 'rwEnd' => $end];
+    }
+
+    /** @return array<string, mixed>|null the business's own app: each store it has a link for, under the store's name, which no language translates */
+    private function apps(): ?array
+    {
+        $links = Cast::arr($this->brand['apps'] ?? null);
+        $apps = [];
+        foreach (['app_store' => 'App Store', 'google_play' => 'Google Play'] as $store => $name) {
+            $href = self::text($links[$store] ?? null);
+            if ($href !== null) {
+                $apps[] = ['name' => $name, 'href' => $href, 'qr' => AppQr::svg($href)];
+            }
+        }
+
+        return $apps === [] ? null : ['rwApps' => $apps];
     }
 
     /** @return array<string, mixed>|null */
@@ -313,7 +360,7 @@ final readonly class RowsView
         $address = self::text($this->brand['address'] ?? null);
         $office = $address === null ? [] : [[
             'key' => null, 'title' => self::text($this->brand['address_label'] ?? null) ?? Cast::string(__('storefront.head_office')), 'full_name' => null, 'locality' => null, 'area' => null, 'name' => null,
-            'address' => $address, 'phone' => $this->numbers()[0]['number'] ?? null, 'map_url' => null, 'map_query' => $address,
+            'address' => $address, 'phone' => $this->main()[0]['number'] ?? null, 'map_url' => null, 'map_query' => $address,
             'lat' => null, 'lng' => null, 'approximate' => false, 'image_media_id' => null,
         ]];
 
@@ -330,7 +377,7 @@ final readonly class RowsView
     {
         $places = BranchMap::mapped($this->picked($item), $this->locale);
 
-        return $places === [] ? null : ['rwPlaces' => $places, 'rwCall' => $this->numbers()[0]['href'] ?? null, 'rwGround' => $bg === 'light' ? '' : ' sf-rw__ground'];
+        return $places === [] ? null : ['rwPlaces' => $places, 'rwCall' => $this->main()[0]['href'] ?? null, 'rwGround' => $bg === 'light' ? '' : ' sf-rw__ground'];
     }
 
     private function hasMap(ChromeRows $rows): bool
@@ -439,7 +486,7 @@ final readonly class RowsView
     {
         unset($do[ButtonLink::RESOLVED]);
         $kind = $do['k'] ?? null;
-        $own = $this->numbers()[0]['number'] ?? null;
+        $own = $this->main()[0]['number'] ?? null;
         $filled = match ($kind) {
             'page' => [ButtonLink::RESOLVED => $this->data->pages[Cast::string($do['page'] ?? null)] ?? null],
             'file' => [ButtonLink::RESOLVED => $this->data->files[ButtonLink::fileRef($do) ?? ''] ?? null],

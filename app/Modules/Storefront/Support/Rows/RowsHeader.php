@@ -547,6 +547,8 @@ final readonly class RowsHeader
             ItemType::SearchBox => $this->search === null ? null : ['rwAction' => $this->search, 'rwId' => 'sf-search-'.$place, 'rwSize' => $item->size ?? 'm', 'rwGroups' => $place === 'drawer' ? null : $this->searchGroups($item)],
             ItemType::Categories => $this->products === null ? null : ['rwProducts' => $this->products, 'rwEnd' => $end],
             ItemType::TextSize => [],
+            // the one call of the phone row and the phone menu is the main number; only a menu asked for every number lists them
+            ItemType::Phone => $this->view->item($place === 'phone' || ($place === 'drawer' && $item->pick !== 'all') ? self::made(ItemType::Phone, pick: 'main') : $item, $bg, $dark, false, $end),
             default => $this->view->item($item, $bg, $dark, false, $end),
         };
         if ($item->type === ItemType::Nav && $data === null) {
@@ -575,7 +577,8 @@ final readonly class RowsHeader
                 break;
             case ItemType::Phone:
                 $data['rwHeader'] = $place === 'header';
-                $one = count(Cast::arr($data['rwPhones'] ?? null)) === 1;
+                // only the main number is what the floating buttons and the bar offer
+                $one = array_column(Cast::arr($data['rwPhones'] ?? null), 'key') === ['main'];
                 // the call is offered once: where the floating buttons or the bar at the foot of a phone have it, it steps aside
                 $bar = $this->barCalls && ($one || $place === 'phone');
                 if ($place === 'drawer' && $one && in_array('phone', $this->floating, true)) {
@@ -726,17 +729,16 @@ final readonly class RowsHeader
             ItemType::SearchBox => (float) (($data['rwGroups'] ?? null) === null ? self::BOX_WIDTHS : self::GROUP_BOX_WIDTHS)[$item->size ?? 'm'],
             ItemType::TextSize => 150.0,
             ItemType::Categories => 180.0,
-            ItemType::Cart, ItemType::App => 0.0,
+            ItemType::Cart => 0.0,
+            // each store's link and, on a computer, its code beside it
+            ItemType::App => array_sum(array_map(static fn (mixed $app): float => self::ITEM_GAP + self::ICON + $words(Cast::arr($app)['name'] ?? null) + AppQr::SIZE, Cast::arr($data['rwApps'] ?? null))),
             ItemType::Button => $words($item->text) + self::BUTTON + ($item->icon === null ? 0 : self::ICON),
             ItemType::Language => match (true) {
                 count(Cast::arr($data['languages'] ?? null)) > Arrangement::LANGUAGES_IN_ROW || $item->style === 'list' => 130.0,
                 default => 38.0 * count(Cast::arr($data['languages'] ?? null)),
             },
             ItemType::Social => array_sum(array_map(static fn (mixed $page): float => $item->style === 'name' ? 14 + $words(Cast::arr($page)['label'] ?? null) : 40.0, Cast::arr($data['rwSocials'] ?? null))),
-            ItemType::Phone => array_sum(array_map(
-                static fn (mixed $phone): float => self::ICON + $words(Cast::arr($phone)['number'] ?? null) + ($item->style === 'two' ? 0 : $words(Cast::arr($phone)['label'] ?? null)),
-                array_slice(Cast::arr($data['rwPhones'] ?? null), 0, Arrangement::HEADER_PHONES),
-            )),
+            ItemType::Phone => $this->phonesWidth(array_values(Cast::arr($data['rwPhones'] ?? null)), $item->style ?? 'auto'),
             ItemType::Menu => array_sum(array_map(static fn (mixed $link): float => 16 + $words(Cast::arr($link)['label'] ?? null), Cast::arr($data['rwLinks'] ?? null))),
             ItemType::Image => array_sum(array_map(static function (mixed $picture) use ($item): float {
                 $picture = Cast::arr($picture);
@@ -746,6 +748,28 @@ final readonly class RowsHeader
             }, Cast::arr($data['rwPictures'] ?? null))),
             default => self::ICON + $words($data['rwText'] ?? null),
         };
+    }
+
+    /**
+     * The numbers a header row shows, as Arrangement lays them out: a name above its number is as wide as the
+     * longer of the two; the button that opens the rest stands beside them.
+     *
+     * @param  list<mixed>  $phones
+     */
+    private function phonesWidth(array $phones, string $look): float
+    {
+        $words = static fn (mixed $text): float => self::CHAR * mb_strlen(Cast::string($text));
+        $set = Arrangement::phones(count($phones), true, array_filter(array_column($phones, 'label')) !== [], $look);
+        $width = 0.0;
+        foreach (array_slice($phones, 0, $set['shown']) as $phone) {
+            $phone = Cast::arr($phone);
+            $label = $words($phone['label'] ?? null);
+            $number = $words($phone['number'] ?? null);
+            $width += self::ICON + ($set['look'] === 'two' ? max($label, $number) : $label + $number);
+        }
+        $rest = count($phones) - $set['shown'];
+
+        return $rest > 0 ? $width + self::ICON + $words(__('storefront.phones_more', ['count' => $rest])) : $width;
     }
 
     /** @param  array<string, mixed>  $data */

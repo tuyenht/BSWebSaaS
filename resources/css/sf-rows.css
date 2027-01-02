@@ -399,6 +399,30 @@
     outline-offset: 2px;
 }
 
+/* The business's own app: each store's link, and on a computer a code of it to scan with a phone. */
+.sf-rw__apps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+}
+
+.sf-rw__app {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.sf-rw__qr {
+    display: none;
+}
+
+@media (min-width: 1024px) {
+    .sf-rw__qr {
+        display: block;
+    }
+}
+
 /* Social pages: icons, names, or the Facebook page as a card. */
 .sf-rw__socials {
     display: flex;
@@ -535,7 +559,7 @@
     width: 100%;
 }
 
-.sf-rw__cell :is(.sf-rw__langs, .sf-rw__socials, .sf-rw__links--row, .sf-rw__pics) {
+.sf-rw__cell :is(.sf-rw__langs, .sf-rw__socials, .sf-rw__links--row, .sf-rw__pics, .sf-rw__apps) {
     justify-content: var(--rw-al);
 }
 
