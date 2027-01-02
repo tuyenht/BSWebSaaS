@@ -16,6 +16,7 @@ use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Forms\Actions\EnsureContactForm;
 use App\Modules\Media\Services\EnsureMediaFromKey;
+use App\Modules\Provisioning\Actions\Concerns\SeedsMenuItems;
 use App\Modules\Provisioning\Support\FirstOwner;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Models\ContentSection;
@@ -38,6 +39,8 @@ use App\Modules\Tenancy\Models\SiteSetting;
  */
 final readonly class SeedAnVinhContent
 {
+    use SeedsMenuItems;
+
     // Seed files in the media bucket (from key-map.json — verbatim paths, never hard-coded base
     // URLs). Every one is filed for the seeded website under its own code first
     // (EnsureMediaFromKey::fromSeedSource), so no key outside the website's folder is ever written.
@@ -397,15 +400,18 @@ final readonly class SeedAnVinhContent
         // Reposition the tin-tuc nav item to the end of the An Vinh menu (after the 6 An Vinh-specific
         // sections at positions 2–7). ProvisionSite seeds it at position 1 (right after Trang chủ),
         // but the desired order is: Trang chủ · Giới thiệu · Dịch vụ · Sản phẩm · Dự án · Đối tác ·
-        // Liên hệ · Tin tức. Idempotent: a re-run sets position to 8 again.
+        // Liên hệ · Tin tức. Idempotent: a re-run sets position to 8 again. No group changes its code by the move.
         $menu = Menu::query()->where('handle', 'main-'.$locale)->first();
         if ($menu !== null) {
+            $this->lockMenu($menu->id);
+            $codes = $this->settleCodes($menu->id);
             MenuItem::query()
                 ->where('menu_id', $menu->id)
                 ->where('link_type', 'taxonomy')
                 ->where('routable_type', 'taxonomy')
                 ->where('routable_id', $tinTuc->id)
                 ->update(['position' => 8]);
+            $this->codeNewGroups($menu->id, $codes);
         }
     }
 
@@ -808,11 +814,7 @@ final readonly class SeedAnVinhContent
             return;
         }
 
-        // withTrashed: an item staff moved to the trash is neither duplicated nor brought back.
-        $item = MenuItem::withTrashed()->firstOrCreate(
-            ['menu_id' => $menu->id, 'link_type' => 'taxonomy', 'routable_type' => 'taxonomy', 'routable_id' => $category->id],
-            ['position' => $position],
-        );
+        $item = $this->seedMenuItem($menu, ['link_type' => 'taxonomy', 'routable_type' => 'taxonomy', 'routable_id' => $category->id], ['position' => $position]);
         $item->translations()->firstOrCreate(['locale' => $locale], ['label' => $label]);
     }
 
@@ -824,11 +826,7 @@ final readonly class SeedAnVinhContent
             return;
         }
 
-        // withTrashed: an item staff moved to the trash is neither duplicated nor brought back.
-        $item = MenuItem::withTrashed()->firstOrCreate(
-            ['menu_id' => $menu->id, 'link_type' => 'entry', 'routable_type' => 'entry', 'routable_id' => $entryId],
-            ['position' => $position],
-        );
+        $item = $this->seedMenuItem($menu, ['link_type' => 'entry', 'routable_type' => 'entry', 'routable_id' => $entryId], ['position' => $position]);
         $item->translations()->firstOrCreate(['locale' => $locale], ['label' => $label]);
     }
 }

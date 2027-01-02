@@ -12,6 +12,7 @@ use App\Modules\Catalog\Exceptions\ProductsReadOnlyException;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductGallery;
 use App\Modules\Catalog\Support\ProductSearchWords;
+use App\Modules\Cms\Actions\Menus\Concerns\EditsMenuTree;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
@@ -75,6 +76,8 @@ use Illuminate\Support\Carbon;
  */
 final class Applier
 {
+    use EditsMenuTree;
+
     /** @var array<string, int> pack key → record id (matched or created in this run) */
     private array $ids = [];
 
@@ -915,6 +918,10 @@ final class Applier
         }
     }
 
+    /**
+     * The pack's tree replaces the whole menu, its trash included: a soft delete would fill the trash on
+     * every re-apply. A group that stays keeps its code, whatever its place in the pack now (replaceRows).
+     */
     private function menu(PlanItem $planned, Planner $planner): void
     {
         $region = $planned->item->anchor();
@@ -929,12 +936,9 @@ final class Applier
             MenuAssignment::query()->updateOrCreate(['region_key' => $region, 'locale' => $this->locale], ['menu_id' => $menu->id, 'same_as_region' => null]);
         } else {
             $menu = Menu::query()->findOrFail($planned->recordId);
-            // The pack's tree replaces the whole menu, its trash included: a soft delete would fill the
-            // trash on every re-apply. forceDelete() skips the model's scopes, hence the explicit site.
-            MenuItem::query()->where('site_id', $menu->site_id)->where('menu_id', $menu->id)->forceDelete();
         }
 
-        $this->menuNodes($menu, Cast::arr($planned->desired['items'] ?? null), null, $planner);
+        $this->replaceRows($menu->id, fn () => $this->menuNodes($menu, Cast::arr($planned->desired['items'] ?? null), null, $planner));
     }
 
     /** @param array<array-key, mixed> $nodes */

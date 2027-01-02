@@ -317,7 +317,7 @@ it('checks every display option strictly and keeps only the keys it knows', func
         ], ['mega' => ['type' => 'columns', 'columns' => 2], 'device' => 'phone']);
 
         expect(mdSorted($top->fresh()?->meta))->toBe(mdSorted([
-            'legacy' => 'kept', 'target' => '_blank', 'cta' => true, 'icon' => 'phone',
+            'legacy' => 'kept', 'code' => 'g1', 'target' => '_blank', 'cta' => true, 'icon' => 'phone',
             'description' => ['vi' => 'ồ Gia công chính xác ộ'],
             'mega' => ['type' => 'columns', 'columns' => 3],
             'badge' => 'new', 'badge_until' => '2026-12-31T16:59:59Z',   // end of that day in Hà Nội time
@@ -349,13 +349,13 @@ it('drops a large panel from an item moved under another, and where no area can 
         $state = mdState($menu);
 
         mdSave($menu, ['version' => $state['version'], 'tree' => [['key' => $b->ulid, 'parent' => null], ['key' => $a->ulid, 'parent' => $b->ulid]]]);
-        expect($a->fresh()?->meta)->toBe([]);
+        expect($a->fresh()?->meta)->toBe(['code' => 'g1']);   // the code it had at the top stays
 
         // Shown only in the footer, which draws no large panel: the option is not kept.
         mdShow($menu, 'footer');
         $state = mdState($menu);
         mdSave($menu, ['version' => $state['version'], 'tree' => $state['tree'], 'updates' => [['key' => $b->ulid, 'options' => ['mega' => ['type' => 'columns', 'columns' => 2]]]]]);
-        expect($b->fresh()?->meta)->toBe([]);
+        expect($b->fresh()?->meta)->toBe(['code' => 'g2']);
     });
 });
 
@@ -375,7 +375,7 @@ it('rewrites where the large panels place shared blocks, and drops the row when 
         // moved under another item, A loses its large panel and its row
         $state = mdState($menu);
         mdSave($menu, ['version' => $state['version'], 'tree' => [['key' => $b->ulid, 'parent' => null], ['key' => $a->ulid, 'parent' => $b->ulid]]]);
-        expect($a->fresh()?->meta)->toBe([])
+        expect($a->fresh()?->meta)->toBe(['code' => 'g1'])
             ->and($placed())->toBe([]);
     });
 });
