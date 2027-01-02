@@ -314,8 +314,8 @@
     inset-inline: auto 0;
 }
 
-/* On a phone a list beside its button would run off the screen: it opens in the line, and pushes what follows down. */
-@media (max-width: 767.98px) {
+/* On a phone, or with letters so large that a wider screen is one, a list beside its button would run off the screen: it opens in the line, and pushes what follows down. */
+@media (max-width: 767.98px), (max-width: 47.99em) {
     .sf-rw__pop[open] {
         flex: 0 1 100%;
         width: auto;
@@ -331,6 +331,7 @@
     .sf-rw__pop .sf-rw__panel {
         position: static;
         width: auto;
+        min-width: 0;
         max-width: 20rem;
         margin-top: 0.25rem;
     }
@@ -1099,15 +1100,15 @@ html:has(.sf-rw__stick.sf-rw--l) {
     }
 
     .sf-header.sf-rw__head .sf-nav--mob {
+        height: auto;
+        overflow: visible;
         visibility: visible;
     }
 }
 
-/* Where the phone row stays on a wide screen, so does its menu button. */
-@media (min-width: 1024px) and (scripting: enabled) {
-    .sf-header.sf-rw__head .sf-burger {
-        display: inline-flex;
-    }
+/* Where the phone row stays on a wide screen, so does its menu button; a page without a script hides it (header-noscript). */
+.sf-header.sf-rw__head .sf-burger {
+    display: inline-flex;
 }
 
 /* A link, or a «Thêm», that only the wide or only the narrow screen has room for (RowsHeader::menus). */
@@ -1123,16 +1124,78 @@ html:has(.sf-rw__stick.sf-rw--l) {
     }
 }
 
-/* «Thêm» is the last of its line: its list opens toward the links before it, and scrolls when it is long. */
-.sf-rw__nav .sf-rw__rest > .sf-nav__panel {
-    right: 0;
-    left: auto;
-    translate: 50% 0;
+/*
+ * A list stands under the middle of its link, which is less than half a list away from the edge of the screen for
+ * the first two links of a line and for the last two: there it starts, or ends, with its link. «Thêm» is the last of
+ * its line: its list opens toward the links before it, and scrolls when it is long. The place of
+ * the link adds no weight (`:where`), so a large panel, below, keeps its own place.
+ */
+.sf-rw__side--l > :first-child > .sf-rw__nav > .sf-nav__list > :where(.sf-nav__item:nth-child(-n + 2)) > .sf-nav__panel,
+.sf-rw__side:first-child > :first-child > .sf-rw__nav > .sf-nav__list > :where(.sf-nav__item:nth-child(-n + 2):nth-last-child(n + 4)) > .sf-nav__panel {
+    inset-inline: 0 auto;
+    transform: none;
+}
+
+.sf-rw__side--r > :last-child > .sf-rw__nav > .sf-nav__list > :where(.sf-nav__item:nth-last-child(-n + 2)) > .sf-nav__panel,
+.sf-rw__side:last-child > :last-child > .sf-rw__nav > .sf-nav__list > :where(.sf-nav__item:nth-child(n + 4):nth-last-child(-n + 2)) > .sf-nav__panel,
+.sf-rw__side .sf-rw__nav > .sf-nav__list > :where(.sf-nav__item.sf-rw__rest) > .sf-nav__panel {
+    inset-inline: auto 0;
+    transform: none;
 }
 
 .sf-rw__rest > .sf-nav__panel > .sf-nav__list {
     max-height: calc(100vh - 10rem);
     overflow-y: auto;
+}
+
+/*
+ * A large panel is measured against the whole row, not the list of links, which may stand at either side: a shared
+ * block in the middle of it, columns at the side their menu is on. It hangs right under its link, whatever the
+ * height of the row (no `top`: it keeps the place it has in its item), and the strip along the row between the two
+ * lets the pointer travel to it.
+ */
+.sf-rw__main > .sf-rw__line {
+    position: relative;
+}
+
+.sf-rw__nav {
+    --rw-tall: 2.5rem;
+    --rw-edge: max(2rem, 50% - 38rem);
+}
+
+@media (any-pointer: coarse) {
+    .sf-rw__nav {
+        --rw-tall: max(44px, 2.75rem);
+    }
+}
+
+.sf-rw__nav.sf-nav--desk > .sf-nav__list {
+    position: static;
+}
+
+.sf-rw__side .sf-rw__nav.sf-nav--desk > .sf-nav__list > .sf-nav__item > :is(.sf-nav__panel--mega, .sf-nav__panel--block) {
+    inset: auto 0;
+    align-self: flex-start;
+    margin: calc(var(--rw-tall) + 0.75rem) auto 0;
+    transform: none;
+}
+
+.sf-rw__side--l .sf-rw__nav.sf-nav--desk > .sf-nav__list > .sf-nav__item > .sf-nav__panel--mega {
+    inset-inline: var(--rw-edge) auto;
+}
+
+.sf-rw__side--r .sf-rw__nav.sf-nav--desk > .sf-nav__list > .sf-nav__item > .sf-nav__panel--mega {
+    inset-inline: auto var(--rw-edge);
+}
+
+.sf-rw__nav > .sf-nav__list > .sf-nav__item--parent:hover:has(> :is(.sf-nav__panel--mega, .sf-nav__panel--block))::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    align-self: flex-start;
+    height: 0.75rem;
+    margin-top: var(--rw-tall);
+    background: linear-gradient(transparent, transparent); /* unpainted, Chromium fills a part of it with the colour of a row that stays at the top */
 }
 
 /*
@@ -1211,11 +1274,14 @@ html:has(.sf-rw__stick.sf-rw--l) {
 
 .sf-rw__side :is(.sf-sbtn, .sf-burger, .sf-fs),
 .sf-rw__nav > .sf-nav__list > .sf-nav__item > :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__chev) {
+    background: none;
     color: inherit;
 }
 
+/* A box drawn in the row's ink, and no ground mixed from it: that would take contrast away from the words in it. */
 .sf-rw__side .sf-burger {
-    background: color-mix(in srgb, currentColor 12%, transparent);
+    background: none;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent);
 }
 
 /* The plain header has this button below 1024px only; in a row it stands wherever it was put. */
@@ -1236,11 +1302,29 @@ html:has(.sf-rw__stick.sf-rw--l) {
 }
 
 .sf-rw__side :is(.sf-sbtn, .sf-burger, .sf-fs):hover,
-.sf-rw__side :is(.sf-sbtn, .sf-burger)[aria-expanded="true"],
-.sf-rw__nav > .sf-nav__list > .sf-nav__item > :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__chev):is(:hover, [aria-current], .is-trail),
-.sf-rw__nav > .sf-nav__list > .sf-nav__item--parent:is(.is-open, :hover) > :is(.sf-nav__link, .sf-nav__chev) {
-    background: color-mix(in srgb, currentColor 12%, transparent);
+.sf-rw__side :is(.sf-sbtn, .sf-burger)[aria-expanded="true"] {
+    background: none;
+    box-shadow: inset 0 0 0 1px currentColor;
     color: inherit;
+}
+
+/* A link pointed at, or with its list open, is underlined as every link of a row is. */
+.sf-rw__nav:not(.sf-rw__nav--under) > .sf-nav__list > .sf-nav__item:is(.is-open, :hover) > .sf-nav__link:not(.sf-nav__link--cta) {
+    text-decoration: underline;
+    text-underline-offset: 0.3em;
+}
+
+/* The page being read, and the way to it, have the colours of a button on this row: measured, on every one (RowTones). */
+.sf-rw__nav:not(.sf-rw__nav--under) > .sf-nav__list > .sf-nav__item > :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__chev):is([aria-current], .is-trail),
+.sf-rw__nav:not(.sf-rw__nav--under) > .sf-nav__list > .sf-nav__item > .sf-nav__link[aria-current]:not(.sf-nav__link--cta) + .sf-nav__chev {
+    background: var(--rw-btn);
+    box-shadow: inset 0 0 0 1px var(--rw-btn-line, transparent);
+    color: var(--rw-btn-ink);
+}
+
+/* A link and the button of its list are one shape: no line between the two. */
+.sf-rw__nav:not(.sf-rw__nav--under) > .sf-nav__list > .sf-nav__item--parent > :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__chev):is([aria-current], .is-trail, [aria-current] + *) {
+    box-shadow: inset 0 1px var(--rw-btn-line, transparent), inset 0 -1px var(--rw-btn-line, transparent);
 }
 
 .sf-rw .sf-rw__side :is(.sf-sbtn, .sf-burger, .sf-fs, .sf-nav__link, .sf-nav__chev):focus-visible {
@@ -1253,10 +1337,19 @@ html:has(.sf-rw__stick.sf-rw--l) {
     text-transform: uppercase;
 }
 
-.sf-rw__nav--pill > .sf-nav__list > .sf-nav__item > .sf-nav__link:is([aria-current], .is-trail) {
+/* One pill, also when the item is a link and the button of its list. */
+.sf-rw__nav--pill > .sf-nav__list > .sf-nav__item > .sf-nav__link {
     border-radius: min(var(--rc, 999px), 1.75rem);
-    background: var(--rw-btn);
-    color: var(--rw-btn-ink);
+}
+
+.sf-rw__nav--pill > .sf-nav__list > .sf-nav__item > .sf-nav__link:has(+ .sf-nav__chev) {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+}
+
+.sf-rw__nav--pill > .sf-nav__list > .sf-nav__item > .sf-nav__chev {
+    border-start-end-radius: min(var(--rc, 999px), 1.75rem);
+    border-end-end-radius: min(var(--rc, 999px), 1.75rem);
 }
 
 .sf-rw__nav--under > .sf-nav__list > .sf-nav__item > .sf-nav__link {
@@ -1264,9 +1357,9 @@ html:has(.sf-rw__stick.sf-rw--l) {
     border-radius: 0;
 }
 
-.sf-rw__nav--under > .sf-nav__list > .sf-nav__item > .sf-nav__link:is(:hover, [aria-current], .is-trail) {
+.sf-rw__nav--under > .sf-nav__list > .sf-nav__item > .sf-nav__link:is([aria-current], .is-trail),
+.sf-rw__nav--under > .sf-nav__list > .sf-nav__item:is(.is-open, :hover) > .sf-nav__link {
     border-bottom-color: currentColor;
-    background: none;
 }
 
 .sf-rw__nav--sep > .sf-nav__list > .sf-nav__item + .sf-nav__item {

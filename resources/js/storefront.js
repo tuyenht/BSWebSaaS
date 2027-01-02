@@ -572,6 +572,14 @@ if (searchPanel) {
     });
 }
 
+// The product group beside a search box: "all of them", or a choice the screen has no room to show, is not sent.
+document.addEventListener('formdata', (event) => {
+    const group = event.target.querySelector('.sf-rw__cat');
+    if (group && !(group.value && group.offsetParent)) {
+        event.formData.delete(group.name);
+    }
+});
+
 // Search suggestions while typing: their code (sf-search-suggest.js, its address in the box's
 // data-suggest-js) is fetched as soon as the visitor reaches for a search box (a press on the header's
 // magnifier or on a box, before the panel opens and the field takes the focus; or the focus itself); it
