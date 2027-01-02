@@ -15535,6 +15535,7 @@
     "admin.audit.act.settings.notice_bar.changed": "更改了网站的通知栏",
     "admin.audit.act.settings.layout_blocks.changed": "更改了网站各位置放置的区块",
     "admin.audit.act.settings.chrome.changed": "更改了网站的页眉和页脚",
+    "admin.audit.act.settings.contact.changed": "更改了网站的联系信息",
     "admin.audit.act.settings.places.changed": "更改了地点与分支机构",
     "admin.audit.act.settings.ai_voice.changed": "更改了 AI 使用的网站文风",
     "admin.audit.act.settings.ai_voice.deleted": "删除了网站文风",

@@ -15535,6 +15535,7 @@
     "admin.audit.act.settings.notice_bar.changed": "Changed the website's notice bar",
     "admin.audit.act.settings.layout_blocks.changed": "Changed the blocks placed across the website",
     "admin.audit.act.settings.chrome.changed": "Changed the website's header and footer",
+    "admin.audit.act.settings.contact.changed": "Changed the website's contact details",
     "admin.audit.act.settings.places.changed": "Changed the locations and branches",
     "admin.audit.act.settings.ai_voice.changed": "Changed the website's writing style for AI",
     "admin.audit.act.settings.ai_voice.deleted": "Deleted the website's writing style",

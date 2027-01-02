@@ -15535,6 +15535,7 @@
     "admin.audit.act.settings.notice_bar.changed": "ウェブサイトのお知らせバーを変更",
     "admin.audit.act.settings.layout_blocks.changed": "ウェブサイトの各場所に置くブロックを変更",
     "admin.audit.act.settings.chrome.changed": "ウェブサイトのヘッダーとフッターを変更",
+    "admin.audit.act.settings.contact.changed": "ウェブサイトの連絡先情報を変更",
     "admin.audit.act.settings.places.changed": "拠点・支店の一覧を変更",
     "admin.audit.act.settings.ai_voice.changed": "AI が使うサイトの文体を変更",
     "admin.audit.act.settings.ai_voice.deleted": "サイトの文体を削除",
