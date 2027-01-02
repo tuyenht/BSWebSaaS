@@ -5,13 +5,17 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\SiteExport;
 
 /**
- * What one export may use: seconds of reading and writing (well under the job's own 300, so that the
- * upload and the last row still fit), bytes on the server's disk before packing (half a GiB: what is packed of them
- * must reach the private store in the seconds the job has left), and the space that must stay free there. `$folder` is where the files being written are kept; null: the system's temporary folder.
+ * What one export may use: seconds of reading and writing (well under the job's own 300, so that the upload and the
+ * last row still fit), bytes on the server's disk before packing, and the space that must stay free there. `$folder`
+ * is where the files being written are kept; null: the system's temporary folder.
  *
- * Pictures stop joining a file once the run is `$pictureSeconds` old or the file holds `$pictureBytes`, well
- * before the limits that fail it: the next file goes on with them. One still on its way when the run is
- * `$lateSeconds` old is broken off, so that the file can still be packed. `$roomBytes` of each file are kept for its
+ * `$maxBytes` (half a GiB: what is packed must reach the private store in the seconds the job has left) is a limit for
+ * what people read, pictures included, and the same again for the lists a machine reads: these repeat the texts, and
+ * an export is not too large because of them. A file above either fails the export.
+ *
+ * Pictures stop joining a file once the run is `$pictureSeconds` old or the file holds `$pictureBytes`, its lists
+ * counted too, well before the limits that fail it: the next file goes on with them. One still on its way when the run
+ * is `$lateSeconds` old is broken off, so that the file can still be packed. `$roomBytes` of each file are kept for its
  * tables and read-me. `$maxFiles` is the most files one export may be.
  */
 final readonly class SiteExportLimits
@@ -28,7 +32,7 @@ final readonly class SiteExportLimits
         public int $lateSeconds = 160,
     ) {}
 
-    /** The most bytes of pictures one file takes. */
+    /** The most bytes of pictures one file takes; whatever else it holds, lists included, takes from them. */
     public function pictureRoom(): int
     {
         return $this->maxBytes - $this->roomBytes;

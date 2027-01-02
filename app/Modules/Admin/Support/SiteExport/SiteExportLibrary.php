@@ -42,6 +42,8 @@ use Throwable;
  *    the others, wherever it lies in the library.
  *  - A store that is down is another matter. Any try stops after SILENT pictures in a row without an answer. The
  *    last one stops too when it ends on SILENT_AT_END of them, those the file before ended on included.
+ *  - Each picture packed is described in the machine's part of the same file too (SiteExportData), and the first
+ *    file of an export with the content describes there, without one, those its texts name and it does not hold.
  *  - An export of the library alone that holds none of its pictures is not offered, whatever became of them. An
  *    empty library is: its read-me says so. So an export that is offered may lack pictures, each named
  *    and counted, but no file of it ends on SILENT_AT_END in a row the store was silent for.
@@ -73,6 +75,7 @@ final readonly class SiteExportLibrary
         private MediaUrlResolver $urls,
         private SiteLocale $locales,
         private SiteExportLimits $limits,
+        private SiteExportData $data,
     ) {}
 
     /**
@@ -90,16 +93,22 @@ final readonly class SiteExportLibrary
         $whole = $export->scope === SiteExport::SITE;
         $through = $export->last_media_id;
         $gathered = null;
+        $named = new SiteExportNamed;
         if ($number === 1) {
             [$total, $through] = $this->measure($siteId);
             $counts = ['pictures' => 0, 'pictures_total' => $total, 'pictures_unread' => 0];
             if ($whole) {
-                $gathered = $this->content->gather($siteId, $export->format, $locale, $file);
+                $gathered = $this->content->gather($siteId, $export->format, $locale, $file, $named);
                 $counts = [...$gathered['counts'], ...$counts];
             }
         }
 
-        $part = $this->pictures($export, $number, $through ?? 0, $counts['pictures'], $gathered !== null, $file, $lastTry);
+        if ($gathered === null) {
+            $this->data->begin($file, $number, false);
+        }
+        $file->promise($named->bytes());   // what the texts name is described after the pictures
+
+        $part = $this->pictures($export, $number, $through ?? 0, $counts['pictures'], $gathered !== null, $file, $named, $lastTry);
         $counts['pictures'] += $part['pictures'];
         $counts['pictures_unread'] += $part['unread'];
         // some leave the library meanwhile, and some come back out of the Trash: it never holds fewer than were
@@ -119,12 +128,14 @@ final readonly class SiteExportLibrary
             }
         }
 
+        $this->data->finish($siteId, $export->scope, $number, $part['last'], $part['unread'], $file, $named);
+
         $says = self::about($locale, $number, $part);
         $title = $whole ? 'readme_site_title' : 'readme_library_title';
         $file->text(
             self::word('readme_name', $locale).($number === 1 ? '' : '-'.$number).'.txt',
             SiteExportContent::readme($gathered === null
-                ? [self::word($title, $locale, ['time' => $this->content->madeAt($siteId)]), '', ...$says]
+                ? [self::word($title, $locale, ['time' => $this->content->madeAt($siteId)]), '', ...$says, self::word('readme_data', $locale, ['folder' => SiteExportData::folder($number)])]
                 : $this->content->about($siteId, $locale, $export->format === SiteExport::ARCHIVE, $counts, $gathered['unread'], $says, $title)),
         );
 
@@ -174,7 +185,7 @@ final readonly class SiteExportLibrary
      * @param  bool  $beside  whether this file holds the content already, and so may end without a picture
      * @return array{pictures: int, unread: int, next: int|null, last: bool, silent: int}
      */
-    private function pictures(SiteExport $export, int $number, int $through, int $before, bool $beside, SiteExportFile $file, bool $lastTry): array
+    private function pictures(SiteExport $export, int $number, int $through, int $before, bool $beside, SiteExportFile $file, SiteExportNamed $named, bool $lastTry): array
     {
         $siteId = $export->site_id;
         $locale = $export->locale;
@@ -196,9 +207,9 @@ final readonly class SiteExportLibrary
                     $last = false;
                     break 2;
                 }
-                [$state, $bytes] = $this->take($disk, $media, $file);
+                [$state, $bytes, $sha256] = $this->take($disk, $media, $file);
                 if ($state === self::UNREAD && ! $file->isLate()) {
-                    [$state, $bytes] = $this->take($disk, $media, $file);
+                    [$state, $bytes, $sha256] = $this->take($disk, $media, $file);
                 }
                 if ($more && in_array($state, [self::TOO_BIG, self::LATE], true)) {
                     // a file of its own may still have the room or the time, and the next one begins as that
@@ -210,6 +221,7 @@ final readonly class SiteExportLibrary
                 if ($state === self::PACKED) {
                     $name = self::path($media, $locale, isset($twins[Cast::int($media->id)]));
                     $file->keep($name, $bytes);
+                    $this->data->packed($media, $name, $bytes, $sha256, $file, $named);
                     $packed++;
                 } else {
                     $unread++;
@@ -250,7 +262,7 @@ final readonly class SiteExportLibrary
             ->leftJoin('media_folders as folder', $folder('folder', 'media.folder_id'))
             ->leftJoin('media_folders as parent', $folder('parent', 'folder.parent_id'))
             ->orderBy('media.id')->limit(self::BATCH)->toBase()
-            ->get(['media.id', 'media.ulid', 'media.storage_key', 'media.original_filename', 'media.mime', 'media.size', 'media.width', 'media.height', 'media.alt', 'media.title', 'folder.name as folder', 'parent.name as parent'])
+            ->get(['media.id', 'media.ulid', 'media.hash', 'media.collection', 'media.deleted_at', 'media.storage_key', 'media.original_filename', 'media.mime', 'media.size', 'media.width', 'media.height', 'media.alt', 'media.title', 'folder.name as folder', 'parent.name as parent'])
             ->all());
     }
 
@@ -272,14 +284,14 @@ final readonly class SiteExportLibrary
     /**
      * Bring one picture to the disk.
      *
-     * @return array{string, int} its state, and its bytes (as the library has them when it was not read)
+     * @return array{string, int, string} its state, its bytes (as the library has them when it was not read) and the sha256 of what was read
      */
     private function take(Filesystem $disk, stdClass $media, SiteExportFile $file): array
     {
         $key = Cast::string($media->storage_key);
         $known = Cast::int($media->size);
         if (! $file->hasRoomFor($known)) {
-            return [self::TOO_BIG, $known];
+            return [self::TOO_BIG, $known, ''];
         }
         $stream = null;
         try {
@@ -289,19 +301,20 @@ final readonly class SiteExportLibrary
                     $file->isLate() => self::LATE,
                     $disk->exists($key) => self::UNREAD,
                     default => self::MISSING,
-                }, $known];
+                }, $known, ''];
             }
-            $bytes = $file->receive($stream);
-            if (! is_int($bytes)) {
-                return [$bytes === null ? self::TOO_BIG : self::LATE, $known];
+            $read = $file->receive($stream);
+            if (! is_array($read)) {
+                return [$read === null ? self::TOO_BIG : self::LATE, $known, ''];
             }
+            ['bytes' => $bytes, 'sha256' => $sha256] = $read;
 
             // the library may remember an older size; only the store knows whether this is the whole of it
-            return $bytes === $known || $bytes === $disk->size($key) ? [self::PACKED, $bytes] : [self::UNREAD, $known];
+            return $bytes === $known || $bytes === $disk->size($key) ? [self::PACKED, $bytes, $sha256] : [self::UNREAD, $known, ''];
         } catch (SiteExportStopped $e) {
             throw $e;
         } catch (Throwable) {
-            return [self::UNREAD, $known];
+            return [self::UNREAD, $known, ''];
         } finally {
             if (is_resource($stream)) {
                 fclose($stream);

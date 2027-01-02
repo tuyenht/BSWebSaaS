@@ -45,7 +45,7 @@ final readonly class SiteExportBlocks
     /**
      * In the website's context.
      *
-     * @param  array<int, mixed>  $bodies  as stored (JSON), by the id of their row
+     * @param  array<int, array<array-key, mixed>>  $bodies  as stored, by the id of their row
      * @param  array<int, string>  $locales  the language of each
      * @return array{htmls: array<int, string>, unread: bool}
      */
@@ -53,9 +53,8 @@ final readonly class SiteExportBlocks
     {
         $unread = false;
         $parts = [];
-        foreach ($bodies as $id => $stored) {
-            $body = is_string($stored) ? json_decode($stored, true) : null;
-            $parts[$id] = $this->parts(is_array($body) ? $body : [], $unread);
+        foreach ($bodies as $id => $body) {
+            $parts[$id] = $this->parts($body, $unread);
         }
         $addresses = array_values(array_filter(array_merge([], ...array_values($parts)), is_array(...)));
         $pages = $this->pages($siteId, array_column($addresses, 'page'));
