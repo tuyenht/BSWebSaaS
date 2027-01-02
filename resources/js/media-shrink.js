@@ -195,7 +195,7 @@ async function jpegHead(at, size) {
     return null;
 }
 
-/** The orientation (1 to 8) an APP1 segment gives; 1 when it holds something else than EXIF, or a damaged one. */
+/** The orientation (1 to 8) an APP1 segment gives; 1 when it holds something else than EXIF, a damaged one or no such value. */
 function exifTurn(segment) {
     if (segment.byteLength < 16 || segment.getUint32(0) !== 0x45786966) {
         return 1;
@@ -206,7 +206,9 @@ function exifTurn(segment) {
         for (let i = 0; i < segment.getUint16(list, little); i++) {
             const entry = list + 2 + i * 12;
             if (segment.getUint16(entry, little) === 0x0112) {
-                return segment.getUint16(entry + 8, little);
+                const turn = segment.getUint16(entry + 8, little);
+
+                return turn <= 8 ? turn : 1;
             }
         }
     } catch {

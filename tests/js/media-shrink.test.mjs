@@ -201,6 +201,13 @@ test('a damaged EXIF block counts as no turn, and the picture is still shrunk', 
     }
 });
 
+test('an orientation that does not exist counts as no turn', async () => {
+    for (const turn of [0, 9, 255]) {
+        const r = await shrinkPicture(jpeg(WIDE, 3000, { size: 15 * MB, turn }), { maxBytes: MAX, ...browser(WIDE, 3000) });
+        assert.equal(r.after?.width, MAX_WIDTH, `orientation ${turn}`);
+    }
+});
+
 test('a picture of more than 100 million pixels is not opened', async () => {
     const at = browser(10000, 10000);
     assert.equal((await shrinkPicture(jpeg(10000, 10000), { maxBytes: MAX, tools: at.tools })).after.width, MAX_WIDTH);
@@ -519,10 +526,10 @@ test('closing the pane while a picture is shrunk sends nothing', async () => {
     assert.deepEqual([net.presigned, net.put], [[], []]);
 });
 
-function dashboard() {
+function dashboard(disk = 'r2') {
     document.body.innerHTML = '<div id="d"></div>';
     const el = document.getElementById('d');
-    Object.assign(el.dataset, { disk: 'r2', presignUrl: '/presign', registerUrl: '/register', maxBytes: String(MAX), allowed: 'image/jpeg,image/webp,image/gif,application/pdf' });
+    Object.assign(el.dataset, { disk, presignUrl: '/presign', registerUrl: '/register', uploadUrl: '/upload', maxBytes: String(MAX), allowed: 'image/jpeg,image/webp,image/gif,application/pdf' });
 
     return createMediaUploader(el);
 }
@@ -535,6 +542,7 @@ test('the Dashboard uploader shrinks as well, and refuses the rest in Uppy\'s ow
     await until(() => net.registered.length === 1 && said.length === 2);
     assert.deepEqual(net.presigned, [{ filename: 'anh.jpg', mime: 'image/jpeg', size: MB }]);
     assert.equal(said[0].replace('a.gif', ''), said[1].replace('anh.webp', ''));
+    await until(() => told.length > 0);
     uppy.destroy();
 });
 
@@ -573,6 +581,21 @@ test('a file the Dashboard sends a second time is told to the page too', async (
     await uppy.retryUpload(uppy.getFiles()[0].id);
     await until(() => told.length > 0);
     assert.deepEqual([told, decoding, net.registered.length], [[['media-uploaded']], 1, 1]);
+    uppy.destroy();
+});
+
+test('a failed file the local disk takes again with the next drop: the page is told once, with both', async () => {
+    const uppy = dashboard('local');
+    net.status = 422;
+    uppy.addFile(jpeg(640, 480, { size: MB, name: 'hong.jpg' }));
+    await until(() => uppy.getFiles()[0].error);
+    await later();
+    net.status = 200;
+    uppy.addFile(jpeg(640, 480, { size: MB, name: 'moi.jpg' }));
+    await until(() => told.length > 0);
+    assert.deepEqual(uppy.getFiles().map((f) => f.progress.uploadComplete), [true, true]);
+    await later();
+    assert.deepEqual(told, [['media-uploaded']]);
     uppy.destroy();
 });
 

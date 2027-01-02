@@ -39,6 +39,7 @@ export function createMediaUploader(el) {
         width: '100%',
         proudlyDisplayPoweredByUppy: false,
         showProgressDetails: true,
+        hidePauseResumeButton: true, // one short send per file: a pause would not hold a picture still being made smaller
     });
 
     shrinkFirst(uppy, maxBytes);
@@ -66,6 +67,7 @@ export function createMediaUploader(el) {
             return;
         }
         await Promise.allSettled([...pending]);
+        await new Promise((resolve) => { setTimeout(resolve); }); // Uppy sends a failed file again first, in a batch of its own
         if (recorded && !pending.size && idle(uppy.getState())) {
             recorded = false;
             window.Livewire?.dispatch('media-uploaded');
