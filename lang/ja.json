@@ -8280,6 +8280,7 @@
     "admin.places.err.lng_missing": "経度も入力するか、緯度を消してください。",
     "admin.places.err.image_invalid": "この画像はライブラリにありません。別の画像を選んでください。",
     "admin.places.err.other": "この場所には、この画面で編集できないデータがあります。サイトのサポートに確認を依頼してください。",
+    "admin.places.err.save_first": "保存していない変更が多くなっています。先に保存してから続けてください。",
     "admin.chrome.removed": "「:name」を外しました。「保存」を押すと反映されます。",
     "admin.chrome.toast_saved": "ヘッダーとフッターを保存しました",
     "admin.chrome.toast_invalid": "まだ保存されていません。修正が必要な箇所：:count。",
