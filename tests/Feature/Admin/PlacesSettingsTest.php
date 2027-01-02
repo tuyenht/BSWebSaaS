@@ -453,11 +453,13 @@ it('saves nothing when a row\'s own place cannot be found in the stored list any
     placesScreenPut(['factories' => placesScreenMany(2)]);
     placesScreenOn(function (Testable $lw) use ($lost): void {
         $ids = $lw->instance()->order;
-        $lw->call('toggle', $ids[0])->set("places.{$ids[0]}.phone", '0912 345 678');
+        // with its name typed anew, a row written from its changed fields alone would pass every check
+        $lw->call('toggle', $ids[0])->set("places.{$ids[0]}.title.vi", 'Tên mới')->set("places.{$ids[0]}.phone", '0912 345 678');
         // as in a page opened before a release that reads the keys of the same list another way
         $page = $lw->instance();
         $page->origin = [$ids[$lost] => 'khoa-cu'] + $page->origin;
-        expect($page->save())->toBeFalse()->and($page->places[$ids[0]]['phone'])->toBe('0912 345 678');
+        expect($page->save())->toBeFalse()->and($page->toast)->toBe(__('admin.places.err.conflict'))
+            ->and($page->getErrorBag()->all())->toBe([])->and($page->places[$ids[0]]['phone'])->toBe('0912 345 678');
     });
     expect(placesScreenFooter()['factories'])->toEqual(placesScreenMany(2))->and(placesScreenAudits())->toBe(0);
 })->with(['the one that was changed' => 0, 'one nobody opened' => 1]);
