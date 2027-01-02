@@ -1058,6 +1058,24 @@ final class StorefrontChrome
     }
 
     /**
+     * The header of a page that shows it only once the visitor scrolls (theme::partials.header prints this inside
+     * the header's box, before the header): hides it (--on) before the first paint and shows it (--in) past 60% of
+     * the window, or past half of what a shorter page can scroll, and always at the page's end (a phone whose
+     * address bar has gone shows more of the page, which then scrolls less); it slides (--go) from the first
+     * scroll on, never as the page opens. A page that cannot scroll has the website's own header in its place: the scroll that
+     * header itself adds does not hide it again. Counted anew whenever the page or the window changes its height.
+     * It is the whole behaviour, so a browser that does not run it has the website's own header. Double
+     * quotes only, no backslash: tests/js/sf-late.test.mjs reads it from here.
+     */
+    public const string LATE_HEADER_BOOT = 'try{(function(h,d,c,f){c.add("sf-late--on");f=function(e){var m=d.scrollHeight-d.clientHeight,t=h.offsetHeight;document.readyState=="loading"||c.toggle("sf-late--on",m>(c.contains("sf-late--on")?1:t+1));c.toggle("sf-late--in",m>1&&(scrollY>Math.min(innerHeight*.6,m/2)||scrollY+innerHeight>=d.scrollHeight-1));e.type=="scroll"&&c.add("sf-late--go");t&&d.style.setProperty("--sf-late",t+"px")};addEventListener("scroll",f,{passive:true});addEventListener("resize",f);document.addEventListener("readystatechange",f);new ResizeObserver(f).observe(d)})(document.currentScript.parentNode,document.documentElement,document.currentScript.parentNode.classList)}catch(e){}';
+
+    /** The CSP source that allows LATE_HEADER_BOOT and nothing else. */
+    public static function lateHeaderBootHash(): string
+    {
+        return "'sha256-".base64_encode(hash('sha256', self::LATE_HEADER_BOOT, true))."'";
+    }
+
+    /**
      * Shows the consent bar before the first paint (theme::partials.consent-bar prints it right after
      * the hidden bar): unhides the bar when the visitor's consent cookie holds no answer for this page's
      * notice, by the rules resources/js/sf-consent.js reads it with, measures it (the height it needs

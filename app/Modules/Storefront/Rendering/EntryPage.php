@@ -58,6 +58,22 @@ final readonly class EntryPage
     ) {}
 
     /**
+     * What stands around the content of this item at $path, as a visitor's page can draw it. PageChrome prepares the
+     * header and the footer by it; a post has the website's own.
+     *
+     * @return array{head: string, foot: string, toc: bool, side: string, side_from: string}
+     */
+    public static function frameOf(Entry $entry, string $path): array
+    {
+        if ($entry->type !== 'page') {
+            return PageFrame::SITE;
+        }
+        $frame = PageFrame::asDrawn(PageFrame::ofMeta($entry->meta, $path === '/'));
+
+        return PageKind::layoutOf($entry->page_kind) === TemplateCatalog::PAGE_TOC ? PageFrame::withoutBeside($frame) : $frame;
+    }
+
+    /**
      * The storefront page of a page or post in $locale at $path; $preview draws the admin's preview of
      * it (EntryPreviewPage): nothing for search engines or link previews, no view counted, a band.
      *
@@ -196,10 +212,7 @@ final readonly class EntryPage
         } else {
             // «Khung trang»: what stands around this page's content, its side column read here. The layout with a
             // table of contents of its own has no side column: none is read, so none speaks for the page.
-            $frame = PageFrame::ofMeta($entry->meta, $path === '/');
-            if (PageKind::layoutOf($entry->page_kind) === TemplateCatalog::PAGE_TOC) {
-                $frame = PageFrame::withoutBeside($frame);
-            }
+            $frame = self::frameOf($entry, $path);
             $extra['frame'] = $frame;
             if ($frame['foot'] === 'none' && is_array($rowScripts = data_get($chrome, 'footerRows.scripts'))) {
                 // No footer, so none of the scripts its rows ask for, but those a large panel of the menu shares; what the page itself needs is added by PageRenderer.

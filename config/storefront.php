@@ -69,8 +69,8 @@ return [
     // with. The editor offers these alone, so nobody picks one that changes nothing for a visitor: a header or
     // footer that learns to draw another of PageFrame::HEADS / FOOTS adds its name here in the same change.
     'page_frame' => [
-        'head' => ['site', 'none'],
-        'foot' => ['site', 'none'],
+        'head' => ['site', 'over', 'mini', 'scroll', 'none'],
+        'foot' => ['site', 'mini', 'none'],
     ],
 
 ];

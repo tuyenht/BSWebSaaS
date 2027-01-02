@@ -55,6 +55,7 @@ use App\Modules\Storefront\Support\TitleDisambiguator;
 use App\Modules\Storefront\Support\VisitorLimit;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Theme\Rendering\PageFrame;
 use App\Modules\Theme\Rendering\PageRenderer;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Theme\Rendering\TemplateResolver;
@@ -239,7 +240,8 @@ final readonly class StorefrontController
      */
     private function chrome(string $locale, string $default, string $requestPath, ResolvedContent|ResolvedCategory|ResolvedProduct|null $resolved, string $path): array
     {
-        return $this->pageChrome->for($locale, $default, $requestPath, $resolved === null ? [] : $this->hreflangFor($resolved, $locale, $default, $path));
+        return $this->pageChrome->for($locale, $default, $requestPath, $resolved === null ? [] : $this->hreflangFor($resolved, $locale, $default, $path),
+            $resolved instanceof ResolvedContent ? EntryPage::frameOf($resolved->entry, $path) : PageFrame::SITE);
     }
 
     /** @param array<string, mixed> $chrome */
