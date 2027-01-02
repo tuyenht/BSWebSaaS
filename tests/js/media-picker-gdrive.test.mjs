@@ -4,26 +4,24 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { register } from 'node:module';
+import { registerHooks } from 'node:module';
 import { beforeEach, afterEach, mock, test } from 'node:test';
 import { JSDOM } from 'jsdom';
 
 // app.js pulls every admin part in; here only the pane's module is real, the others are nothing. While
-// offline[0] is 1 the pane's file does not load, and while it is 2 the one for large pictures does not.
-const offline = new Int32Array(new SharedArrayBuffer(4));
-register(
-    'data:text/javascript,' +
-        encodeURIComponent(`let offline;
-        export const initialize = (flag) => { offline = flag; };
-        export async function resolve(spec, ctx, next) {
-            if (spec === './media-picker-gdrive-large.js' && Atomics.load(offline, 0) === 2) throw new Error('offline');
-            if (!ctx.parentURL?.endsWith('/resources/js/app.js')) return next(spec, ctx);
-            if (spec !== './media-picker-gdrive.js') return { url: 'data:text/javascript,', shortCircuit: true };
-            if (Atomics.load(offline, 0) === 1) throw new Error('offline');
-            return next(spec, ctx);
-        }`),
-    { data: offline },
-);
+// offline is 1 the pane's file does not load, and while it is 2 the one for large pictures does not.
+// In this thread (not register(), whose own thread answers when it can): an import() then takes turns, not time.
+let offline = 0;
+registerHooks({
+    resolve(spec, ctx, next) {
+        if (spec === './media-picker-gdrive-large.js' && offline === 2) throw new Error('offline');
+        if (!ctx.parentURL?.endsWith('/resources/js/app.js')) return next(spec, ctx);
+        if (spec !== './media-picker-gdrive.js') return { url: 'data:text/javascript,', shortCircuit: true };
+        if (offline === 1) throw new Error('offline');
+
+        return next(spec, ctx);
+    },
+});
 
 const source = readFileSync(new URL('../../app/Modules/Admin/resources/views/partials/media-picker-gdrive-pane.blade.php', import.meta.url), 'utf8')
     .replace(/\{\{--[\s\S]*?--\}\}/g, '')
@@ -51,6 +49,7 @@ const { createPickerGdrive, pickCode, FEATURES, WINDOW_NAME } = await import('..
 const parts = {};
 window.Alpine = { data: (name, make) => { parts[name] = make; }, store: () => ({ retryPending() {} }), magic() {}, directive() {} };
 await import('../../resources/js/app.js');
+await import('../../resources/js/media-picker-gdrive-large.js'); // read from the disk now, not in the middle of a test
 document.dispatchEvent(new window.Event('alpine:init'));
 
 const msgs = { unsupported_type: 'sai loại', too_large: 'nặng :size', unexpected: 'lỗi', no_download: 'không tải được', not_found: 'mất', fetch_failed: 'chưa lấy', pick_expired: 'hết hạn', busy: 'bận', stopped: 'tải lại trang', resize_failed: 'không thu nhỏ được' };
@@ -176,11 +175,11 @@ const message = () => q('.mp-upmsg')?.textContent;
 const SENT = ['/presign', 'https://storage.test/x', '/register'];
 
 test('the file for large pictures does not load: the row can be tried again, and nothing was asked for', async () => {
-    Atomics.store(offline, 0, 2);
+    offline = 2;
     ready(large);
     answers.picture = [cut(jpeg(5 * MB))];
     await go();
-    Atomics.store(offline, 0, 0);
+    offline = 0;
     assert.deepEqual([rows()[0][1], message(), asked().length], ['Chưa thêm được', 'lỗi', 0]);
     q('.mp-upx.rt').click();
     await run();
@@ -1026,13 +1025,13 @@ test('a pane whose file does not load closes the window', async () => {
     const end = action();
     tile().open();
     end(true);
-    Atomics.store(offline, 0, 1);
+    offline = 1;
     const pane = document.querySelector('[data-picker-gdrive]');
     pane.dataset.unloaded = 'Tải lại trang';
     await assert.rejects(island('pickerGdrive', pane).init(), /offline/);
     assert.equal(pane.querySelector('[role="alert"]').textContent, 'Tải lại trang');
     assert.equal(pane.querySelector('button'), null);
-    Atomics.store(offline, 0, 0);
+    offline = 0;
     assert.equal(popup.closed, true);
 });
 
