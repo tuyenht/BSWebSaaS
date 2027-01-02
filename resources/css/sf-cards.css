@@ -27,6 +27,7 @@
     padding-bottom: 0.625rem;
     border-bottom: 3px solid var(--sch-rule, var(--color-primary));
     display: inline-block;
+    max-width: 100%;
 }
 
 .entry-grid__list {
@@ -149,11 +150,16 @@
     padding-bottom: 0.625rem;
     border-bottom: 3px solid var(--sch-rule, var(--color-primary));
     display: inline-block;
+    max-width: 100%;
 }
 
 .latest-posts__list {
     display: grid;
     gap: 0.625rem;
+}
+
+.latest-posts__list > * {
+    min-width: 0;
 }
 
 .latest-posts__item {

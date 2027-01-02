@@ -240,7 +240,8 @@ it('reads a prompt the member cancelled, and one on a device that already has a 
         ->assertDispatched('account-passkey-create')
         ->call('passkeyFailed', 'exists')->assertSet('pkError', 'exists')
         ->assertSee('Máy hoặc trình quản lý mật khẩu này đã có khóa cho địa chỉ này rồi')
-        ->call('passkeyRetry')->call('passkeyFailed', 'something-else')->assertSet('pkError', 'cancel'));
+        ->call('passkeyRetry')->call('passkeyFailed', 'something-else')->assertSet('pkError', 'failed')
+        ->assertSee(__('admin.account.pk_err_failed'))->assertDontSee(__('admin.account.pk_wait_closed')));
 
     expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
 });
@@ -257,8 +258,20 @@ it('goes back to the password when the prompt\'s options ran out, and an answer 
         $page->call('passkeyRetry')->assertSet('pkStep', 'ask')->assertSet('pkOptions', '')->assertSee('Bước 1/3');
 
         $page->set('confirmPassword', 'old-password-123')->call('passkeyOptions')->assertSet('pkStep', 'wait');
-        $page->call('passkeyCreated', $late)->assertSet('pkStep', 'wait')->assertSet('pkError', 'cancel');
+        $page->call('passkeyCreated', $late)->assertSet('pkStep', 'wait')->assertSet('pkError', 'refused')
+            ->assertSee(__('admin.account.pk_err_refused'))->assertDontSee(__('admin.account.pk_err_cancel'))
+            // «Thử lại» does ask for the password again, as the line says
+            ->call('passkeyRetry')->assertSet('pkStep', 'ask')->assertSet('pkError', '');
     });
+
+    expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
+});
+
+it('says a passkey was not kept when its answer is empty, and keeps none', function (): void {
+    $user = apkMember();
+
+    apkOnSite(fn () => apkPage($user)->call('openPasskeyAdd')->set('confirmPassword', 'old-password-123')->call('passkeyOptions')
+        ->call('passkeyCreated', '{}')->assertSet('pkError', 'refused')->assertSee(__('admin.account.pk_err_refused')));
 
     expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
 });

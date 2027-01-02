@@ -171,6 +171,22 @@ it('goes back to the sign-in page when the emailed step is drawn after its first
     });
 });
 
+it('goes back to the console\'s own sign-in page when its emailed step is drawn after the first step ran out', function (): void {
+    truncateRbac();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    $user = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('super_admin'));
+    app()->instance('request', Request::create('http://platform.bswebsaas.test/otp/challenge'));
+    ndStage($user);
+    $page = Livewire::test(EmailOtpChallenge::class)->assertSet('phase', 'code')->assertNoRedirect();
+
+    $this->travel(16)->minutes();
+
+    $page->dispatch('auth-locale', code: 'en')->assertRedirect(route('platform.login'))
+        ->assertDontSeeHtml('class="auth-step-sub"');
+});
+
 it('hands the reminder that stays on screen the form token of the new session', function (string $by): void {
     session()->regenerateToken();
     $before = session()->token();

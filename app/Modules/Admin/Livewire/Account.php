@@ -317,7 +317,7 @@ final class Account extends Component
     #[Locked]
     public bool $pkWaiting = false;
 
-    /** Why the browser's prompt ended without a passkey: '' | 'cancel' | 'exists'. */
+    /** Why step 2 left no passkey: '' | 'cancel' | 'exists' (on this device already) | 'failed' (the browser could not make one) | 'refused' (made, and not kept here). */
     #[Locked]
     public string $pkError = '';
 
@@ -1248,8 +1248,8 @@ final class Account extends Component
     /**
      * The browser made a passkey (its JSON answer): kept under its suggested name, the member told
      * in the bell and by mail (AccountPasskeys), then step 3 names it. A refused answer (the
-     * challenge ran out, the password or address changed since, another add filled the ten) reads as a
-     * prompt that ended too late. $discoverable: what the browser said of the passkey (AccountPasskeys::add()).
+     * challenge ran out, the password or address changed since, another add filled the ten) is said as one: the
+     * member did confirm, and «Thử lại» starts from the password again. $discoverable: what the browser said of the passkey (AccountPasskeys::add()).
      */
     public function passkeyCreated(string $response, mixed $discoverable = null): void
     {
@@ -1272,7 +1272,7 @@ final class Account extends Component
             return;
         }
         if ($passkey === null) {
-            $this->pkError = 'cancel';
+            $this->pkError = 'refused';
 
             return;
         }
@@ -1285,7 +1285,7 @@ final class Account extends Component
         $this->securityChanged($this->member());
     }
 
-    /** The browser's prompt ended without a passkey: 'exists' (this device has one already), else cancelled or timed out. */
+    /** The browser's prompt ended without a passkey: 'exists' (this device has one already), 'cancel' (closed or timed out), else the browser could not make one. */
     public function passkeyFailed(string $reason): void
     {
         $this->writable();
@@ -1294,7 +1294,7 @@ final class Account extends Component
         }
 
         $this->pkWaiting = false;
-        $this->pkError = $reason === 'exists' ? 'exists' : 'cancel';
+        $this->pkError = in_array($reason, ['exists', 'cancel'], true) ? $reason : 'failed';
     }
 
     /** «Lưu khóa» (step 3 of adding) or «Lưu tên» (renaming): 1 to PASSKEY_NAME_MAX characters once cleaned. */
