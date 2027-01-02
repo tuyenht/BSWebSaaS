@@ -1173,19 +1173,23 @@
     font-size: 0.75rem;
 }
 
+/* two buttons a line; one whose longest word does not fit in half takes a line of its own */
 .sf-bmap__actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 0.5rem;
     margin-top: 1rem;
 }
 
 .sf-bmap__btn {
     display: inline-flex;
+    flex: 1 1 calc(50% - 0.25rem);
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    min-width: 0;
+    min-width: min-content;
+    max-width: 100%;
+    overflow-wrap: break-word;
     min-height: 2.75rem;
     margin: 0;
     padding: 0.5rem 0.75rem;
