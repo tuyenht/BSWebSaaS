@@ -1070,7 +1070,7 @@ it('answers with a part only when it is the one asked for', function (Closure $g
 })->with([
     'the whole file' => [fn () => Http::response(str_repeat('x', 12 * GDI_MB)), 'fetch_failed'],
     'a small whole file' => [fn () => Http::response('x'), 'fetch_failed'],
-    'another part' => [fn () => gdiPart(str_repeat('x', 8 * GDI_MB), 0, 12 * GDI_MB), 'fetch_failed'],
+    'another part' => [fn () => gdiPart(str_repeat('x', 4 * GDI_MB), 0, 12 * GDI_MB), 'fetch_failed'],
     'less than the part' => [fn () => gdiPart('x', 8 * GDI_MB, 12 * GDI_MB), 'fetch_failed'],
     'more than the part' => [fn () => gdiPart(str_repeat('x', 8 * GDI_MB + 1), 8 * GDI_MB, 17 * GDI_MB), 'fetch_failed'],
     'nothing' => [fn () => gdiPart('', 8 * GDI_MB, 8 * GDI_MB), 'fetch_failed'],
