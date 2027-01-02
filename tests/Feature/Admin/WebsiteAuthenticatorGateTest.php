@@ -99,6 +99,13 @@ function wagUpdate(TestCase $test, User $user, array $snapshots, array $updates 
     return $response;
 }
 
+/** A posting route that answers with a whole page: a preview frame has a small page of its own. */
+function wagPostedPage(): Route
+{
+    return collect(wagRoutes())->first(fn (Route $route): bool => $route->methods() === ['POST'] && ! str_ends_with($route->uri(), '/preview')
+        && ! in_array($route->getName(), RequireWebsiteAuthenticator::OPEN_ROUTES, true));
+}
+
 /** @return array<string, Route> every route of a website's signed-in admin by name */
 function wagRoutes(): array
 {
@@ -237,6 +244,16 @@ it('refuses a member without the app every route of the signed-in admin that is 
     $this->actingAs($member)->getJson('http://a.test/admin/content')->assertForbidden();
 });
 
+it('answers a header and footer preview with the small frame page for a super admin without the app', function (): void {
+    wagStore();
+    $super = wagMember();
+    app(PlatformAccess::class)->onPlatform(fn () => $super->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    $this->actingAs($super->fresh())->post('http://a.test/admin/settings/header-footer/preview')
+        ->assertForbidden()->assertSeeHtml('bs-pb-error');
+});
+
 it('tells a member without the app nothing of the waiting work on an error page, whichever check refused them', function (): void {
     $member = wagMember(role: 'editor');
     app(Tenancy::class)->enter(1, function (): void {
@@ -258,7 +275,7 @@ it('tells a member without the app nothing of the waiting work on an error page,
     expect($unknown())->toContain($inbox)->and($paused())->toContain($inbox);
 
     wagStore();
-    $post = collect(wagRoutes())->first(fn (Route $route): bool => $route->methods() === ['POST'] && ! in_array($route->getName(), RequireWebsiteAuthenticator::OPEN_ROUTES, true));
+    $post = wagPostedPage();
     $page = (string) $this->actingAs($member)->post(wagAddress($post))->assertForbidden()->getContent();
     expect($unknown())->toContain('sidebar-label')->not->toContain($inbox)
         ->and($paused())->toContain('sidebar-label')->not->toContain($inbox)->not->toContain('data-bs-lazy="bsBell"')
@@ -653,7 +670,7 @@ it('says on the page of a refused form or update that the app is needed, with on
         $this->flushSession();
     }
     wagStore();
-    $post = collect(wagRoutes())->first(fn (Route $route): bool => $route->methods() === ['POST'] && ! in_array($route->getName(), RequireWebsiteAuthenticator::OPEN_ROUTES, true));
+    $post = wagPostedPage();
 
     foreach ([
         $this->actingAs($member->fresh())->post(wagAddress($post)),

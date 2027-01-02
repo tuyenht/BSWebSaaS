@@ -1,5 +1,5 @@
                                 @if (count($sfLanguages) <= 3)
-                                    <div class="sf-drawer__blk">
+                                    <div class="sf-drawer__blk"@isset($rwItem['mark']) data-ch="{{ $rwItem['mark'] }}"@endisset>
                                         <div class="sf-drawer__fh">@include('theme::partials.sf-icon', ['name' => 'globe', 'size' => 20])<span aria-hidden="true">{{ __('storefront.language') }}</span></div>
                                         <nav class="sf-drawer__langs" aria-label="{{ __('storefront.language') }}">
                                             <ul class="sf-seg">
