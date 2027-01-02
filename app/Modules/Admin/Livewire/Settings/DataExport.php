@@ -133,7 +133,7 @@ final class DataExport extends Component
         return self::page([
             'refusal' => null,
             'support' => $support,
-            'notYours' => $row['state'] === 'ready' && ! $support && ! $mayGet,
+            'notYours' => ! $support && $newest !== null && self::others($newest, $this->offered()),
             'scopes' => $this->offered(),
             'row' => $row,
             // the button does what the row says; a support session presses nothing
@@ -183,18 +183,16 @@ final class DataExport extends Component
     {
         $files = $export->files ?? [];
         $total = self::number(count($files));
-        $first = match (true) {
-            $export->scope !== SiteExport::SITE => 'holds_library',
-            ($files[0]['pictures'] ?? 0) === 0 => 'holds_content',
-            default => 'holds_site',
-        };
         $list = [];
         foreach ($files as $at => $file) {
             $numbers = ['n' => self::number($at + 1), 'total' => $total];
             $size = Bytes::size($file['bytes']);
+            // the content goes in the first file; a file may hold nothing of the library when the store gave none of its items
+            $content = $at === 0 && $export->scope === SiteExport::SITE;
+            $holds = $file['pictures'] === 0 ? ($content ? 'holds_content' : 'holds_none') : ($content ? 'holds_site' : 'holds_library');
             $list[] = [
                 'name' => __('site_export.screen.file_name', $numbers),
-                'what' => __('site_export.screen.'.($at === 0 ? $first : 'holds_pictures')).' · '.$size,
+                'what' => __('site_export.screen.'.$holds).' · '.$size,
                 'label' => __('site_export.screen.file_download', [...$numbers, 'size' => $size]),
                 'getting' => __('site_export.screen.file_getting', $numbers),
                 'url' => $mayGet ? route('admin.settings.backup.download', ['ulid' => $export->ulid, SiteExportDownloadController::FILE => $at + 1]) : null,
@@ -223,11 +221,7 @@ final class DataExport extends Component
     {
         if ($this->offered === null) {
             $user = Auth::user();
-            $access = app(SiteExportAccess::class);
-            $this->offered = $user instanceof User ? array_values(array_filter(
-                [SiteExport::SITE, SiteExport::CONTENT, SiteExport::MEDIA],
-                static fn (string $scope): bool => $access->allows($user, $scope),
-            )) : [];
+            $this->offered = $user instanceof User ? app(SiteExportAccess::class)->scopes($user) : [];
         }
 
         return $this->offered;
@@ -269,19 +263,21 @@ final class DataExport extends Component
         if ($export === null) {
             return self::state('none', __(self::mailed() ? 'site_export.screen.none' : 'site_export.screen.none_no_mail'), 'create');
         }
+        // who may not take it out is not told to download it
+        $for = self::others($export, $this->offered()) ? '_other' : '';
         if ($export->isActive()) {
             // between two files the export waits in the queue: with a file done it is being made
             $state = $export->finishedFiles() > 0 ? SiteExport::RUNNING : $export->status;
 
-            return self::state($state, __('site_export.screen.'.$state), 'none');
+            return self::state($state, __('site_export.screen.'.$state.$for), 'none');
         }
         if ($export->isDownloadable()) {
             $when = ['made' => self::when($export->finished_at, $time), 'until' => self::when($export->expires_at, $time)];
             if ($export->finishedFiles() > 1) {
-                return self::state('ready', __('site_export.screen.ready_many', ['count' => self::number($export->finishedFiles()), ...$when]), 'none');
+                return self::state('ready', __('site_export.screen.ready_many'.$for, ['count' => self::number($export->finishedFiles()), ...$when]), 'none');
             }
 
-            return self::state('ready', __('site_export.screen.ready', $when), 'download', $export->ulid);
+            return self::state('ready', __('site_export.screen.ready'.$for, $when), 'download', $export->ulid);
         }
         if ($export->status === SiteExport::FAILED && $start->isOutOfTries()) {
             return self::state('failed', self::triesOver($export), 'none');
@@ -298,6 +294,16 @@ final class DataExport extends Component
         }
 
         return self::state('expired', __('site_export.screen.expired', ['when' => self::when($export->requested_at, $time)]), 'create');
+    }
+
+    /**
+     * Whether the export, being made or kept, holds what this member may not take out.
+     *
+     * @param  list<string>  $offered
+     */
+    private static function others(SiteExport $export, array $offered): bool
+    {
+        return ($export->isActive() || $export->isDownloadable()) && ! in_array($export->scope, $offered, true);
     }
 
     /** @return array{state: string, says: string, act: string, ulid: string} */

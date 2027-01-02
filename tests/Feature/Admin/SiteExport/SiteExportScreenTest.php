@@ -4,6 +4,8 @@ use App\Modules\Admin\Jobs\MakeSiteExport;
 use App\Modules\Admin\Livewire\Settings\DataExport;
 use App\Modules\Admin\Models\SiteExport;
 use App\Modules\Admin\Navigation\SettingsMenu;
+use App\Modules\Admin\Support\SiteExport\SiteExportAccess;
+use App\Modules\Admin\Support\SiteExport\SiteExportOutcome;
 use App\Modules\Admin\Support\SiteExport\SiteExportStorage;
 use App\Modules\Cms\Models\MemberCategoryScope;
 use App\Modules\Cms\Models\Taxonomy;
@@ -131,7 +133,7 @@ it('gives the reason of a failed export in words, with a new press', function (s
     $row = dxsRow(dxsMember());
     expect($row)->toMatchArray(['state' => 'failed', 'act' => 'create', 'button' => 'Tạo bản xuất'])
         ->and($row['says'])->toContain(__('site_export.error.'.$code), '10:00, ');
-})->with(['disk', 'size', 'time', 'storage', 'fault', 'busy', 'right', 'too_many']);
+})->with(['disk', 'size', 'time', 'storage', 'fault', 'busy', 'right', 'too_many', 'reading']);
 
 it('says before the press that today is used up, when a file of today is gone already', function (): void {
     dxsExport('expired', ['expires_at' => now()->subMinute()]);
@@ -232,6 +234,8 @@ it('gives the whole file to no member limited to some categories, and tells them
 
     $this->actingAs($user)->withSession(['locale' => 'vi'])->get('http://a.test/admin/settings/backup')->assertOk()
         ->assertSee(__('site_export.screen.noperm_limited'))->assertDontSee('id="dx-go"', false);
+    $keys = fn (): array => app(Tenancy::class)->enter(1, fn (): array => array_column(SettingsMenu::sections(), 'key'));
+    expect($keys())->toContain('general')->not->toContain('backup');
     dxsDownload($user, $export)->assertForbidden();
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(DataExport::class)->call('createExport')->assertForbidden());
     expect(dxsAudits())->toBe([]);
@@ -472,7 +476,28 @@ it('offers a member limited to some categories the library only', function (): v
     });
 
     expect(dxsScreen($user)['scopes'])->toBe(['media']);
+    $this->actingAs($user);
+    expect(app(Tenancy::class)->enter(1, fn (): array => array_column(SettingsMenu::sections(), 'key')))->toContain('backup');
 });
+
+it('offers exactly what each scope allows when asked by itself', function (array $rights): void {
+    $user = dxsMember(1, $rights);
+    $access = app(SiteExportAccess::class);
+
+    app(Tenancy::class)->enter(1, fn () => expect($access->scopes($user))
+        ->toBe(array_values(array_filter(['site', 'content', 'media'], fn (string $scope): bool => $access->allows($user, $scope)))));
+})->with(['all' => [DXS_ALL], 'the content' => [DXS_RIGHTS], 'the library' => [['settings.manage', 'media.view']], 'none' => [['settings.manage']]]);
+
+it('starts nothing for a member who lost a right after the page opened', function (string $scope, string $right): void {
+    $user = dxsMember(1, DXS_ALL);
+    app(Tenancy::class)->enter(1, function () use ($user, $scope, $right): void {
+        $page = Livewire::actingAs($user)->test(DataExport::class)->set('scope', $scope);
+        $user->roles()->firstOrFail()->revokePermissionTo($right);
+        $page->call('createExport')->assertStatus(422);
+    });
+
+    expect(DB::connection('pgsql_admin')->table('site_exports')->count())->toBe(0);
+})->with([['site', 'media.view'], ['media', 'media.view'], ['content', 'entries.view']]);
 
 it('locks the format where only an archive is made, says why, and words the note by what goes out', function (): void {
     $user = dxsMember(1, DXS_ALL);
@@ -500,7 +525,14 @@ it('advises another scope only to who has one', function (): void {
 it('says of a first file without pictures that it holds the content', function (): void {
     dxsExport('ready', ['scope' => 'site', 'files' => [['bytes' => 2048, 'pictures' => 0], ['bytes' => 2048, 'pictures' => 4]]]);
 
-    expect(dxsScreen(dxsMember(1, DXS_ALL))['what'])->toBe(['Nội dung · '.Bytes::size(2048, 'vi'), 'Ảnh · '.Bytes::size(2048, 'vi')]);
+    expect(dxsScreen(dxsMember(1, DXS_ALL))['what'])->toBe(['Nội dung · '.Bytes::size(2048, 'vi'), 'Ảnh và tài liệu · '.Bytes::size(2048, 'vi')]);
+});
+
+it('says of a file without one picture or document that it holds the table only', function (): void {
+    dxsExport('ready', ['scope' => 'media', 'files' => [['bytes' => 2048, 'pictures' => 0], ['bytes' => 2048, 'pictures' => 4], ['bytes' => 2048, 'pictures' => 0]]]);
+
+    $none = __('site_export.screen.holds_none').' · '.Bytes::size(2048, 'vi');
+    expect(dxsScreen(dxsMember(1, DXS_ALL))['what'])->toBe([$none, 'Ảnh và tài liệu · '.Bytes::size(2048, 'vi'), $none]);
 });
 
 it('starts the export with the chosen scope', function (string $scope): void {
@@ -559,12 +591,13 @@ it('lists the files of an export of several, each with its size, what it holds a
     $screen = dxsScreen($user);
     expect($screen['sub'])->toBe(__('site_export.screen.many_sub'))
         ->and($screen['names'])->toBe(['Tệp 1/3', 'Tệp 2/3', 'Tệp 3/3'])
-        ->and($screen['what'])->toBe([$first.' · '.Bytes::size(521142272, 'vi'), 'Ảnh · '.Bytes::size(2097152, 'vi'), 'Ảnh · '.Bytes::size(1024, 'vi')])
+        ->and($screen['what'])->toBe([$first.' · '.Bytes::size(521142272, 'vi'), 'Ảnh và tài liệu · '.Bytes::size(2097152, 'vi'), 'Ảnh và tài liệu · '.Bytes::size(1024, 'vi')])
         ->and($screen['links'])->toBe([$address.'1', $address.'2', $address.'3'])
         ->and($screen['labels'][1])->toBe('Tải về tệp 2 trên 3, '.Bytes::size(2097152, 'vi'))
         ->and($screen['marks'])->toBe(3)
-        // the row's button is not drawn here: it stays only while it holds the focus
-        ->and($screen['goClass'])->toContain('not-focus:hidden');
+        // the row's button is not drawn here: it stays only while the keyboard's focus is on it, and then keeps its
+        // place, so the press that takes the focus away never moves the list under the finger
+        ->and($screen['goClass'])->toContain('not-data-kept:hidden', 'not-focus:invisible')->not->toContain('not-focus:hidden');
 
     // nothing of a press is kept: the page after a download is the page before it
     Storage::disk('exports')->buildTemporaryUrlsUsing(fn (): string => 'https://store.example.test/signed');
@@ -592,11 +625,11 @@ it('asks the database no more for many files than for two', function (): void {
     expect($count())->toBe($two);
 });
 
-it('warns of pictures the export could not take, with one file and with several', function (int $files): void {
+it('warns as the mail does of the items the export could not take, with one file and with several', function (int $files): void {
     $user = dxsMember(1, DXS_ALL);
     dxsExport('ready', ['scope' => 'media', 'files' => array_fill(0, $files, ['bytes' => 10, 'pictures' => 1]), 'counts' => ['pictures' => 5, 'pictures_total' => 8, 'pictures_unread' => 3]]);
 
-    expect(dxsScreen($user)['leftOut'])->toBe(__('site_export.screen.left_out', ['count' => 3]));
+    expect(dxsScreen($user)['leftOut'])->toBe(__('site_export.screen.left_out', ['count' => 3]))->toBe(__('site_export.mail.left_out', ['count' => 3]));
 })->with([1, 2]);
 
 it('shows no warning when every picture is in, and keeps the one button for one file', function (): void {
@@ -605,7 +638,7 @@ it('shows no warning when every picture is in, and keeps the one button for one 
 
     expect(dxsRow($user))->toMatchArray(['state' => 'ready', 'act' => 'download', 'button' => 'Tải về'])
         ->and(dxsScreen($user))->toMatchArray(['leftOut' => '', 'names' => [], 'sub' => ''])
-        ->and(dxsScreen($user)['goClass'])->not->toContain('not-focus:hidden');
+        ->and(dxsScreen($user)['goClass'])->not->toContain('not-data-kept:hidden')->not->toContain('invisible');
 });
 
 it('gives no address of an export the member may not take out', function (): void {
@@ -622,6 +655,17 @@ it('says why «Tải về» of an export of one file does nothing for a member w
     expect(dxsScreen(dxsMember())['html'])->toContain('data-not-yours')
         ->and(dxsScreen(dxsMember(1, DXS_ALL))['html'])->not->toContain('data-not-yours');
 });
+
+it('promises no «Tải về» to a member who may not take out the export, from the wait to the files', function (string $status, int $files, string $says): void {
+    dxsExport($status, ['scope' => 'site', 'files' => $files === 0 ? null : array_fill(0, $files, ['bytes' => 10, 'pictures' => 1]), 'counts' => ['pictures' => 1, 'pictures_total' => 4]]);
+
+    $when = ['count' => $files, 'made' => '10:00, 01/01/2027', 'until' => '10:00, 02/01/2027'];
+    $other = dxsMember();
+    expect(dxsRow($other)['says'])->toBe(__('site_export.screen.'.$says.'_other', $when).' '.__('site_export.screen.not_yours'))
+        ->and(dxsScreen($other)['sub'])->not->toContain(__('site_export.screen.many_sub'))
+        // whoever may take it out reads how
+        ->and(dxsRow(dxsMember(1, DXS_ALL))['says'])->toBe(__('site_export.screen.'.$says, $when));
+})->with([['queued', 0, 'queued'], ['running', 0, 'running'], ['queued', 2, 'running'], ['ready', 1, 'ready'], ['ready', 3, 'ready_many']]);
 
 it('lists the files to a support session without one address', function (): void {
     $user = dxsMember(1, DXS_ALL);
@@ -642,6 +686,8 @@ it('says why a library export failed without naming a format it does not have', 
     dxsExport('failed', ['scope' => $scope, 'error_code' => 'time']);
 
     expect(dxsRow(dxsMember(1, DXS_ALL))['says'])->toContain(__('site_export.error.time_library'))->not->toContain(__('site_export.error.time'));
+    DB::connection('pgsql_admin')->table('site_exports')->update(['error_code' => 'size']);
+    expect(dxsRow(dxsMember(1, DXS_ALL))['says'])->toContain(SiteExportOutcome::sentence('size', $scope))->not->toContain('CSV');
 })->with(['media', 'site']);
 
 it('lets a member press «Tải về» for each file of a long list', function (): void {

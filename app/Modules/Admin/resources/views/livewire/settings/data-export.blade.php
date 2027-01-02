@@ -4,8 +4,8 @@
     // and its (i) says why. The row's own line says how the newest export stands, read out by the live region
     // beside it when that changes (not the counts under it, which move every few seconds); its one button stays
     // the same element in every state, so the focus stays on it: «Tạo bản xuất», «Đang tạo…» (nothing to
-    // press), «Tải về». With several files the board draws no button there: it is shown only while it holds the
-    // focus. «Đã bấm tải» is the browser's alone, for this visit. Alone, the line keeps room for two rows of text, so
+    // press), «Tải về». With several files the board draws no button there: it is shown only while the keyboard's
+    // focus is on it, and its place is kept once it was, so the list never moves under a press. «Đã bấm tải» is the browser's alone, for this visit. Alone, the line keeps room for two rows of text, so
     // the row does not jump as it changes.
     $glyph = 'size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0';
     $label = 'text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong';
@@ -84,7 +84,7 @@
                         @endif
                     </div>
                     <x-bs-admin::sr-live>{{ $row['says'] }}</x-bs-admin::sr-live>
-                    @if ($progress !== null || $several)
+                    @if ($progress !== null || ($several && ! $notYours))
                         <p id="dx-sub" class="m-0 mt-0.5 max-w-[46rem] text-caption leading-relaxed text-text [overflow-wrap:anywhere]">{{ $progress['says'] ?? __('site_export.screen.many_sub') }}</p>
                     @endif
                     @if ($progress !== null)
@@ -97,10 +97,11 @@
                         <span wire:poll.5s.visible wire:key="dx-poll" class="-mt-px block h-px" aria-hidden="true"></span>
                     @endif
                 </div>
-                <x-bs-admin::button variant="outline" color="secondary" @class(['max-w-full', 'not-focus:hidden' => $several]) id="dx-go" aria-describedby="dx-says"
+                <x-bs-admin::button variant="outline" color="secondary" @class(['max-w-full', 'not-data-kept:hidden not-focus:invisible' => $several]) id="dx-go" aria-describedby="dx-says"
                                     aria-disabled="{{ $act === 'none' ? 'true' : 'false' }}" data-act="{{ $act }}"
                                     data-href="{{ $act === 'download' ? route('admin.settings.backup.download', ['ulid' => $row['ulid']]) : '' }}"
-                                    x-data="{ busy: false }" x-bind:aria-busy="busy ? 'true' : null"
+                                    x-data="{ busy: false, kept: false }" x-bind:aria-busy="busy ? 'true' : null"
+                                    x-on:focus="kept = $el.matches(':focus-visible')" x-bind:data-kept="kept ? 'true' : null"
                                     x-on:click="
                                         if (busy || $el.dataset.act === 'none') return;
                                         busy = true;
@@ -123,8 +124,7 @@
                         <li class="flex flex-wrap items-center justify-between gap-x-3.5 gap-y-2 border-t border-border bg-surface px-4 py-2.5">
                             <div class="flex min-w-0 flex-[1_1_12em] items-center gap-3">
                                 <span aria-hidden="true" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary-text">
-                                    {{-- ri-file-zip-line --}}
-                                    <svg class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))]" viewBox="0 0 24 24" fill="currentColor"><path d="M20 22H4C3.44772 22 3 21.5523 3 21V3C3 2.44772 3.44772 2 4 2H20C20.5523 2 21 2.44772 21 3V21C21 21.5523 20.5523 22 20 22ZM19 20V4H5V20H19ZM14 12V17H10V14H12V12H14ZM12 4H14V6H12V4ZM10 6H12V8H10V6ZM12 8H14V10H12V8ZM10 10H12V12H10V10Z"/></svg>
+                                    <x-bs-admin::icon name="ri-file-zip" class="{{ $glyph }}" />
                                 </span>
                                 <div class="flex min-w-0 flex-col gap-0.5">
                                     <span data-file-name class="font-medium text-text-strong">{{ $file['name'] }}</span>

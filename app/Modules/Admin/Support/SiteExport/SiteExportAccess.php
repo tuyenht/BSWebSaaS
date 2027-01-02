@@ -28,7 +28,7 @@ final readonly class SiteExportAccess
     /** @var list<string> what the library asks for */
     public const array LIBRARY_PERMISSIONS = ['settings.manage', 'media.view'];
 
-    public function __construct(private PlatformAccess $platform, private CategoryScopes $scopes) {}
+    public function __construct(private PlatformAccess $platform, private CategoryScopes $categories) {}
 
     /**
      * Asked in the website's context, of the database as it is now: a worker lives on, so the roles it or
@@ -47,9 +47,23 @@ final readonly class SiteExportAccess
         return Gate::forUser($user->withoutRelations())->check($rights) && ($scope === SiteExport::MEDIA || ! $this->limited($user));
     }
 
+    /**
+     * What the member may take out, the widest first. Both together is what allows() asks of each, so it is not
+     * asked a third time: the screen reads this again every few seconds.
+     *
+     * @return list<string>
+     */
+    public function scopes(User $user): array
+    {
+        $content = $this->allows($user, SiteExport::CONTENT);
+        $library = $this->allows($user, SiteExport::MEDIA);
+
+        return array_keys(array_filter([SiteExport::SITE => $content && $library, SiteExport::CONTENT => $content, SiteExport::MEDIA => $library]));
+    }
+
     /** Whether the member may work in some categories only, of posts or of products. */
     public function limited(User $user): bool
     {
-        return $this->scopes->isLimitedOnAnyAxis($user);
+        return $this->categories->isLimitedOnAnyAxis($user);
     }
 }
