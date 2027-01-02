@@ -22,6 +22,7 @@ use App\Modules\Tenancy\Models\Site;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Routing\UrlGenerator;
 use Illuminate\Support\Facades\Cache;
@@ -392,8 +393,8 @@ final class StartDialog extends Component
     }
 
     /**
-     * The members who may be chosen: a role on this website (not in the trash), never the staff member,
-     * never platform staff (their ids read first, in one query); the owner first, then by highest role
+     * The members who may be chosen: a role on this website (its own, or one that belongs to no website, as
+     * the link itself asks; not in the trash), never the staff member, never platform staff (their ids read first, in one query); the owner first, then by highest role
      * level, then by name. One query for the page and the total.
      *
      * @return array{0: list<array{ulid: string, name: string, email: string, roles: string}>, 1: int}
@@ -412,7 +413,8 @@ final class StartDialog extends Component
             ->join('model_has_roles as m', fn (JoinClause $join) => $join->on('m.model_id', '=', 'u.id')
                 ->where('m.model_type', User::class)
                 ->where('m.site_id', $siteId))
-            ->join('roles as r', fn (JoinClause $join) => $join->on('r.id', '=', 'm.role_id')->whereNull('r.deleted_at'))
+            ->join('roles as r', fn (JoinClause $join) => $join->on('r.id', '=', 'm.role_id')->whereNull('r.deleted_at')
+                ->where(static fn (Builder $own): Builder => $own->whereNull('r.site_id')->orWhere('r.site_id', $siteId)))
             ->whereNotIn('u.id', [$staffId, ...$operators])
             ->groupBy('u.id')
             ->orderByRaw('bool_or(r.name = ?) desc', [SiteOwner::ROLE])

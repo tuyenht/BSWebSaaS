@@ -169,7 +169,7 @@ final class ConnectionsDialog extends Component
         abort_unless($user instanceof User, 403);
 
         return view('admin::livewire.platform.sites.connections-dialog', [
-            'lock' => app(SitePermissions::class)->manageLock($user),
+            'lock' => app(SitePermissions::class)->viewOnlyNotes($user)['lock'],
             'asked' => $this->row($this->asking),
         ]);
     }

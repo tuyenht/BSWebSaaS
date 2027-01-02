@@ -19,6 +19,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use Carbon\CarbonImmutable;
 use Closure;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -142,8 +143,8 @@ final readonly class EnforceSupportSession
     }
 
     /**
-     * Whether the member the staff member is signed in as still holds a role on this site (a role
-     * in the trash does not count, as for the link itself). Livewire updates skip the route's
+     * Whether the member the staff member is signed in as still holds a role on this site: the
+     * site's own, or one that belongs to no site, and not in the trash, as for the link itself. Livewire updates skip the route's
      * member check, so a removed member's session would otherwise stay open with no rights.
      */
     private function stillMember(int $siteId): bool
@@ -151,6 +152,7 @@ final readonly class EnforceSupportSession
         return DB::table('model_has_roles as m')
             ->join('roles as r', 'r.id', '=', 'm.role_id')
             ->whereNull('r.deleted_at')
+            ->where(static fn (Builder $own): Builder => $own->whereNull('r.site_id')->orWhere('r.site_id', $siteId))
             ->where('m.site_id', $siteId)
             ->where('m.model_type', User::class)
             ->where('m.model_id', Auth::id())

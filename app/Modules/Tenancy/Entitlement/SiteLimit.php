@@ -26,8 +26,8 @@ final readonly class SiteLimit
 
     /**
      * How many of the customer's websites count toward its limit; one query. $exceptSiteId: that website
-     * left out; $openOnly: the paused ones left out too (the customer's trial websites open now, as
-     * Billing's trial guard counts them).
+     * left out; $openOnly: the customer's trial websites open now, as Billing's trial guard counts them:
+     * the paused ones left out too, and the suspended ones that open only by the trial's rules.
      */
     public function counted(int $customerId, ?int $exceptSiteId = null, bool $openOnly = false): int
     {

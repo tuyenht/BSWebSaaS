@@ -42,8 +42,9 @@ interface SitePlanHolder
     /**
      * How many of the customer's websites not in the trash count toward its limit; one query. A website
      * paid up, or waiting for its first payment, is left out; one past due counts. $exceptSiteId: that
-     * website left out; $openOnly: the trial guard's count, so the paused websites are left out too and
-     * only a website paid up is, of those holding a plan (one waiting for a payment counts there).
+     * website left out; $openOnly: the trial guard's count, so the paused websites are left out too, the
+     * suspended ones that open only by the trial's rules with them, and only a website paid up is, of those
+     * holding a plan (one waiting for a payment counts there).
      */
     public function unsubscribedSiteCount(int $customerId, ?int $exceptSiteId = null, bool $openOnly = false): int;
 
