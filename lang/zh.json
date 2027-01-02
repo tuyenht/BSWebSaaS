@@ -4000,6 +4000,8 @@
     "media.drive_title": "从 Google 云端硬盘选择图片",
     "media.drive_intro": "您在 Google 的窗口中选择图片。我们只接收您选中的图片，并复制到网站的图库中。",
     "media.drive_limits": "每次最多 :count 个文件 · :types · 每个文件最大 :max MB",
+    "media.drive_limits_shrink": "每次最多 :count 个文件 · :types · 大图片会自动缩小 · GIF、PDF 和动图最大 :max MB",
+    "media.drive_limits_shrink_image": "每次最多 :count 个文件 · :types · 大图片会自动缩小 · GIF 和动图最大 :max MB",
     "media.drive_lock": "您在 Google 的页面登录，我们看不到您的密码。",
     "media.drive_wait": "正在等待您在 Google 窗口中选择图片。选好后，图片会自动显示在这里。",
     "media.drive_wait_hint": "看不到窗口？它可能在本窗口后面。请点击“重新打开 Google 窗口”。",

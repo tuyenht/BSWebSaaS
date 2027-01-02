@@ -144,7 +144,7 @@ final readonly class PickTickets
     /**
      * Keeps what the service says of the files at these places of the list.
      *
-     * @param  array<int, array{name: string, size: int|null, mime: string, error: string|null}>  $files
+     * @param  array<int, array{name: string, size: int|null, mime: string, width: int|null, height: int|null, error: string|null}>  $files
      */
     public function describe(PickTicket $ticket, array $files): void
     {
@@ -250,7 +250,7 @@ final readonly class PickTickets
         return Cast::int($end) > now()->getTimestamp() ? $held : null;
     }
 
-    /** @return array<int, array{name: string, size: int|null, mime: string, error: string|null}> */
+    /** @return array<int, array{name: string, size: int|null, mime: string, width: int|null, height: int|null, error: string|null}> */
     private static function files(mixed $held): array
     {
         $files = [];
@@ -260,6 +260,9 @@ final readonly class PickTickets
                     'name' => Cast::string($file['name'] ?? null),
                     'size' => is_int($file['size'] ?? null) ? $file['size'] : null,
                     'mime' => Cast::string($file['mime'] ?? null),
+                    // null too in a ticket written before they were kept
+                    'width' => is_int($file['width'] ?? null) ? $file['width'] : null,
+                    'height' => is_int($file['height'] ?? null) ? $file['height'] : null,
                     'error' => is_string($file['error'] ?? null) ? $file['error'] : null,
                 ];
             }

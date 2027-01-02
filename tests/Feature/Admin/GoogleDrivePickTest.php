@@ -827,6 +827,7 @@ it('refuses the source without the right to add pictures, and in a support sessi
 });
 
 it('draws the pane in the picker dialog and in the media library', function (string $host): void {
+    app()->setLocale('vi');
     // the dialog's host is the product editor, which asks for the catalog's rights
     enableCatalog();
     $member = gdpMember(['media.view', 'media.upload', 'catalog.view', 'catalog.manage']);
@@ -849,10 +850,17 @@ it('draws the pane in the picker dialog and in the media library', function (str
         ->and($html)->not->toContain(GDP_CLIENT)->not->toContain(GDP_SECRET)
         // a picture field takes pictures only, and says so
         ->and($pane->getAttribute('data-pictures-only'))->toBe($host === 'dialog' ? '1' : '')
-        ->and((string) $pane->querySelector('[data-gd-state="start"]')?->textContent)->toContain(__('media.drive_limits', [
-            'count' => 20, 'max' => 10,
-            'types' => __('media.picker_type_list', $host === 'dialog' ? ['list' => 'JPG, PNG, WebP', 'last' => 'GIF'] : ['list' => 'JPG, PNG, WebP, GIF', 'last' => 'PDF']),
-        ]));
+        // the limits with the switch on and off, the switch on, and what it does
+        ->and(trim((string) $pane->querySelector('[data-rz-hint="on"]:not([hidden])')?->textContent))->toBe($host === 'dialog'
+            ? 'Mỗi lần chọn tối đa 20 tệp · JPG, PNG, WebP hoặc GIF · ảnh lớn được tự thu nhỏ · GIF và ảnh động tối đa 10 MB'
+            : 'Mỗi lần chọn tối đa 20 tệp · JPG, PNG, WebP, GIF hoặc PDF · ảnh lớn được tự thu nhỏ · GIF, PDF và ảnh động tối đa 10 MB')
+        ->and(trim((string) $pane->querySelector('[data-rz-hint="off"][hidden]')?->textContent))->toBe($host === 'dialog'
+            ? 'Mỗi lần chọn tối đa 20 tệp · JPG, PNG, WebP hoặc GIF · tối đa 10 MB mỗi tệp'
+            : 'Mỗi lần chọn tối đa 20 tệp · JPG, PNG, WebP, GIF hoặc PDF · tối đa 10 MB mỗi tệp')
+        ->and(trim((string) $pane->querySelector('[data-gd-state="start"] > .mp-rz > button[role="switch"][aria-checked="true"][aria-describedby="mp-rz-note"]')?->textContent))->toBe('Tự thu nhỏ ảnh lớn')
+        ->and(trim((string) $pane->querySelector('#mp-rz-note')?->textContent))->toEndWith($host === 'dialog' ? 'Ảnh động giữ nguyên.' : 'Ảnh động và PDF giữ nguyên.')
+        ->and($pane->getAttribute('data-picture-url'))->toBe(route('admin.media.sources.picture'))
+        ->and($pane->getAttribute('data-max-bytes'))->toBe('10485760');
 })->with(['dialog', 'library']);
 
 it('has a sentence for each reason a file of the pick did not come', function (): void {

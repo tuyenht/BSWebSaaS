@@ -10,6 +10,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Exceptions\DriveFileRefusedException;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\MediaFolder;
+use App\Modules\Media\Services\GoogleDriveFiles;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -136,18 +137,18 @@ function gdiPdf(): string
 }
 
 /**
- * Google Drive as it answers: each file by its place, ['name', 'mimeType', 'bytes', 'size', 'canDownload'] or an
+ * Google Drive as it answers: each file by its place, ['name', 'mimeType', 'bytes', 'size', 'sides', 'canDownload'] or an
  * answer of its own under 'said' (its description) and 'given' (its bytes). Any other address answers too, so
  * that a request that should not have been made is recorded and does not merely fail.
  *
  * @param  array<int, array<string, mixed>>  $files
- * @return ArrayObject<int, array{url: string, token: string, seconds: float}> every request, in order
+ * @return ArrayObject<int, array{url: string, token: string, seconds: float, range: string}> every request, in order
  */
 function gdiGoogle(array $files): ArrayObject
 {
     $asked = new ArrayObject;
     Http::fake(function (Asked $request, array $options) use ($files, $asked) {
-        $asked[] = ['url' => $request->url(), 'token' => implode('', $request->header('Authorization')), 'seconds' => (float) ($options['timeout'] ?? 0)];
+        $asked[] = ['url' => $request->url(), 'token' => implode('', $request->header('Authorization')), 'seconds' => (float) ($options['timeout'] ?? 0), 'range' => $range = implode('', $request->header('Range'))];
         foreach ($files as $place => $file) {
             if (! str_starts_with($request->url(), 'https://www.googleapis.com/drive/v3/files/'.gdiId($place).'?')) {
                 continue;
@@ -157,12 +158,18 @@ function gdiGoogle(array $files): ArrayObject
                 return $answer instanceof Closure ? $answer() : $answer;
             }
             $bytes = $file['bytes'] ?? gdiPng((string) $place);
+            if (preg_match('/^bytes=(\d+)-(\d+)$/', $range, $of) === 1) {
+                $part = substr($bytes, (int) $of[1], (int) $of[2] - (int) $of[1] + 1);
+
+                return $part === '' ? Http::response('', 416) : gdiPart($part, (int) $of[1], strlen($bytes));
+            }
 
             return str_contains($request->url(), 'alt=media')
                 ? Http::response($bytes, 200, ['Content-Type' => $file['mimeType'] ?? 'image/png'])
                 : Http::response(array_filter([
                     'name' => $file['name'] ?? "Ảnh {$place}.png", 'mimeType' => $file['mimeType'] ?? 'image/png',
                     'size' => array_key_exists('size', $file) ? $file['size'] : (string) strlen($bytes),
+                    'imageMediaMetadata' => isset($file['sides']) ? ['width' => $file['sides'][0], 'height' => $file['sides'][1]] : null,
                     'capabilities' => ['canDownload' => $file['canDownload'] ?? true],
                 ], fn (mixed $value): bool => $value !== null));
         }
@@ -171,6 +178,12 @@ function gdiGoogle(array $files): ArrayObject
     });
 
     return $asked;
+}
+
+/** A part of a file, as Google gives it. */
+function gdiPart(string $bytes, int $from, int $whole): mixed
+{
+    return Http::response($bytes, 206, ['Content-Type' => 'image/png', 'Content-Range' => 'bytes '.$from.'-'.($from + strlen($bytes) - 1).'/'.$whole]);
 }
 
 /** Google's refusal, in its own form. */
@@ -254,7 +267,7 @@ it('asks Google at its one address, for the chosen files, with the access token 
     gdiPost($this, $member, 'import', ['pick' => $code, 'index' => 1, ...$stray])->assertOk();
 
     expect(array_column($asked->getArrayCopy(), 'url'))->toBe([
-        ...array_map(fn (int $place): string => 'https://www.googleapis.com/drive/v3/files/'.gdiId($place).'?fields=name%2CmimeType%2Csize%2Ccapabilities%2FcanDownload&supportsAllDrives=true', [0, 1]),
+        ...array_map(fn (int $place): string => 'https://www.googleapis.com/drive/v3/files/'.gdiId($place).'?fields=name%2CmimeType%2Csize%2CimageMediaMetadata%28width%2Cheight%29%2Ccapabilities%2FcanDownload&supportsAllDrives=true', [0, 1]),
         'https://www.googleapis.com/drive/v3/files/'.gdiId(1).'?alt=media&supportsAllDrives=true',
     ])->and(array_unique(array_column($asked->getArrayCopy(), 'token')))->toBe(['Bearer '.GDI_TOKEN]);
     expect(DB::connection('pgsql_admin')->table('media')->value('original_filename'))->toBe('Ảnh 1.png');
@@ -313,7 +326,7 @@ it('keeps a name on one line, within the column, and never empty', function (?st
 
 // ── who may ─────────────────────────────────────────────────────────────────────────────
 
-dataset('gdi endpoints', ['status', 'files', 'import', 'forget']);
+dataset('gdi endpoints', ['status', 'files', 'import', 'picture', 'forget']);
 
 it('answers a pick that is not one\'s own as one that is over', function (string $what, Closure $as): void {
     $asked = gdiGoogle([[]]);
@@ -458,7 +471,9 @@ it('says at once which files cannot come, and never asks for their bytes', funct
     expect(count($asked))->toBe(1);
     gdiAssertNothingKept();
 })->with([
-    'over 10 MB' => [['size' => (string) (10 * 1024 * 1024 + 1)], 'too_large'],
+    'a GIF over 10 MB' => [['mimeType' => 'image/gif', 'size' => (string) (10 * 1024 * 1024 + 1)], 'too_large'],
+    'a PDF over 10 MB' => [['mimeType' => 'application/pdf', 'size' => (string) (10 * 1024 * 1024 + 1)], 'too_large'],
+    'a picture over 50 MB' => [['size' => (string) (50 * 1024 * 1024 + 1)], 'too_large'],
     'a Google document' => [['mimeType' => 'application/vnd.google-apps.document', 'size' => null], 'unsupported_type'],
     'an SVG' => [['mimeType' => 'image/svg+xml'], 'unsupported_type'],
     'an office file' => [['mimeType' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'], 'unsupported_type'],
@@ -934,13 +949,14 @@ it('ends a pick whose ticket is being changed all the while', function (): void 
 });
 
 it('leaves the access token, the Drive ids and the pick code out of the log, the answers, the database and the cache', function (Closure $given): void {
-    gdiGoogle([[], ['given' => $given], ['said' => $given]]);
+    gdiGoogle([[], ['given' => $given, 'sides' => [4000, 3000]], ['said' => $given]]);
     $lines = [];
     gdiCollectLog($lines);
     $member = gdiMember();
     $code = gdiPick($member, 3);
     $answers = [gdiPost($this, $member, 'status', ['pick' => $code]), gdiPost($this, $member, 'files', ['pick' => $code])];
     foreach ([0, 1, 2] as $place) {
+        $answers[] = gdiPost($this, $member, 'picture', ['pick' => $code, 'index' => $place, 'part' => 0]);
         $answers[] = gdiPost($this, $member, 'import', ['pick' => $code, 'index' => $place]);
     }
     expect($lines)->not->toBe([]);
@@ -961,3 +977,175 @@ it('leaves the access token, the Drive ids and the pick code out of the log, the
     'a fault that names the address' => [fn () => throw new ConnectionException('cURL error 28 for https://www.googleapis.com/drive/v3/files/'.gdiId(1).' '.GDI_TOKEN)],
     'a redirect that names them' => [fn () => Http::response('', 302, ['Location' => 'https://evil.example/'.gdiId(1).'?access_token='.GDI_TOKEN])],
 ]);
+
+// ── large pictures ──────────────────────────────────────────────────────────────────────
+
+const GDI_MB = 1024 * 1024;
+
+it('says which pictures the browser may make smaller', function (array $file, bool $large): void {
+    gdiGoogle([$file]);
+    $member = gdiMember();
+    $said = gdiPost($this, $member, 'files', ['pick' => gdiPick($member, 1)])->assertOk()->json('files.0');
+
+    expect($said)->not->toHaveKey('error')->and($said['large'] ?? null)->toBe($large ? true : null);
+})->with([
+    'at the limit' => [['size' => (string) (10 * GDI_MB), 'sides' => [2560, 2560]], false],
+    'over the limit' => [['size' => (string) (10 * GDI_MB + 1)], true],
+    'as heavy as the browser takes' => [['mimeType' => 'image/webp', 'size' => (string) (50 * GDI_MB)], true],
+    'wide' => [['mimeType' => 'image/jpeg', 'sides' => [2561, 100]], true],
+    // Google gives the sides before the picture is turned
+    'high' => [['mimeType' => 'image/jpeg', 'sides' => [100, 2561]], true],
+    'of unknown size' => [['size' => null, 'sides' => [4000, 3000]], true],
+    'sides that are no numbers' => [['sides' => ['4000', null]], false],
+    'a wide GIF' => [['mimeType' => 'image/gif', 'sides' => [4000, 3000]], false],
+    'a PDF' => [['mimeType' => 'application/pdf'], false],
+]);
+
+it('has the numbers and types of the browser that makes pictures smaller', function (): void {
+    $script = (string) file_get_contents(resource_path('js/media-shrink.js'));
+    preg_match('/MAX_WIDTH = (\d+);/', $script, $width);
+    preg_match('/MAX_SOURCE = (\d+) \* 1048576;/', $script, $source);
+    preg_match('/const EXT = \{(.*)\};/', $script, $types);
+    preg_match_all("/'(image\/\w+)':/", $types[1], $types);
+
+    expect(GoogleDriveFiles::WIDE)->toBe((int) $width[1])
+        ->and(GoogleDriveFiles::PICTURE_MAX)->toBe((int) $source[1] * GDI_MB)
+        ->and(GoogleDriveFiles::SHRINKABLE)->toBe($types[1]);
+});
+
+it('gives a large picture in parts that make it whole, and keeps nothing', function (): void {
+    $bytes = gdiPng(random_bytes(17 * GDI_MB));
+    $asked = gdiGoogle([[], ['bytes' => $bytes]]);
+    $member = gdiMember();
+    $code = gdiPick($member, 2);
+    $got = '';
+    foreach ([0, 1, 2] as $part) {
+        $answer = gdiPost($this, $member, 'picture', ['pick' => $code, 'index' => 1, 'part' => $part])->assertOk()
+            ->assertHeader('Content-Type', 'application/octet-stream')->assertHeader('Content-Disposition', 'attachment')
+            ->assertHeader('X-Content-Type-Options', 'nosniff')->assertHeader('Cache-Control', 'no-store, private')
+            ->assertHeader('X-Picture-Size', (string) strlen($bytes));
+        $got .= $answer->getContent();
+    }
+
+    expect($got === $bytes)->toBeTrue()
+        ->and(array_column($asked->getArrayCopy(), 'range'))->toBe(['', 'bytes=0-8388607', 'bytes=8388608-16777215', 'bytes=16777216-25165823'])
+        ->and(array_unique(array_column($asked->getArrayCopy(), 'token')))->toBe(['Bearer '.GDI_TOKEN])
+        ->and($asked[1]['url'])->toBe('https://www.googleapis.com/drive/v3/files/'.gdiId(1).'?alt=media&supportsAllDrives=true')
+        ->and($asked[1]['seconds'])->toBeGreaterThan(10.0)->toBeLessThanOrEqual(20.0);
+    gdiAssertNothingKept();
+});
+
+it('gives parts of large pictures alone', function (array $file): void {
+    $asked = gdiGoogle([$file]);
+    $member = gdiMember();
+    gdiPost($this, $member, 'picture', ['pick' => gdiPick($member, 1), 'index' => 0, 'part' => 0])->assertUnprocessable();
+
+    expect(implode('', array_column($asked->getArrayCopy(), 'range')))->toBe('')->and(count($asked))->toBe(1);
+})->with([
+    'a small picture' => [[]], 'a PDF' => [['mimeType' => 'application/pdf', 'bytes' => gdiPdf()]], 'a wide GIF' => [['mimeType' => 'image/gif', 'sides' => [4000, 3000]]],
+    'a picture over 50 MB' => [['size' => (string) (50 * GDI_MB + 1)]], 'one that may not be downloaded' => [['sides' => [4000, 3000], 'canDownload' => false]],
+]);
+
+it('asks Google for no part that the picture cannot have', function (mixed $index, mixed $part, ?string $size): void {
+    $asked = gdiGoogle([['size' => $size, 'sides' => [4000, 3000]]]);
+    $member = gdiMember();
+    gdiPost($this, $member, 'picture', ['pick' => gdiPick($member, 1), 'index' => $index, 'part' => $part])->assertUnprocessable()->assertJsonPath('reason', 'file_invalid');
+
+    expect(implode('', array_column($asked->getArrayCopy(), 'range')))->toBe('');
+})->with([
+    'past the end' => [0, 2, (string) (16 * GDI_MB)], 'past the heaviest picture' => [0, 7, null], 'a huge number' => [0, PHP_INT_MAX, null], 'below zero' => [0, -1, null],
+    'text' => [0, '0', null], 'a list' => [0, [0], null], 'none' => [0, null, null], 'a file that was not chosen' => [1, 0, null], 'a file named by text' => ['0', 0, null],
+]);
+
+it('answers with a part only when it is the one asked for', function (Closure $given, string $reason): void {
+    gdiGoogle([['sides' => [4000, 3000], 'size' => (string) (12 * GDI_MB), 'given' => $given]]);
+    $member = gdiMember();
+    $code = gdiPick($member, 1);
+    gdiPost($this, $member, 'picture', ['pick' => $code, 'index' => 0, 'part' => 1])->assertUnprocessable()->assertJsonPath('reason', $reason);
+
+    expect(gdiTicket($member, $code) === null)->toBe($reason === 'pick_expired');
+    // the places came back
+    app(ImportSlots::class)->run(1, $member->id, fn (): bool => true);
+    gdiAssertNothingKept();
+})->with([
+    'the whole file' => [fn () => Http::response(str_repeat('x', 12 * GDI_MB)), 'fetch_failed'],
+    'a small whole file' => [fn () => Http::response('x'), 'fetch_failed'],
+    'another part' => [fn () => gdiPart(str_repeat('x', 8 * GDI_MB), 0, 12 * GDI_MB), 'fetch_failed'],
+    'less than the part' => [fn () => gdiPart('x', 8 * GDI_MB, 12 * GDI_MB), 'fetch_failed'],
+    'more than the part' => [fn () => gdiPart(str_repeat('x', 8 * GDI_MB + 1), 8 * GDI_MB, 17 * GDI_MB), 'fetch_failed'],
+    'nothing' => [fn () => gdiPart('', 8 * GDI_MB, 8 * GDI_MB), 'fetch_failed'],
+    'no word of which part' => [fn () => Http::response(str_repeat('x', 4 * GDI_MB), 206), 'fetch_failed'],
+    'a whole that grew too heavy' => [fn () => gdiPart(str_repeat('x', 8 * GDI_MB), 8 * GDI_MB, 51 * GDI_MB), 'too_large'],
+    'past the end' => [gdiRefusalLater(416), 'fetch_failed'],
+    'a dead token' => [gdiRefusalLater(401), 'pick_expired'],
+    'no right to download' => [gdiRefusalLater(403, 'cannotDownloadFile'), 'no_download'],
+    'another 403' => [gdiRefusalLater(403), 'fetch_failed'],
+    'a file that is gone' => [gdiRefusalLater(404), 'not_found'],
+    'another host' => [fn () => Http::response('', 302, ['Location' => 'https://evil.example/x']), 'fetch_failed'],
+    'no connection' => [fn () => throw new ConnectionException('timed out'), 'fetch_failed'],
+]);
+
+it('takes the whole file for its one part when Google sends it so', function (): void {
+    gdiGoogle([['sides' => [4000, 3000], 'given' => fn () => Http::response(gdiPng('whole'))]]);
+    $member = gdiMember();
+    $answer = gdiPost($this, $member, 'picture', ['pick' => gdiPick($member, 1), 'index' => 0, 'part' => 0])->assertOk()->assertHeader('X-Picture-Size', (string) strlen(gdiPng('whole')));
+
+    expect($answer->getContent())->toBe(gdiPng('whole'));
+});
+
+it('brings a large picture in as it is only when it is within the limit', function (string $size, bool $comes): void {
+    $asked = gdiGoogle([['sides' => [4000, 3000], 'size' => $size]]);
+    $member = gdiMember();
+    $answer = gdiPost($this, $member, 'import', ['pick' => gdiPick($member, 1), 'index' => 0]);
+
+    $comes ? $answer->assertOk() : $answer->assertUnprocessable()->assertJsonPath('reason', 'too_large');
+    expect(count($asked))->toBe($comes ? 2 : 1)->and(gdiRows())->toBe($comes ? 1 : 0);
+})->with(['within it' => [(string) (10 * GDI_MB), true], 'over it' => [(string) (10 * GDI_MB + 1), false]]);
+
+it('still reads a ticket that says nothing of the sides of its files', function (): void {
+    $asked = gdiGoogle([[], []]);
+    $member = gdiMember();
+    $code = gdiPick($member, 2);
+    $old = fn (int $size, ?string $error): array => ['name' => 'cũ.png', 'size' => $size, 'mime' => 'image/png', 'error' => $error];
+    gdiIn($member, fn (PickTickets $tickets, Request $request) => $tickets->describe($tickets->ofCode($request, $code), [$old(70, null), $old(20 * GDI_MB, 'too_large')]));
+
+    gdiPost($this, $member, 'files', ['pick' => $code])->assertOk()->assertExactJson(['files' => [
+        ['index' => 0, 'name' => 'cũ.png', 'size' => 70, 'mime' => 'image/png'], ['index' => 1, 'name' => 'cũ.png', 'size' => 20 * GDI_MB, 'mime' => 'image/png', 'error' => 'too_large'],
+    ]]);
+    gdiPost($this, $member, 'picture', ['pick' => $code, 'index' => 1, 'part' => 0])->assertUnprocessable()->assertJsonPath('reason', 'too_large');
+    gdiPost($this, $member, 'import', ['pick' => $code, 'index' => 0])->assertOk();
+    expect(count($asked))->toBe(1);
+});
+
+it('waits for a place with a part as with a file, and holds it only while it works', function (): void {
+    $slots = app(ImportSlots::class);
+    $held = null;
+    $member = gdiMember();
+    $asked = gdiGoogle([['sides' => [4000, 3000], 'given' => function () use ($slots, $member, &$held) {
+        try {
+            $slots->run(1, $member->id, fn (): bool => true);
+        } catch (DriveFileRefusedException $e) {
+            $held = $e->reason;
+        }
+
+        return gdiPart('x', 0, 1);
+    }]]);
+    $code = gdiPick($member, 1);
+    $part = fn (): TestResponse => gdiPost($this, $member, 'picture', ['pick' => $code, 'index' => 0, 'part' => 0]);
+
+    $slots->run(1, $member->id, $part)->assertTooManyRequests()->assertJsonPath('reason', 'busy')->assertHeader('Retry-After', '2');
+    expect(count($asked))->toBe(0);
+    $part()->assertOk();
+    expect($held)->toBe('busy');
+    $part()->assertOk();
+});
+
+it('lets a full pick of the heaviest pictures through its count', function (): void {
+    gdiGoogle([['sides' => [4000, 3000]]]);
+    $member = gdiMember();
+    $code = gdiPick($member, 1);
+    gdiPost($this, $member, 'files', ['pick' => $code])->assertOk();
+    foreach (range(1, 20 * 7) as $ignored) {
+        gdiPost($this, $member, 'picture', ['pick' => $code, 'index' => 0, 'part' => 1])->assertUnprocessable();
+    }
+});

@@ -12,14 +12,11 @@ import XHRUpload from '@uppy/xhr-upload';
 import Vietnamese from '@uppy/locales/lib/vi_VN';
 import '@uppy/core/css/style.min.css';
 import { sizeLimit } from './media-shrink.js';
+import { shrinkSwitch } from './media-shrink-switch.js';
 import { shrinkFirst, usePipeline } from './media-upload-pipeline.js';
 import { classify, createUploadList, reasonOf } from './media-upload-rows.js';
 
 const PRIMARY = 'var(--color-admin-primary)';
-
-// Where «Tự thu nhỏ ảnh lớn» was turned off: the open picker dialog, or the library's upload panel. The pane
-// comes and goes inside it; a newly opened one is another element, so it starts on. Nothing is stored.
-const shrinkOff = new WeakSet();
 
 export function createPickerUploader(el) {
     const cfg = el.dataset;
@@ -30,20 +27,7 @@ export function createPickerUploader(el) {
     const inputEl = el.querySelector('[data-input]');
     const listEl = el.querySelector('[data-progress]');
     const headEl = el.querySelector('[data-up-head]');
-    const host = el.closest('[data-picker-root], [data-upload-folder]') ?? el;
-    const switchEl = el.querySelector('[data-rz]');
-    const shrinking = () => !shrinkOff.has(host);
-    const showSwitch = () => {
-        switchEl?.setAttribute('aria-checked', String(shrinking()));
-        el.querySelectorAll('[data-rz-hint]').forEach((hint) => {
-            hint.hidden = (hint.dataset.rzHint === 'on') !== shrinking();
-        });
-    };
-    switchEl?.addEventListener('click', () => {
-        shrinkOff[shrinking() ? 'add' : 'delete'](host);
-        showSwitch();
-    });
-    showSwitch();
+    const shrinking = shrinkSwitch(el);
 
     // A picture that is to be made smaller has no limit here: what stays over the server's is refused
     // afterwards (shrinkFirst), which can tell a picture too large for the browser from an animation.

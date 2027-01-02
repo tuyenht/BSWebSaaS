@@ -1,6 +1,7 @@
 // Picker «Google Drive» pane (board 13). The files are chosen in Google's own window; this island only
 // sends that window to Google, asks the server how the pick stands and brings the chosen files into the
-// library, one at a time. The click on the source's tile has opened the window already (app.js), so the pane
+// library, one at a time. A large picture is made smaller first, unless «Tự thu nhỏ ảnh lớn» is off: it comes
+// here through our server and goes up as one from the computer (media-picker-gdrive-large.js). The click on the source's tile has opened the window already (app.js), so the pane
 // begins with waiting. One [data-gd-state] shows at a time: start (with a note when a pick ended without
 // files), wait and list.
 //
@@ -13,6 +14,8 @@
 // here the pane says so there, with the hash of the pick's code, and the return page of that pick closes
 // itself. It says it again to a return page that speaks later. Every tab hears the channel: the code itself
 // is never said on it.
+
+import { shrinkSwitch } from './media-shrink-switch.js';
 
 export const WINDOW_NAME = 'bs-drive-pick';
 export const FEATURES = 'popup,width=600,height=720'; // as app.js opens it from the tile
@@ -27,8 +30,9 @@ const TRIES = 4; // failed questions in a row before the pane says Google has no
 const START_GRACE = 15000;
 // a request without an answer by then is given up; the server spends about 20 seconds on one file
 const GIVE_UP = 20000;
-const GIVE_UP_IMPORT = 60000;
-const AGAIN = ['fetch_failed', 'busy', 'storage_failed', 'upload_session_invalid', 'unexpected'];
+const GIVE_UP_FILE = 60000;
+const GIVE_UP_SEND = 180000; // a picture made smaller goes up from here, as fast as the person's line is
+const AGAIN = ['fetch_failed', 'busy', 'storage_failed', 'upload_missing', 'upload_session_invalid', 'unexpected'];
 const LOCKED = 'data-bs-covered'; // on <html> while the locked screen covers the tab (admin-screen-lock.js)
 
 /** 40 letters or digits, each equally likely: a byte past the last whole run of the alphabet is drawn again. */
@@ -76,8 +80,10 @@ export function createPickerGdrive(el, win) {
     const moreBtn = find('more');
     const rowsEl = find('rows');
     const note = find('note');
+    const maxBytes = Number(el.dataset.maxBytes) || Infinity;
+    const shrinking = shrinkSwitch(el);
 
-    let pick = null; // {code, begunAt, abort: that of the request on its way, known: the server has it}
+    let pick = null; // {code, folder, begunAt, abort: that of the request on its way, known: the server has it}
     let state = 'start';
     let step = null; // what the next tick asks: askStatus, askFiles or importNext
     let timer = null;
@@ -188,28 +194,47 @@ export function createPickerGdrive(el, win) {
         }
     }
 
+    /** What an answer says by its status alone, or null when its body has to be read. */
+    function silent(res) {
+        if (res.status === 423) {
+            return { kind: 'locked' };
+        }
+        if (res.status === 429) {
+            return { kind: 'busy', wait: (Number(res.headers.get('Retry-After')) || 2) * 1000 };
+        }
+
+        return res.redirected || [401, 403, 419].includes(res.status) ? { kind: 'stop' } : null;
+    }
+
     /** One request of the pick in hand; null when its answer no longer matters. */
-    async function call(url, body) {
+    function call(url, body, ms = GIVE_UP) {
+        return timed(ms, async (signal) => {
+            const res = await send(url, { pick: pick.code, ...body }, { signal });
+            window.bsSessionTouch?.(res);
+            const type = res.headers.get('Content-Type') || '';
+            const said = silent(res);
+            if (said) {
+                return said;
+            }
+            if (res.status >= 500) {
+                return { kind: 'server', data: await res.json().catch(() => ({})) };
+            }
+            if (type.includes('octet-stream')) {
+                return { kind: 'ok', status: res.status, data: { bytes: await res.blob(), whole: Number(res.headers.get('X-Picture-Size')) } };
+            }
+
+            return type.includes('json') ? { kind: 'ok', status: res.status, data: await res.json() } : { kind: 'stop' };
+        });
+    }
+
+    /** Runs `work` with a signal that ends it after `ms`, or with the pick in hand; null when its answer no longer matters. */
+    async function timed(ms, work) {
         const mine = pick;
         const abort = mine.abort = new AbortController();
-        const giveUp = setTimeout(() => abort.abort(), url === el.dataset.importUrl ? GIVE_UP_IMPORT : GIVE_UP);
+        const giveUp = setTimeout(() => abort.abort(), ms);
         let answer;
         try {
-            const res = await send(url, { pick: mine.code, ...body }, { signal: abort.signal });
-            window.bsSessionTouch?.(res);
-            if (res.status === 423) {
-                answer = { kind: 'locked' };
-            } else if (res.status === 429) {
-                answer = { kind: 'busy', wait: (Number(res.headers.get('Retry-After')) || 2) * 1000 };
-            } else if (res.redirected || [401, 403, 419].includes(res.status)) {
-                answer = { kind: 'stop' };
-            } else if (res.status >= 500) {
-                answer = { kind: 'server', data: await res.json().catch(() => ({})) };
-            } else if (!(res.headers.get('Content-Type') || '').includes('json')) {
-                answer = { kind: 'stop' };
-            } else {
-                answer = { kind: 'ok', status: res.status, data: await res.json() };
-            }
+            answer = await work(abort.signal);
         } catch {
             answer = { kind: 'network' };
         } finally {
@@ -323,9 +348,12 @@ export function createPickerGdrive(el, win) {
         }
         rows = data.files.map((f) => {
             const pdf = f.mime === 'application/pdf';
-            const row = { index: f.index, name: f.name || fill(labels.nth, { n: f.index + 1 }), pdf, size: f.size, st: 'wait', msg: '', retry: false, el: null };
+            const row = { index: f.index, name: f.name || fill(labels.nth, { n: f.index + 1 }), pdf, size: f.size, from: null, st: 'wait', msg: '', retry: false, job: null, el: null };
+            if (f.large && shrinking()) {
+                row.job = { name: row.name, type: f.mime, folder: pick.folder, parts: [], whole: null };
+            }
             // a picture field takes no PDF, like its «Ảnh trong máy»
-            const error = pdf && el.dataset.picturesOnly ? 'unsupported_type' : f.error;
+            const error = pdf && el.dataset.picturesOnly ? 'unsupported_type' : f.error ?? (!row.job && f.size > maxBytes ? 'too_large' : null);
             // a file Google could not be asked about is asked again by its import
             if (error && error !== 'fetch_failed') {
                 Object.assign(row, { st: 'err', msg: fill(msgs[error] ?? msgs.unexpected, { size: size(f.size ?? 0) }) });
@@ -351,7 +379,14 @@ export function createPickerGdrive(el, win) {
         }
         row.st = 'run';
         draw(row);
-        const answer = await call(el.dataset.importUrl, { index: row.index, pictures: Boolean(el.dataset.picturesOnly) });
+        let answer = row.job ? await smaller(row) : undefined;
+        if (answer === undefined) {
+            if (row.job) {
+                row.job = null; // it comes as it is, also at a second try
+                draw(row);
+            }
+            answer = await call(el.dataset.importUrl, { index: row.index, pictures: Boolean(el.dataset.picturesOnly) }, GIVE_UP_FILE);
+        }
         if (!answer) {
             return;
         }
@@ -369,10 +404,14 @@ export function createPickerGdrive(el, win) {
             return;
         }
         const { data = {}, status } = answer;
-        if (answer.kind === 'ok' && status === 200 && data.ulid) {
+        if (answer.kind === 'ok' && status === 200 && (data.ulid || data.from)) {
+            if (data.from) {
+                Object.assign(row, { size: data.size, from: data.from });
+            }
             settle(row, 'done');
         } else if (answer.kind === 'ok' && status === 422 && data.reason !== 'pick_expired') {
-            settle(row, 'err', msgs[data.reason] && data.reason !== 'too_large' ? msgs[data.reason] : data.message || msgs.unexpected, AGAIN.includes(data.reason));
+            const known = fill(msgs[data.reason] ?? msgs.unexpected, { size: size(data.size ?? row.size ?? 0) });
+            settle(row, 'err', msgs[data.reason] && data.reason !== 'too_large' ? known : data.message || known, AGAIN.includes(data.reason));
         } else if (answer.kind === 'network' || answer.kind === 'server') {
             settle(row, 'err', data.message || msgs.unexpected, true);
         } else {
@@ -390,8 +429,29 @@ export function createPickerGdrive(el, win) {
         later(importNext, 0);
     }
 
+    /** A large picture made smaller and sent up: an answer as call() gives it, or undefined when it is to come as it is. */
+    async function smaller(row) {
+        const mine = pick;
+        const wanted = () => pick === mine;
+        let large;
+        try {
+            large = await import('./media-picker-gdrive-large.js');
+        } catch {
+            return wanted() ? { kind: 'network' } : null;
+        }
+
+        return wanted() ? large.bringSmaller(row.job, {
+            cfg: el.dataset,
+            part: async (part) => (document.documentElement.hasAttribute(LOCKED) ? { kind: 'locked' } : call(el.dataset.pictureUrl, { index: row.index, part }, GIVE_UP_FILE)),
+            wanted,
+            sending: () => draw(row),
+            timed: (work) => timed(GIVE_UP_SEND, work),
+            silent,
+        }) : null;
+    }
+
     function settle(row, st, msg = '', retry = false) {
-        Object.assign(row, { st, msg, retry });
+        Object.assign(row, { st, msg, retry, job: retry ? row.job : null });
         owed = true;
         draw(row);
         headline();
@@ -433,6 +493,10 @@ export function createPickerGdrive(el, win) {
     function draw(row) {
         const node = make('div', 'mp-up');
         node.dataset.st = row.st === 'wait' ? 'run' : row.st;
+        const shrinks = row.st === 'run' && row.job && !row.job.made;
+        if (shrinks) {
+            node.dataset.rz = '';
+        }
         const thumb = make('span', 'mp-upth');
         thumb.setAttribute('aria-hidden', 'true');
         thumb.append(icon(row.st === 'err' ? 'warn' : row.pdf ? 'pdf' : 'image'));
@@ -442,11 +506,11 @@ export function createPickerGdrive(el, win) {
         const dot = row.name.lastIndexOf('.');
         name.append(make('span', '', dot > 0 ? row.name.slice(0, dot) : row.name), make('span', '', dot > 0 ? row.name.slice(dot) : ''));
         const st = make('span', 'mp-ups');
-        const [iconName, label] = { wait: ['running', labels.waiting], run: ['running', labels.running], done: ['done', labels.done], err: ['failed', labels.failed] }[row.st];
+        const [iconName, label] = { wait: ['running', labels.waiting], run: ['running', shrinks ? labels.shrinking : labels.running], done: ['done', labels.done], err: ['failed', labels.failed] }[row.st];
         st.append(icon(iconName), document.createTextNode(label));
         top.append(name, st);
         main.append(top);
-        if (row.st === 'run') {
+        if (row.st === 'run' && !shrinks) {
             // the server tells nothing of how far one file is: no number
             const bar = make('div', 'mp-upbar mp-gbar');
             bar.setAttribute('role', 'progressbar');
@@ -456,7 +520,7 @@ export function createPickerGdrive(el, win) {
         } else if (row.st === 'err') {
             main.append(make('p', 'mp-upmsg', row.msg));
         } else if (row.st === 'done') {
-            main.append(make('p', 'mp-upmeta', row.size === null ? labels.metaNoSize : fill(labels.meta, { size: size(row.size) })));
+            main.append(make('p', 'mp-upmeta', row.size === null ? labels.metaNoSize : fill(row.from ? labels.metaShrunk : labels.meta, { from: size(row.from), size: size(row.size) })));
         }
         node.append(thumb, main);
         if (row.st === 'err' && row.retry) {
@@ -516,8 +580,10 @@ export function createPickerGdrive(el, win) {
         rows = [];
         owed = false;
         rowsEl.replaceChildren();
-        pick = { code, begunAt: Date.now(), abort: null, known: false };
-        submit(code);
+        // the folder the media library shows now, as the uploader reads it; none elsewhere
+        const folder = el.closest('[data-upload-folder]')?.dataset.uploadFolder ?? '';
+        pick = { code, folder, begunAt: Date.now(), abort: null, known: false };
+        submit(code, folder);
         try {
             // after the form: WebKit looks for the window by its name only while it has its opener
             win.opener = null;
@@ -545,14 +611,12 @@ export function createPickerGdrive(el, win) {
         return true;
     }
 
-    function submit(code) {
+    function submit(code, folder) {
         const form = document.createElement('form');
         form.method = 'post';
         form.action = el.dataset.startUrl;
         form.target = WINDOW_NAME;
         form.hidden = true;
-        // the folder the media library shows now, as the uploader reads it; none elsewhere
-        const folder = el.closest('[data-upload-folder]')?.dataset.uploadFolder ?? '';
         for (const [name, value] of Object.entries({ _token: csrfToken(), pick: code, folder })) {
             const input = document.createElement('input');
             input.type = 'hidden';

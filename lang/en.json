@@ -4000,6 +4000,8 @@
     "media.drive_title": "Choose pictures from Google Drive",
     "media.drive_intro": "You choose the pictures in Google’s own window. We receive only the ones you choose and copy them into your website’s library.",
     "media.drive_limits": "Up to :count files at a time · :types · up to :max MB per file",
+    "media.drive_limits_shrink": "Up to :count files at a time · :types · large images are made smaller automatically · GIF, PDF and animated images up to :max MB",
+    "media.drive_limits_shrink_image": "Up to :count files at a time · :types · large images are made smaller automatically · GIF and animated images up to :max MB",
     "media.drive_lock": "You sign in on Google’s page; we never see your password.",
     "media.drive_wait": "Waiting for you to choose pictures in the Google window. When you are done, they appear here by themselves.",
     "media.drive_wait_hint": "Can’t see the window? It may be behind this one. Press “Reopen the Google window”.",

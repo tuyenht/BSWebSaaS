@@ -745,6 +745,8 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::post('/media/sources/status', [GoogleDriveImportController::class, 'status'])->middleware(['can:media.upload', 'throttle:70,1,media-pick-status'])->name('admin.media.sources.status');
         Route::post('/media/sources/files', [GoogleDriveImportController::class, 'files'])->middleware(['can:media.upload', 'throttle:60,1,media-pick-files'])->name('admin.media.sources.files');
         Route::post('/media/sources/import', [GoogleDriveImportController::class, 'import'])->middleware(['can:media.upload', 'throttle:150,1,media-pick-import'])->name('admin.media.sources.import');
+        // one part of a large picture: 20 of them in up to 7 parts each, with some asked for again
+        Route::post('/media/sources/picture', [GoogleDriveImportController::class, 'picture'])->middleware(['can:media.upload', 'throttle:200,1,media-pick-picture'])->name('admin.media.sources.picture');
         Route::post('/media/sources/forget', [GoogleDriveImportController::class, 'forget'])->middleware(['can:media.upload', 'throttle:30,1,media-pick-forget'])->name('admin.media.sources.forget');
 
         Route::post('/support/leave', [SupportSignInController::class, 'leave'])->name('admin.support.leave');

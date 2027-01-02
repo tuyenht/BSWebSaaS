@@ -44,11 +44,24 @@ export function withReason(error, reason, status) {
     return error;
 }
 
-async function rejection(res, fallback) {
-    const err = await res.json().catch(() => ({}));
+/**
+ * POSTs to one of our upload endpoints. A refusal throws with its reason (withReason) and the answer itself
+ * (`res`); so does a redirect, which is the way to the sign-in page and no answer of the endpoint.
+ */
+export async function post(url, init, fallback) {
+    const res = await fetch(url, { method: 'POST', ...init });
+    // an answer under this session counts for the session dialog (admin-session.js)
+    globalThis.bsSessionTouch?.(res);
+    if (!res.ok || res.redirected) {
+        const err = await res.json().catch(() => null) ?? {};
 
-    return withReason(new Error(err.message || fallback), err.reason, res.status);
+        throw Object.assign(withReason(new Error(err.message || fallback), err.reason, res.status), { res });
+    }
+
+    return res;
 }
+
+const jsonHeaders = () => ({ 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': csrfToken() });
 
 /**
  * Asks the server for the signed PUT of one file: { url, headers, tempKey }. A refusal throws with
@@ -60,21 +73,11 @@ async function rejection(res, fallback) {
  * @param {AbortSignal} [signal]
  */
 export async function presign(presignUrl, file, extra = {}, signal = undefined) {
-    const res = await fetch(presignUrl, {
-        method: 'POST',
+    const res = await post(presignUrl, {
         signal,
-        headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            'X-CSRF-TOKEN': csrfToken(),
-        },
+        headers: jsonHeaders(),
         body: JSON.stringify({ filename: file.name, mime: file.type, size: file.size, ...extra }),
-    });
-    // an answer under this session counts for the session dialog (admin-session.js)
-    globalThis.bsSessionTouch?.(res);
-    if (!res.ok) {
-        throw await rejection(res, 'Không tạo được phiên tải lên.');
-    }
+    }, 'Không tạo được phiên tải lên.');
 
     const data = await res.json();
 
@@ -86,6 +89,22 @@ export async function presign(presignUrl, file, extra = {}, signal = undefined) 
     }
 
     return { url: data.url, headers, tempKey: data.tempKey };
+}
+
+/**
+ * Records a file that is in storage (presign) in the library: there the server checks its type, size and bytes.
+ * A refusal throws with its reason (withReason).
+ *
+ * @param {string} registerUrl
+ * @param {{ tempKey: string, name: string, folder?: string|null }} file  folder: the slug of the folder it goes in
+ * @param {AbortSignal} [signal]  by default a call that never answers fails instead of holding the batch
+ */
+export async function registerUpload(registerUrl, { tempKey, name, folder }, signal = AbortSignal.timeout(60_000)) {
+    await post(registerUrl, {
+        signal,
+        headers: jsonHeaders(),
+        body: JSON.stringify({ tempKey, filename: name, folder: folder || null }),
+    }, 'Không lưu được tệp.');
 }
 
 /**
@@ -242,27 +261,11 @@ export function usePipeline(uppy, cfg, AwsS3, XHRUpload) {
         });
     }
 
-    // Finalize one direct-to-R2 file. Returns true on a recorded row, false on a server rejection
+    // Finalize one direct-to-R2 file. Returns true on a recorded row and throws on a server rejection
     // (e.g. a spoofed file caught by the magic-byte sniff). The caller surfaces the failure.
     async function registerFile(file) {
-        const res = await fetch(cfg.registerUrl, {
-            method: 'POST',
-            signal: AbortSignal.timeout(60_000), // a call that never answers fails instead of holding the batch
-            headers: {
-                'Content-Type': 'application/json',
-                Accept: 'application/json',
-                'X-CSRF-TOKEN': csrfToken(),
-            },
-            body: JSON.stringify({
-                tempKey: file.meta.tempKey,
-                filename: file.name,
-                folder: file.meta.folder || null,
-            }),
-        });
-        globalThis.bsSessionTouch?.(res);
-        if (!res.ok) {
-            throw await rejection(res, 'Không lưu được tệp.');
-        }
+        await registerUpload(cfg.registerUrl, { tempKey: file.meta.tempKey, name: file.name, folder: file.meta.folder });
+
         return true;
     }
 

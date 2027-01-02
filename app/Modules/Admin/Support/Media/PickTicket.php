@@ -29,7 +29,7 @@ final readonly class PickTicket
      * @param  string  $key  where PickTickets keeps it: the hash of the pick code, never the code itself
      * @param  list<string>  $ids  the service's ids of the chosen files
      * @param  int  $chosen  how many files were chosen: those of $ids, or too many of them (TOO_MANY)
-     * @param  array<int, array{name: string, size: int|null, mime: string, error: string|null}>  $files  what the service said of them so far, by place
+     * @param  array<int, array{name: string, size: int|null, mime: string, width: int|null, height: int|null, error: string|null}>  $files  what the service said of them so far, by place
      * @param  array<int, string>  $imported  the library files (ulid) that came of them so far, by place
      */
     public function __construct(
