@@ -421,8 +421,8 @@ it('does not name who saved only the places for the header of a website without 
     expect($version->saved_by)->toBe($author->id)->and($version->by_platform)->toBeTrue()->and($version->saved_at->toIso8601String())->toBe($savedAt);
 });
 
-it('names who saved the places for a version that holds nothing else', function (): void {
-    $this->actingAs($author = crAdmin());
+it('names nobody, but keeps the time, for a version that holds only places', function (): void {
+    $this->actingAs(crAdmin());
     crIn(1, fn () => app(SetPlaces::class)->handle([['key' => 'kho', 'title' => 'Kho']], SetSiteChrome::fingerprint([])));
     $savedAt = now()->toIso8601String();
 
@@ -431,7 +431,7 @@ it('names who saved the places for a version that holds nothing else', function 
     crSave(['header' => crHeader()]);
 
     $version = crIn(1, fn () => app(ChromeVersions::class)->latest()->sole());
-    expect($version->saved_by)->toBe($author->id)->and($version->saved_at->toIso8601String())->toBe($savedAt);
+    expect($version->saved_by)->toBeNull()->and($version->saved_at->toIso8601String())->toBe($savedAt);
 });
 
 it('saves over a mark it cannot use, naming nobody it does not know', function (array $mark, bool $known, ?string $at): void {
@@ -673,3 +673,16 @@ it('settles no codes outside a transaction', function (): void {
 
     expect(fn () => app(SettleAreaCodes::class)->handle('footer', ['vi'], 'vi'))->toThrow(LogicException::class);
 });
+
+it('takes the main menu for a footer menu whose groups are all hidden, in each language by itself', function (bool $defaultHasMenu): void {
+    crIn(1, fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]));
+    app(Languages::class)->forget();
+    $menus = [crMenu('footer', ['Products'], 'en'), ...$defaultHasMenu ? [crMenu('footer', ['Sản phẩm'])] : []];
+    crIn(1, fn () => MenuItem::query()->whereIn('menu_id', $menus)->get()->each->update(['meta' => ['hidden' => true]]));
+    crPut('footer', ['rows_version' => 1, 'rows' => [], 'columns_fallback' => 'primary']);
+    $this->actingAs(crAdmin());
+
+    $saved = crSave(['footer' => [...crFooter([['id' => 'h', 't' => 'menu', 'pick' => 'g1']]), 'columns_fallback' => 'primary']]);
+
+    expect($saved->warnings)->toBe([]);
+})->with(['the default language has a menu' => [true], 'it has none' => [false]]);

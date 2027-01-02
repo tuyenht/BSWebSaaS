@@ -325,10 +325,15 @@ final class SetSiteChrome
         $groups = $names === [] && ! in_array('footer', $changed, true) ? [] : app(SettleAreaCodes::class)->handle($footer['region'] ?? 'footer', $public, $default);
         // a hidden group keeps its code, so a pick of it is not gone; it shows nothing, which a warning says
         $shown = $names === [] ? [] : app(AreaGroups::class)->of($footer['region'] ?? 'footer', $public, $default);
-        if (($groups[$default] ?? []) === [] && ($footer['columns_fallback'] ?? null) === 'primary') {
-            // the main menu's links stand in as the one column of a footer without a menu
-            $shown = [...array_fill_keys($public, ['g1']), ...array_intersect_key($shown, array_filter($groups))];
-            $groups = [...array_fill_keys($public, ['g1']), ...array_filter($groups)];
+        if (($footer['columns_fallback'] ?? null) === 'primary') {
+            // the main menu's links stand in as the one column of a footer that shows no group, in each language by itself
+            $held = $names === [] ? $groups : $shown;
+            foreach ($public as $locale) {
+                if (($held[$locale] ?? []) === []) {
+                    $shown[$locale] = ['g1'];
+                    $groups[$locale] = array_values(array_unique([...$groups[$locale] ?? [], 'g1']));
+                }
+            }
         }
         $places = array_map(Cast::string(...), array_column(array_filter(StorefrontChrome::keyed(Cast::arr($next['footer']['factories'] ?? null)), is_array(...)), 'key'));
 
@@ -493,7 +498,7 @@ final class SetSiteChrome
      * Who saved what stands in the two settings now: the newer of their two saves. A setting's own mark says it,
      * whatever other screens saved into it since. One without a mark has a time (`updated_at`) but nobody: its
      * `updated_by` may be whoever last changed one switch of another screen, or a member a support session acted
-     * as. Only a footer that is places only, which the places screen alone writes, keeps that name. A footer that is places only is another screen's save: it does not speak
+     * as. A footer that is places only is another screen's save: it does not speak
      * for a header. Nobody, when the account marked is not one of this database.
      *
      * @param  array{header: SiteSetting, footer: SiteSetting}  $rows
@@ -506,9 +511,8 @@ final class SetSiteChrome
             if (! $row->exists || ($part === 'footer' && $rows['header']->exists && ! StorefrontChrome::hasFooter($row->getAttribute('value')))) {
                 continue;
             }
-            [$by, $at] = [$row->getAttribute('updated_by'), $row->getAttribute('updated_at')];
-            $placesOnly = $part === 'footer' && ! StorefrontChrome::hasFooter($row->getAttribute('value'));
-            $save = ['by' => $placesOnly && is_int($by) ? $by : null, 'platform' => null, 'at' => $at instanceof Carbon ? $at : null, 'marked' => false];
+            $at = $row->getAttribute('updated_at');
+            $save = ['by' => null, 'platform' => null, 'at' => $at instanceof Carbon ? $at : null, 'marked' => false];
             $mark = Cast::arr(Cast::arr($row->getAttribute('value'))[self::SAVED_AS] ?? null);
             if (array_key_exists('by', $mark)) {
                 $save = [
@@ -520,7 +524,7 @@ final class SetSiteChrome
         }
         usort($saves, static fn (array $a, array $b): int => [$b['at'], $b['marked']] <=> [$a['at'], $a['marked']]);
         $last = $saves[0] ?? ['by' => null, 'platform' => null, 'at' => null, 'marked' => false];
-        $known = ! $last['marked'] || $last['by'] === null || User::query()->whereKey($last['by'])->exists();
+        $known = $last['by'] === null || User::query()->whereKey($last['by'])->exists();
 
         return ['by' => $known ? $last['by'] : null, 'platform' => $last['platform'], 'at' => $last['at']];
     }
