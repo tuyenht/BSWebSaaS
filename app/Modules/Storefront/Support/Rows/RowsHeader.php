@@ -289,7 +289,9 @@ final readonly class RowsHeader
                 if ($one === null) {
                     continue;
                 }
-                $leads = $leads || $item->type === ItemType::Logo || $item->type === ItemType::Nav;
+                // a menu with no link for this width leads nowhere; what stands for a missing menu does
+                $leads = $leads || $item->type === ItemType::Logo
+                    || ($item->type === ItemType::Nav && (! isset($one['data']['rwMenu']) || self::links($one['data']) !== []));
                 $logo = $logo || ($index === 1 && $item->type === ItemType::Logo);
                 $cuts = $nav === null && isset($one['data']['rwMenu']);
                 if ($cuts) {
@@ -492,7 +494,14 @@ final readonly class RowsHeader
             if ($more($link)) {
                 continue;
             }
-            $menu[] = in_array($link, $laptop, true) ? $link : [...$link, 'row_class' => 'sf-rw__xl'];
+            // each link of the laptop's row counts once: a menu may hold the same link twice
+            $at = array_search($link, $laptop, true);
+            if ($at === false) {
+                $link['row_class'] = 'sf-rw__xl';
+            } else {
+                unset($laptop[$at]);
+            }
+            $menu[] = $link;
         }
         foreach (array_filter($laptop, $more) as $link) {
             $menu[] = [...$link, 'row_class' => 'sf-rw__rest sf-rw__lg'];

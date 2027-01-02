@@ -199,9 +199,41 @@ it('keeps the house first in the row, so the words of no other link are hidden',
         ->and(Str::before($html, 'sf-rw__rest'))->toContain('Khối 1')->toContain('Khối '.$panels);
 })->with([1, 4]);
 
+it('keeps the house first also where the row has room for the links that only open a panel', function (int $letters): void {
+    $name = static fn (int $n): string => mb_str_pad('Nhóm '.$n.' ', $letters, 'máy cưa gỗ ');
+    $menu = [...array_map(static fn (int $n): array => rkLink($name($n), '#', ['panel' => new HtmlString('<p>Khối '.$n.'</p>')]), range(1, 3)), ...rkMenu(5)];
+    $html = rkHeader(rkSaved([['cells' => [[['t' => 'logo']], [], [['t' => 'nav', 'home' => true]]]]]), $menu)['rows'];
+
+    expect(Str::betweenFirst($html, 'sf-rw__nav--home', '</li>'))->toContain('href="/"')->not->toContain('Khối')
+        ->and(Str::before($html, 'sf-rw__rest'))->toContain('Khối 1')->toContain('Khối 3');
+})->with(range(20, 50, 3));
+
+it('shows a link the menu holds twice twice on a laptop too, in the row or under «Thêm»', function (int $letters): void {
+    foreach (range(3, 12) as $before) {
+        $twice = rkLink(mb_str_pad('Liên hệ ', $letters, 'với xưởng '), '/lh');
+        $menu = [...rkMenu($before), $twice, $twice, rkLink('Mục cuối', '/cuoi')];
+        $rows = rkHeader(rkSaved(RK_ROWS), $menu)['printed']['rows'];
+        $items = array_merge(...array_column(array_merge(...array_column($rows, 'cells')), 'items'));
+        $nav = array_values(array_filter($items, static fn (array $item): bool => isset($item['data']['rwMenu'])))[0]['data']['rwMenu'];
+        $shown = [];
+        foreach (['sf-rw__xl', 'sf-rw__lg'] as $hidden) {
+            foreach ($nav as $link) {
+                $class = $link['row_class'] ?? '';
+                if (! str_contains($class, $hidden)) {
+                    $shown[$hidden] = [...$shown[$hidden] ?? [], ...str_contains($class, 'sf-rw__rest') ? array_column($link['children'], 'url') : [$link['url']]];
+                }
+            }
+        }
+
+        expect($shown)->toBe(['sf-rw__xl' => array_column($menu, 'url'), 'sf-rw__lg' => array_column($menu, 'url')]);
+    }
+})->with([8, 13, 18, 23]);
+
 it('shows the phone row at every width when the row of the menu has no menu to show', function (): void {
     $rows = [['cells' => [[['t' => 'nav']], [], [['t' => 'search']]]]];
     expect(rkHeader(rkSaved($rows), [], ['brand' => ['name' => 'Xưởng Mẫu']])['printed']['narrow'])->toBeTrue()
+        ->and(rkHeader(rkSaved($rows), array_map(static fn (array $link): array => [...$link, 'device' => 'phone'], rkMenu(3)))['printed']['narrow'])->toBeTrue()
+        ->and(rkHeader(rkSaved($rows), [rkLink('Chưa có trang', '#')])['printed']['narrow'])->toBeTrue()
         ->and(rkHeader(rkSaved($rows), rkMenu(3))['printed']['narrow'])->toBeFalse();
 });
 
