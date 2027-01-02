@@ -180,6 +180,14 @@ it('counts a link that only opens a large panel in the width of the menu, and ke
     expect($html)->toContain('sf-rw__rest')->toContain('Khối 1')->toContain('Khối 2')->toContain('Khối 3')->toContain('href="/muc-7"');
 });
 
+it('keeps a large panel’s link in the row when only phones show what is listed below it', function (string $device, bool $alone): void {
+    $large = rkLink('Nhóm lớn', '#', ['panel' => new HtmlString('<p>Khối lớn</p>'), 'children' => [rkLink('Mục nhỏ', '/muc-nho', ['device' => $device])]]);
+    $html = rkHeader(rkSaved(RK_ROWS), [...rkMenu(12), $large])['rows'];
+
+    // a link below it that a computer shows: a heading with its list under «Thêm»
+    expect($html)->toContain('sf-rw__rest')->and(str_contains($html, 'Khối lớn'))->toBe($alone);
+})->with(['phones only' => ['phone', true], 'every screen' => ['all', false]]);
+
 it('keeps large panels within reach of a wide screen that has no room for the menu: the phone menu does not list them', function (): void {
     $panel = static fn (int $n): array => rkLink('Nhóm sản phẩm lớn '.$n, '#', ['panel' => new HtmlString('<p>Khối '.$n.'</p>')]);
     ['printed' => $printed, 'rows' => $html] = rkHeader(rkSaved(RK_ROWS), [...array_map($panel, range(1, 9)), ...rkMenu(2)]);
@@ -234,7 +242,15 @@ it('shows the phone row at every width when the row of the menu has no menu to s
     expect(rkHeader(rkSaved($rows), [], ['brand' => ['name' => 'Xưởng Mẫu']])['printed']['narrow'])->toBeTrue()
         ->and(rkHeader(rkSaved($rows), array_map(static fn (array $link): array => [...$link, 'device' => 'phone'], rkMenu(3)))['printed']['narrow'])->toBeTrue()
         ->and(rkHeader(rkSaved($rows), [rkLink('Chưa có trang', '#')])['printed']['narrow'])->toBeTrue()
+        ->and(rkHeader(rkSaved($rows), [rkLink('Chỉ trên điện thoại', '#', ['children' => [rkLink('Mục', '/muc', ['device' => 'phone'])]])])['printed']['narrow'])->toBeTrue()
         ->and(rkHeader(rkSaved($rows), rkMenu(3))['printed']['narrow'])->toBeFalse();
+});
+
+it('keeps a row with the logo on a computer when its menu has nothing to show there', function (): void {
+    $rows = [['cells' => [[['t' => 'logo']], [['t' => 'text', 'text' => ['vi' => str_repeat('Một câu rất dài ', 12)]]], [['t' => 'nav']]]]];
+    ['printed' => $printed, 'rows' => $html] = rkHeader(rkSaved($rows), [rkLink('Chưa có trang', '#')]);
+
+    expect($printed['narrow'])->toBeFalse()->and($html)->not->toContain('<nav');
 });
 
 it('leaves the menu less room beside a search box that offers the product groups', function (): void {
