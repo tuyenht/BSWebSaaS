@@ -75,7 +75,7 @@
     <input type="file" data-input multiple accept="{{ implode(',', $ext) }}" class="hidden">
 
     <div class="mp-rz">
-        <x-bs-admin::switch row :checked="true" :disabled="true" data-rz aria-describedby="mp-rz-note" class="min-h-hit rounded-sm text-body font-semibold text-text-strong">{{ __('media.up_shrink_switch') }}</x-bs-admin::switch>
+        <x-bs-admin::switch row :checked="true" :disabled="true" data-rz aria-describedby="mp-rz-note"><span class="text-body font-semibold text-text-strong">{{ __('media.up_shrink_switch') }}</span></x-bs-admin::switch>
         <p class="mp-rzd" id="mp-rz-note">{{ __($pickerManageMode ? 'media.up_shrink_note' : 'media.up_shrink_note_image', ['width' => $shrinkWidth, 'max' => $max]) }}</p>
     </div>
 
