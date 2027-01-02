@@ -30,9 +30,9 @@ use DateTimeImmutable;
  *
  * @phpstan-import-type Place from SitePlaces
  *
- * @phpstan-type PrintedItem array{view: string, dev: string, data: array<string, mixed>}
- * @phpstan-type PrintedCell array{dev: string, span: bool, strip: bool, items: list<PrintedItem>}
- * @phpstan-type PrintedRow array{style: string, dark: bool, height: string, dev: string, titles: string, layout: string, bar: bool, cells: list<PrintedCell>}
+ * @phpstan-type PrintedItem array{view: string, dev: string, data: array<string, mixed>, mark?: string}
+ * @phpstan-type PrintedCell array{dev: string, span: bool, strip: bool, items: list<PrintedItem>, mark?: string}
+ * @phpstan-type PrintedRow array{style: string, dark: bool, height: string, dev: string, titles: string, layout: string, bar: bool, cells: list<PrintedCell>, mark?: string}
  */
 final readonly class RowsView
 {
@@ -52,6 +52,7 @@ final readonly class RowsView
      * @param  array<array-key, mixed>  $menus  the footer menu's groups of links
      * @param  list<array<string, mixed>>  $languages  StorefrontChrome::languages()
      * @param  string|null  $issuer  who issued the licence, for a profile that does not say
+     * @param  bool  $marked  each row, cell and item names its place (RowMark): the admin's preview of a draft, never a visitor's page
      */
     public function __construct(
         private RowsData $data,
@@ -62,6 +63,7 @@ final readonly class RowsView
         private array $menus = [],
         private array $languages = [],
         private ?string $issuer = null,
+        private bool $marked = false,
     ) {
         /** @var ArrayObject<string, string> $codes */
         $codes = new ArrayObject;
@@ -73,7 +75,7 @@ final readonly class RowsView
      * what it still has to say: the company's name and number, and the mark of the Ministry of Industry
      * and Trade, each left out only where an item every visitor sees already shows it.
      *
-     * @return array{rows: list<PrintedRow>, scripts: array<string, true>, last: array{style: string, align: string, legal: list<string>, links: array<string, mixed>|null, holder: string|null, owner: string|null, from: int|null, credit: array{label: string, url: string|null}|null, seal: string|null}}
+     * @return array{rows: list<PrintedRow>, scripts: array<string, true>, last: array{style: string, align: string, legal: list<string>, links: array<string, mixed>|null, holder: string|null, owner: string|null, from: int|null, credit: array{label: string, url: string|null}|null, seal: string|null, mark?: string}}
      */
     public function footer(ChromeRows $rows): array
     {
@@ -99,6 +101,7 @@ final readonly class RowsView
             'from' => $line?->startYear,
             'credit' => $line?->creditLabel === null ? null : ['label' => $line->creditLabel, 'url' => $line->creditUrl],
             'seal' => $this->everywhere($rows, ItemType::TradeSeal) === [] ? $this->seal() : null,
+            ...RowMark::of($this->marked, RowMark::LAST),
         ]];
     }
 
@@ -114,13 +117,14 @@ final readonly class RowsView
             $items = $this->cell($row, $stored, $dark, $shared, $shared && $place === end($filled));
             if ($items !== []) {
                 $devs = array_unique(array_column($items, 'dev'));
-                $cells[] = ['dev' => count($devs) === 1 ? $devs[0] : 'all', 'strip' => array_filter($items, static fn (array $item): bool => $item['type'] !== ItemType::Image) === [], 'items' => $items];
+                $cells[] = ['dev' => count($devs) === 1 ? $devs[0] : 'all', 'strip' => array_filter($items, static fn (array $item): bool => $item['type'] !== ItemType::Image) === [], 'items' => $items, 'place' => $place];
             }
         }
         if ($cells === []) {
             return null;
         }
 
+        $marked = $this->marked;
         $desk = array_keys(array_filter($cells, static fn (array $cell): bool => $cell['dev'] !== 'phone'));
         $small = array_keys(array_filter($cells, static fn (array $cell): bool => $cell['dev'] !== 'desk'));
         // the chosen widths are for the columns as they were set up: with one missing, the rest are equal
@@ -149,8 +153,10 @@ final readonly class RowsView
             'bar' => $bar,
             'cells' => array_map(static fn (array $cell, int $i): array => [
                 'dev' => $cell['dev'], 'span' => $i === $span, 'strip' => $cell['strip'],
-                'items' => array_map(static fn (array $item): array => ['view' => $item['view'], 'dev' => $item['dev'], 'data' => $item['data']], $cell['items']),
+                'items' => array_map(static fn (array $item): array => ['view' => $item['view'], 'dev' => $item['dev'], 'data' => $item['data'], ...RowMark::of($marked, $row->id, $cell['place'], $item['id'])], $cell['items']),
+                ...RowMark::of($marked, $row->id, $cell['place']),
             ], $cells, array_keys($cells)),
+            ...RowMark::of($marked, $row->id),
         ];
     }
 
@@ -176,7 +182,7 @@ final readonly class RowsView
      * @param  list<ChromeItem>  $stored
      * @param  bool  $narrow  the cell shares its row with others
      * @param  bool  $end  it is the last of them: a list opened in it opens toward the left
-     * @return list<array{type: ItemType, view: string, dev: string, data: array<string, mixed>}>
+     * @return list<array{type: ItemType, id: string, view: string, dev: string, data: array<string, mixed>}>
      */
     private function cell(ChromeRow $row, array $stored, bool $dark, bool $narrow, bool $end): array
     {
@@ -197,7 +203,7 @@ final readonly class RowsView
 
                 continue;
             }
-            $items[] = ['type' => $item->type, 'view' => 'theme::partials.rows.items.'.$item->type->value, 'dev' => $item->dev, 'data' => $data];
+            $items[] = ['type' => $item->type, 'id' => $item->id, 'view' => 'theme::partials.rows.items.'.$item->type->value, 'dev' => $item->dev, 'data' => $data];
             $title = $item->type === ItemType::Title ? array_key_last($items) : null;
             $lost = false;
         }
@@ -218,7 +224,7 @@ final readonly class RowsView
         $src = self::text($this->brand['logo'] ?? null);
         $logo = $logos['logo'] ?? ($src === null ? null : ['src' => $src]);
 
-        return new self($this->data, [...$this->brand, 'logos' => ['logo' => $logo, 'logo_dark' => $logo]], $this->roles, $this->locale, $this->places, $this->menus, $this->languages, $this->issuer);
+        return new self($this->data, [...$this->brand, 'logos' => ['logo' => $logo, 'logo_dark' => $logo]], $this->roles, $this->locale, $this->places, $this->menus, $this->languages, $this->issuer, $this->marked);
     }
 
     /** The company's main number, never a further one in its place; null when it has none that can be dialled. */
