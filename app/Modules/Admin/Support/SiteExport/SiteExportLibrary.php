@@ -110,7 +110,8 @@ final readonly class SiteExportLibrary
         if (! $part['last'] && $file->ranOutOfTime() && $number * 10 >= $this->limits->maxFiles) {
             $files = $export->files ?? [];
             $best = [
-                max([$part['pictures'] + $part['unread'], ...array_column($files, 'pictures')]),
+                // those that could not be taken cost their time too; which file met them is not kept, so all count
+                max([$part['pictures'], ...array_column($files, 'pictures')]) + $counts['pictures_unread'],
                 max([$file->bytes(), ...array_column($files, 'bytes')]),
             ];
             if (! $this->limits->mayFinish($number, $best, $this->rest($siteId, $part['next'] ?? 0, $through ?? 0))) {

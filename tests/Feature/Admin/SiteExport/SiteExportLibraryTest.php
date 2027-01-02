@@ -998,6 +998,21 @@ it('does not end an export for one slow file', function (): void {
     expect(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('too_many');
 });
 
+it('counts the pictures that could not be taken into the pace, and leaves those too big for any file out of the rest', function (): void {
+    foreach (range(1, 8) as $n) {
+        selPicture("anh-{$n}.png", with: $n === 8 ? ['size' => 10 ** 9] : [], stored: $n > 1);
+    }
+    selLimits($this->folder, ['pictureBytes' => 100_000, 'maxFiles' => 4]);
+    selPress(selMember());
+    selRun(selNext());
+    expect(selLast()->counts)->toMatchArray(['pictures' => 1, 'pictures_unread' => 1]);
+
+    // two at once before: the files left may take the four others
+    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 4]);
+    selRun(selNext());
+    expect(selLast()->status)->toBe(SiteExport::QUEUED);
+});
+
 it('goes on with many small pictures after a large one', function (): void {
     selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 4]);   // one picture a file
     selPicture('anh-0.png', 500_000);
