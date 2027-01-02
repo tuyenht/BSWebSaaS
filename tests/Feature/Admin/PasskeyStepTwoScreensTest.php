@@ -764,37 +764,49 @@ it('says the offer’s prompt ended without a passkey, and lets the member try a
     $options = $page->get('offerOptions');
     $page->call('offerBegin')->call('offerFailed', 'cancel')
         ->assertSet('offerBusy', false)
-        ->assertSet('offerError', true)
+        ->assertSet('offerError', 'cancel')
         ->assertSee(__('auth.step2_offer_error'))
         ->assertNoRedirect();
 
-    $page->call('offerBegin')->assertSet('offerError', false)
+    // the browser's own failure is not the member's cancel
+    $page->call('offerBegin')->call('offerFailed', 'failed')
+        ->assertSee(__('auth.step2_offer_failed'))
+        ->assertDontSee(__('auth.step2_offer_error'))
+        ->assertSeeHtml("\$dispatch('step2-offer-create')");
+
+    $page->call('offerBegin')->assertSet('offerError', '')
         ->call('offerCreated', (new SoftPasskey('site-a.test'))->create($options))
         ->assertRedirect(route('admin.dashboard'));
     expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(1);
 });
 
-it('keeps no offered passkey when the account got another password after the sign-in', function (): void {
+it('says an offered passkey was not kept when the account got another password or its answer came too late', function (bool $late): void {
     [$user, $secret] = s2Member(true);
     s2Stage($user);
 
     $page = Livewire::test(TwoFactorChallenge::class)->set('code', totpCode((string) $secret))->call('verify')->assertSet('phase', 'offer');
     $response = (new SoftPasskey('site-a.test'))->create($page->get('offerOptions'));
     $page->call('offerBegin');
-    $came = justBeforeMemberLock(fn () => DB::table('users')->where('id', $user->id)->update(['password' => Hash::make('mua-ca-phe-luc-7-gio')]));
+    $came = $late ? fn (): bool => true : justBeforeMemberLock(fn () => DB::table('users')->where('id', $user->id)->update(['password' => Hash::make('mua-ca-phe-luc-7-gio')]));
+    if ($late) {
+        $this->travel(PasskeyService::TTL + 1)->seconds();
+    }
 
     $page->call('offerCreated', $response)
         ->assertSet('phase', 'offer')
         ->assertSee(__('auth.step2_offer_refused'))
+        ->assertSeeHtml('id="step2-offer-refused" tabindex="-1" role="alert"')
+        ->assertDispatched('auth-focus', field: 'step2-offer-refused')
         // the member did confirm, and a second press here could make nothing
         ->assertDontSee(__('auth.step2_offer_error'))
+        ->assertDontSee(__('auth.step2_offer_title'))
         ->assertDontSeeHtml("\$dispatch('step2-offer-create')")
         ->assertSeeHtml('wire:click="offerLater"')
         ->assertNoRedirect();
 
     expect($came())->toBeTrue()
         ->and(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
-});
+})->with(['another password' => false, 'too late' => true]);
 
 it('goes on when the offer’s options are spent', function (): void {
     [$user, $secret] = s2Member(true);

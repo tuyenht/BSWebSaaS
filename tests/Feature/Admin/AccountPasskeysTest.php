@@ -240,7 +240,8 @@ it('reads a prompt the member cancelled, and one on a device that already has a 
         ->assertDispatched('account-passkey-create')
         ->call('passkeyFailed', 'exists')->assertSet('pkError', 'exists')
         ->assertSee('Máy hoặc trình quản lý mật khẩu này đã có khóa cho địa chỉ này rồi')
-        ->call('passkeyRetry')->call('passkeyFailed', 'something-else')->assertSet('pkError', 'cancel'));
+        ->call('passkeyRetry')->call('passkeyFailed', 'failed')->assertSet('pkError', 'failed')
+        ->assertSee(__('admin.account.pk_err_failed')));
 
     expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
 });

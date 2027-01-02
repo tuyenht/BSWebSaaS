@@ -9,7 +9,7 @@
     reads the form token of its next press from data-csrf here (the first one in the document).
     Expects: $email, $planeName, $host, $locked, $pkReady, $pkUnsupported, $pkBusy, $maskedEmail, $way,
     $wayName, $ways, $hasOther, $methodsOpen, $pkFallback, and the component's $phase, $method, $pkMsg,
-    $code, $offerKind, $offerCodesLeft, $offerBusy, $offerError, $offerRefused (+ $codeSent, $resent, $capText, $codeHeld and $noCode for the email).
+    $code, $offerKind, $offerCodesLeft, $offerBusy, $offerError (+ $codeSent, $resent, $capText, $codeHeld and $noCode for the email).
 --}}
 @php
     // no member left at the emailed step: the page is on its way to the sign-in page, with no address to
@@ -77,31 +77,33 @@
                     default => ['info', 'ri-fingerprint', __('auth.step2_offer_title'), __('auth.step2_offer_line', ['host' => $host]), __('auth.step2_offer_create')],
                 };
                 $nudgePasskey = $offerKind === 'pk';
+                $nudgeSpent = $nudgePasskey && $offerError === 'refused';
             @endphp
             <div class="auth-step-ok auth-step-ok--tight" role="status">
                 <x-bs-admin::icon name="ri-checkbox-circle-line" />
                 <strong>{{ __('auth.step2_done') }}</strong>
             </div>
-            <div class="auth-alert auth-alert--{{ $nudgeTone }} auth-alert--icon">
-                <x-bs-admin::icon :name="$nudgeIcon" />
-                <span><b>{{ $nudgeTitle }}</b> {{ $nudgeLine }}</span>
-            </div>
-            @if ($nudgePasskey && $offerRefused)
+            {{-- a passkey made and not kept: its options are spent, so neither the invitation nor its button stays --}}
+            @if (! $nudgeSpent)
+                <div class="auth-alert auth-alert--{{ $nudgeTone }} auth-alert--icon">
+                    <x-bs-admin::icon :name="$nudgeIcon" />
+                    <span><b>{{ $nudgeTitle }}</b> {{ $nudgeLine }}</span>
+                </div>
+            @endif
+            @if ($nudgeSpent)
                 <p class="auth-step-err" id="step2-offer-refused" tabindex="-1" role="alert"><x-bs-admin::icon name="ri-error-warning" /><span>{{ __('auth.step2_offer_refused') }}</span></p>
-            @elseif ($nudgePasskey && $offerError)
-                <p class="auth-step-err"><x-bs-admin::icon name="ri-error-warning" /><span>{{ __('auth.step2_offer_error') }}</span></p>
+            @elseif ($nudgePasskey && $offerError !== '')
+                <p class="auth-step-err"><x-bs-admin::icon name="ri-error-warning" /><span>{{ $offerError === 'failed' ? __('auth.step2_offer_failed') : __('auth.step2_offer_error') }}</span></p>
             @endif
             <div class="auth-step-block">
-                @if ($nudgePasskey && $offerRefused)
-                    {{-- its options are spent: a second press could only leave the screen --}}
-                @elseif ($nudgePasskey)
+                @if ($nudgePasskey && ! $nudgeSpent)
                     <button type="button" class="auth-submit auth-submit--big"
                             x-on:click="$dispatch('step2-offer-create')"
                             @if ($offerBusy) aria-busy="true" @endif>
                         <x-bs-admin::icon :name="$nudgeIcon" />
                         <span>{{ $offerBusy ? __('auth.step2_waiting') : $nudgeButton }}</span>
                     </button>
-                @else
+                @elseif (! $nudgePasskey)
                     <button type="button" class="auth-submit auth-submit--big" wire:click="offerOpen" wire:loading.attr="aria-busy" wire:target="offerOpen">
                         <x-bs-admin::icon :name="$nudgeIcon" />
                         <span>{{ $nudgeButton }}</span>

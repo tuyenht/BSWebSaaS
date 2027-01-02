@@ -110,13 +110,12 @@ trait PasskeySecondStep
     #[Locked]
     public bool $offerBusy = false;
 
-    /** Whether the offer's last prompt ended without a passkey. */
+    /**
+     * Why the offer's last prompt left no passkey: '' | 'cancel' (closed or timed out) | 'failed' (the browser
+     * could not make one) | 'refused' (made, and not kept here: its options are spent, so no second try).
+     */
     #[Locked]
-    public bool $offerError = false;
-
-    /** Whether the browser made the offered passkey and it was not kept: the options are spent, so there is no second try here. */
-    #[Locked]
-    public bool $offerRefused = false;
+    public string $offerError = '';
 
     /** The reminder on screen once a code passed: '' (none), 'pk' (make a passkey), 'app' (the authenticator app) or 'rc' (new recovery codes). */
     #[Locked]
@@ -470,7 +469,7 @@ trait PasskeySecondStep
         }
 
         $this->offerBusy = true;
-        $this->offerError = false;
+        $this->offerError = '';
     }
 
     /** «Tạo khóa truy cập» once its options are spent or ran out: nothing more to offer, on to the admin. */
@@ -503,7 +502,7 @@ trait PasskeySecondStep
             $passkey = null;
         }
         if ($passkey === null) {
-            $this->offerRefused = true;
+            $this->offerError = 'refused';
             // the button that asked for it goes
             $this->focusField('step2-offer-refused');
 
@@ -523,7 +522,7 @@ trait PasskeySecondStep
         }
 
         $this->offerBusy = false;
-        $this->offerError = true;
+        $this->offerError = $reason === 'cancel' ? 'cancel' : 'failed';
     }
 
     /**
