@@ -11,6 +11,7 @@ use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Shared\Support\Slugger;
 use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Tenancy\Support\BusinessHours;
+use App\Modules\Theme\Chrome\Printing\RowItems;
 use Illuminate\Container\Container;
 use Illuminate\Support\HtmlString;
 
@@ -205,8 +206,8 @@ final class StorefrontChrome
     private static function businessItem(array $item, string $kind, array $business): array
     {
         $value = match ($kind) {
-            // The number the footer shows.
-            'phone' => $business['hotline'] ?? $business['phone'] ?? null,
+            // The number the footer shows: the hotline, else the phone when the hotline cannot be dialled.
+            'phone' => RowItems::phones([['number' => $business['hotline'] ?? null], ['number' => $business['phone'] ?? null]])[0]['number'] ?? null,
             'email', 'address' => $business[$kind] ?? null,
             default => null,
         };
@@ -818,13 +819,17 @@ final class StorefrontChrome
         $width = 0.0;
         $count = 0;
         foreach (is_array($menu) ? $menu : [] as $item) {
-            // a phone-only row is hidden on a laptop; a leaf that links nowhere is not drawn
-            if (! is_array($item) || ($item['device'] ?? 'all') === 'phone' || (($item['url'] ?? '#') === '#' && empty($item['children']))) {
+            if (! is_array($item) || ($item['device'] ?? 'all') === 'phone') {
+                continue;
+            }
+            // a list and a large panel both open from a chevron; a leaf that links nowhere and opens nothing is not drawn
+            $opens = ! empty($item['children']) || ! empty($item['panel']);
+            if (($item['url'] ?? '#') === '#' && ! $opens) {
                 continue;
             }
             $count++;
             $width += self::MENU_CHAR * mb_strlen(is_string($item['label'] ?? null) ? $item['label'] : '') + self::MENU_ITEM;
-            if (! empty($item['children'])) {
+            if ($opens) {
                 $width += ($item['url'] ?? '#') === '#' ? self::MENU_ICON : self::MENU_CHEVRON;
             }
             if (is_string($item['icon'] ?? null)) {

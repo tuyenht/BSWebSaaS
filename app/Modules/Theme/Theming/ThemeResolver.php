@@ -98,6 +98,9 @@ final readonly class ThemeResolver
         'body' => '#333333',
     ];
 
+    /** The stylesheet's text on a dark fill, where the site sets none: this share of the dark colour, the rest white. */
+    private const float ON_DARK_INK_SHARE = 0.4;
+
     public function __construct(private StorefrontSettings $settings, private HeadingDecor $headingDecor) {}
 
     /**
@@ -225,7 +228,7 @@ final readonly class ThemeResolver
         // roles above, a same-named key in settings never wins. A non-hex brand yields no palette.
         // The colour-set roles (sch-*) are derived too: a stored one would recolour every block.
         foreach (array_keys($variables) as $key) {
-            if (str_starts_with($key, 'brand-') || str_starts_with($key, 'color-brand-') || str_starts_with($key, 'sch-') || str_starts_with($key, 'sf-decor-')) {
+            if (str_starts_with($key, 'brand-') || str_starts_with($key, 'color-brand-') || str_starts_with($key, 'sch-') || str_starts_with($key, 'sf-decor-') || $key === 'sf-menu-on-dark') {
                 unset($variables[$key]);
             }
         }
@@ -234,8 +237,31 @@ final readonly class ThemeResolver
             $variables["color-brand-{$step}"] = $color;
         }
 
+        $menuText = $this->menuTextOnDark($variables, $dark);
+        if ($menuText !== null) {
+            $variables['sf-menu-on-dark'] = $menuText;
+        }
+
         // The heading decoration's own variables (colour, mask picture) come from its setting, never from a token.
         return array_merge($variables, $corners, $this->scales($variables['density'] ?? 'normal'), $this->schemes($variables), $this->headingDecor->variables());
+    }
+
+    /**
+     * The text of the menu's dark lists where the usual one (the site's own, else the stylesheet's mix of 40%
+     * dark and 60% white) does not read 4.5:1 on the dark fills: the same colour, made lighter. Null where it
+     * reads, so such a website prints nothing new, or where no shade can be measured.
+     *
+     * @param  array<string, string>  $variables
+     * @param  list<string>  $dark  the dark fills
+     */
+    private function menuTextOnDark(array $variables, array $dark): ?string
+    {
+        $text = $variables['color-on-dark'] ?? ReadableColor::mix($variables['ink'], '#ffffff', self::ON_DARK_INK_SHARE);
+        if ($text === null || array_all($dark, static fn (string $fill): bool => (ReadableColor::ratio($text, $fill) ?? ReadableColor::AA_NORMAL_TEXT) >= ReadableColor::AA_NORMAL_TEXT)) {
+            return null;
+        }
+
+        return ReadableColor::onAll($text, $dark);
     }
 
     /**

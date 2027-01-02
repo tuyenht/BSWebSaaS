@@ -6958,6 +6958,7 @@
     "storefront.search.close_tip": "閉じる (Esc)",
     "storefront.search.open": "検索",
     "storefront.search.quick": "クイックリンク",
+    "storefront.search.quick_box": "クイック検索",
     "storefront.search.crumb": "検索",
     "storefront.search.title": "検索結果",
     "storefront.search.none_title": "「:q」は見つかりませんでした",
