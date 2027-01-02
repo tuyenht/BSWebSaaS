@@ -386,6 +386,10 @@ it('combines the domain filter with the type and plan filters, and counts those 
         ->and($page['groups']['all'])->toBe(2)
         // each domain option counts within the other filters, never within its own
         ->and($page['domains'])->toBe(['ip' => 1, 'wait' => 1, 'broken' => 1, 'stopped' => 1, 'sub' => 3]);
+    // and a type or a plan counts within the domain states chosen
+    $waiting = $directory->page('', '', [], [], 50, '', '', ['wait']);
+    expect($waiting['types'])->toEqual([$shop => 1])->and($waiting['plans'])->toEqual([$pro => 1]);
+    expect($directory->page('', '', [], [], 50, '', '', ['ip'])['plans'])->toEqual([]);
     $counts = fn (string $search, string $status, array $types, array $plans): array => $directory->page($search, $status, $types, $plans, 50, '', '', ['wait'])['domains'];
     expect($counts('', '', [$shop], []))->toBe(['ip' => 1, 'wait' => 1, 'broken' => 0, 'stopped' => 0, 'sub' => 0])
         ->and($counts('', '', [], [$pro]))->toBe(['ip' => 0, 'wait' => 1, 'broken' => 0, 'stopped' => 1, 'sub' => 0])
@@ -393,8 +397,10 @@ it('combines the domain filter with the type and plan filters, and counts those 
         // whatever the status group shown
         ->and($counts('', 'archived', [], [])['sub'])->toBe(3);
 
-    // the number stands beside its option on the screen
-    expect(Livewire::actingAs(wsStaff('super_admin'))->test(Index::class)->viewData('domainCounts'))->toBe($counts('', '', [], []));
+    // the screen gives each option its number, so one no website falls in is not offered
+    Livewire::actingAs(wsStaff('super_admin'))->test(Index::class)->assertViewHas('domainCounts', $counts('', '', [], []))
+        ->assertSeeHtml('value="broken"')
+        ->set('types', ['shop'])->assertSeeHtml('value="ip"')->assertDontSeeHtml('value="broken"')->assertDontSeeHtml('value="sub"');
     Livewire::actingAs(wsStaff('super_admin'))->test(Index::class)->set('types', ['shop'])->set('domains', ['wait'])
         ->assertSee('Web Chờ')->assertDontSee('Web Dãy số')
         ->assertSee(__('admin.psites.chip_domain', ['domain' => __('admin.psites.domain_wait')]))
