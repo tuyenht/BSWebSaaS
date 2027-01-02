@@ -466,7 +466,7 @@ test('a drop whose uploader does not open takes back only its own files', async 
     self.onDrop({ dataTransfer: { files } });
     files.length = 0; // the drop's own list is emptied once the event is over
     assert.deepEqual(window.__pendingPickerFiles, [dropped]);
-    window.__pendingPickerFiles = [...window.__pendingPickerFiles, other]; // another hand-off, made meanwhile
+    window.bsStagePickerFiles([other], 'image/');
     fail(new Error('offline'));
     await tick();
     assert.deepEqual(window.__pendingPickerFiles, [other]);
@@ -543,6 +543,19 @@ test('a second drop while the uploader is on its way joins the first; leaving th
 
     drop(one);
     assert.equal(answers.length, 2); // the first call is over
+    const other = document.createElement('div');
+    window.bsOpenPickerFiles({ $el: other }, [two], async () => {}); // another part of the page has its own call
+    assert.equal(window.__pendingPickerFiles.length, 2);
+    await tick();
+    assert.deepEqual(window.__pendingPickerFiles, [one]);
+    let paneAsked = 0;
+    const self = parts.pickerQuickUpload(); // so has the picker itself, which may be closed while it waits
+    self.$wire = { $el: document.body, openPickerSource: () => { paneAsked++; return new Promise(() => {}); } };
+    self.onDrop({ dataTransfer: { files: [two] } });
+    assert.equal(paneAsked, 1);
+    drop(two);
+    assert.equal(answers.length, 3);
+    answers.pop();
     document.dispatchEvent(new window.Event('livewire:navigating'));
     assert.equal(window.__pendingPickerFiles, null); // before the answer: the next page's uploader may open first
     drop(two);
@@ -556,71 +569,95 @@ test('a second drop while the uploader is on its way joins the first; leaving th
     window.__pendingPickerFiles = null;
 });
 
-test('another call waits until the uploader of the one before has collected, so its files reach their own uploader', async () => {
-    const [a, b, c] = ['a.jpg', 'b.jpg', 'c.jpg'].map((name) => new File(['x'], name, { type: 'image/jpeg' }));
+/** A page whose uploaders note the files they take; `close` hides the picker on screen, as its ✕ does. */
+function hosts() {
     const took = [];
-    let [ready, code] = [null, null]; // the uploader collects once its code is in
-    globalThis.uploader = () => {
-        const mine = window.__pendingPickerFiles ?? [];
-        window.__pendingPickerFiles = null;
-        took.push(mine.map((f) => f.name));
+    const shut = new Map();
+    window.Alpine.$data = (el) => ({ shut: shut.get(el) === 'now' });
+    globalThis.uploader = (el) => {
+        const collect = () => {
+            const mine = window.__pendingPickerFiles ?? [];
+            window.__pendingPickerFiles = null;
+            if (mine.length) took.push([el.id, ...mine.map((f) => f.name)]);
+        };
+        collect();
 
-        return { destroy() {} };
+        return { collect, destroy() {} };
     };
-    const draw = () => {
-        document.body.innerHTML = '<div data-picker-uploader></div>';
+    let current = null;
+    const draw = (id) => {
+        current?.destroy();
+        document.body.innerHTML = `<div id="${id}" data-picker-uploader></div>`;
         const pane = parts.pickerUploader();
-        pane.$el = document.querySelector('[data-picker-uploader]');
-        const { mount } = pane;
-        pane.mount = async () => { await code; await mount.call(pane); };
-        ready = pane.init();
+        current = pane;
+        pane.$el = document.getElementById(id);
+        Object.defineProperty(pane, 'shut', { get: () => shut.has(pane.$el) });
+
+        return { loaded: pane.init() };
     };
+
+    return { took, draw, close: (when = 'now') => shut.set(document.querySelector('[data-picker-uploader]'), when) };
+}
+
+test('a picker closed while it waited takes nothing: the files dropped on the page go to the picker they open', async () => {
+    const [a, b, c] = ['a.jpg', 'b.jpg', 'c.jpg'].map((name) => new File(['x'], name, { type: 'image/jpeg' }));
     const answers = [];
-    const call = (name) => () => new Promise((done) => { answers.push([name, () => { draw(); done(); }]); });
-    const wire = { $el: document.body, openPickerSource: call('picker') };
+    const call = () => new Promise((done) => { answers.push(done); });
+    const wire = { $el: document.body, openPickerSource: call };
     const quick = parts.pickerQuickUpload();
     quick.$wire = wire;
-    for (const answered of [false, true]) { // dropped on the page before the picker's answer, or while its uploader loads
-        answers.length = 0;
-        took.length = 0;
-        quick.onDrop({ dataTransfer: { files: [a] } });
-        let arrives;
-        code = new Promise((r) => { arrives = r; });
-        if (answered) {
-            answers[0][1]();
-            await tick();
-        }
-        const opens = [b, c].map((f) => window.bsOpenPickerFiles(wire, [f], call('page')));
-        assert.deepEqual([answers.length, window.__pendingPickerFiles], [1, [a]]);
-        if (!answered) answers[0][1]();
-        await tick();
-        assert.deepEqual([answers.length, window.__pendingPickerFiles], [1, [a]]);
-        arrives();
-        await ready;
-        await tick();
-        assert.deepEqual(answers.map(([name]) => name), ['picker', 'page']);
-        answers[1][1]();
-        await ready;
-        assert.deepEqual(await Promise.all(opens), [true, true]);
-        assert.deepEqual(took, [['a.jpg'], ['b.jpg', 'c.jpg']]);
-        await tick();
-    }
+    const { took, draw, close } = hosts();
 
-    // the first call fails: the second goes on; the page is left: it does not
-    answers.length = 0;
-    const second = (on) => window.bsOpenPickerFiles({ $el: on }, [b], call('page'));
-    let fail;
-    window.bsOpenPickerFiles(wire, [a], () => new Promise((_, no) => { fail = no; }));
-    second(document.createElement('div')); // another part of the page has its own call
-    fail(new Error('offline'));
-    await tick();
-    assert.deepEqual([answers.length, window.__pendingPickerFiles], [1, [b]]);
     quick.onDrop({ dataTransfer: { files: [a] } });
-    document.dispatchEvent(new window.Event('livewire:navigating'));
-    answers[0][1]();
-    await ready;
+    const opens = [b, c].map((f) => window.bsOpenPickerFiles(wire, [f], call)); // the picker was closed just before
+    assert.equal(answers.length, 2);
+    const first = draw('first');
+    close();
+    answers[0]();
+    await first.loaded;
     await tick();
-    assert.deepEqual([answers.length, window.__pendingPickerFiles], [1, null]);
+    assert.deepEqual([took, window.__pendingPickerFiles], [[], [b, c]]);
+    const second = draw('second');
+    answers[1]();
+    await second.loaded;
+    assert.deepEqual([await Promise.all(opens), took, window.__pendingPickerFiles], [[true, true], [['second', 'b.jpg', 'c.jpg']], null]);
+
+    // that one is closed too, and the page's next call is refused: it takes nothing unseen
+    took.length = answers.length = 0;
+    close();
+    const refused = window.bsOpenPickerFiles(wire, [b], call);
+    answers[0]();
+    assert.deepEqual([await refused, took, window.__pendingPickerFiles], [false, [], null]);
+
+    // closed after the answer, while the uploader's code is on its way
+    took.length = answers.length = 0;
+    quick.onDrop({ dataTransfer: { files: [a] } });
+    const third = draw('third');
+    answers[0]();
+    close('later');
+    await third.loaded;
+    await tick();
+    assert.deepEqual([took, window.__pendingPickerFiles], [[], null]);
+    delete window.Alpine.$data;
+});
+
+test('files whose own call draws nothing new go to the uploader that is on screen already', async () => {
+    const [a, b] = ['a.jpg', 'b.jpg'].map((name) => new File(['x'], name, { type: 'image/jpeg' }));
+    const answers = [];
+    const call = () => new Promise((done) => { answers.push(done); });
+    const wire = { $el: document.body, openPickerSource: call };
+    const quick = parts.pickerQuickUpload();
+    quick.$wire = wire;
+    const { took, draw } = hosts();
+    window.bsOpenPickerFiles(wire, [a], call); // on the library page, its panel opening meanwhile
+    const pane = draw('one');
+    answers[0]();
+    await pane.loaded;
+    quick.onDrop({ dataTransfer: { files: [b] } });
+    answers[1]();
+    await tick();
+    assert.deepEqual([took, window.__pendingPickerFiles], [[['one', 'a.jpg'], ['one', 'b.jpg']], null]);
+    delete window.Alpine.$data;
 });
 
 test('an uploader left while it loads, or that does not load, leaves no file for the next one to send', async () => {
@@ -645,7 +682,7 @@ test('an uploader left while it loads, or that does not load, leaves no file for
     window.__pendingPickerFiles = [file('truoc.jpg')];
     const left = open();
     document.body.innerHTML = '';
-    window.__pendingPickerFiles = [...window.__pendingPickerFiles, later]; // another hand-off, made meanwhile
+    window.bsStagePickerFiles([later], 'image/'); // another hand-off, made meanwhile
     await left.loading;
     assert.deepEqual([made.length, window.__pendingPickerFiles], [0, [later]]);
 

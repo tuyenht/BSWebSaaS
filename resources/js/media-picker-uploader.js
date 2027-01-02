@@ -237,13 +237,15 @@ export function createPickerUploader(el) {
     // Livewire round-trip that switched to this pane, so app.js stashed the File objects). Must run
     // AFTER every uppy.on(...) above — autoProceed fires file-added/complete synchronously, so
     // draining earlier would lose the progress rows and the media-uploaded dispatch.
-    if (Array.isArray(window.__pendingPickerFiles) && window.__pendingPickerFiles.length) {
+    const collect = () => {
         const handed = window.__pendingPickerFiles;
         window.__pendingPickerFiles = null;
-        addFiles(handed);
-    }
+        addFiles(handed ?? []);
+    };
+    collect();
 
     return {
+        collect, // for files handed over once the pane is open
         destroy() {
             (uppy.destroy ?? uppy.close)?.call(uppy);
         },

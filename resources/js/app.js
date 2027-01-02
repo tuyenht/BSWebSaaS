@@ -195,10 +195,15 @@ document.addEventListener('bs-prose-areas', ({ detail }) => import('./admin-rich
 // Quick-upload dropzone on the picker's source-select screen: drag-drop or "browse files" stages
 // the File objects on window.__pendingPickerFiles and opens the device pane, whose island drains
 // them on init (a File can't survive a Livewire round-trip, so it's handed over client-side).
-// Beside files not collected yet: a second drop while the first one's uploader is on its way.
-function stage(files) {
-    window.__pendingPickerFiles = [...(window.__pendingPickerFiles ?? []), ...files];
-}
+// window.bsStagePickerFiles does the staging (`type` 'image/': pictures only), beside files not collected yet:
+// a second drop while the first one's uploader is on its way.
+window.bsStagePickerFiles = (files, type = '') => {
+    const list = Array.from(files ?? []).filter((f) => f.type.startsWith(type));
+    const all = [...(window.__pendingPickerFiles ?? []), ...list];
+    window.__pendingPickerFiles = all.length ? all : null;
+
+    return list.length;
+};
 
 // Files no uploader will collect leave the staged list, or the next one to open would send them up unasked.
 // Only these: another hand-off may still be on its way.
@@ -209,54 +214,49 @@ function unstage(files) {
     return false;
 }
 
-// Opens the uploader for these files, by the call that draws it; one call serves the files given while it is on
-// its way (a second one would draw the uploader anew and end the first uploads). False when it did not open: no
-// answer, an answer that draws no uploader (the storage is full), or a page left before the answer came.
+// Opens the uploader for files just staged, by the call that draws it; one call serves the files staged while it
+// is on its way (a second one would draw the uploader anew and end the first uploads). False when it did not
+// open: no answer, an answer that draws no uploader (the storage is full), or a page left before the answer came.
 // `open`: the page's own call, which opens the picker too; without it the picker, open already, changes its pane.
-// Another call waits for the one before, and for its uploader to have collected: files staged sooner would be taken
-// by that uploader, which the second answer may remove (a picker closed while it waited, then a drop on the page).
+// Another kind of call, or another component's, is sent beside it. The picker of the first may be closed by then: its
+// uploader takes nothing, the files dropped in it are let go, and the others wait for the uploader of their own call.
 let opening = null;
-let loading = null; // the uploader drawn last, until it has collected
-let page = 0; // files belong to the page they were given on
-const over = (promise) => Promise.resolve(promise).then(() => {}, () => {}); // answered or not
+let collect = null; // the uploader on screen takes what is staged
+const closed = (pane) => Boolean(window.Alpine.$data?.(pane)?.shut);
 function openStaged(wire, files, open = null) {
     const byPage = open !== null;
-    if (opening?.on === wire.$el && opening.byPage === byPage) {
-        opening.waiting ? opening.waiting.push(...files) : stage(files);
-    } else {
-        const before = opening?.answer;
-        const call = { on: wire.$el, byPage, page, waiting: [...files] };
-        const send = () => {
-            if (page !== call.page) {
-                throw new Error('left');
-            }
-            stage(call.waiting);
-            call.waiting = null;
-
-            return byPage ? open() : wire.openPickerSource('device');
-        };
+    if (opening?.on !== wire.$el || opening.byPage !== byPage) {
+        const call = { on: wire.$el, byPage, files: [], answer: Promise.resolve(byPage ? open() : wire.openPickerSource('device')) };
+        const over = () => { opening = opening === call ? null : opening; };
+        call.answer.then(over, over);
         opening = call;
-        call.answer = before || loading ? over(before).then(() => over(loading)).then(send) : Promise.resolve(send());
-        over(call.answer).then(() => { opening = opening === call ? null : opening; });
     }
+    opening.files.push(...files);
 
     return opening.answer.then(
-        () => (wire.$el.isConnected && Boolean(wire.$el.querySelector('[data-picker-uploader]'))) || unstage(files),
+        () => {
+            const pane = wire.$el.isConnected && wire.$el.querySelector('[data-picker-uploader]');
+            if (!pane || closed(pane)) {
+                return unstage(files);
+            }
+            collect?.(); // one open already has been through the list
+
+            return true;
+        },
         () => unstage(files),
     );
 }
+// staged files belong to the page they were given on
 document.addEventListener('livewire:navigating', () => {
     window.__pendingPickerFiles = null;
     opening = null;
-    page++;
 });
 
 // Files dropped outside the picker (the library page, the post editor's cover box): staged, then opened by `open`.
 window.bsOpenPickerFiles = (wire, dropped, open, type = '') => {
-    // an array: the drop's own list is emptied once the event is over
-    const files = Array.from(dropped ?? []).filter((f) => f.type.startsWith(type));
+    const files = Array.from(dropped ?? []); // the drop's own list is emptied once the event is over
 
-    return files.length ? openStaged(wire, files, open) : Promise.resolve(false);
+    return window.bsStagePickerFiles(files, type) ? openStaged(wire, files, open) : Promise.resolve(false);
 };
 
 document.addEventListener('alpine:init', () => {
@@ -268,7 +268,9 @@ document.addEventListener('alpine:init', () => {
             if (!files?.length) {
                 return;
             }
-            openStaged(this.$wire, Array.from(files)); // an array: the drop's own list is emptied once the event is over
+            const list = Array.from(files); // the drop's own list is emptied once the event is over
+            window.bsStagePickerFiles(list);
+            openStaged(this.$wire, list);
         },
     }));
 });
@@ -280,26 +282,24 @@ document.addEventListener('alpine:init', () => {
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('pickerUploader', () => ({
         _uploader: null,
-        init() {
-            const collected = this.mount();
-            loading = collected;
-            over(collected).then(() => { loading = loading === collected ? null : loading; });
-
-            return collected;
-        },
-        async mount() {
+        async init() {
             const files = window.__pendingPickerFiles ?? [];
             const { createPickerUploader } = await import('./media-picker-uploader.js').catch((error) => {
                 unstage(files);
                 throw error;
             });
-            if (this.$el.isConnected) {
+            if (this.$el.isConnected && !this.shut) {
                 this._uploader = createPickerUploader(this.$el);
-            } else if (!document.querySelector('[data-picker-uploader]')) {
-                unstage(files); // left during the import, and not opened again since
+                collect = this._uploader.collect;
+            } else if (![...document.querySelectorAll('[data-picker-uploader]')].some((pane) => pane !== this.$el)) {
+                // left or closed during the import, and not opened again since; a call on its way keeps its own
+                unstage(files.filter((f) => !opening?.files.includes(f)));
             }
         },
         destroy() {
+            if (collect === this._uploader?.collect) {
+                collect = null;
+            }
             this._uploader?.destroy();
             this._uploader = null;
         },
@@ -328,7 +328,11 @@ document.addEventListener('alpine:init', () => {
             const { createPickerCamera } = await import('./media-picker-camera.js');
             // the pane may have been removed, or the picker closed, during the import
             if (this.$el.isConnected && !this.shut && this._off) {
-                this._camera = createPickerCamera(this.$el, (files) => openStaged(this.$wire, files));
+                this._camera = createPickerCamera(this.$el, (files) => {
+                    window.bsStagePickerFiles(files, 'image/');
+
+                    return openStaged(this.$wire, files);
+                });
             }
         },
         destroy() {
