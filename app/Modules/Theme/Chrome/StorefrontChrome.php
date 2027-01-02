@@ -722,7 +722,7 @@ final class StorefrontChrome
      * own address is not in the menu. The home link and the page itself are left out (the page is
      * already `active`). Pure: no query.
      *
-     * @param  array<string, mixed>  $extra  the page's layout variables (menu, mobileMenu, breadcrumb)
+     * @param  array<string, mixed>  $extra  the page's layout variables (menu, mobileMenu, headerRows, breadcrumb)
      * @param  string|null  $host  the request's host (links on it count as paths of this site); null = the current request's
      * @return array<string, mixed>
      */
@@ -745,8 +745,29 @@ final class StorefrontChrome
                 $extra[$key] = self::markTrail($extra[$key], $paths, $host);
             }
         }
+        if (is_array($extra['headerRows'] ?? null)) {
+            $extra['headerRows'] = self::markRows($extra['headerRows'], $paths, $host);
+        }
 
         return $extra;
+    }
+
+    /**
+     * The same marks on the main menu inside a header made of rows, wherever a row or its copy over a picture holds it.
+     *
+     * @param  array<mixed>  $part
+     * @param  array<string, true>  $paths
+     * @return array<mixed>
+     */
+    private static function markRows(array $part, array $paths, string $host): array
+    {
+        foreach ($part as $key => $value) {
+            if (is_array($value)) {
+                $part[$key] = $key === 'rwMenu' ? self::markTrail($value, $paths, $host) : self::markRows($value, $paths, $host);
+            }
+        }
+
+        return $part;
     }
 
     /**
@@ -789,6 +810,12 @@ final class StorefrontChrome
      */
     public static function menuNeedsXl(mixed $menu, bool $search = false): bool
     {
+        return self::menuWidth($menu) > self::MENU_ROOM_LG - ($search ? self::MENU_SEARCH : 0);
+    }
+
+    /** How wide the desktop menu is on one line, in pixels, worked out from its words. */
+    public static function menuWidth(mixed $menu): float
+    {
         $width = 0.0;
         $count = 0;
         foreach (is_array($menu) ? $menu : [] as $item) {
@@ -809,12 +836,12 @@ final class StorefrontChrome
             }
         }
 
-        return $width + self::MENU_GAP * max(0, $count - 1) > self::MENU_ROOM_LG - ($search ? self::MENU_SEARCH : 0);
+        return $width + self::MENU_GAP * max(0, $count - 1);
     }
 
     /**
      * The classes a menu item adds to its list row: " sf-only-desk" / " sf-only-mob" for an item
-     * shown only on a computer or only on a phone ("Hiện trên"), else nothing.
+     * shown only on a computer or only on a phone ("Hiện trên"), and the class a header row gives it, else nothing.
      *
      * @param  array<mixed>  $item  a resolved menu node
      */
@@ -824,7 +851,22 @@ final class StorefrontChrome
             'desktop' => ' sf-only-desk',
             'phone' => ' sf-only-mob',
             default => '',
-        };
+        }.(is_string($item['row_class'] ?? null) ? ' '.$item['row_class'] : '');
+    }
+
+    /**
+     * Whether a page opens with a large picture, so a header row may lie over it: its first block is a band
+     * that draws one (a hero, a slider, a title band) and its picture is there. Not a slider with a list or
+     * photos beside it (.sf-hs): the row would cover them (as PageFrame::liesUnder()).
+     *
+     * @param  string|null  $lead  the type of the page's first block
+     * @param  string  $html  that block as it is printed, with what follows it
+     */
+    public static function opensWithPicture(?string $lead, string $html): bool
+    {
+        $first = in_array($lead, ['hero', 'hero_slider', 'page_header'], true) ? (string) strstr($html, '</section>', true) : '';
+
+        return str_contains($first, '<img') && ! str_contains($first, '<div class="sf-hs ');
     }
 
     /**

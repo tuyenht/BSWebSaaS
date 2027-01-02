@@ -82,12 +82,13 @@ function rfSite(string $host, bool $rich = true, int $branches = 3): array
             'business_hours' => ['days' => 'mon-sat', 'opens' => '07:30', 'closes' => '17:30'],
             'moit_registered' => true, 'moit_url' => 'http://online.gov.vn/mau', 'license_issued_at' => '2012-03-04',
         ]);
+        SiteProfile::query()->firstOrFail()->translations()->updateOrCreate(['locale' => 'vi'], ['short_description' => 'Giới thiệu ngắn.']);
         SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
         foreach (['a', 'b'] as $slug) {
             $site['pictures'][] = StorefrontCards::media('chung-nhan-'.$slug.$id, 300, 120)->ulid;
         }
         SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'footer'], ['value' => [
-            'about' => 'Giới thiệu ngắn.', 'legal' => ['license_issuer' => 'Sở Thử Nghiệm'], 'copyright' => ['start_year' => 2010],
+            'about' => 'Lời cũ của chân trang.', 'legal' => ['license_issuer' => 'Sở Thử Nghiệm'], 'copyright' => ['start_year' => 2010],
             'credit' => ['label' => 'Nhà Thiết Kế', 'url' => 'https://designer.example'],
             'factories' => array_map(static fn (int $n): array => ['key' => 'noi-'.$n, 'title' => 'Chi nhánh '.$n, 'address' => "Lô {$n}, KCN Thử", 'phone' => '0901 000 00'.($n % 10)], range(1, $branches)),
         ]]);
@@ -190,6 +191,15 @@ it('gives the first of three unequal cells the whole line on a tablet, and sets 
         ->toContain('sf-rw__cols--bar" style="--rw-dc:repeat(3,minmax(0,1fr));--rw-tc:repeat(3,minmax(0,1fr))')
         ->and(substr_count($html, 'sf-rw__cell--span'))->toBe(1)
         ->and(substr_count($html, 'sf-rw__cols--bar'))->toBe(1);
+});
+
+it('says the short description in a row, and the old words of the footer only without rows', function (): void {
+    $site = rfSite('mo-ta.platform.test');
+    expect(rfFooter($site['host']))->toContain('<p class="sf-footer__about">Lời cũ của chân trang.</p>')->not->toContain('Giới thiệu ngắn.');
+
+    rfSave($site['id'], [rfRow([[['t' => 'about']]])]);
+    rfFresh();
+    expect(rfFooter($site['host']))->toContain('Giới thiệu ngắn.')->not->toContain('Lời cũ của chân trang.');
 });
 
 it('draws each item from what the website has', function (): void {

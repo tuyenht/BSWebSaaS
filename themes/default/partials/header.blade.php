@@ -4,6 +4,7 @@
      unconfigured site is never a dead-end. Values are Blade-escaped (URLs pre-sanitized).
      A site with the `storefront.header` setting gets the rich header (top bar, text size,
      mobile menu panel) instead; $header is that setting, already normalized.
+     A header saved as rows ($headerRows, PageChrome) is printed from them, its notice included.
      Above it, outside <header>, the site's notice bar when $noticeBar holds this language's text: plain
      text printed by the server, which scrolls away with the page. --}}
 @if (($noticeBar ?? null) !== null)
@@ -13,7 +14,9 @@
         </div>
     </div>
 @endif
-@if (! empty($header))
+@if (! empty($headerRows))
+@include('theme::partials.rows.header')
+@elseif (! empty($header))
 @include('theme::partials.header-bar')
 @elseif (! empty($menu) || ! empty($brand['logo']))
     <header class="site-header">

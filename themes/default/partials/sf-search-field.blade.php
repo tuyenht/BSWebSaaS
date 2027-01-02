@@ -3,7 +3,7 @@
     inside on the left, the text field, the "Tìm" button on the right. Used by the header's search panel
     ($close: the ✕ that closes the panel, after the box), the search page ($value: the words searched for)
     and the 404 page ($label: a visible label above the box instead of the field's own name; $small:
-    the rounder, lower box). $id names the field. Every value is Blade-escaped.
+    the rounder, lower box; $rwGroups: a header row lets the visitor choose a product group first). $id names the field. Every value is Blade-escaped.
     With search on, the page's $searchSuggest (PageChrome) is where the box asks for suggestions while
     the visitor types: the script (data-suggest-js, fetched on the first focus), its stylesheet and its
     texts ride on the form; without a script nothing changes.
@@ -35,6 +35,9 @@
 @endif
     <div class="sf-sfield{{ ! empty($small) ? ' sf-sfield--s' : '' }}">
         <svg class="sf-sfield__icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+@if (! empty($rwGroups))
+@include('theme::partials.rows.search-groups')
+@endif
         <input class="sf-sfield__in" id="{{ $id }}" type="search" name="q" value="{{ $value ?? '' }}" placeholder="{{ $placeholder ?? __('storefront.search.placeholder') }}"@if (empty($label)) aria-label="{{ __('storefront.search.field') }}"@endif autocomplete="off" enterkeyhint="search" maxlength="{{ \App\Modules\Storefront\Search\SearchText::MAX_LENGTH }}"@if (! empty($close)) data-search-input @endif>
         <button type="submit" class="sf-sfield__go">{{ __('storefront.search.go') }}</button>
     </div>

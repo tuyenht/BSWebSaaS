@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Storefront\Search\ProductGroup;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Database\Query\JoinClause;
 
@@ -31,7 +32,7 @@ final class DrawerProducts
     /** Levels of categories shown under the products section. */
     private const int DEPTH = 3;
 
-    /** @var array<string, array{url: string, items: list<array{label: string, url: string, cover: int|null, children: list<array<string, mixed>>}>}|null> per "site id|language|default language" */
+    /** @var array<string, array{url: string, items: list<array{label: string, url: string, value: string|null, cover: int|null, children: list<array<string, mixed>>}>}|null> per "site id|language|default language" */
     private array $branches = [];
 
     public function __construct(
@@ -52,10 +53,38 @@ final class DrawerProducts
     }
 
     /**
-     * The categories under the products section as plain data: each its name, its address, its picture's media id
-     * and the categories below it, and the product list's own address.
+     * The categories for the rows of a header: those right under the products section, and the ones further
+     * down apart (`below`), each with the address of its own page whether or not it has others under it.
      *
-     * @return array{url: string, items: list<array{label: string, url: string, cover: int|null, children: list<array<string, mixed>>}>}|null null when there is no product list or no category under it
+     * @return array{url: string, items: list<array{label: string, url: string, active: bool, value: string|null}>, below: list<array{label: string, url: string, active: bool, value: string|null}>}|null null as in tree()
+     */
+    public function groups(string $locale, string $default, string $requestPath): ?array
+    {
+        $branch = $this->branch($locale, $default);
+        if ($branch === null) {
+            return null;
+        }
+        $row = static fn (array $group): array => [
+            'label' => Cast::string($group['label'] ?? null), 'url' => Cast::string($group['url'] ?? null),
+            'active' => ($group['url'] ?? null) === $requestPath, 'value' => is_string($group['value'] ?? null) ? $group['value'] : null,
+        ];
+        $below = [];
+        $next = array_merge(...array_column($branch['items'], 'children'));
+        while (($group = array_shift($next)) !== null) {
+            $group = Cast::arr($group);
+            $below[] = $row($group);
+            array_push($next, ...array_values(Cast::arr($group['children'] ?? null)));
+        }
+
+        return ['url' => $branch['url'], 'items' => array_map($row, $branch['items']), 'below' => $below];
+    }
+
+    /**
+     * The categories under the products section as plain data: each its name, its address, its picture's media id
+     * and the categories below it, and the product list's own address. `value` names it in a search kept to one
+     * group (ProductGroup); null when it has no page in the page's language.
+     *
+     * @return array{url: string, items: list<array{label: string, url: string, value: string|null, cover: int|null, children: list<array<string, mixed>>}>}|null null when there is no product list or no category under it
      */
     public function branch(string $locale, string $default): ?array
     {
@@ -68,7 +97,7 @@ final class DrawerProducts
     }
 
     /**
-     * @return array{url: string, items: list<array{label: string, url: string, cover: int|null, children: list<array<string, mixed>>}>}|null
+     * @return array{url: string, items: list<array{label: string, url: string, value: string|null, cover: int|null, children: list<array<string, mixed>>}>}|null
      */
     private function read(string $locale, string $default): ?array
     {
@@ -124,7 +153,7 @@ final class DrawerProducts
             $covers[(int) $row->id] = $row->cover_media_id;
         }
 
-        $items = $this->level($children[$root] ?? [], 1, $children, $names, $covers);
+        $items = $this->level($children[$root] ?? [], 1, $children, $names, $covers, $locale);
 
         return $items === [] ? null : ['url' => $url, 'items' => $items];
     }
@@ -134,9 +163,9 @@ final class DrawerProducts
      * @param  array<int, list<int>>  $children
      * @param  array<int, array{locale: string, name: string, path: string}>  $names
      * @param  array<int, int|null>  $covers
-     * @return list<array{label: string, url: string, cover: int|null, children: list<array<string, mixed>>}>
+     * @return list<array{label: string, url: string, value: string|null, cover: int|null, children: list<array<string, mixed>>}>
      */
-    private function level(array $ids, int $depth, array $children, array $names, array $covers): array
+    private function level(array $ids, int $depth, array $children, array $names, array $covers, string $locale): array
     {
         $items = [];
         foreach ($ids as $id) {
@@ -147,8 +176,9 @@ final class DrawerProducts
             $items[] = [
                 'label' => $translation['name'],
                 'url' => $this->paths->publicUrl($translation['path'], $translation['locale']),
+                'value' => $translation['locale'] === $locale ? ProductGroup::named($translation['path']) : null,
                 'cover' => $covers[$id] ?? null,
-                'children' => $depth < self::DEPTH ? $this->level($children[$id] ?? [], $depth + 1, $children, $names, $covers) : [],
+                'children' => $depth < self::DEPTH ? $this->level($children[$id] ?? [], $depth + 1, $children, $names, $covers, $locale) : [],
             ];
         }
 

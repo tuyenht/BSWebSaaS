@@ -98,6 +98,42 @@ test('the entry is the last heading above the line, and only one is marked', asy
     assert.deepEqual(p.current(), ['#muc-b']);
 });
 
+test("a page's contents bar follows the height of the header's row that stays", async () => {
+    const body = '<header><div class="sf-rw__stick" id="wide"></div><div class="sf-rw__stick" id="phone"></div></header>'
+        + '<nav class="sf-ptoc"><div class="sf-ptoc__list"><a href="#muc-a">A</a></div></nav><h2 id="muc-a">A</h2>';
+    const p = page({ 'muc-a': 600, wide: 0, phone: 0 }, { body });
+    const heights = { wide: 80.5, phone: 0 };
+    const watched = [];
+    const callbacks = [];
+    const changed = () => callbacks.forEach((callback) => callback());
+    p.doc.defaultView.ResizeObserver = globalThis.ResizeObserver = class {
+        constructor(callback) {
+            callbacks.push(callback);
+        }
+        observe(el) {
+            if (el.id in heights) {
+                watched.push(el.id);
+                el.getBoundingClientRect = () => ({ height: heights[el.id] });
+            }
+        }
+    };
+    await p.start();
+    delete globalThis.ResizeObserver;
+    const bar = p.doc.querySelector('.sf-ptoc');
+    Object.defineProperty(bar, 'offsetHeight', { value: 50 });
+    const top = () => bar.style.getPropertyValue('--sf-ptoc-top');
+    assert.deepEqual(watched, ['wide', 'phone']);
+    changed();
+    assert.equal(top(), '80px');
+    assert.equal(p.doc.documentElement.style.scrollPaddingTop, '154px');
+
+    // larger text: the phone row takes over
+    Object.assign(heights, { wide: 0, phone: 112 });
+    changed();
+    assert.equal(top(), '112px');
+    assert.equal(p.doc.documentElement.style.scrollPaddingTop, '186px');
+});
+
 test('the phone list is left as plain links', async () => {
     const p = page({ 'muc-a': 0, 'muc-b': 1000, 'muc-c': 2000 });
     await p.start();
