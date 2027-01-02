@@ -7,6 +7,7 @@ namespace App\Modules\Provisioning\ContentPack;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
+use App\Modules\Admin\Support\Settings\SetSiteChrome;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
@@ -328,6 +329,9 @@ final readonly class PackValidator
             }
         }
         $this->settingLinks($item->key, $value, '', $errors);
+        if (in_array($item->key, Planner::CHROME_ITEMS, true) && array_key_exists(SetSiteChrome::SAVED_AS, $value)) {
+            $errors[] = "{$item->key}: '".SetSiteChrome::SAVED_AS."' is the website's own mark, not a value of a pack.";
+        }
 
         $default = $pack->defaultLocale;
         match ($item->key) {

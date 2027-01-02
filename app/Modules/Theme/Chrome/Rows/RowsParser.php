@@ -13,7 +13,8 @@ use App\Modules\Theme\Components\ButtonLink;
  * Reads the rows of a stored or submitted header or footer once, for both uses: `value` is what can be
  * used of them, without what equals its default, and `problems` everything that had to be left out or
  * mended. Saving refuses any problem (RowsCheck); printing ignores them (ChromeRows). Never throws,
- * whatever it is given. Keeps nothing between two calls: each one works on its own instance.
+ * whatever it is given. A ulid comes back in upper case, as everything that looks it up has it. Keeps nothing
+ * between two calls: each one works on its own instance.
  */
 final class RowsParser
 {
@@ -490,6 +491,9 @@ final class RowsParser
 
             return null;
         }
+        if ($named === 'page' || $named === 'media') {
+            $do[$named] = strtoupper($do[$named]);
+        }
 
         return $do;
     }
@@ -511,7 +515,7 @@ final class RowsParser
             return null;
         }
 
-        return $raw;
+        return $pattern === ButtonLink::ULID_PATTERN ? strtoupper($raw) : $raw;
     }
 
     /** @return list<string> */
@@ -521,8 +525,8 @@ final class RowsParser
         foreach ($raw === null ? [] : $this->list($raw, "{$path}.pics", RowOptions::PICTURES) as $i => $pic) {
             if (! is_string($pic) || preg_match(ButtonLink::ULID_PATTERN, $pic) !== 1) {
                 $this->problem(RowsFault::Pick, "{$path}.pics.{$i}");
-            } elseif (! in_array($pic, $pics, true)) {
-                $pics[] = $pic;
+            } elseif (! in_array($ulid = strtoupper($pic), $pics, true)) {
+                $pics[] = $ulid;
             }
         }
 

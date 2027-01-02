@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Entries\SectionListViews;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
+use App\Modules\Admin\Support\Settings\SetSiteChrome;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
@@ -87,6 +88,9 @@ final class Planner
 
     /** The footer setting, whose «only the places were saved» mark is the website's own: no pack sets it and no plan compares it. */
     public const string FOOTER_ITEM = 'setting:storefront.footer';
+
+    /** The items whose stored value also says who saved it (SetSiteChrome::SAVED_AS), which is never a pack's. */
+    public const array CHROME_ITEMS = ['setting:storefront.header', self::FOOTER_ITEM];
 
     public const array BRAND_IMAGES = ['logo', 'logo_dark', 'favicon', 'og_image'];
 
@@ -2524,6 +2528,9 @@ final class Planner
         }
         if ($item->key === self::FOOTER_ITEM && $live !== null) {
             unset($live[StorefrontChrome::PLACES_ONLY]);
+        }
+        if (in_array($item->key, self::CHROME_ITEMS, true) && $live !== null) {
+            $live = SetSiteChrome::unmarked($live);
         }
 
         $current = $live === null ? null : self::settingState($live, $managed);

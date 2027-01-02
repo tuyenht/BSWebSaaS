@@ -14,4 +14,10 @@ final class RowsRejected extends RuntimeException
     {
         parent::__construct("{$problems[0]->path}: {$problems[0]->fault->plain()}");
     }
+
+    /** The same with each place named after the part it is in: `rows.0` of the footer is `footer.rows.0`. */
+    public function under(string $part): self
+    {
+        return new self(array_map(static fn (RowsProblem $problem): RowsProblem => new RowsProblem($problem->fault, "{$part}.{$problem->path}", $problem->limit), $this->problems));
+    }
 }

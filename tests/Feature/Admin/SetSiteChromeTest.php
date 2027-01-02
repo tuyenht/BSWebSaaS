@@ -55,6 +55,12 @@ function chromePut(string $key, array $value, int $site = 1): void
     app(Tenancy::class)->enter($site, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => $key], ['value' => $value]));
 }
 
+/** The mark a save by $user leaves now, its keys as jsonb orders them. */
+function chromeMark(User $user): array
+{
+    return ['at' => now()->toIso8601String(), 'by' => $user->id, 'platform' => true];
+}
+
 /** One save by $user on site 1, over the top bar as it is stored now unless $seen says otherwise. */
 function chromeSave(User $user, array $header = [], array $footer = [], ?array $topBar = null, ?string $seen = null): void
 {
@@ -98,12 +104,13 @@ it('refuses a website account, its settings permission notwithstanding, and writ
 });
 
 it('writes for a member under support only while a super admin’s session of this website is running', function (string $role, int $site, int $minutes, bool $writes): void {
+    $this->freezeSecond();
     $member = chromeMember();
     chromeUnderSupport(chromeOperator($role), $member, $site, $minutes);
     $save = fn () => chromeSave($member, ['sticky' => false]);
 
     $writes ? $save() : expect($save)->toThrow(AuthorizationException::class);
-    expect(chromeRow('header'))->toBe($writes ? ['sticky' => false] : null);
+    expect(chromeRow('header'))->toBe($writes ? ['sticky' => false, 'saved_as' => chromeMark($member)] : null);
 })->with([
     'a super admin' => ['super_admin', 1, 30, true],
     'support staff' => ['support', 1, 30, false],
@@ -122,14 +129,15 @@ it('writes nothing for a member under support whose staff account is gone', func
 });
 
 it('puts each language’s words into the text as it is now, whoever saved the others meanwhile', function (): void {
+    $this->freezeSecond();
     chromePut('footer', ['about' => 'Cũ']);
     $member = chromeOperator();
     chromeSave($member, [], ['about' => ['en' => 'New'], 'credit.label' => ['vi' => 'Bảo Sơn']]);
     chromeSave($member, [], ['about' => ['vi' => 'Mới']]);
-    expect(chromeRow('footer'))->toEqual(['about' => ['vi' => 'Mới', 'en' => 'New'], 'credit' => ['label' => ['vi' => 'Bảo Sơn']]]);
+    expect(chromeRow('footer'))->toEqual(['about' => ['vi' => 'Mới', 'en' => 'New'], 'credit' => ['label' => ['vi' => 'Bảo Sơn']], 'saved_as' => chromeMark($member)]);
 
     chromeSave($member, [], ['about' => ['vi' => ''], 'credit.label' => ['vi' => '']]);
-    expect(chromeRow('footer'))->toEqual(['about' => ['en' => 'New']]);
+    expect(chromeRow('footer'))->toEqual(['about' => ['en' => 'New'], 'saved_as' => chromeMark($member)]);
 });
 
 it('takes the year as it is where the website is', function (): void {
@@ -170,10 +178,11 @@ it('names the reason of each refusal and writes nothing', function (string $reas
 ]);
 
 it('marks a footer it creates to fall back to the main menu, keeps the mark, and leaves an older footer unmarked', function (): void {
+    $this->freezeSecond();
     $member = chromeOperator();
     chromeSave($member, [], ['about' => ['vi' => 'Mới']]);
     chromeSave($member, [], ['about' => ['vi' => 'Sửa']]);
-    expect(chromeRow('footer'))->toEqual(['about' => ['vi' => 'Sửa'], 'columns_fallback' => 'primary']);
+    expect(chromeRow('footer'))->toEqual(['about' => ['vi' => 'Sửa'], 'columns_fallback' => 'primary', 'saved_as' => chromeMark($member)]);
 
     chromePut('footer', ['about' => 'Cũ']);
     chromeSave($member, [], ['about' => ['vi' => 'Khác']]);
@@ -181,12 +190,22 @@ it('marks a footer it creates to fall back to the main menu, keeps the mark, and
 });
 
 it('takes a website out of the classic footer with the first save of the footer itself, not of its places', function (): void {
+    $this->freezeSecond();
     chromePut('footer', ['factories' => [['key' => 'kho', 'title' => 'Kho']], StorefrontChrome::PLACES_ONLY => true]);
     $member = chromeOperator();
     chromeSave($member, ['sticky' => false]);
     expect(StorefrontChrome::hasFooter(chromeRow('footer')))->toBeFalse();
 
     chromeSave($member, [], ['about' => ['vi' => 'Mới']]);
-    expect(chromeRow('footer'))->toEqual(['factories' => [['key' => 'kho', 'title' => 'Kho']], 'about' => ['vi' => 'Mới'], 'columns_fallback' => 'primary'])
+    expect(chromeRow('footer'))->toEqual(['factories' => [['key' => 'kho', 'title' => 'Kho']], 'about' => ['vi' => 'Mới'], 'columns_fallback' => 'primary', 'saved_as' => chromeMark($member)])
         ->and(StorefrontChrome::hasFooter(chromeRow('footer')))->toBeTrue();
+});
+
+it('leaves the mark of who saved as it is when nothing differs', function (): void {
+    chromeSave(chromeOperator(), ['sticky' => false]);
+    $before = chromeRow('header');
+    $this->travel(5)->minutes();
+    chromeSave(chromeOperator(), ['sticky' => false]);
+
+    expect(chromeRow('header'))->toBe($before);
 });

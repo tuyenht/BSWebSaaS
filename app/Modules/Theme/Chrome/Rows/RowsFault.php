@@ -23,6 +23,7 @@ enum RowsFault: string
     case Shared = 'shared';
     case Day = 'day';
     case Year = 'year';
+    case Gone = 'gone';
 
     public function plain(): string
     {
@@ -43,6 +44,7 @@ enum RowsFault: string
             self::Shared => 'The item it shares its words with is not in the header.',
             self::Day => 'This is not a day of the calendar.',
             self::Year => 'The year is before 1900 or still to come.',
+            self::Gone => 'What it points at is not on this website.',
         };
     }
 }
