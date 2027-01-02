@@ -100,7 +100,8 @@ it('keeps the name, the number and the last line’s colours in the small footer
 
 it('lays the last row and the phone row over a picture as a saved header does, and only over a picture', function (): void {
     $printed = (new RowsHeader(pfrView(['name' => 'Xưởng Mẫu']), PFR_ROLES, [['label' => 'Tin', 'url' => '/tin', 'children' => []]], true))->print(FrameRows::over(pfrOwn()), null);
-    $over = ['frame' => ['head' => 'over'], 'headerRows' => $printed];
+    // a website with rows always has the header's setting beside them
+    $over = ['frame' => ['head' => 'over'], 'headerRows' => $printed, 'header' => StorefrontChrome::header([], 'vi', 'vi')];
 
     expect(substr_count(pfrHeader($over), 'sf-rw__over'))->toBe(2)
         ->and(pfrHeader($over))->not->toContain('class="sf-over"')
@@ -130,6 +131,8 @@ it('prints the header that waits for a scroll whole, after the one script the CS
 it('waits with solid rows, also where the website’s own lie over the picture', function (): void {
     $printed = (new RowsHeader(pfrView(['name' => 'Xưởng Mẫu']), PFR_ROLES))->print(FrameRows::over(pfrOwn()), null);
 
-    expect(pfrHeader(['headerRows' => $printed]))->toContain('sf-rw__over')
-        ->and(pfrHeader(['headerRows' => $printed, 'frame' => ['head' => 'scroll']]))->toContain('sf-rw__stick')->not->toContain('sf-rw__over');
+    $with = ['headerRows' => $printed, 'header' => StorefrontChrome::header([], 'vi', 'vi')];
+
+    expect(pfrHeader($with))->toContain('sf-rw__over')
+        ->and(pfrHeader([...$with, 'frame' => ['head' => 'scroll']]))->toContain('sf-rw__stick')->not->toContain('sf-rw__over');
 });

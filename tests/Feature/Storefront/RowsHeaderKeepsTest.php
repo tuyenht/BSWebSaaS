@@ -234,7 +234,15 @@ it('shows the phone row at every width when the row of the menu has no menu to s
     expect(rkHeader(rkSaved($rows), [], ['brand' => ['name' => 'Xưởng Mẫu']])['printed']['narrow'])->toBeTrue()
         ->and(rkHeader(rkSaved($rows), array_map(static fn (array $link): array => [...$link, 'device' => 'phone'], rkMenu(3)))['printed']['narrow'])->toBeTrue()
         ->and(rkHeader(rkSaved($rows), [rkLink('Chưa có trang', '#')])['printed']['narrow'])->toBeTrue()
+        ->and(rkHeader(rkSaved($rows), [rkLink('Chỉ trên điện thoại', '#', ['children' => [rkLink('Mục', '/muc', ['device' => 'phone'])]])])['printed']['narrow'])->toBeTrue()
         ->and(rkHeader(rkSaved($rows), rkMenu(3))['printed']['narrow'])->toBeFalse();
+});
+
+it('keeps a row with the logo on a computer when its menu has nothing to show there', function (): void {
+    $rows = [['cells' => [[['t' => 'logo']], [['t' => 'text', 'text' => ['vi' => str_repeat('Một câu rất dài ', 12)]]], [['t' => 'nav']]]]];
+    ['printed' => $printed, 'rows' => $html] = rkHeader(rkSaved($rows), [rkLink('Chưa có trang', '#')]);
+
+    expect($printed['narrow'])->toBeFalse()->and($html)->not->toContain('<nav');
 });
 
 it('leaves the menu less room beside a search box that offers the product groups', function (): void {

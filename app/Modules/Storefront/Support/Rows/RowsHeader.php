@@ -289,9 +289,7 @@ final readonly class RowsHeader
                 if ($one === null) {
                     continue;
                 }
-                // a menu with no link for this width leads nowhere; what stands for a missing menu does
-                $leads = $leads || $item->type === ItemType::Logo
-                    || ($item->type === ItemType::Nav && (! isset($one['data']['rwMenu']) || self::links($one['data']) !== []));
+                $leads = $leads || $item->type === ItemType::Logo || $item->type === ItemType::Nav;
                 $logo = $logo || ($index === 1 && $item->type === ItemType::Logo);
                 $cuts = $nav === null && isset($one['data']['rwMenu']);
                 if ($cuts) {
@@ -437,12 +435,23 @@ final readonly class RowsHeader
         $links = [];
         foreach (Cast::arr($data['rwMenu'] ?? null) as $link) {
             $link = Cast::arr($link);
-            if (($link['device'] ?? 'all') !== 'phone' && (($link['url'] ?? '#') !== '#' || ! empty($link['children']) || ! empty($link['panel']))) {
+            if (self::leads($link)) {
                 $links[] = $link;
             }
         }
 
         return $links;
+    }
+
+    /**
+     * Whether a computer shows something behind this link: a page, a large panel, or a link below it that does.
+     *
+     * @param  array<string, mixed>  $link
+     */
+    private static function leads(array $link): bool
+    {
+        return ($link['device'] ?? 'all') !== 'phone'
+            && (($link['url'] ?? '#') !== '#' || ! empty($link['panel']) || array_any(Cast::arr($link['children'] ?? null), static fn (mixed $below): bool => self::leads(Cast::arr($below))));
     }
 
     /**
@@ -650,7 +659,10 @@ final readonly class RowsHeader
             ];
         }
 
-        return ['rwMenu' => $menu, 'rwLook' => $item->style ?? 'plain', 'rwHome' => $item->home];
+        $data = ['rwMenu' => $menu, 'rwLook' => $item->style ?? 'plain', 'rwHome' => $item->home];
+
+        // every link may be one only phones show: a computer then has no menu to draw
+        return self::links($data) === [] ? null : $data;
     }
 
     /** @return array<string, mixed>|null a header without any menu keeps its call and its quote button, unless its rows have them */
