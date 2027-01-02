@@ -7,6 +7,7 @@ use App\Modules\Admin\Models\SiteExport;
 use App\Modules\Admin\Support\SiteExport\SiteExportContent;
 use App\Modules\Admin\Support\SiteExport\SiteExportData;
 use App\Modules\Admin\Support\SiteExport\SiteExportFile;
+use App\Modules\Admin\Support\SiteExport\SiteExportLabels;
 use App\Modules\Admin\Support\SiteExport\SiteExportLimits;
 use App\Modules\Admin\Support\SiteExport\SiteExportSignature;
 use App\Modules\Admin\Support\SiteExport\SiteExportStopped;
@@ -466,7 +467,7 @@ it('holds nothing internal in any value of any line', function (): void {
     }
     [$author, $worker] = [$people['author']->id, $people['worker']->id];
     $media = sedMedia('anh.png', ['created_by' => $worker, 'title' => ['vi' => 'x'], 'meta' => ['previous_keys' => ['BI-MAT-khoa-cu'], 'exif' => ['gps' => 'BI-MAT-vi-tri']]]);
-    $html = '<p>Chữ</p><img data-media-id="'.$media->id.'"><figure DATA-MEDIA-ID="'.$media->id.'">x</figure><img data-media-id='.sedId().'>';
+    $html = '<p>Chữ</p><img data-media-id="'.$media->id.'"><figure DATA-MEDIA-ID="'.$media->id.'">x</figure><img data-media-id='.sedId().'><p DATA-media-id='.$media->id.'>x</p data-media-id="'.$media->id.'">';
     $open = ['BI-MAT-khoa-la' => 'BI-MAT-gia-tri', 'seed_source' => 'BI-MAT-nguon', 'layout_blocks' => ['after_list' => ['vi' => ['note' => 'BI-MAT-ghi', 'blocks' => [
         ['type' => 'about', 'note' => 'BI-MAT-khoi', 'props' => ['image_url' => $media->id, 'html' => $html]],
     ]]]]];
@@ -474,8 +475,9 @@ it('holds nothing internal in any value of any line', function (): void {
     $post = sedEntry(['author_id' => $author, 'assigned_to' => $worker, 'scheduled_by' => $worker, 'workflow_state' => 'BI-MAT-buoc', 'view_count' => 8_123_457, 'cover_media_id' => $media->id,
         'meta' => [...$open, 'display_date' => 'BI-MAT-ngay', 'badge' => ['vi' => ['BI-MAT-lop']], 'facts' => [['text' => ['vi' => 'Chữ'], 'tone' => 'BI-MAT-sac', 'note' => 'BI-MAT-o']]]],
         ['vi' => ['og_image_id' => $media->id, 'body' => ['note' => 'BI-MAT-than', ...sedBody([
-            ['type' => 'richtext_html', 'note' => 'BI-MAT-khoi', 'props' => ['html' => $html, 'photo_cu' => $media->id, 'so_cu' => (string) $media->id, 'cho_cu' => $media->storage_key, 'heading' => $media->id, 'sau' => ['trong' => ['id' => $media->id, 'html' => $html]]]],
-            ['type' => 'hero', 'props' => ['image_url' => (string) $media->id, 'heading' => $media->id, 'cta_url' => (float) $media->id, 'bg' => $media->id, 'cta_url_do' => ['k' => 'file', 'media' => $media->ulid, 'file' => $media->storage_key, 'id' => $media->id]]],
+            ['type' => 'richtext_html', 'note' => 'BI-MAT-khoi', 'props' => ['html' => $html, 'photo_cu' => $media->id, 'so_cu' => (string) $media->id, 'cho_cu' => $media->storage_key, 'sau' => ['trong' => ['id' => $media->id, 'html' => $html]]]],
+            ['type' => 'hero', 'props' => ['image_url' => (string) $media->id, 'anchor_id' => $media->id, 'cta_url' => (float) $media->id, 'bg' => $media->id, 'cta_url_do' => ['k' => 'file', 'media' => $media->ulid, 'file' => $media->storage_key, 'id' => $media->id]]],
+            ['type' => 'hero_slider', 'props' => ['cat_menu' => (string) $media->id]],
             ['type' => 'khong_ai_biet', 'props' => ['anh' => $media->id, 'html' => $html]],
         ])]]]);
     sedEntry(['type' => 'page', 'parent_id' => $post->id, 'deleted_at' => now()], ['vi' => ['title' => 'BI-MAT-thung-rac']]);
@@ -709,28 +711,65 @@ it('says of a picture only what was read of it, when the library never read it i
         ->and(json_decode($first['data/manifest.json'], true)['last'])->toBeFalse();
 });
 
-it('says in the manifest how many pictures this file should hold and does not', function (): void {
-    $pictures = array_map(sedMedia(...), ['mot.png', 'hai.png', 'ba.png']);
+it('says in the manifest how many pictures each file should hold and does not', function (): void {
+    sedLimits($this->folder, ['pictureBytes' => 40_000]);
+    $pictures = array_map(fn (string $name): Media => sedMedia($name, [], 1, 50_000), ['mot.png', 'hai.png', 'ba.png', 'bon.png']);
     Storage::disk(MediaKey::disk())->delete([$pictures[0]->storage_key, $pictures[2]->storage_key]);
 
-    $zip = sedPart(sedRun(sedPress(SiteExport::MEDIA)));
-    $manifest = json_decode($zip['data/manifest.json'], true);
+    sedRun(sedPress(SiteExport::MEDIA));
+    $export = sedRun(sedNext());
+    $said = [];
+    foreach (['data', 'data-2'] as $n => $folder) {
+        $zip = sedPart($export, $n + 1);
+        $manifest = json_decode($zip[$folder.'/manifest.json'], true);
+        $said[] = [$manifest['last'], $manifest['not_taken'], array_column(sedLines($zip, 'media', $folder), 'ulid')];
+    }
 
-    expect([$manifest['last'], $manifest['not_taken']])->toBe([true, 2])->and(array_column(sedLines($zip, 'media'), 'ulid'))->toBe([$pictures[1]->ulid]);
+    expect($said)->toBe([[false, 1, [$pictures[1]->ulid]], [true, 1, [$pictures[3]->ulid]]]);
 });
 
-it('keeps a number where the block has a number, and leaves words about a tag alone', function (): void {
-    $photo = sedMedia('anh.png');
-    $words = '<p title="a > b">Viết data-media-id="5" trong thẻ, hoặc &lt;img data-media-id=7&gt;</p>';
+it('keeps a number a visitor reads, and none where a block names something by another name', function (): void {
+    $link = (string) Str::ulid();
     sedEntry(['type' => 'page'], ['vi' => ['body' => sedBody([
         ['type' => 'hero_slider', 'props' => ['overlay' => 45, 'cat_menu' => 45]],
-        ['type' => 'richtext_html', 'props' => ['html' => $words.'<figure title="a > b" data-media-id='.$photo->id.' class="w">x</figure><b data-media-id="'.$photo->id.'"']],
+        ['type' => 'hero', 'props' => ['heading' => 2024, 'cta_label' => '45']],
+        ['type' => 'hero_slider', 'props' => ['cat_menu' => $link]],
+        ['type' => 'hero_slider', 'props' => ['cat_menu' => '45']],
     ])]]);
 
-    expect(sedBlocks(sedExport()))->toBe(sedSorted([
-        ['type' => 'hero_slider', 'props' => ['overlay' => 45, 'cat_menu' => null]],
-        ['type' => 'richtext_html', 'props' => ['html' => $words.'<figure title="a > b"  class="w">x</figure><b ']],
-    ]));
+    expect(array_column(sedBlocks(sedExport()), 'props'))->toBe([
+        ['cat_menu' => null, 'overlay' => 45], ['cta_label' => '45', 'heading' => '2024'], ['cat_menu' => $link], ['cat_menu' => null],
+    ]);
+});
+
+it('takes a file\'s number out of every tag, and leaves words that only name the attribute', function (string $stored, string $written): void {
+    [$photo, $ulid] = [7_700_001, '01KMEDQ7Z8XJ5R2N4T6V8W0Y1A'];
+    $name = fn (int $id): ?string => $id === $photo ? $ulid : null;
+
+    expect(SiteExportLabels::html(strtr($stored, ['{id}' => (string) $photo]), $name))->toBe(strtr($written, ['{ulid}' => $ulid]));
+})->with([
+    'words between tags' => ['<p title="a > b">Viết data-media-id="5" trong thẻ</p>', '<p title="a > b">Viết data-media-id="5" trong thẻ</p>'],
+    'words in the description of a picture' => ['<img data-media-id="{id}" alt="Thuộc tính data-media-id=5" data-size="full" />', '<img data-media-id="{ulid}" alt="Thuộc tính data-media-id=5" data-size="full" />'],
+    'words in the title of a link' => ['<a title="data-media-id=5" href="/x">y</a>', '<a title="data-media-id=5" href="/x">y</a>'],
+    'words beside a video' => ['<iframe src="https://player.vimeo.com/video/1"></iframe><p>data-media-id=5</p>', '<iframe src="https://player.vimeo.com/video/1"></iframe><p>data-media-id=5</p>'],
+    'after a frame that holds half a tag' => ['<iframe><p title="</iframe><b class=">" data-media-id={id}>x</b>', '<iframe><p title="</iframe><b class=">" >x</b>'],
+    'on another tag' => ['<figure title="a > b" data-media-id={id} class="w">x</figure>', '<figure title="a > b" class="w">x</figure>'],
+    'on an end tag' => ['<p>x</p data-media-id="{id}">', '<p>x</p>'],
+    'on a tag that never ends' => ['<p>x</p><b data-media-id="{id}"', '<p>x</p><b'],
+    'after a comment that holds half a tag' => ['<!-- <p title=" --><b class=">" data-media-id={id}>x</b>', '<!-- <p title=" --><b class=">" >x</b>'],
+    'after a field that holds half a tag' => ['<textarea><p title="</textarea><b class=">" data-media-id={id}>x</b>', '<textarea><p title="</textarea><b class=">" >x</b>'],
+    'in a comment' => ['<!-- data-media-id="{id}" -->x', '<!--  -->x'],
+]);
+
+it('lets no file\'s number out of a text that is more than the pattern can read', function (): void {
+    $limit = ini_set('pcre.backtrack_limit', '1000');
+    try {
+        $html = SiteExportLabels::html(str_repeat('<p title="', 20_000).'><b data-media-id="7700001">x</b>', fn (int $id): ?string => null);
+    } finally {
+        ini_set('pcre.backtrack_limit', (string) $limit);
+    }
+
+    expect($html)->toEndWith('><b >x</b>');
 });
 
 it('describes in the first file of a whole website what its texts name beside what it holds, each once', function (): void {

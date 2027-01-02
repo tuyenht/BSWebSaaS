@@ -24,7 +24,8 @@ use Closure;
  *  - A block keeps its type, `id`, `src` and `disabled` (HiddenBlocks: content hidden from visitors must not come
  *    back public). One whose type is not registered has no schema to say which values are ids, so its props are left
  *    out and it is marked `unread`.
- *  - A number stays only where the schema has a number or that very choice: elsewhere it may be the id of a row.
+ *  - A number stays where the schema has one, and as text where it has free text, which visitors read. Elsewhere it
+ *    may be the id of a row: null. So is a text that misses the pattern its prop has.
  *  - A value the schema of a registered block does not describe, as older blocks hold them, is kept but for its
  *    numbers and storage keys: one of them may be the id of a row.
  *
@@ -36,10 +37,16 @@ final readonly class SiteExportLabels
 {
     private const string NAMED = 'data-media-id';
 
-    /** One tag of any kind, read as SiteExportContent::IMG reads a picture's. */
-    private const string TAG = '~<[a-z][^\s/>]*+(?:'.SiteExportContent::ATTRIBUTE.')*+[\s/]*+>?+~i';
+    /** One tag of any kind, an end tag too, read as SiteExportContent::IMG reads a picture's. */
+    private const string TAG = '~<(/?[a-z][^\s/>]*+)(?:'.SiteExportContent::ATTRIBUTE.')*+[\s/]*+>?+~i';
 
-    /** The attribute in a tag, whatever its value but a ulid. */
+    /**
+     * What may hold a `<` that opens no tag, so that TAG may see tags where a browser sees none, and miss others.
+     * The sanitizer leaves none of it (the frame of a video is empty): only a text stored before it can hold some.
+     */
+    private const string ODD = '~<(?:[!?]|(?:script|style|textarea|title|xmp|noembed|noframes|noscript|plaintext)\b|iframe\b[^>]*+>(?!</iframe))~i';
+
+    /** The attribute anywhere, whatever its value but a ulid. */
     private const string LEFT = '~\bdata-media-id\s*+=\s*+(?!"[0-9A-HJKMNP-TV-Z]{26}")(?:"[^"]*+"|\'[^\']*+\'|[^\s>]*+)~i';
 
     /** `{website}/{collection}/{name}.{extension}`: the place of a file in the store. */
@@ -114,30 +121,30 @@ final readonly class SiteExportLabels
         if (stripos($html, self::NAMED) === false) {
             return $html;
         }
-        $out = preg_replace_callback(SiteExportContent::IMG, static function (array $match) use ($name): string {
-            $tag = $match[0];
+        $out = preg_replace_callback(self::TAG, static function (array $match) use ($name): string {
+            [$tag, $opens] = $match;
             if (stripos($tag, self::NAMED) === false) {
                 return $tag;
             }
-            $ulid = false;   // not named by id
+            $ulid = strcasecmp($opens, 'img') === 0 ? false : '';   // false: a picture not named by id so far
             $rest = preg_replace_callback('~\G'.SiteExportContent::ATTRIBUTE.'~', static function (array $attribute) use ($name, &$ulid): string {
                 if (strcasecmp($attribute[1], self::NAMED) !== 0) {
                     return $attribute[0];
                 }
                 if ($ulid !== false) {
-                    return '';   // the first one counts, as in a browser
+                    return '';   // the first one counts, as in a browser, and on another tag none does
                 }
                 $id = MediaRefs::id(trim($attribute[2] ?? ''));
                 $ulid = $id === null ? null : $name($id);
 
                 return ' '.self::NAMED.'="'.$ulid.'"';
-            }, substr($tag, strlen('<img')));
+            }, substr($tag, strlen('<'.$opens)));
 
-            return $ulid === null || $rest === null ? '' : substr($tag, 0, strlen('<img')).$rest;
-        }, $html) ?? $html;
+            return $ulid === null || $rest === null ? '' : '<'.$opens.$rest;
+        }, $html);
 
-        // on another tag: no id may stay. Words that only name the attribute are no tag, and stay
-        return preg_replace_callback(self::TAG, static fn (array $tag): string => (string) preg_replace(self::LEFT, '', $tag[0]), $out) ?? (string) preg_replace(self::LEFT, '', $out);
+        // no id may stay, even where words that only name the attribute go with it
+        return $out === null || preg_match(self::ODD, $out) === 1 ? (string) preg_replace(self::LEFT, '', $out ?? $html) : $out;
     }
 
     /**
@@ -180,8 +187,16 @@ final readonly class SiteExportLabels
         if ($type === 'html') {
             return is_string($value) ? self::html($value, $name) : null;
         }
+        $pattern = $spec['pattern'] ?? null;
         if (is_int($value) || is_float($value)) {
-            return $type === 'int' || in_array($value, is_array($spec['options'] ?? null) ? $spec['options'] : [], true) ? $value : null;
+            return match (true) {
+                $type === 'int' => $value,
+                $pattern === null && in_array($type, ['text', 'textarea', 'phone'], true) => (string) $value,
+                default => null,
+            };
+        }
+        if (is_string($pattern) && is_string($value) && $value !== '' && preg_match($pattern, $value) !== 1) {
+            return null;
         }
         if (! is_array($value)) {
             return $value;
