@@ -17,7 +17,7 @@
 
 {{-- Its own wire:key, as each pane's island has: two kept islands without one are taken for the same box, and the
      uploader a photo is handed to would never replace this pane. --}}
-<div class="p-6" wire:ignore wire:key="mp-camera" x-data="pickerCamera" data-picker-camera>
+<div class="p-6" wire:ignore wire:key="mp-camera" x-data="pickerCamera" data-picker-camera data-unloaded="{{ __('media.drive_err_stopped') }}">
     <div data-cam-state="live" class="mp-cam-state">
         <div class="mp-cam-vf">
             <div class="mp-cam-grid"></div>

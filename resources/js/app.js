@@ -192,6 +192,17 @@ document.addEventListener('bs-rich-editors-remount', mountRichEditors);
 // here, so the builder's own chunk stays free of it; the answer goes to detail.done.
 document.addEventListener('bs-prose-areas', ({ detail }) => import('./admin-rich-editor.js').then((m) => detail.done(m.proseAreas(detail.root))));
 
+// A pane of the picker whose code does not come (the connection dropped, a release replaced the file) can do nothing:
+// it says so in place of its buttons.
+function paneFailed(pane, error) {
+    const said = document.createElement('p');
+    said.className = 'm-0 text-body text-text';
+    said.setAttribute('role', 'alert');
+    said.textContent = pane.dataset.unloaded;
+    pane.replaceChildren(said);
+    throw error;
+}
+
 // Files handed to the picker's uploader from outside it: dropped on its source screen, on the library page or on the
 // post editor's cover box, or a photo just taken. A file can't go through a Livewire request, so a call asks the
 // server to draw the uploader, and its files are then given to that pane and to no other: a file whose pane never
@@ -265,7 +276,7 @@ document.addEventListener('alpine:init', () => {
     window.Alpine.data('pickerUploader', () => ({
         _uploader: null,
         async init() {
-            const { createPickerUploader } = await import('./media-picker-uploader.js');
+            const { createPickerUploader } = await import('./media-picker-uploader.js').catch((error) => paneFailed(this.$el, error));
             // the pane may have been removed, or the picker closed, during the import
             if (this.$el.isConnected && !this.shut) {
                 this._uploader = createPickerUploader(this.$el);
@@ -299,7 +310,7 @@ document.addEventListener('alpine:init', () => {
                     }
                 });
             }
-            const { createPickerCamera } = await import('./media-picker-camera.js');
+            const { createPickerCamera } = await import('./media-picker-camera.js').catch((error) => paneFailed(this.$el, error));
             // the pane may have been removed, or the picker closed, during the import
             if (this.$el.isConnected && !this.shut && this._off) {
                 this._camera = createPickerCamera(this.$el, (files) => openUploader(this.$wire, files, { from: this.$el }));
@@ -384,7 +395,7 @@ document.addEventListener('alpine:init', () => {
             }
             const { createPickerGdrive } = await import('./media-picker-gdrive.js').catch((error) => {
                 dropDriveWindow();
-                throw error;
+                paneFailed(this.$el, error);
             });
             // the pane may have been removed, or the picker closed, during the import
             if (this.$el.isConnected && !this.shut && this._off) {

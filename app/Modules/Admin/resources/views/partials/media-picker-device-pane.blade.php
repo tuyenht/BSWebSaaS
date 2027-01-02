@@ -40,7 +40,7 @@
 {{-- wire:ignore: the island builds progress rows inside [data-progress]; Livewire must not morph them. --}}
 <div class="p-6" wire:ignore wire:key="mp-device"
      x-data="pickerUploader"
-     data-picker-uploader
+     data-picker-uploader data-unloaded="{{ __('media.drive_err_stopped') }}"
      data-disk="{{ config('media.disk') }}"
      data-presign-url="{{ route('admin.media.presign') }}"
      data-register-url="{{ route('admin.media.register') }}"

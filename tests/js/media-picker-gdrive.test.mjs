@@ -641,7 +641,11 @@ test('a pane whose file does not load closes the window', async () => {
     tile().open();
     end(true);
     Atomics.store(offline, 0, 1);
-    await assert.rejects(island('pickerGdrive', document.querySelector('[data-picker-gdrive]')).init(), /offline/);
+    const pane = document.querySelector('[data-picker-gdrive]');
+    pane.dataset.unloaded = 'Tải lại trang';
+    await assert.rejects(island('pickerGdrive', pane).init(), /offline/);
+    assert.equal(pane.querySelector('[role="alert"]').textContent, 'Tải lại trang');
+    assert.equal(pane.querySelector('button'), null);
     Atomics.store(offline, 0, 0);
     assert.equal(popup.closed, true);
 });

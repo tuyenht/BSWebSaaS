@@ -7,13 +7,14 @@ import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 
 // app.js pulls every admin part in; here only the camera module is real, the others are nothing
-const loaded = new SharedArrayBuffer(1); // read by the loader, which runs beside the tests: 1 = the uploader is not served
+const loaded = new SharedArrayBuffer(1); // read by the loader, which runs beside the tests: 1 = the panes' code is not served
 const notServed = new Uint8Array(loaded);
 register(
     'data:text/javascript,' +
         encodeURIComponent(`let notServed;
         export function initialize(loaded) { notServed = new Uint8Array(loaded); }
         export async function resolve(spec, ctx, next) {
+            if (ctx.parentURL?.endsWith('/resources/js/app.js') && spec === './media-picker-camera.js' && notServed[0]) throw new Error('not served');
             if (ctx.parentURL?.endsWith('/resources/js/app.js') && spec === './media-picker-uploader.js') {
                 if (notServed[0]) throw new Error('not served');
                 return { url: 'data:text/javascript,export const createPickerUploader = (el) => globalThis.uploader(el);', shortCircuit: true };
@@ -465,7 +466,7 @@ function page() {
     };
     /** The uploader's pane comes onto the page; `loaded`: its code is in. */
     const draw = (id, into = el) => {
-        into.innerHTML = `<div id="${id}" data-picker-uploader></div>`;
+        into.innerHTML = `<div id="${id}" data-picker-uploader data-unloaded="Tải lại trang"><button>Chọn tệp</button></div>`;
         const pane = Object.assign(parts.pickerUploader(), { $el: into.firstChild });
         Object.defineProperty(pane, 'shut', { get: () => shut.has(rootOf(pane.$el)) });
 
@@ -635,6 +636,7 @@ test('a picker that was closed or left takes its files with it: the next uploade
             at.answers[0]();
             await assert.rejects(one.loaded);
             notServed[0] = 0;
+            assert.equal(one.pane.$el.innerHTML, '<p class="m-0 text-body text-text" role="alert">Tải lại trang</p>');
             p.close();
             const opens = at.drop(jpg('b.jpg'));
             let two;
@@ -673,4 +675,30 @@ test('no uploader for the page’s files: nothing is sent, now or by the next on
     const next = at.draw('next', at.picker().root);
     await next.loaded;
     assert.deepEqual(at.took, []);
+});
+
+test('the files of one picker never reach the picker of another part of the page', async () => {
+    const at = page();
+    const other = document.body.insertBefore(document.createElement('div'), at.el);
+    const theirs = at.draw('theirs', other);
+    await theirs.loaded;
+    const p = at.picker();
+    p.drop(jpg('a.jpg'));
+    const opens = at.drop(jpg('b.jpg'));
+    await at.answers[0]();
+    await at.answers[1]();
+    assert.deepEqual([await opens, at.took], [false, []]);
+});
+
+test('a camera whose code does not load says so in place of its buttons', async () => {
+    const d = device();
+    const { self, el } = island();
+    el.dataset.unloaded = 'Tải lại trang';
+    notServed[0] = 1;
+    await assert.rejects(self.init());
+    notServed[0] = 0;
+    assert.equal(el.innerHTML, '<p class="m-0 text-body text-text" role="alert">Tải lại trang</p>');
+    assert.equal(d.tracks.length, 0);
+    self.destroy();
+    document.body.removeAttribute('data-picker-root');
 });
