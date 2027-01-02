@@ -684,7 +684,12 @@ final readonly class StorefrontController
         // an empty product list speaks of products on either layout, never of posts
         $extra['emptyKey'] = 'storefront.no_products';
         if ($cards) {
-            $extra['cards'] = $this->lists->productCards($rows, $locale);
+            $detailed = TemplateCatalog::detailed($listTemplate);
+            $extra['cards'] = $this->lists->productCards($rows, $locale, detailed: $detailed);
+            if ($detailed) {
+                // whether a product without a price says so, as its own page decides
+                $extra['askPrice'] = $this->productPage->offersContact($chrome, $locale);
+            }
             $extra['chips'] = $this->lists->chips($taxonomy, $locale)['chips'];
             $extra['band'] = $this->listBand($resolved);
         } else {

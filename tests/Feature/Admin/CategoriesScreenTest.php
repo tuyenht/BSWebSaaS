@@ -1063,7 +1063,14 @@ it('offers only the layouts that can render a post as the detail layout of a pos
     $detail = json_decode($found[1] ?? '[]', true);
 
     expect($detail)->toBe(['capability', 'job', 'post', 'project'])
-        ->and($html)->toContain('"layouts":["category"');
+        ->and($html)->toContain('"layouts":["grid-news"')
+        ->and($html)->not->toContain('value="list-price"');
+});
+
+it('names the price list in a post section where a category holds it already', function (): void {
+    cxIn(1, fn () => Taxonomy::query()->whereKey($this->root->id)->update(['list_template' => 'list-price']));
+
+    $this->actingAs($this->editor->fresh())->get('http://a.test/admin/taxonomies?section=tin-tuc')->assertOk()->assertSee('value="list-price"', false);
 });
 
 it('offers a product section every layout as the detail layout', function (): void {
