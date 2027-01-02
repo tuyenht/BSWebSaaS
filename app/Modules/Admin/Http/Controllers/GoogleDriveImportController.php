@@ -11,6 +11,7 @@ use App\Modules\Admin\Support\Media\PickTickets;
 use App\Modules\Admin\Support\Media\PictureSources;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Actions\ImportDriveFile;
+use App\Modules\Media\Actions\UploadMedia;
 use App\Modules\Media\Exceptions\DriveFileRefusedException;
 use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Models\Media;
@@ -27,7 +28,8 @@ use RuntimeException;
 /**
  * What came of a pick in Google Drive (GoogleDrivePickController), for the picker that began it: how it
  * stands, the chosen files, each of them brought into the library, and its end. A JSON API for fetch(),
- * whose import answers as the upload endpoints do (MediaUploadController).
+ * whose import answers as the upload endpoints do (MediaUploadController). A large picture may come to the
+ * browser instead, in parts (picture()), which sends up a smaller one by those endpoints.
  *
  * The browser sends the pick code, in the body, and the place of a file in the list; never an address, a
  * Drive id or a name. What it may reach is what the ticket of this member, website and session holds
@@ -46,6 +48,9 @@ final readonly class GoogleDriveImportController
 
     /** When a browser told «busy» may try again, in seconds. */
     private const int RETRY_AFTER = 2;
+
+    /** The header of picture() that says how heavy the whole picture is, in bytes; media-picker-gdrive.js reads it. */
+    private const string WHOLE_SIZE = 'X-Picture-Size';
 
     public function __construct(
         private PickTickets $tickets,
@@ -94,14 +99,57 @@ final readonly class GoogleDriveImportController
         $list = [];
         foreach (array_keys($ticket->ids) as $place) {
             ['name' => $name, 'size' => $size, 'mime' => $mime, 'error' => $error] = $files[$place];
-            $list[] = ['index' => $place, 'name' => $name, 'size' => $size, 'mime' => $mime, ...($error === null ? [] : ['error' => $error])];
+            $list[] = [
+                'index' => $place, 'name' => $name, 'size' => $size, 'mime' => $mime,
+                ...(GoogleDriveFiles::isLarge($files[$place]) ? ['large' => true] : []),
+                ...($error === null ? [] : ['error' => $error]),
+            ];
         }
 
         return response()->json(['files' => $list]);
     }
 
     /** Brings the file at one place of the list into the library; one that already came answers with the same file. */
-    public function import(Request $request): JsonResponse
+    public function import(Request $request): JsonResponse|Response
+    {
+        return $this->ofFile($request, function (PickTicket $ticket, int $place, string $id) use ($request): JsonResponse {
+            $ulid = $this->alreadyHere($ticket, $place)
+                ?? $this->slots->run(app(CurrentSite::class)->id(), Cast::int(Auth::id()), fn (): string => $this->bring($ticket, $place, $id, self::sent($request, 'pictures') === true));
+
+            return response()->json(['ulid' => $ulid]);
+        });
+    }
+
+    /**
+     * One part of a large picture, for the browser to make the picture smaller before it goes into the library as
+     * an upload from the computer does. Nothing is stored. The places are given back once the part is here, before
+     * it is sent: the browser asks for the next part as soon as it has this one, and would find its own place taken.
+     */
+    public function picture(Request $request): JsonResponse|Response
+    {
+        return $this->ofFile($request, function (PickTicket $ticket, int $place, string $id) use ($request): Response {
+            $part = self::sent($request, 'part');
+            if (! is_int($part)) {
+                throw new MediaRejectedException('file_invalid');
+            }
+            ['bytes' => $bytes, 'whole' => $whole] = $this->slots->run(app(CurrentSite::class)->id(), Cast::int(Auth::id()), fn (): array => $this->part($ticket, $place, $id, $part));
+
+            return response($bytes, 200, [
+                'Content-Type' => 'application/octet-stream',
+                'Content-Disposition' => 'attachment',
+                'X-Content-Type-Options' => 'nosniff',
+                'Cache-Control' => 'no-store, private',
+                self::WHOLE_SIZE => (string) $whole,
+            ]);
+        });
+    }
+
+    /**
+     * The answer $work makes of the file the request names by its place in the list, or why it has none.
+     *
+     * @param  callable(PickTicket, int, string): (JsonResponse|Response)  $work  given the ticket, the place and the file's id
+     */
+    private function ofFile(Request $request, callable $work): JsonResponse|Response
     {
         $ticket = $this->ready($request);
         if ($ticket instanceof JsonResponse) {
@@ -114,8 +162,8 @@ final readonly class GoogleDriveImportController
             if (! is_int($place) || $id === null) {
                 throw new MediaRejectedException('file_invalid');
             }
-            $ulid = $this->alreadyHere($ticket, $place)
-                ?? $this->slots->run(app(CurrentSite::class)->id(), Cast::int(Auth::id()), fn (): string => $this->bring($ticket, $place, $id, self::sent($request, 'pictures') === true));
+
+            return $work($ticket, $place, $id);
         } catch (MediaRejectedException $e) {
             return response()->json(['message' => $e->userMessage(), 'reason' => $e->reason], 422);
         } catch (DriveFileRefusedException $e) {
@@ -129,8 +177,6 @@ final readonly class GoogleDriveImportController
 
             return response()->json(['message' => __('media.err_unexpected')], 500);
         }
-
-        return response()->json(['ulid' => $ulid]);
     }
 
     /** The picker is done with the pick, or gives it up: the access token goes now, not when the ticket ends. */
@@ -152,24 +198,16 @@ final readonly class GoogleDriveImportController
     private function bring(PickTicket $ticket, int $place, string $id, bool $picturesOnly): string
     {
         $started = hrtime(true);
-        $token = Cast::string($ticket->accessToken);
-        $file = $ticket->files[$place] ?? null;
-        if ($file === null) {
-            $said = $this->drive->describe($token, [$place => $id], self::DESCRIBE_SECONDS);
-            $this->keep($ticket, $said);
-            $file = $said[$place];
-        }
-        if ($file['error'] !== null) {
-            throw in_array($file['error'], MediaRejectedException::REASONS, true) && $file['error'] !== DriveFileRefusedException::FETCH_FAILED
-                ? new MediaRejectedException($file['error'])
-                : new DriveFileRefusedException($file['error']);
+        $file = $this->described($ticket, $place, $id);
+        if ($file['size'] > UploadMedia::MAX_KB * 1024) {
+            throw new MediaRejectedException('too_large'); // a large picture, which comes in smaller or not at all
         }
         if ($picturesOnly && ! str_starts_with($file['mime'], 'image/')) {
             throw new MediaRejectedException('unsupported_type');
         }
         try {
             $media = $this->importFile->handle(
-                $token, $id, $file['name'], $file['size'], self::SECONDS - (hrtime(true) - $started) / 1e9,
+                Cast::string($ticket->accessToken), $id, $file['name'], $file['size'], self::SECONDS - (hrtime(true) - $started) / 1e9,
                 Cast::int(Auth::id()), mayRestore: Gate::allows('media.delete.any'), folderId: $ticket->folderId,
                 picturesOnly: $picturesOnly,
             );
@@ -185,6 +223,40 @@ final readonly class GoogleDriveImportController
         return $media->ulid;
     }
 
+    /** @return array{bytes: string, whole: int} */
+    private function part(PickTicket $ticket, int $place, string $id, int $part): array
+    {
+        $started = hrtime(true);
+        $file = $this->described($ticket, $place, $id);
+        if (! GoogleDriveFiles::isLarge($file)) {
+            throw new MediaRejectedException('file_invalid');
+        }
+
+        return $this->drive->part(Cast::string($ticket->accessToken), $id, $part, self::SECONDS - (hrtime(true) - $started) / 1e9);
+    }
+
+    /**
+     * What Google said of a file that can come, asked now when the ticket does not have it.
+     *
+     * @return array{name: string, size: int|null, mime: string, width: int|null, height: int|null, error: string|null}
+     */
+    private function described(PickTicket $ticket, int $place, string $id): array
+    {
+        $file = $ticket->files[$place] ?? null;
+        if ($file === null) {
+            $said = $this->drive->describe(Cast::string($ticket->accessToken), [$place => $id], self::DESCRIBE_SECONDS);
+            $this->keep($ticket, $said);
+            $file = $said[$place];
+        }
+        if ($file['error'] !== null) {
+            throw in_array($file['error'], MediaRejectedException::REASONS, true) && $file['error'] !== DriveFileRefusedException::FETCH_FAILED
+                ? new MediaRejectedException($file['error'])
+                : new DriveFileRefusedException($file['error']);
+        }
+
+        return $file;
+    }
+
     /** The library file this place of the list became in this pick, while it is still in the library. */
     private function alreadyHere(PickTicket $ticket, int $place): ?string
     {
@@ -196,7 +268,7 @@ final readonly class GoogleDriveImportController
     /**
      * Keeps what is known of these files, save for one Google could not be asked about.
      *
-     * @param  array<int, array{name: string, size: int|null, mime: string, error: string|null}>  $said
+     * @param  array<int, array{name: string, size: int|null, mime: string, width: int|null, height: int|null, error: string|null}>  $said
      */
     private function keep(PickTicket $ticket, array $said): void
     {

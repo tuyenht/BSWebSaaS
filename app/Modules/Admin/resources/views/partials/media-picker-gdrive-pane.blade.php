@@ -18,6 +18,7 @@
     $gdMsgs = [
         'unsupported_type' => __($pickerManageMode ? 'media.up_err_unsupported_type' : 'media.up_err_unsupported_type_image'),
         'too_large' => __('media.up_err_too_large', ['max' => $max]),
+        'resize_failed' => __('media.up_err_resize_failed', ['max' => $max]),
         'unexpected' => __('media.up_err_unexpected'),
     ];
     foreach (['no_download', 'not_found', 'fetch_failed', 'pick_expired', 'busy', 'stopped'] as $reason) {
@@ -32,7 +33,8 @@
         'start' => __('media.drive_title'), 'retry' => __('media.up_retry'), 'retryFile' => __('media.drive_retry_file', ['name' => ':name']),
         'headRun' => __('media.drive_head_run', ['n' => ':n', 'ok' => ':ok']), 'headDone' => __('media.drive_head_done', ['n' => ':n', 'ok' => ':ok']),
         'waiting' => __('media.drive_waiting'), 'running' => __('media.drive_running'), 'done' => __('media.picker_device_done'), 'failed' => __('media.drive_failed'),
-        'meta' => __('media.up_meta_nodim', ['size' => ':size']), 'metaNoSize' => __('media.drive_meta_no_size'), 'nth' => __('media.drive_nth', ['n' => ':n']),
+        'meta' => __('media.up_meta_nodim', ['size' => ':size']), 'shrinking' => __('media.up_shrinking'),
+        'metaShrunk' => __('media.up_meta_shrunk_nodim', ['from' => ':from', 'size' => ':size']), 'metaNoSize' => __('media.drive_meta_no_size'), 'nth' => __('media.drive_nth', ['n' => ':n']),
     ];
 @endphp
 <div class="flex shrink-0 items-center gap-3 border-b border-border px-[18px] py-[11px]">
@@ -54,7 +56,13 @@
      data-status-url="{{ route('admin.media.sources.status') }}"
      data-files-url="{{ route('admin.media.sources.files') }}"
      data-import-url="{{ route('admin.media.sources.import') }}"
+     data-picture-url="{{ route('admin.media.sources.picture') }}"
      data-forget-url="{{ route('admin.media.sources.forget') }}"
+     data-disk="{{ config('media.disk') }}"
+     data-presign-url="{{ route('admin.media.presign') }}"
+     data-register-url="{{ route('admin.media.register') }}"
+     data-upload-url="{{ route('admin.media.upload') }}"
+     data-max-bytes="{{ \App\Modules\Media\Actions\UploadMedia::MAX_KB * 1024 }}"
      data-msgs="{{ json_encode($gdMsgs, JSON_UNESCAPED_UNICODE) }}"
      data-labels="{{ json_encode($gdLabels, JSON_UNESCAPED_UNICODE) }}">
 
@@ -63,12 +71,15 @@
         <h3 class="m-0 text-[calc(1.0625rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('media.drive_title') }}</h3>
         <div data-gd-note class="mp-gnote" hidden><span data-gd-note-icon aria-hidden="true"></span><span data-gd-note-text></span></div>
         <p class="m-0 text-[calc(0.875rem+var(--user-text-boost))] text-text">{{ __('media.drive_intro') }}</p>
+        @include('admin::partials.media-picker-shrink-switch')
         <button type="button" data-gd-start class="mp-gbtn p">
             <span data-gd-start-icon="open" aria-hidden="true"><x-bs-admin::icon name="ri-external-link" class="size-[1em]" /></span>
             <span data-gd-start-icon="retry" aria-hidden="true" hidden><x-bs-admin::icon name="ri-refresh" class="size-[1em]" /></span>
             <span data-gd-start-label>{{ __('media.drive_title') }}</span>
         </button>
-        <p class="m-0 text-[calc(0.8125rem+var(--user-text-boost))] text-text-muted">{{ __('media.drive_limits', ['count' => $maxFiles, 'types' => $types, 'max' => $maxMb]) }}</p>
+        {{-- the limits, with the switch on and off; the island shows the one that holds --}}
+        <p data-rz-hint="on" class="m-0 text-[calc(0.8125rem+var(--user-text-boost))] text-text-muted">{{ __($pickerManageMode ? 'media.drive_limits_shrink' : 'media.drive_limits_shrink_image', ['count' => $maxFiles, 'types' => $types, 'max' => $maxMb]) }}</p>
+        <p data-rz-hint="off" class="m-0 text-[calc(0.8125rem+var(--user-text-boost))] text-text-muted" hidden>{{ __('media.drive_limits', ['count' => $maxFiles, 'types' => $types, 'max' => $maxMb]) }}</p>
         <p class="m-0 inline-flex items-start gap-[5px] text-left text-[calc(0.75rem+var(--user-text-boost))] text-text-muted">
             <x-bs-admin::icon name="ri-lock-2" class="mt-0.5 size-[1em] shrink-0" /><span>{{ __('media.drive_lock') }}</span>
         </p>

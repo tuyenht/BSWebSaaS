@@ -757,6 +757,7 @@ test('a picture that failed can be picked again while its batch runs', async () 
 test('the switch holds for the open dialog: the pane opened again in it keeps it, a new dialog starts on', () => {
     for (const around of ['data-picker-root', 'data-upload-folder']) {
         const first = picker('r2', around);
+        assert.equal(first.el.querySelector('[data-rz]').matches('[disabled], [aria-disabled]'), false); // drawn shut until now
         toggle(first);
         first.up.destroy();
         const dialog = first.el.parentElement;

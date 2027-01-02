@@ -92,7 +92,9 @@
     width: 100%;
     max-width: 440px;
     margin: 0.75rem auto 0;
+    text-align: start;
 }
+.mp-gstate > .mp-rz { margin-top: 0; } /* the column's gap is there */
 .mp-rzd {
     margin: 0.25rem 0 0; /* room for the switch row's focus ring */
     padding-inline-start: 3.375rem;

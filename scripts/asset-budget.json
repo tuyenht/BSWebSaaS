@@ -306,8 +306,12 @@
       "js": 1587,
       "css": 0
     },
+    "resources/js/media-picker-gdrive-large.js": {
+      "js": 4693,
+      "css": 0
+    },
     "resources/js/media-picker-gdrive.js": {
-      "js": 4153,
+      "js": 5963,
       "css": 0
     },
     "resources/js/media-picker-uploader.js": {
@@ -351,7 +355,7 @@
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {
-      "js": 7257,
+      "js": 7496,
       "css": 0
     },
     "resources/js/admin-media-folders.js": {

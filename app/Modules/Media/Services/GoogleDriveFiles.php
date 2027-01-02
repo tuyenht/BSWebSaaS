@@ -18,7 +18,7 @@ use SensitiveParameter;
 
 /**
  * Files a person chose in Google Drive, read with the access token they gave: what Google says of them
- * (describe()) and one file's bytes, checked (fetch()). It keeps nothing.
+ * (describe()), one file's bytes, checked (fetch()), and one part of a large picture (part()). It keeps nothing.
  *
  * The token goes only to the one address of `media.google_drive_files_url`: a redirect is not followed when
  * the files are described, and never to another host when one is fetched. The id is the only part of an address
@@ -27,6 +27,22 @@ use SensitiveParameter;
  */
 final readonly class GoogleDriveFiles
 {
+    /** A picture that is wider is made smaller in the browser: MAX_WIDTH of resources/js/media-shrink.js. */
+    public const int WIDE = 2560;
+
+    /** The heaviest picture the browser makes smaller, in bytes: MAX_SOURCE there. */
+    public const int PICTURE_MAX = 50 * 1024 * 1024;
+
+    /** The types the browser makes smaller: EXT there. */
+    public const array SHRINKABLE = ['image/jpeg', 'image/png', 'image/webp'];
+
+    /**
+     * How much of a large picture part() gives at once, in bytes. Small enough for the system to take the whole
+     * answer at once, as a rule, so that a browser that stops reading does not keep a worker, and to arrive in
+     * time on a slow line.
+     */
+    public const int PART = 1024 * 1024;
+
     /** The longest name kept, in characters: that of the column it goes in. */
     private const int NAME_MAX = 255;
 
@@ -45,12 +61,24 @@ final readonly class GoogleDriveFiles
     }
 
     /**
+     * Whether the browser may make this file smaller before it goes into the library: a picture of a type it can
+     * redraw, over the library's limit or with a side over WIDE. Google gives the sides unturned, so either counts.
+     *
+     * @param  array{size: int|null, mime: string, width: int|null, height: int|null, error: string|null, ...}  $file  as describe() gives it
+     */
+    public static function isLarge(array $file): bool
+    {
+        return $file['error'] === null && in_array($file['mime'], self::SHRINKABLE, true)
+            && ($file['size'] > UploadMedia::MAX_KB * 1024 || max($file['width'], $file['height']) > self::WIDE);
+    }
+
+    /**
      * What Google says of these files, asked for all at once. `error` is why a file cannot come, in the code a
      * file from the computer is refused with where there is one, or null. It is said early to spare a download:
      * the bytes decide (fetch()). The name is safe to keep and to show as text; the size is null when unknown.
      *
      * @param  array<int, string>  $ids
-     * @return array<int, array{name: string, size: int|null, mime: string, error: string|null}> under the keys of $ids
+     * @return array<int, array{name: string, size: int|null, mime: string, width: int|null, height: int|null, error: string|null}> under the keys of $ids
      *
      * @throws DriveFileRefusedException pick_expired, when Google no longer takes the token
      */
@@ -60,7 +88,7 @@ final readonly class GoogleDriveFiles
             foreach ($ids as $place => $id) {
                 $pool->as((string) $place)->withToken($accessToken)->withoutRedirecting()->acceptJson()
                     ->connectTimeout(min(5, $seconds))->timeout($seconds)
-                    ->get(self::address($id, ['fields' => 'name,mimeType,size,capabilities/canDownload']));
+                    ->get(self::address($id, ['fields' => 'name,mimeType,size,imageMediaMetadata(width,height),capabilities/canDownload']));
             }
         });
 
@@ -108,7 +136,54 @@ final readonly class GoogleDriveFiles
         return ['bytes' => $bytes, 'ext' => $ext];
     }
 
-    /** @return array{name: string, size: int|null, mime: string, error: string|null} */
+    /**
+     * One part of a large picture (isLarge()) within $seconds in all, and how heavy the whole is. Only this part is
+     * asked for and never more is taken, also when Google sends the whole file instead. The bytes are for the
+     * browser of the person who chose the file, which makes the picture smaller; they are not checked here.
+     *
+     * @param  int  $part  which one, from 0
+     * @return array{bytes: string, whole: int}
+     *
+     * @throws DriveFileRefusedException|MediaRejectedException
+     */
+    public function part(#[SensitiveParameter] string $accessToken, string $id, int $part, float $seconds): array
+    {
+        $from = $part * self::PART;
+        if ($part < 0 || $from >= self::PICTURE_MAX) {
+            throw new MediaRejectedException('file_invalid');
+        }
+        try {
+            ['response' => $response] = $this->http->get(
+                self::address($id, ['alt' => 'media']),
+                ['Authorization' => 'Bearer '.$accessToken, 'Range' => 'bytes='.$from.'-'.($from + self::PART - 1)],
+                timeout: $seconds, connectTimeout: 5, sameHost: true, maxBytes: self::PART, plain: true,
+            );
+        } catch (SafeHttpException $e) {
+            throw DriveFileRefusedException::fetchFailed($e->reason);
+        }
+
+        [$bytes, $more] = SafeHttp::readUpTo($response, self::PART);
+        if (! $response->successful()) {
+            throw self::refusal($response->status(), json_decode($bytes, true));
+        }
+        $length = strlen($bytes);
+        if ($response->status() === 200) {
+            [$first, $whole] = [0, $length]; // the whole file: of use when it is no more than one part
+        } else {
+            preg_match('/\Abytes (\d{1,15})-\d{1,15}\/(\d{1,15})\z/', $response->header('Content-Range'), $range);
+            [$first, $whole] = [(int) ($range[1] ?? -1), isset($range[2]) ? (int) $range[2] : null];
+        }
+        if ($whole > self::PICTURE_MAX) {
+            throw new MediaRejectedException('too_large');
+        }
+        if ($more || $whole === null || $first !== $from || $length === 0 || $length !== min(self::PART, $whole - $from)) {
+            throw DriveFileRefusedException::fetchFailed('part_not_as_asked');
+        }
+
+        return ['bytes' => $bytes, 'whole' => $whole];
+    }
+
+    /** @return array{name: string, size: int|null, mime: string, width: int|null, height: int|null, error: string|null} */
     private static function read(Response $answer): array
     {
         $said = json_decode($answer->body(), true);
@@ -123,25 +198,40 @@ final readonly class GoogleDriveFiles
         }
         // Google writes the size as text, and gives none for a document of its own
         $size = filter_var($said['size'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+        $limit = in_array($mime, self::SHRINKABLE, true) ? self::PICTURE_MAX : UploadMedia::MAX_KB * 1024;
         $may = $said['capabilities'] ?? null;
 
         return [
             'name' => self::name(Cast::string($said['name'] ?? null)),
             'size' => is_int($size) ? $size : null,
             'mime' => mb_substr(mb_scrub($mime, 'UTF-8'), 0, 100),
+            'width' => self::side($said, 'width'),
+            'height' => self::side($said, 'height'),
             'error' => match (true) {
                 ! isset(UploadMedia::MIME_EXT[$mime]) => 'unsupported_type',
-                is_int($size) && $size > UploadMedia::MAX_KB * 1024 => 'too_large',
+                is_int($size) && $size > $limit => 'too_large',
                 is_array($may) && ($may['canDownload'] ?? null) === false => DriveFileRefusedException::NO_DOWNLOAD,
                 default => null,
             },
         ];
     }
 
-    /** @return array{name: string, size: int|null, mime: string, error: string|null} */
+    /** @return array{name: string, size: int|null, mime: string, width: int|null, height: int|null, error: string|null} */
     private static function unknown(DriveFileRefusedException $why): array
     {
-        return ['name' => '', 'size' => null, 'mime' => '', 'error' => $why->reason];
+        return ['name' => '', 'size' => null, 'mime' => '', 'width' => null, 'height' => null, 'error' => $why->reason];
+    }
+
+    /**
+     * A side of the picture in pixels, as Google gives it; null for a file that is none, or one it has not looked at.
+     *
+     * @param  array<array-key, mixed>  $said
+     */
+    private static function side(array $said, string $side): ?int
+    {
+        $pixels = data_get($said, 'imageMediaMetadata.'.$side);
+
+        return is_int($pixels) && $pixels > 0 ? $pixels : null;
     }
 
     /** Why Google did not give a file, by the status of its answer and, for a 403, by the reason it names. */

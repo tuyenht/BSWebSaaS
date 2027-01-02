@@ -1,7 +1,6 @@
 {{-- «Ảnh trong máy» upload pane (handoff screen 3, upload list from board 13). The island
      (wire:ignore + x-data) drives the shared DAM pipeline (presign → R2 → register) with a custom
-     dropzone, the switch «Tự thu nhỏ ảnh lớn» (on in each newly opened dialog; kept in the browser
-     only) + the upload list (a row per file, its reason in plain words, «Thử lại») —
+     dropzone, the switch «Tự thu nhỏ ảnh lớn» (partials.media-picker-shrink-switch) + the upload list (a row per file, its reason in plain words, «Thử lại») —
      NOT Uppy's Dashboard. On a finished batch it dispatches `media-uploaded`; the trait's
      onPickerMediaUploaded listener lands on the library tab so the new masters are pickable. --}}
 @php
@@ -15,7 +14,6 @@
     $lastName = (string) array_pop($names);
     $types = __('media.picker_type_list', ['list' => implode(__('media.picker_type_sep'), $names), 'last' => $lastName]);
     $max = \App\Modules\Shared\Support\Bytes::megabytes(\App\Modules\Media\Actions\UploadMedia::MAX_KB * 1024, 0);
-    $shrinkWidth = 2560; // MAX_WIDTH of resources/js/media-shrink.js
     // the sentence for each reason a file is refused (board 13); one with no sentence here keeps the server's
     $upMsgs = [];
     foreach (['unsupported_type', 'unsupported_svg', 'too_large', 'resize_failed', 'image_too_large', 'file_invalid', 'upload_session_invalid', 'upload_missing', 'storage_failed', 'unexpected'] as $code) {
@@ -64,9 +62,8 @@
             <div class="text-body font-semibold text-text-strong">{{ __('media.picker_drop_title') }}</div>
             <div class="mt-0.5 text-small text-text-muted">{{ __('media.picker_device_or') }}</div>
         </div>
-        <span class="inline-flex items-center gap-1.5 rounded-lg bg-primary px-[18px] py-[9px] text-body font-semibold text-white">
-            <x-bs-admin::icon name="ri-folder-open" class="size-[15px]" />{{ __('media.picker_device_browse') }}
-        </span>
+        {{-- a press on it is a press on the whole box, which opens the computer's own window; shut until the island is in --}}
+        <x-bs-admin::button disabled><x-bs-admin::icon name="ri-folder-open" class="size-[15px]" />{{ __('media.picker_device_browse') }}</x-bs-admin::button>
         {{-- the limits, with the switch on and off; the island shows the one that holds --}}
         <div data-rz-hint="on" class="text-small text-text-muted">{{ __($pickerManageMode ? 'media.picker_device_hint_shrink' : 'media.picker_device_hint_shrink_image', ['types' => $types, 'max' => $max]) }}</div>
         <div data-rz-hint="off" class="text-small text-text-muted" hidden>{{ __('media.picker_device_hint', ['types' => $types, 'max' => $max]) }}</div>
@@ -74,10 +71,7 @@
 
     <input type="file" data-input multiple accept="{{ implode(',', $ext) }}" class="hidden">
 
-    <div class="mp-rz">
-        <x-bs-admin::switch row :checked="true" :disabled="true" data-rz aria-describedby="mp-rz-note"><span class="text-body font-semibold text-text-strong">{{ __('media.up_shrink_switch') }}</span></x-bs-admin::switch>
-        <p class="mp-rzd" id="mp-rz-note">{{ __($pickerManageMode ? 'media.up_shrink_note' : 'media.up_shrink_note_image', ['width' => $shrinkWidth, 'max' => $max]) }}</p>
-    </div>
+    @include('admin::partials.media-picker-shrink-switch')
 
     {{-- the upload list (board 13): drawn by media-upload-rows.js; the icons it needs, ready to clone --}}
     @foreach (['image' => 'ri-image-2', 'pdf' => 'ri-file-pdf-2', 'err' => 'ri-error-warning', 'running' => 'ri-loader-4', 'done' => 'ri-checkbox-circle', 'failed' => 'ri-close-circle', 'retry' => 'ri-refresh', 'remove' => 'ri-close'] as $key => $icon)

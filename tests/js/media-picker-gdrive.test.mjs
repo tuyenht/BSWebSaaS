@@ -4,31 +4,31 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { register } from 'node:module';
+import { registerHooks } from 'node:module';
 import { beforeEach, afterEach, mock, test } from 'node:test';
 import { JSDOM } from 'jsdom';
 
 // app.js pulls every admin part in; here only the pane's module is real, the others are nothing. While
-// offline[0] is 1 the pane's file does not load.
-const offline = new Int32Array(new SharedArrayBuffer(4));
-register(
-    'data:text/javascript,' +
-        encodeURIComponent(`let offline;
-        export const initialize = (flag) => { offline = flag; };
-        export async function resolve(spec, ctx, next) {
-            if (!ctx.parentURL?.endsWith('/resources/js/app.js')) return next(spec, ctx);
-            if (spec !== './media-picker-gdrive.js') return { url: 'data:text/javascript,', shortCircuit: true };
-            if (Atomics.load(offline, 0)) throw new Error('offline');
-            return next(spec, ctx);
-        }`),
-    { data: offline },
-);
+// offline is 1 the pane's file does not load, and while it is 2 the one for large pictures does not.
+// In this thread (not register(), whose own thread answers when it can): an import() then takes turns, not time.
+let offline = 0;
+registerHooks({
+    resolve(spec, ctx, next) {
+        if (spec === './media-picker-gdrive-large.js' && offline === 2) throw new Error('offline');
+        if (!ctx.parentURL?.endsWith('/resources/js/app.js')) return next(spec, ctx);
+        if (spec !== './media-picker-gdrive.js') return { url: 'data:text/javascript,', shortCircuit: true };
+        if (offline === 1) throw new Error('offline');
+
+        return next(spec, ctx);
+    },
+});
 
 const source = readFileSync(new URL('../../app/Modules/Admin/resources/views/partials/media-picker-gdrive-pane.blade.php', import.meta.url), 'utf8')
     .replace(/\{\{--[\s\S]*?--\}\}/g, '')
     .replace(/@php[\s\S]*?@endphp/g, '')
     .replace(/@foreach \((\[[^\]]*\]) as [^)]*\)[\s\S]*?@endforeach/, (_, map) =>
         [...map.matchAll(/'(\w+)' =>/g)].map((m) => `<template data-icon="${m[1]}"><svg></svg></template>`).join(''))
+    .replace(/@include\('admin::partials.media-picker-shrink-switch'\)/, '<div class="mp-rz"><button type="button" role="switch" aria-checked="true" data-rz disabled aria-disabled="true"></button></div>')
     .replace(/\{\{[\s\S]*?\}\}/g, '')
     .replace(/<x-bs-admin::icon[^>]*\/>/g, '<svg></svg>');
 
@@ -43,15 +43,17 @@ window.BroadcastChannel = class {
     close() { this.closed = true; }
 };
 
+const { shrinkSwitch } = await import('../../resources/js/media-shrink-switch.js');
 const { createPickerGdrive, pickCode, FEATURES, WINDOW_NAME } = await import('../../resources/js/media-picker-gdrive.js');
 
 const parts = {};
 window.Alpine = { data: (name, make) => { parts[name] = make; }, store: () => ({ retryPending() {} }), magic() {}, directive() {} };
 await import('../../resources/js/app.js');
+await import('../../resources/js/media-picker-gdrive-large.js'); // read from the disk now, not in the middle of a test
 document.dispatchEvent(new window.Event('alpine:init'));
 
-const msgs = { unsupported_type: 'sai loại', too_large: 'nặng :size', unexpected: 'lỗi', no_download: 'không tải được', not_found: 'mất', fetch_failed: 'chưa lấy', pick_expired: 'hết hạn', busy: 'bận', stopped: 'tải lại trang' };
-const labels = { blocked: 'bị chặn', cancelled: 'đã đóng', expired: 'hết lượt', tooMany: 'quá 20, bạn chọn :count', organisation: 'tổ chức', silent: 'chưa trả lời', stopped: 'tải lại trang', notStarted: 'chờ một phút', waitHint: 'không thấy cửa sổ?', reopened: 'ở cửa sổ vừa mở', start: 'Chọn', retry: 'Thử lại', retryFile: 'Thử lại :name', headRun: 'Đang đưa :n · :ok', headDone: 'Đã thêm :ok trên :n.', waiting: 'Đang chờ', running: 'Đang đưa vào', done: 'Xong', failed: 'Chưa thêm được', meta: ':size · đã vào', metaNoSize: 'đã vào', nth: 'Tệp số :n' };
+const msgs = { unsupported_type: 'sai loại', too_large: 'nặng :size', unexpected: 'lỗi', no_download: 'không tải được', not_found: 'mất', fetch_failed: 'chưa lấy', pick_expired: 'hết hạn', busy: 'bận', stopped: 'tải lại trang', resize_failed: 'không thu nhỏ được' };
+const labels = { blocked: 'bị chặn', cancelled: 'đã đóng', expired: 'hết lượt', tooMany: 'quá 20, bạn chọn :count', organisation: 'tổ chức', silent: 'chưa trả lời', stopped: 'tải lại trang', notStarted: 'chờ một phút', waitHint: 'không thấy cửa sổ?', reopened: 'ở cửa sổ vừa mở', start: 'Chọn', retry: 'Thử lại', retryFile: 'Thử lại :name', headRun: 'Đang đưa :n · :ok', headDone: 'Đã thêm :ok trên :n.', waiting: 'Đang chờ', running: 'Đang đưa vào', shrinking: 'Đang thu nhỏ', metaShrunk: 'từ :from còn :size', done: 'Xong', failed: 'Chưa thêm được', meta: ':size · đã vào', metaNoSize: 'đã vào', nth: 'Tệp số :n' };
 
 let calls; // every request: {name, body, init}
 let answers; // name → queue of answers (the last one stays)
@@ -89,7 +91,19 @@ const state = () => [...el.querySelectorAll('[data-gd-state]')].filter((p) => !p
 const noteText = () => (q('[data-gd-note]').hidden ? null : q('[data-gd-note-text]').textContent);
 const rows = () => [...el.querySelectorAll('.mp-up')].map((r) => [r.querySelector('.mp-upnm').textContent, r.querySelector('.mp-ups').textContent]);
 const sent = (name) => calls.filter((c) => c.name === name);
-const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+// Reading a Blob and hashing take real time, more on a busy machine: nothing is judged while one is under way.
+let underWay = 0;
+const counted = (on, name) => {
+    const real = on[name];
+    on[name] = function (...args) {
+        underWay++;
+
+        return real.apply(this, args).finally(() => { underWay--; });
+    };
+};
+counted(Blob.prototype, 'arrayBuffer');
+counted(Object.getPrototypeOf(crypto.subtle), 'digest');
+const flush = async () => { for (let i = 0; i < 20; i = underWay ? 0 : i + 1) await new Promise((r) => setImmediate(r)); };
 const pass = async (ms) => { mock.timers.tick(ms); await flush(); mock.timers.tick(0); await flush(); };
 const run = async (times = 6) => { for (let i = 0; i < times; i++) await pass(0); };
 
@@ -99,7 +113,7 @@ beforeEach(() => {
     popup = { opener: 'us' };
     document.body.innerHTML = source;
     el = document.querySelector('[data-picker-gdrive]');
-    Object.assign(el.dataset, { startUrl: '/sources/drive', statusUrl: '/sources/status', filesUrl: '/sources/files', importUrl: '/sources/import', forgetUrl: '/sources/forget', msgs: JSON.stringify(msgs), labels: JSON.stringify(labels) });
+    Object.assign(el.dataset, { startUrl: '/sources/drive', statusUrl: '/sources/status', filesUrl: '/sources/files', importUrl: '/sources/import', forgetUrl: '/sources/forget', pictureUrl: '/sources/picture', presignUrl: '/presign', registerUrl: '/register', uploadUrl: '/upload', disk: 'r2', maxBytes: '4194304', msgs: JSON.stringify(msgs), labels: JSON.stringify(labels) });
     pane = createPickerGdrive(el);
 });
 const islands = []; // an island left alive would close the next test's window in its stead
@@ -109,6 +123,375 @@ const files = (...list) => reply(200, { files: list.map((f, index) => ({ index, 
 const ready = (...list) => { answers.status = [reply(200, { state: 'ready', count: list.length })]; answers.files = [files(...list)]; };
 const ok = () => reply(200, { ulid: '01J' });
 const go = async () => { press('start'); await pass(2000); await run(); };
+
+// ── Large pictures ───────────────────────────────────────────────────────────
+const MB = 1048576;
+const PIECE = 2 * MB; // a part, as the server here cuts them
+const be16 = (n) => [n >> 8, n & 255];
+/** The bytes of a still JPEG of these sides, `size` of them in all. */
+const jpeg = (size, width = 4000, height = 3000) => {
+    const bytes = new Uint8Array(size);
+    bytes.set([0xff, 0xd8, 0xff, 0xc2, 0, 17, 8, ...be16(height), ...be16(width), 3]);
+
+    return bytes;
+};
+const animated = (size) => {
+    const bytes = new Uint8Array(size);
+    bytes.set([...'RIFF0000WEBPVP8X'].map((c) => c.charCodeAt(0)).concat(10, 0, 0, 0, 2));
+
+    return bytes;
+};
+const part = (bytes, whole) => ({
+    status: 200, redirected: false, blob: async () => new Blob([bytes]),
+    headers: { get: (h) => ({ 'Content-Type': 'application/octet-stream', 'X-Picture-Size': String(whole) })[h] ?? null },
+});
+/** The server's answer to the request for a part just made: that part of `bytes`. */
+const cut = (bytes) => () => {
+    const n = sent('picture').at(-1).body.part;
+
+    return part(bytes.slice(n * PIECE, (n + 1) * PIECE), bytes.length);
+};
+const asked = () => sent('picture').map((c) => [c.body.index, c.body.part]);
+const lost = () => Promise.reject(new TypeError('offline'));
+let up; // what went up: [url, what was said]
+let upAnswers; // url → queue of answers; an endpoint without one takes the file
+let draws; // the pictures the browser opened to make them smaller
+let made; // how heavy the smaller picture is
+let drawing; // holds the browser at a picture while it is set
+globalThis.fetch = async (url, init) => {
+    up.push([url, typeof init.body === 'string' ? JSON.parse(init.body) : init.body, init]);
+    const next = upAnswers[url]?.shift();
+
+    return (typeof next === 'function' ? next() : next) ?? { ok: true, ...reply(200, { url: 'https://storage.test/x', headers: {}, tempKey: 'key', ulid: '01J' }) };
+};
+globalThis.createImageBitmap = async (blob, { resizeWidth }) => {
+    draws++;
+    await drawing;
+
+    return { width: resizeWidth, height: resizeWidth * 0.75, close() {} };
+};
+window.HTMLCanvasElement.prototype.getContext = () => ({ fillRect() {}, clearRect() {}, drawImage() {}, getImageData: () => ({ data: [40, 120, 200, 255] }) });
+window.HTMLCanvasElement.prototype.toBlob = (done, type) => done(new Blob([new Uint8Array(made)], { type }));
+beforeEach(() => { delete document.body.dataset.uploadFolder; document.documentElement.removeAttribute('data-bs-covered'); up = []; upAnswers = {}; draws = 0; made = MB; drawing = null; });
+const large = { large: true, size: 5 * MB };
+const wentUp = () => up.map(([url]) => url);
+const message = () => q('.mp-upmsg')?.textContent;
+const SENT = ['/presign', 'https://storage.test/x', '/register'];
+
+test('the file for large pictures does not load: the row can be tried again, and nothing was asked for', async () => {
+    offline = 2;
+    ready(large);
+    answers.picture = [cut(jpeg(5 * MB))];
+    await go();
+    offline = 0;
+    assert.deepEqual([rows()[0][1], message(), asked().length], ['Chưa thêm được', 'lỗi', 0]);
+    q('.mp-upx.rt').click();
+    await run();
+    assert.deepEqual(rows(), [['ảnh 1.jpg', 'Xong']]);
+});
+
+test('a large picture is fetched in parts, made smaller and sent up into the folder of the pick', async () => {
+    el.parentElement.dataset.uploadFolder = 'bai-viet';
+    ready(large, {});
+    answers.import = [ok()];
+    let held;
+    answers.picture = [cut(jpeg(5 * MB)), () => new Promise((res) => { held = () => res(cut(jpeg(5 * MB))()); }), cut(jpeg(5 * MB))];
+    press('start');
+    el.parentElement.dataset.uploadFolder = 'khac'; // the page shows another folder from here on
+    await pass(2000);
+    await run();
+    assert.deepEqual(rows()[0], ['ảnh 1.jpg', 'Đang thu nhỏ']);
+    assert.equal(q('.mp-up').dataset.rz, '');
+    assert.equal(q('.mp-upbar'), null);
+    upAnswers['https://storage.test/x'] = [() => { assert.deepEqual(rows()[0], ['ảnh 1.jpg', 'Đang đưa vào']); }];
+    held();
+    await run(12);
+    assert.deepEqual(asked(), [[0, 0], [0, 1], [0, 2]]);
+    assert.equal(sent('picture')[0].body.pick, submitted[0].pick);
+    assert.deepEqual(wentUp(), SENT);
+    assert.deepEqual(up[0][1], { filename: 'ảnh 1.jpg', mime: 'image/jpeg', size: MB });
+    assert.deepEqual([up[1][1].size, up[1][1].type], [MB, 'image/jpeg']);
+    assert.deepEqual(up[2][1], { tempKey: 'key', filename: 'ảnh 1.jpg', folder: 'bai-viet' });
+    assert.deepEqual(sent('import').map((c) => c.body.index), [1]); // the other one as it is
+    assert.deepEqual(rows().map((r) => r[1]), ['Xong', 'Xong']);
+    assert.equal(q('.mp-upmeta').textContent, 'từ 5,0 MB còn 1,0 MB');
+    assert.deepEqual(events, [['media-uploaded', { failed: 0 }]]);
+    assert.equal(sent('forget').length, 1);
+});
+
+test('a file Google did not describe at first is asked about once more, and a large one is made smaller', async () => {
+    ready({ name: null, size: null, error: 'fetch_failed' }, { name: null, size: null, error: 'fetch_failed' });
+    answers.files.push(reply(429, { reason: 'busy' }, { 'Retry-After': '2' }), files(large, { size: null, error: 'fetch_failed' }), files({}, {}));
+    answers.picture = [cut(jpeg(5 * MB)), cut(jpeg(5 * MB)), cut(jpeg(5 * MB))];
+    answers.import = [ok()];
+    await go();
+    assert.deepEqual([rows().map((r) => r[1]), asked()], [['Đang chờ', 'Đang chờ'], []]);
+    await pass(2000);
+    await run(12);
+    assert.deepEqual([rows().map((r) => r[1]), asked(), wentUp()], [['Xong', 'Xong'], [[0, 0], [0, 1], [0, 2]], SENT]);
+    assert.deepEqual([rows()[0][0], sent('import').map((c) => c.body.index), sent('files').length], ['ảnh 1.jpg', [1], 4]);
+});
+
+test('a file Google stays silent about is asked about again by «Thử lại», a large one then named and made smaller', async () => {
+    const silent = { name: null, size: null, error: 'fetch_failed' };
+    ready(silent);
+    answers.files.push(files(silent), files(large));
+    answers.import = [reply(422, { reason: 'fetch_failed', message: 'chưa lấy' })];
+    await go();
+    assert.deepEqual([rows()[0][1], asked()], ['Chưa thêm được', []]);
+    let held;
+    answers.picture = [() => new Promise((res) => { held = () => res(cut(jpeg(5 * MB))()); }), lost, cut(jpeg(5 * MB)), cut(jpeg(5 * MB))];
+    q('.mp-upx.rt').click();
+    await run();
+    assert.deepEqual(rows(), [['ảnh 1.jpg', 'Đang thu nhỏ']]);
+    held();
+    await run(12);
+    q('.mp-upx.rt').click(); // the line dropped: on from the part that is missing, the file known by now
+    await run(12);
+    assert.deepEqual([rows()[0][1], sent('import').length, wentUp()], ['Xong', 1, SENT]);
+    assert.deepEqual([sent('files').length, asked()], [3, [[0, 0], [0, 1], [0, 1], [0, 2]]]);
+});
+
+test('a large picture Google described to nobody can be tried again when its import says it is too large', async () => {
+    const silent = { name: null, size: null, error: 'fetch_failed' };
+    ready(silent);
+    answers.files.push(lost, files(large));
+    answers.import = [reply(422, { reason: 'too_large', message: 'quá 10 MB' })];
+    answers.picture = [cut(jpeg(5 * MB)), cut(jpeg(5 * MB)), cut(jpeg(5 * MB))];
+    await go();
+    await run();
+    assert.deepEqual([rows()[0][1], !!q('.mp-upx.rt')], ['Chưa thêm được', true]);
+    q('.mp-upx.rt').click();
+    await run(12);
+    assert.deepEqual([rows()[0][1], sent('import').length, wentUp()], ['Xong', 1, SENT]);
+});
+
+test('a file too heavy to make smaller is not offered again once Google has described it', async () => {
+    for (const said of [{ size: 60 * MB }, { size: 60 * MB, error: 'too_large' }]) {
+        ready({ name: null, size: null, error: 'fetch_failed' });
+        answers.files.push(files(said));
+        answers.import = [reply(422, { reason: 'too_large', message: 'quá 10 MB' })];
+        await go();
+        await run();
+        assert.deepEqual([rows()[0][1], !!q('.mp-upx.rt')], ['Chưa thêm được', false]);
+    }
+});
+
+test('a locked screen holds the second question about a file until it is open', async () => {
+    ready({ name: null, size: null, error: 'fetch_failed' });
+    answers.files.push(() => { document.documentElement.setAttribute('data-bs-covered', ''); return reply(423, {}); }, files(large));
+    answers.picture = [cut(jpeg(5 * MB)), cut(jpeg(5 * MB)), cut(jpeg(5 * MB))];
+    await go();
+    assert.deepEqual([rows()[0][1], sent('import').length], ['Đang chờ', 0]);
+    document.documentElement.removeAttribute('data-bs-covered');
+    await run(12);
+    assert.deepEqual([rows()[0][1], sent('import').length, asked().length], ['Xong', 0, 3]);
+});
+
+test('a picture made smaller at Google halfway comes whole at the next try', async () => {
+    ready(large);
+    answers.picture = [cut(jpeg(5 * MB)), reply(422, { reason: 'fetch_failed', message: 'chưa lấy' }), cut(jpeg(3 * MB)), cut(jpeg(3 * MB))];
+    await go();
+    assert.deepEqual([rows()[0][1], asked()], ['Chưa thêm được', [[0, 0], [0, 1]]]);
+    q('.mp-upx.rt').click();
+    await run(12);
+    assert.deepEqual([rows()[0][1], asked().slice(2)], ['Xong', [[0, 0], [0, 1]]]);
+});
+
+test('with the switch off a file without a description goes straight to its import', async () => {
+    q('[data-rz]').click();
+    ready({ name: null, size: null, error: 'fetch_failed' });
+    answers.import = [ok()];
+    await go();
+    assert.deepEqual([rows()[0][1], sent('files').length, asked()], ['Xong', 1, []]);
+});
+
+test('a picture that storage lost on the way can be tried again, and comes whole the second time', async () => {
+    ready(large);
+    answers.picture = Array.from({ length: 6 }, () => cut(jpeg(5 * MB)));
+    upAnswers['/register'] = [{ ok: false, ...reply(422, { reason: 'upload_missing', message: 'mất' }) }];
+    await go();
+    assert.deepEqual([rows()[0][1], sent('forget').length], ['Chưa thêm được', 0]);
+    q('.mp-upx.rt').click();
+    await run(12);
+    assert.deepEqual([rows(), wentUp()], [[['ảnh 1.jpg', 'Xong']], [...SENT, ...SENT]]);
+});
+
+test('without direct storage the smaller picture goes through the server', async () => {
+    el.dataset.disk = 'local';
+    ready(large);
+    answers.picture = [cut(jpeg(5 * MB))];
+    await go();
+    assert.deepEqual([wentUp(), up[0][1].get('file').name, up[0][1].get('file').size, rows()[0][1]], [['/upload'], 'ảnh 1.jpg', MB, 'Xong']);
+});
+
+test('with the switch off a picture over the limit is refused unasked, and a wide one comes as it is', async () => {
+    q('[data-rz]').click();
+    assert.deepEqual([...el.querySelectorAll('[data-rz-hint]')].filter((h) => !h.hidden).map((h) => h.dataset.rzHint), ['off']);
+    ready(large, { large: true, size: 3 * MB });
+    answers.import = [ok()];
+    await go();
+    assert.deepEqual([asked(), draws, up, sent('import').map((c) => c.body.index)], [[], 0, [], [1]]);
+    assert.deepEqual([rows().map((r) => r[1]), message(), q('.mp-upx.rt')], [['Chưa thêm được', 'Xong'], 'nặng 5,0 MB', null]);
+});
+
+test('the switch is one for the open picker, whichever pane shows it, and a new picker starts with it on', () => {
+    const root = document.createElement('div');
+    const paneIn = (host) => {
+        const at = document.createElement('div');
+        at.innerHTML = '<button data-rz></button>';
+        host.append(at);
+
+        return [shrinkSwitch(at), at.firstChild];
+    };
+    root.dataset.pickerRoot = '';
+    const [first, button] = paneIn(root);
+    button.click();
+    const [second, other] = paneIn(root);
+    assert.deepEqual([first(), second(), other.getAttribute('aria-checked')], [false, false, 'false']);
+    other.click();
+    assert.deepEqual([first(), second()], [true, true]);
+    button.click();
+    const next = document.createElement('div');
+    next.dataset.pickerRoot = '';
+    assert.equal(paneIn(next)[0](), true);
+});
+
+test('a picture that needs no change comes as it is, in the bytes Google has', async () => {
+    ready({ large: true, size: 3 * MB });
+    answers.picture = [cut(jpeg(3 * MB, 1000, 4000))]; // tall, and no wider than the website shows
+    answers.import = [reply(429, {}, { 'Retry-After': '2' }), ok()];
+    await go();
+    await pass(2000);
+    await run();
+    assert.deepEqual([asked().length, draws, up, sent('import').length, rows()[0][1]], [2, 0, [], 2, 'Xong']);
+    assert.equal(q('.mp-upmeta').textContent, '3,0 MB · đã vào');
+});
+
+for (const [what, bytes, text] of [['an animation over the limit is too large', animated(5 * MB), 'nặng 5,0 MB'], ['a picture that cannot be made light enough says so', jpeg(5 * MB), 'không thu nhỏ được']]) {
+    test(`${what}, and no second try is offered`, async () => {
+        made = 4.5 * MB;
+        ready(large);
+        answers.picture = [cut(bytes)];
+        await go();
+        assert.deepEqual([message(), q('.mp-upx.rt'), up, sent('import').length, sent('forget').length], [text, null, [], 0, 1]);
+    });
+}
+
+test('busy and a locked screen hold the picture where it is, and it goes on from there', async () => {
+    ready(large);
+    answers.picture = [cut(jpeg(5 * MB)), reply(429, {}, { 'Retry-After': '3' }), cut(jpeg(5 * MB)), reply(423, null), cut(jpeg(5 * MB))];
+    await go();
+    await pass(2000);
+    assert.deepEqual(asked(), [[0, 0], [0, 1]]);
+    await pass(1000);
+    await run();
+    assert.deepEqual(asked().slice(2), [[0, 1], [0, 2]]);
+    await pass(60000);
+    assert.equal(asked().length, 4);
+    upAnswers['/register'] = [reply(423, null)];
+    window.dispatchEvent(new window.Event('focus'));
+    await run();
+    assert.deepEqual([asked().slice(4), wentUp(), sent('forget').length], [[[0, 2]], SENT, 0]);
+    window.dispatchEvent(new window.Event('focus'));
+    await run();
+    assert.deepEqual([asked().length, draws, wentUp(), rows()[0][1]], [5, 1, [...SENT, ...SENT], 'Xong']);
+});
+
+test('a screen covered between two parts asks for none until it is open', async () => {
+    ready(large);
+    answers.picture = [() => { document.documentElement.setAttribute('data-bs-covered', ''); return cut(jpeg(5 * MB))(); }, cut(jpeg(5 * MB))];
+    await go();
+    await pass(60000);
+    assert.equal(asked().length, 1);
+    document.documentElement.removeAttribute('data-bs-covered');
+    await run();
+    assert.deepEqual([asked(), rows()[0][1]], [[[0, 0], [0, 1], [0, 2]], 'Xong']);
+});
+
+test('a download cut off is taken up again at the part that is missing', async () => {
+    ready(large);
+    answers.picture = [cut(jpeg(5 * MB)), lost, cut(jpeg(5 * MB))];
+    await go();
+    assert.deepEqual([rows()[0][1], sent('forget').length], ['Chưa thêm được', 0]);
+    q('.mp-upx.rt').click();
+    await run();
+    assert.deepEqual([asked(), rows()[0][1], sent('forget').length], [[[0, 0], [0, 1], [0, 1], [0, 2]], 'Xong', 1]);
+});
+
+for (const [what, second] of [['of another size', () => part(new Uint8Array(PIECE), 9 * MB)], ['with nothing in it', () => part(new Uint8Array(0), 5 * MB)], ['longer than the whole', () => part(new Uint8Array(5 * MB), 5 * MB)]]) {
+    test(`a second part ${what} ends the download, and the next try starts at the first`, async () => {
+        ready(large);
+        answers.picture = [cut(jpeg(5 * MB)), second, cut(jpeg(5 * MB))];
+        await go();
+        assert.deepEqual([message(), up, asked().length], ['chưa lấy', [], 2]);
+        q('.mp-upx.rt').click();
+        await run();
+        assert.deepEqual([asked().slice(2), rows()[0][1]], [[[0, 0], [0, 1], [0, 2]], 'Xong']);
+    });
+}
+
+test('a picture that did not arrive is sent up again without being fetched again', async () => {
+    ready(large);
+    answers.picture = [cut(jpeg(5 * MB))];
+    upAnswers['https://storage.test/x'] = [{ ok: false, status: 503 }];
+    await go();
+    assert.deepEqual([message(), wentUp()], ['lỗi', SENT.slice(0, 2)]);
+    q('.mp-upx.rt').click();
+    await run();
+    assert.deepEqual([asked().length, draws, rows()[0][1]], [3, 1, 'Xong']);
+});
+
+test('the library refuses the smaller picture in its own words', async () => {
+    ready(large);
+    answers.picture = [cut(jpeg(5 * MB))];
+    upAnswers['/presign'] = [reply(422, { reason: 'storage_full', message: 'Hết dung lượng.' })];
+    await go();
+    assert.deepEqual([message(), q('.mp-upx.rt'), wentUp(), sent('forget').length], ['Hết dung lượng.', null, ['/presign'], 1]);
+});
+
+for (const [at, answer] of [['/presign', reply(401, {})], ['/register', { ok: true, ...reply(200, {}), redirected: true }]]) {
+    test(`a session that ended at ${at} ends the whole list`, async () => {
+        ready(large, {});
+        answers.picture = [cut(jpeg(5 * MB))];
+        upAnswers[at] = [answer];
+        await go();
+        assert.deepEqual([rows().map((r) => r[1]), message(), sent('import').length], [['Chưa thêm được', 'Chưa thêm được'], 'tải lại trang', 0]);
+    });
+}
+
+test('a pick that ran out during the download ends the whole list', async () => {
+    ready(large, {});
+    answers.picture = [cut(jpeg(5 * MB)), reply(410, { state: 'expired' })];
+    await go();
+    assert.deepEqual([rows().map((r) => r[1]), message(), up], [['Chưa thêm được', 'Chưa thêm được'], 'hết hạn', []]);
+});
+
+const never = (init) => new Promise((_, no) => init().signal.addEventListener('abort', () => no(new TypeError('aborted'))));
+let release; // lets the browser go on with the picture it holds
+for (const [what, hold] of [
+    ['the download', () => { answers.picture = [cut(jpeg(5 * MB)), () => never(() => calls.at(-1).init)]; }],
+    ['the drawing', () => { drawing = new Promise((res) => { release = res; }); }],
+    ['the sending', () => { upAnswers['https://storage.test/x'] = [() => never(() => up.at(-1)[2])]; }],
+]) {
+    for (const [how, leave] of [['a closed pane', () => pane.destroy()], ['a page that is left', () => window.dispatchEvent(new window.Event('pagehide'))], ['a new pick', () => { answers.status = [reply(200, { state: 'waiting' })]; press('more'); }]]) {
+        test(`${how} during ${what} stops it, and nothing more goes up`, async () => {
+            release = null;
+            ready(large);
+            answers.picture = [cut(jpeg(5 * MB))];
+            hold();
+            await go();
+            const before = [asked().length, up.length];
+            leave();
+            release?.();
+            await run();
+            await pass(60000);
+            assert.deepEqual([asked().length, up.length], before);
+            assert.deepEqual([events, sent('import').length, sent('forget').length], [[], 0, 1]);
+            if (what !== 'the drawing') assert.equal((what === 'the download' ? sent('picture').at(-1).init : up.at(-1)[2]).signal.aborted, true);
+        });
+    }
+}
 
 test('a blocked window says so and starts nothing', () => {
     popup = null;
@@ -646,13 +1029,13 @@ test('a pane whose file does not load closes the window', async () => {
     const end = action();
     tile().open();
     end(true);
-    Atomics.store(offline, 0, 1);
+    offline = 1;
     const pane = document.querySelector('[data-picker-gdrive]');
     pane.dataset.unloaded = 'Tải lại trang';
     await assert.rejects(island('pickerGdrive', pane).init(), /offline/);
     assert.equal(pane.querySelector('[role="alert"]').textContent, 'Tải lại trang');
     assert.equal(pane.querySelector('button'), null);
-    Atomics.store(offline, 0, 0);
+    offline = 0;
     assert.equal(popup.closed, true);
 });
 
