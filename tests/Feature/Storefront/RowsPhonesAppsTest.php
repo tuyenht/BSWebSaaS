@@ -472,8 +472,8 @@ it('counts for a row what it really shows of the numbers and the app', function 
     $phones = [['label' => 'Kho', 'number' => '0901 000 001']];
     expect($look('plain'))->toBe(24 + 5 * 7.5 + 90.0)->and($look('two'))->toBe(24 + 90.0);
 
-    // above «+1 số» stands «Số khác», the longer of the two
-    $phones = array_fill(0, 3, ['label' => 'Kho', 'number' => '0901 000 001']);
+    // above «+2 số» stands «Số khác», the longer of the two
+    $phones = array_fill(0, 4, ['label' => 'Kho', 'number' => '0901 000 001']);
     expect($look('two'))->toBe(2 * (24 + 90.0) + 16 + 24 + 7 * 7.5);
 });
 
