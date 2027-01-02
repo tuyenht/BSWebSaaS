@@ -26,7 +26,8 @@ final readonly class SiteExportOutcome
 
     /** @var list<string> every code the screen and the mail have a sentence for (`site_export.error.*`) */
     public const array CODES = [
-        SiteExportStopped::DISK, SiteExportStopped::SIZE, SiteExportStopped::TIME, SiteExportStopped::STORAGE, SiteExportStopped::TOO_MANY,
+        SiteExportStopped::DISK, SiteExportStopped::SIZE, SiteExportStopped::TIME, SiteExportStopped::STORAGE,
+        SiteExportStopped::READING, SiteExportStopped::TOO_MANY,
         self::FAULT, self::BUSY, self::RIGHT,
     ];
 
@@ -45,9 +46,10 @@ final readonly class SiteExportOutcome
      *
      * @param  array<string, int>  $counts
      * @param  list<array{bytes: int, pictures: int}>|null  $files
-     * @return bool false: the export ended otherwise meanwhile, and the file is nobody's
+     * @param  array{file: int, attempt: int}|null  $run  only while the export stands at this try of this file
+     * @return bool false: the export ended otherwise meanwhile, or is made by another run
      */
-    public function ready(int $siteId, int $exportId, int $bytes, array $counts, ?string $screenUrl, ?array $files = null): bool
+    public function ready(int $siteId, int $exportId, int $bytes, array $counts, ?string $screenUrl, ?array $files = null, ?array $run = null): bool
     {
         return $this->end($siteId, $exportId, [SiteExport::RUNNING], [
             'status' => SiteExport::READY,
@@ -55,28 +57,32 @@ final readonly class SiteExportOutcome
             'counts' => $counts,
             'files' => $files,
             'expires_at' => now()->addHours(SiteExportStorage::KEEP_HOURS),
-        ], 'settings.content_export.finished', ['bytes' => $bytes, ...$counts], $screenUrl);
+        ], 'settings.content_export.finished', ['bytes' => $bytes, ...$counts], $screenUrl, $run);
     }
 
-    /** @param  list<string>  $from  only when it still stands at one of these */
-    public function failed(int $siteId, int $exportId, string $code, ?string $screenUrl, array $from = [SiteExport::QUEUED, SiteExport::RUNNING]): bool
+    /**
+     * @param  list<string>  $from  only when it still stands at one of these
+     * @param  array{file: int, attempt: int}|null  $run  only while it stands at this try of this file
+     */
+    public function failed(int $siteId, int $exportId, string $code, ?string $screenUrl, array $from = [SiteExport::QUEUED, SiteExport::RUNNING], ?array $run = null): bool
     {
         return $this->end($siteId, $exportId, $from, [
             'status' => SiteExport::FAILED,
             'error_code' => $code,
-        ], 'settings.content_export.failed', ['reason' => $code], $screenUrl);
+        ], 'settings.content_export.failed', ['reason' => $code], $screenUrl, $run);
     }
 
     /**
      * @param  list<string>  $from
      * @param  array<string, mixed>  $change
      * @param  array<string, int|string>  $meta
+     * @param  array{file: int, attempt: int}|null  $run
      */
-    private function end(int $siteId, int $exportId, array $from, array $change, string $action, array $meta, ?string $screenUrl): bool
+    private function end(int $siteId, int $exportId, array $from, array $change, string $action, array $meta, ?string $screenUrl, ?array $run): bool
     {
-        return $this->tenancy->enter($siteId, static function () use ($siteId, $exportId, $from, $change, $action, $meta, $screenUrl): bool {
+        return $this->tenancy->enter($siteId, static function () use ($siteId, $exportId, $from, $change, $action, $meta, $screenUrl, $run): bool {
             $export = SiteExport::query()->whereKey($exportId)->lockForUpdate()->first();
-            if ($export === null || ! in_array($export->status, $from, true)) {
+            if ($export === null || ! in_array($export->status, $from, true) || ($run !== null && ! $export->isAt(...$run))) {
                 return false;
             }
             $export->update([...$change, 'finished_at' => now()]);
@@ -84,7 +90,7 @@ final readonly class SiteExportOutcome
 
             $asker = $export->requested_by === null ? null : User::query()->find($export->requested_by);
             if ($asker !== null && ! $asker->hasNoAddress()) {
-                (new SiteExportNotification($siteId, $export->error_code, $export->expires_at?->toIso8601String(), $screenUrl, $export->scope))
+                (new SiteExportNotification($siteId, $export->error_code, $export->expires_at?->toIso8601String(), $screenUrl, $export->scope, $export->counts['pictures_unread'] ?? 0))
                     ->locale($asker->preferredLocale() ?? $export->locale)
                     ->tellAfterCommit($asker);
             }

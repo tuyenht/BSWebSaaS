@@ -70,7 +70,7 @@ it('lets an export hold the library, and goes back to the content only with such
     $check = require base_path('database/migrations/2213_01_01_000000_validate_the_scope_of_site_exports.php');
     $admin = DB::connection('pgsql_admin');
     $shape = fn (): array => [
-        collect($admin->select("select column_name, data_type, is_nullable from information_schema.columns where table_name = 'site_exports' and column_name in ('next_media_id', 'files', 'worked_at')"))
+        collect($admin->select("select column_name, data_type, is_nullable from information_schema.columns where table_name = 'site_exports' and column_name in ('next_media_id', 'last_media_id', 'files', 'attempt', 'unanswered', 'worked_at')"))
             ->mapWithKeys(fn (stdClass $row): array => [$row->column_name => $row->data_type.' '.$row->is_nullable])->sortKeys()->all(),
         (array) $admin->selectOne("select convalidated, pg_get_constraintdef(oid) as says from pg_constraint where conname = 'site_exports_scope_check'"),
     ];
@@ -82,7 +82,9 @@ it('lets an export hold the library, and goes back to the content only with such
     $scopes = fn (): array => $admin->table('site_exports')->orderBy('id')->pluck('scope')->all();
     $previous = DB::getDefaultConnection();
     $after = $shape();
-    expect($after[0])->toBe(['files' => 'jsonb YES', 'next_media_id' => 'bigint YES', 'worked_at' => 'timestamp with time zone YES'])
+    expect($after[0])->toBe([
+        'attempt' => 'smallint NO', 'files' => 'jsonb YES', 'last_media_id' => 'bigint YES', 'next_media_id' => 'bigint YES', 'unanswered' => 'smallint NO', 'worked_at' => 'timestamp with time zone YES',
+    ])
         ->and($after[1]['convalidated'])->toBeTrue();
     $add('2027-01-0');
     $run = function (Closure $step) use ($previous): void {

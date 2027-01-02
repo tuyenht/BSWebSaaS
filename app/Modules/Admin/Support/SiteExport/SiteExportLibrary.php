@@ -24,17 +24,22 @@ use Throwable;
  * Trash, pictures, documents and videos alike, each with one line in the file's own table.
  *
  *  - In id order, from the picture after the last one packed until the file is full of pictures
- *    (SiteExportFile) or none is left. Batches of BATCH, each read in one short transaction of the website's
+ *    (SiteExportFile) or none is left of those the library held when the first file was begun. Batches of BATCH, each read in one short transaction of the website's
  *    context; none is open while the store is read.
  *  - A picture is named as its address ends, in the folder it has in the library. That name is unique over all
- *    files of the export, whatever the folder: a name another picture had first (keys of the older layout,
- *    the same file in two collections), or one a computer cannot unpack, gets the picture's ulid behind it.
+ *    files of the export, whatever the folder: each of several that end alike (keys of the older layout, the
+ *    same file in two collections), and one a computer cannot unpack, gets its ulid behind it. The first of
+ *    them too: it may be deleted for good before the next file is made, which then cannot know of it.
  *    The tables and the read-mes carry the file's number, so all files unpack into one folder.
- *  - A picture the store does not have, does not give whole, or that no file can hold is named in the
- *    table with that state and counted, and the export goes on. A store that answers nothing is another
- *    matter: after SILENT pictures in a row, or when a run got none from it and others are still to come,
- *    the export stops. So at most SILENT - 1 pictures, named and counted, can be missing at the end of an
- *    export that is offered because the store went down.
+ *  - A picture the store does not have, or that no file can hold, is named in the table with that state and
+ *    counted, and the export goes on.
+ *  - One the store gives no answer for, or not whole, is asked for once more at once. A run that is still
+ *    without it at its end stops, to be made again (MakeSiteExport); only the last try names and counts it.
+ *  - A store that is down is another matter. Any try stops after SILENT pictures in a row without an answer. The
+ *    last one stops too when it ends on SILENT_AT_END of them, those the file before ended on included,
+ *    when it got no picture from a silent store and others are still to come, and when the whole library gave none.
+ *    So an export that is offered may lack pictures, each named and counted, but never ends on SILENT_AT_END in
+ *    a row the store was silent for.
  */
 final readonly class SiteExportLibrary
 {
@@ -42,6 +47,9 @@ final readonly class SiteExportLibrary
 
     /** Pictures in a row the store may leave unanswered. */
     private const int SILENT = 20;
+
+    /** As many when the run ends: the store is down, and not at fault with a picture or two. */
+    private const int SILENT_AT_END = 3;
 
     private const string PACKED = 'packed';
 
@@ -51,71 +59,106 @@ final readonly class SiteExportLibrary
 
     private const string TOO_BIG = 'too_big';
 
+    /** Broken off for the time it takes: unread in a file of its own, else left to the next one. */
+    private const string LATE = 'late';
+
     public function __construct(
         private Tenancy $tenancy,
         private SiteExportContent $content,
         private MediaUrlResolver $urls,
         private SiteLocale $locales,
+        private SiteExportLimits $limits,
     ) {}
 
     /**
-     * Write file $number of $export into $file, its read-me included.
+     * Write file $number of $export into $file, its read-me included. The answer: the counts of the export so far,
+     * the pictures in this file, whether none is left, and where the next file goes on (columns of the row).
      *
-     * @return array{counts: array<string, int>, pictures: int, next: int|null, last: bool} the counts of the
-     *                                                                                      export so far; the pictures in this file; the last one handled; whether none is left
+     * @param  bool  $lastTry  whether this file is not made again when a picture of it gets no answer
+     * @return array{counts: array<string, int>, pictures: int, last: bool, place: array{next_media_id: int|null, last_media_id: int|null, unanswered: int}}
      */
-    public function fill(SiteExport $export, int $number, SiteExportFile $file): array
+    public function fill(SiteExport $export, int $number, SiteExportFile $file, bool $lastTry): array
     {
         $siteId = $export->site_id;
         $locale = $export->locale;
         $counts = $export->counts ?? [];
+        $whole = $export->scope === SiteExport::SITE;
+        $through = $export->last_media_id;
         $gathered = null;
         if ($number === 1) {
-            $counts = ['pictures' => 0, 'pictures_total' => $this->total($siteId), 'pictures_unread' => 0];
-            if ($export->scope === SiteExport::SITE) {
+            [$total, $through] = $this->measure($siteId);
+            $counts = ['pictures' => 0, 'pictures_total' => $total, 'pictures_unread' => 0];
+            if ($whole) {
                 $gathered = $this->content->gather($siteId, $export->format, $locale, $file);
                 $counts = [...$gathered['counts'], ...$counts];
             }
         }
 
-        $part = $this->pictures($siteId, $locale, $number, $export->next_media_id, $counts['pictures'], $gathered !== null, $file);
+        $part = $this->pictures($export, $number, $through ?? 0, $counts['pictures'], $gathered !== null, $file, $lastTry);
         $counts['pictures'] += $part['pictures'];
         $counts['pictures_unread'] += $part['unread'];
+        // some leave the library meanwhile, and some come back out of the Trash: it never holds fewer than were
+        // handled, and at the end just those
+        $handled = $counts['pictures'] + $counts['pictures_unread'];
+        $counts['pictures_total'] = $part['last'] ? $handled : max($counts['pictures_total'], $handled);
 
         $says = self::about($locale, $number, $part);
+        $title = $whole ? 'readme_site_title' : 'readme_library_title';
         $file->text(
             self::word('readme_name', $locale).($number === 1 ? '' : '-'.$number).'.txt',
             SiteExportContent::readme($gathered === null
-                ? [self::word('readme_library_title', $locale, ['time' => $this->content->madeAt($siteId)]), '', ...$says, self::word('readme_library_left_out', $locale)]
-                : $this->content->about($siteId, $locale, $export->format === SiteExport::ARCHIVE, $counts, $gathered['unread'], $says)),
+                ? [self::word($title, $locale, ['time' => $this->content->madeAt($siteId)]), '', ...$says]
+                : $this->content->about($siteId, $locale, $export->format === SiteExport::ARCHIVE, $counts, $gathered['unread'], $says, $title)),
         );
 
-        return ['counts' => $counts, 'pictures' => $part['pictures'], 'next' => $part['next'], 'last' => $part['last']];
-    }
-
-    private function total(int $siteId): int
-    {
-        return $this->tenancy->enter($siteId, fn (): int => Media::query()->where('site_id', $siteId)->count());
+        return [
+            'counts' => $counts, 'pictures' => $part['pictures'], 'last' => $part['last'],
+            'place' => ['next_media_id' => $part['next'], 'last_media_id' => $through, 'unanswered' => $part['silent']],
+        ];
     }
 
     /**
-     * @param  int|null  $after  the last picture of the files before this one
-     * @param  int  $before  how many pictures those hold
-     * @param  bool  $beside  whether this file holds the content already, and so may end without a picture
-     * @return array{pictures: int, unread: int, next: int|null, last: bool}
+     * How many pictures the library holds, and the last of them. A library larger than all the files an export
+     * may be stops here, before hours of work.
+     *
+     * @return array{int, int|null}
      */
-    private function pictures(int $siteId, string $locale, int $number, ?int $after, int $before, bool $beside, SiteExportFile $file): array
+    private function measure(int $siteId): array
     {
+        $room = $this->limits->pictureRoom();
+        // one too big for any file is left out of the export, and so of the sum
+        $library = $this->tenancy->enter($siteId, fn (): ?stdClass => Media::query()->where('site_id', $siteId)->toBase()
+            ->selectRaw('count(*) as pictures, max(id) as last, sum(size) filter (where size <= ?) as bytes, max(size) filter (where size <= ?) as largest', [$room, $room])
+            ->first());
+        if (! $this->limits->mayHold(Cast::int($library?->bytes), Cast::int($library?->largest))) {
+            throw new SiteExportStopped(SiteExportStopped::TOO_MANY);
+        }
+
+        return [Cast::int($library?->pictures), $library?->last === null ? null : Cast::int($library->last)];
+    }
+
+    /**
+     * @param  int  $through  the last picture of the export
+     * @param  int  $before  how many pictures the files before this one hold
+     * @param  bool  $beside  whether this file holds the content already, and so may end without a picture
+     * @return array{pictures: int, unread: int, next: int|null, last: bool, silent: int}
+     */
+    private function pictures(SiteExport $export, int $number, int $through, int $before, bool $beside, SiteExportFile $file, bool $lastTry): array
+    {
+        $siteId = $export->site_id;
+        $locale = $export->locale;
+        $after = $export->next_media_id;
         $disk = Storage::disk(MediaKey::disk());
         $table = self::word('file_library', $locale).'-'.$number.'.csv';
         [$languages, $twins] = $this->tenancy->enter($siteId, fn (): array => [$this->locales->enabled(), $this->twins($siteId)]);
         $file->row($table, self::head($locale, $languages));
 
-        $packed = $unread = $silent = 0;
+        $packed = $unread = $mute = 0;
+        $silent = $export->unanswered;
         $last = true;
         do {
             $file->check();
-            $batch = $this->tenancy->enter($siteId, fn (): array => $this->batch($siteId, $after ?? 0));
+            $batch = $this->tenancy->enter($siteId, fn (): array => $this->batch($siteId, $after ?? 0, $through));
             foreach ($batch as $media) {
                 $more = $beside || $packed + $unread > 0;
                 if ($more && $file->isFullOfPictures()) {
@@ -123,11 +166,15 @@ final readonly class SiteExportLibrary
                     break 2;
                 }
                 [$state, $bytes] = $this->take($disk, $media, $file);
-                if ($state === self::TOO_BIG && $more) {
-                    // it may still fit a file of its own, which the next one begins as
+                if ($state === self::UNREAD && ! $file->isLate()) {
+                    [$state, $bytes] = $this->take($disk, $media, $file);
+                }
+                if ($more && in_array($state, [self::TOO_BIG, self::LATE], true)) {
+                    // a file of its own may still have the room or the time, and the next one begins as that
                     $last = false;
                     break 2;
                 }
+                $state = $state === self::LATE ? self::UNREAD : $state;
                 $name = '';
                 if ($state === self::PACKED) {
                     $name = self::path($media, $locale, isset($twins[Cast::int($media->id)]));
@@ -136,29 +183,37 @@ final readonly class SiteExportLibrary
                 } else {
                     $unread++;
                 }
-                $silent = $state === self::UNREAD ? $silent + 1 : 0;
+                $mute += $state === self::UNREAD ? 1 : 0;
+                $silent = match ($state) {
+                    self::UNREAD => $silent + 1,
+                    self::TOO_BIG => $silent,   // the store was not asked, or not to the end
+                    default => 0,
+                };
                 $file->row($table, $this->line($media, $name, $bytes, $state, $locale, $languages));
                 $after = Cast::int($media->id);
                 if ($silent >= self::SILENT) {
-                    throw new SiteExportStopped(SiteExportStopped::STORAGE, 'The store of the pictures does not answer.');
+                    throw new SiteExportStopped(SiteExportStopped::READING, 'The store of the pictures does not answer.');
                 }
             }
         } while (count($batch) === self::BATCH);
 
+        if ($mute > 0 && (! $lastTry || $silent >= self::SILENT_AT_END)) {
+            throw new SiteExportStopped(SiteExportStopped::READING, 'The store gave no answer for some of the pictures.');
+        }
         // a run that got nothing from a silent store is no step forward; and a store without one of many pictures is the wrong one
-        if ($packed === 0 && (($silent > 0 && (! $last || $before === 0)) || ($before === 0 && $unread >= self::SILENT))) {
-            throw new SiteExportStopped(SiteExportStopped::STORAGE, 'The store gave none of the pictures.');
+        if ($packed === 0 && (($mute > 0 && $silent > 0 && (! $last || $before === 0)) || ($before === 0 && $unread >= self::SILENT))) {
+            throw new SiteExportStopped(SiteExportStopped::READING, 'The store gave none of the pictures.');
         }
 
-        return ['pictures' => $packed, 'unread' => $unread, 'next' => $after, 'last' => $last];
+        return ['pictures' => $packed, 'unread' => $unread, 'next' => $after, 'last' => $last, 'silent' => $silent];
     }
 
     /** @return list<stdClass> */
-    private function batch(int $siteId, int $after): array
+    private function batch(int $siteId, int $after, int $through): array
     {
         $folder = static fn (string $name, string $key) => static fn (JoinClause $join) => $join->on($name.'.id', '=', $key)->where($name.'.site_id', $siteId);
 
-        return array_values(Media::query()->where('media.site_id', $siteId)->where('media.id', '>', $after)
+        return array_values(Media::query()->where('media.site_id', $siteId)->where('media.id', '>', $after)->where('media.id', '<=', $through)
             ->leftJoin('media_folders as folder', $folder('folder', 'media.folder_id'))
             ->leftJoin('media_folders as parent', $folder('parent', 'folder.parent_id'))
             ->orderBy('media.id')->limit(self::BATCH)->toBase()
@@ -167,17 +222,17 @@ final readonly class SiteExportLibrary
     }
 
     /**
-     * The pictures whose address ends as that of an earlier one does, capitals aside. Those in the Trash count, so
-     * that one sent there between two files changes no name.
+     * The pictures whose address ends as that of another one does, capitals aside. Those in the Trash count: one
+     * may come back out of it between two files.
      *
      * @return array<int, int> keyed by media id
      */
     private function twins(int $siteId): array
     {
         $named = Media::withTrashed()->where('site_id', $siteId)
-            ->selectRaw("id, row_number() over (partition by lower(substring(storage_key from '[^/]+$')) order by id) as place");
+            ->selectRaw("id, count(*) over (partition by lower(substring(storage_key from '[^/]+$'))) as alike");
 
-        return DB::query()->fromSub($named->toBase(), 'named')->where('place', '>', 1)->pluck('id')
+        return DB::query()->fromSub($named->toBase(), 'named')->where('alike', '>', 1)->pluck('id')
             ->mapWithKeys(static fn (mixed $id): array => [Cast::int($id) => 1])->all();
     }
 
@@ -200,8 +255,8 @@ final readonly class SiteExportLibrary
                 return [$disk->exists($key) ? self::UNREAD : self::MISSING, $known];
             }
             $bytes = $file->receive($stream);
-            if ($bytes === null) {
-                return [self::TOO_BIG, $known];
+            if (! is_int($bytes)) {
+                return [$bytes === null ? self::TOO_BIG : self::LATE, $known];
             }
 
             // the library may remember an older size; only the store knows whether this is the whole of it
@@ -282,7 +337,7 @@ final readonly class SiteExportLibrary
 
     /**
      * What the read-me says of the pictures: which file of the export this is, what it holds of the library,
-     * and how the picture of a text is found in it.
+     * how the picture of a text is found in it, and what is missing.
      *
      * @param  array{pictures: int, unread: int, last: bool, ...}  $part
      * @return list<string>
@@ -295,9 +350,11 @@ final readonly class SiteExportLibrary
                 $number === 1 => 'readme_only_part',
                 default => 'readme_last_part',
             }, $locale, ['n' => $number]),
-            self::word('readme_library', $locale, ['pictures' => $part['pictures'], 'n' => $number]),
-            self::word('readme_same_name', $locale),
+            ...$part['pictures'] === 0
+                ? [self::word('readme_library_none', $locale)]
+                : [self::word('readme_library', $locale, ['pictures' => $part['pictures'], 'n' => $number]), self::word('readme_same_name', $locale)],
             ...$part['unread'] > 0 ? [self::word('readme_library_unread', $locale, ['unread' => $part['unread'], 'n' => $number])] : [],
+            self::word('readme_library_left_out', $locale),
         ];
     }
 

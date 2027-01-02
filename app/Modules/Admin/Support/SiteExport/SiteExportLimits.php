@@ -10,7 +10,8 @@ namespace App\Modules\Admin\Support\SiteExport;
  * must reach the private store in the seconds the job has left), and the space that must stay free there. `$folder` is where the files being written are kept; null: the system's temporary folder.
  *
  * Pictures stop joining a file once the run is `$pictureSeconds` old or the file holds `$pictureBytes`, well
- * before the limits that fail it: the next file goes on with them. `$roomBytes` of each file are kept for its
+ * before the limits that fail it: the next file goes on with them. One still on its way when the run is
+ * `$lateSeconds` old is broken off, so that the file can still be packed. `$roomBytes` of each file are kept for its
  * tables and read-me. `$maxFiles` is the most files one export may be.
  */
 final readonly class SiteExportLimits
@@ -24,7 +25,24 @@ final readonly class SiteExportLimits
         public int $pictureBytes = 419_430_400,
         public int $roomBytes = 1_048_576,
         public int $maxFiles = 60,
+        public int $lateSeconds = 160,
     ) {}
+
+    /** The most bytes of pictures one file takes. */
+    public function pictureRoom(): int
+    {
+        return $this->maxBytes - $this->roomBytes;
+    }
+
+    /**
+     * Whether pictures of $bytes together, the largest of them $largest, may fit the files an export may be: a
+     * file takes none after the one that fills it. False is certain; true may still prove wrong, by the time
+     * they take.
+     */
+    public function mayHold(int $bytes, int $largest): bool
+    {
+        return $bytes <= $this->maxFiles * min($this->pictureRoom(), $this->pictureBytes + $largest);
+    }
 
     /** The folder every export has its own folder in. */
     public function root(): string

@@ -106,16 +106,22 @@ final class SiteExportFile
     /** Whether a picture of $bytes still fits, the room of the tables and the read-me kept. */
     public function hasRoomFor(int $bytes): bool
     {
-        return $this->bytes + $bytes + $this->limits->roomBytes <= $this->limits->maxBytes;
+        return $this->bytes + $bytes <= $this->limits->pictureRoom();
+    }
+
+    /** Whether the run is so old that no picture may still be on its way. */
+    public function isLate(): bool
+    {
+        return $this->seconds() >= $this->limits->lateSeconds;
     }
 
     /**
      * Copy a picture from the store to the disk, a piece at a time; keep() then gives it its place.
      *
      * @param  resource  $from
-     * @return int|null its bytes; null when there is no room for it
+     * @return int|false|null its bytes; null when there is no room for it; false when it takes too long
      */
-    public function receive($from): ?int
+    public function receive($from): int|false|null
     {
         $out = @fopen($this->folder.'/'.self::INCOMING, 'wb');
         if ($out === false) {
@@ -125,6 +131,9 @@ final class SiteExportFile
         try {
             // an empty piece ends it too: a stream cut off gives nothing more and may never say it ended
             while (! in_array($piece = @fread($from, self::CHUNK_BYTES), [false, ''], true)) {
+                if ($this->isLate()) {
+                    return false;
+                }
                 $bytes += strlen($piece);
                 if (! $this->hasRoomFor($bytes)) {
                     return null;

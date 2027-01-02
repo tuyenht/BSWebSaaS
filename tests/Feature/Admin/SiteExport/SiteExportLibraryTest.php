@@ -21,6 +21,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -163,6 +164,34 @@ function selStore(Closure $read, Closure|bool $exists = true): void
     Storage::set(MediaKey::disk(), $disk);
 }
 
+/** The store gives no answer for a picture whose name holds one of $names; every other it gives. */
+function selSilent(array $names, ?Closure $asked = null): void
+{
+    selStore(function (string $key, FilesystemAdapter $real) use ($names, $asked) {
+        $asked?->__invoke($key);
+
+        return Str::contains($key, $names) ? null : $real->readStream($key);
+    }, fn (string $key): bool => Str::contains($key, $names) ? throw new RuntimeException('no answer') : false);
+}
+
+/** @return list<string> the pictures of every file of the newest export, in order */
+function selAllPictures(): array
+{
+    return array_merge(...array_map(fn (int $file): array => selPictures(selZip($file)), range(1, selLast()->finishedFiles())));
+}
+
+/** Two files: the first is made, the run of the second is handed back. */
+function selSecond(string $folder): MakeSiteExport
+{
+    selLimits($folder, ['pictureBytes' => 1]);
+    selPicture('mot-ab12.png');
+    selPicture('hai-cd34.png');
+    selPress(selMember());
+    selRun(selNext());
+
+    return selNext();
+}
+
 it('puts every picture in exactly one of the files, each whole by itself, and gives the place away between two', function (): void {
     selLimits($this->folder, ['pictureBytes' => 150_000]);
     $pictures = collect(['mot-ab12.png', 'hai-cd34.png', 'ba-ef56.png'])->map(fn (string $name): Media => selPicture($name));
@@ -242,7 +271,9 @@ it('goes on with the library once the content has used up the first file', funct
     expect(selWork())->toBe(3)->and(selLast()->status)->toBe(SiteExport::READY)
         ->and(array_column(selLast()->files ?? [], 'pictures'))->toBe([0, 1, 1])
         ->and(array_keys(selZip(1)))->toContain('trang.csv')->and(array_keys(selZip(2)))->not->toContain('trang.csv')
-        ->and(selZip(2)['DOC-TRUOC-2.txt'])->toContain('thư viện ảnh');
+        // each read-me is true of its own file, and names the whole by what it holds
+        ->and(selZip(1)['DOC-TRUOC.txt'])->toContain('Bản xuất nội dung và thư viện ảnh', 'không chứa ảnh', 'còn tệp khác')->not->toContain('thu-vien', 'Tên tệp ảnh ở đây')
+        ->and(selZip(2)['DOC-TRUOC-2.txt'])->toContain('Bản xuất nội dung và thư viện ảnh', 'chứa 1 ảnh', 'sau khi bản xuất bắt đầu');
 });
 
 it('describes every file of the library, documents and videos too, in the folder it lies in', function (): void {
@@ -285,9 +316,47 @@ it('gives no two pictures one name, over all files, whatever their folder of the
 
     expect(selLast()->status)->toBe(SiteExport::READY)
         ->and(array_merge(...array_map(fn (int $file): array => selPictures(selZip($file)), [1, 2, 3, 4])))->toBe([
-            'thu-vien/anh.png', 'thu-vien/anh-'.strtolower($second->ulid).'.png',
+            'thu-vien/anh-'.strtolower($first->ulid).'.png', 'thu-vien/anh-'.strtolower($second->ulid).'.png',
             'thu-vien/ANH-'.strtolower($third->ulid).'.png', 'thu-vien/_con-'.strtolower($reserved->ulid).'.png',
         ]);
+});
+
+it('gives no name twice when a picture is deleted for good between two files, or added again', function (): void {
+    selLimits($this->folder, ['pictureBytes' => 1]);
+    $twin = selPicture('anh.png', with: ['storage_key' => 'a/library/anh.png']);
+    $alone = selPicture('logo-ab12.png');
+    selPicture('anh.png', with: ['storage_key' => 'a/cover/anh.png', 'collection' => 'cover']);
+    selPress(selMember());
+    selRun(selNext());
+    selRun(selNext());
+    DB::connection('pgsql_admin')->table('media')->whereIn('id', [$twin->id, $alone->id])->delete();
+    selPicture('logo-ab12.png');
+    selRun(selNext());
+
+    expect(selLast()->status)->toBe(SiteExport::READY)
+        ->and(selAllPictures())->toBe(['thu-vien/anh-'.strtolower($twin->ulid).'.png', 'thu-vien/logo-ab12.png', 'thu-vien/anh.png'])
+        ->and(selLast()->counts)->toMatchArray(['pictures' => 3, 'pictures_total' => 3]);
+});
+
+it('never counts more pictures than the library is said to have, whatever comes or goes meanwhile', function (): void {
+    selLimits($this->folder, ['pictureBytes' => 1]);
+    selPicture('mot-ab12.png');
+    $again = selPicture('hai-cd34.png');
+    $gone = selPicture('ba-ef56.png');
+    app(Tenancy::class)->enter(1, fn () => $again->delete());
+    selPress(selMember());
+    selRun(selNext());
+    expect(selLast()->counts)->toMatchArray(['pictures' => 1, 'pictures_total' => 2]);
+
+    // one comes back out of the Trash, one is added, one leaves
+    app(Tenancy::class)->enter(1, fn () => $again->restore());
+    selPicture('moi-ab12.png');
+    selRun(selNext());
+    expect(selLast()->counts)->toMatchArray(['pictures' => 2, 'pictures_total' => 2]);
+    app(Tenancy::class)->enter(1, fn () => $gone->delete());
+    selRun(selNext());
+    expect(selLast()->status)->toBe(SiteExport::READY)->and(selLast()->counts)->toMatchArray(['pictures' => 2, 'pictures_total' => 2, 'pictures_unread' => 0])
+        ->and(selAllPictures())->toBe(['thu-vien/mot-ab12.png', 'thu-vien/hai-cd34.png']);
 });
 
 it('keeps two websites apart while their exports take turns', function (): void {
@@ -315,7 +384,8 @@ it('leaves out what lies in the Trash, and makes one file of an empty library', 
     selWork();
 
     expect(selLast()->status)->toBe(SiteExport::READY)->and(selLast()->counts)->toMatchArray(['pictures' => 0, 'pictures_total' => 0, 'pictures_unread' => 0])
-        ->and(implode('', array_keys(selZip())).implode('', selZip()))->not->toContain('bo-ab12');
+        ->and(implode('', array_keys(selZip())).implode('', selZip()))->not->toContain('bo-ab12')
+        ->and(selZip()['DOC-TRUOC.txt'])->toContain('Bản xuất thư viện ảnh', 'không chứa ảnh', 'chỉ gồm một tệp này')->not->toContain('thu-vien', 'Tên tệp ảnh ở đây');
 });
 
 it('names a picture the store does not have, or no file can hold, and goes on', function (): void {
@@ -341,13 +411,31 @@ it('names a picture the store does not have, or no file can hold, and goes on', 
         ->and(selZip()['DOC-TRUOC.txt'])->toContain('Có 1 mục không đưa vào tệp được');
 });
 
-it('counts a picture that breaks off on its way as not read', function (): void {
+it('asks at once a second time for a picture the store gives no answer for, and once for one it does not have', function (): void {
+    selPicture('mot-ab12.png');
+    selPicture('hai-cd34.png');
+    selPicture('mat-ef56.png', stored: false);
+    $asked = [];
+    selStore(function (string $key, FilesystemAdapter $real) use (&$asked) {
+        $asked[] = Str::afterLast($key, '/');
+
+        return $asked === ['mot-ab12.png'] ? throw new RuntimeException('no answer') : $real->readStream($key);
+    }, false);
+    selPress(selMember());
+
+    expect(selWork())->toBe(1)->and($asked)->toBe(['mot-ab12.png', 'mot-ab12.png', 'hai-cd34.png', 'mat-ef56.png'])
+        ->and(selLast()->status)->toBe(SiteExport::READY)->and(selLast()->counts)->toMatchArray(['pictures' => 2, 'pictures_unread' => 1]);
+});
+
+it('makes the file again for a picture that breaks off on its way, then offers it without, and says so', function (): void {
     selPicture('dut-ab12.png');
     selPicture('du-cd34.png');
-    selStore(function (string $key, FilesystemAdapter $real) {
+    $asked = 0;
+    selStore(function (string $key, FilesystemAdapter $real) use (&$asked) {
         if (! str_contains($key, 'dut')) {
             return $real->readStream($key);
         }
+        $asked++;
         $half = fopen('php://memory', 'w+b');
         fwrite($half, str_repeat('d', 500));
         rewind($half);
@@ -355,11 +443,70 @@ it('counts a picture that breaks off on its way as not read', function (): void 
         return $half;
     });
     selPress(selMember());
-    selWork();
+    foreach ([1, 2] as $try) {
+        selRun(selNext());
+        expect(selLast()->status)->toBe(SiteExport::QUEUED)->and([selNext()->file, selNext()->attempt, selNext()->delay])->toBe([1, $try + 1, 60]);
+    }
+    selRun(selNext());
 
-    expect(selLast()->status)->toBe(SiteExport::READY)->and(selLast()->counts)->toMatchArray(['pictures' => 1, 'pictures_unread' => 1])
+    $told = Queue::pushed(SendQueuedNotifications::class)->map(fn (SendQueuedNotifications $job): array => [$job->notification->error, $job->notification->leftOut])->all();
+    expect($told)->toBe([[null, 1]])->and($asked)->toBe(6)->and(Queue::pushed(MakeSiteExport::class))->toHaveCount(3)
+        ->and(selLast()->status)->toBe(SiteExport::READY)->and(selLast()->counts)->toMatchArray(['pictures' => 1, 'pictures_unread' => 1])
         ->and(array_column(selTable(selZip()), 'Trạng thái'))->toBe(['Chưa đọc được từ kho lưu trữ', 'Có trong tệp này'])
         ->and(selPictures(selZip()))->toBe(['thu-vien/du-cd34.png']);
+});
+
+it('fails when the store was silent for the last three pictures, and not for the last two', function (int $silent, string $status, ?string $error): void {
+    selPicture('co-ab12.png');
+    foreach (range(1, $silent) as $n) {
+        selPicture("im-{$n}.png");
+    }
+    selSilent(['im-']);
+    selPress(selMember());
+
+    expect(selWork())->toBe(3)->and(selLast()->status)->toBe($status)->and(selLast()->error_code)->toBe($error)
+        ->and(Storage::disk('exports')->allFiles())->toHaveCount($error === null ? 1 : 0);
+    if ($error === null) {
+        expect(selLast()->counts)->toMatchArray(['pictures' => 1, 'pictures_total' => 3, 'pictures_unread' => 2]);
+    }
+})->with(['two' => [2, SiteExport::READY, null], 'three' => [3, SiteExport::FAILED, 'reading']]);
+
+it('counts the pictures without an answer on from one file to the next', function (bool $answers): void {
+    selLimits($this->folder, ['maxBytes' => 1_000_000, 'roomBytes' => 100_000]);
+    selPicture('co-ab12.png');
+    selPicture('im-1.png');
+    selPicture('im-2.png');
+    selPicture('to-ef56.png', 850_000);   // fits no file another picture is in
+    selSilent($answers ? ['im-'] : ['im-', 'to-']);
+    selPress(selMember());
+    foreach ([1, 2, 3] as $try) {
+        selRun(selNext());
+    }
+    expect(selLast()->files)->toHaveCount(1)->and(selLast()->unanswered)->toBe(2)->and([selNext()->file, selNext()->attempt])->toBe([2, 1]);
+
+    foreach ($answers ? [1] : [1, 2, 3] as $try) {
+        selRun(selNext());
+    }
+    expect(selLast()->status)->toBe($answers ? SiteExport::READY : SiteExport::FAILED)->and(selLast()->error_code)->toBe($answers ? null : 'reading')
+        ->and(Storage::disk('exports')->allFiles())->toHaveCount($answers ? 2 : 0);
+})->with(['it answers again' => [true], 'it stays silent' => [false]]);
+
+it('leaves a picture that takes too long to a file of its own', function (): void {
+    selLimits($this->folder, ['lateSeconds' => 1]);
+    selPicture('nhanh-ab12.png');
+    selPicture('cham-cd34.png');
+    $asked = 0;
+    selStore(function (string $key, FilesystemAdapter $real) use (&$asked) {
+        if (str_contains($key, 'cham') && ++$asked === 1) {
+            usleep(1_100_000);
+        }
+
+        return $real->readStream($key);
+    });
+    selPress(selMember());
+
+    expect(selWork())->toBe(2)->and(selLast()->status)->toBe(SiteExport::READY)->and(array_column(selLast()->files ?? [], 'pictures'))->toBe([1, 1])
+        ->and(selAllPictures())->toBe(['thu-vien/nhanh-ab12.png', 'thu-vien/cham-cd34.png']);
 });
 
 it('offers nothing when the store of the pictures is down: two more tries, then the export and its files go', function (int $files): void {
@@ -384,7 +531,7 @@ it('offers nothing when the store of the pictures is down: two more tries, then 
     }
     selRun(selNext());
 
-    expect(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('storage')->and(selLast()->storage_key)->toBeNull()
+    expect(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('reading')->and(selLast()->storage_key)->toBeNull()
         ->and(Storage::disk('exports')->allFiles())->toBe([])->and(File::allFiles($this->folder))->toBe([])
         ->and(Queue::pushed(MakeSiteExport::class))->toHaveCount($files + 3);
 })->with(['at the first file' => [0], 'at the second' => [1], 'at the third' => [2]]);
@@ -403,7 +550,7 @@ it('stops after twenty pictures in a row without an answer, not after as many th
     $user = selMember();
     selPress($user);
     selRun(selNext());
-    expect($asked)->toBe(21)->and(selNext()->attempt)->toBe(2);
+    expect($asked)->toBe(41)->and(selNext()->attempt)->toBe(2);
 
     selStore(fn (string $key, FilesystemAdapter $real) => $real->readStream($key), false);
     Storage::fake(MediaKey::disk())->put('aaaaaa/co-ab12.png', str_repeat('c', 100_000));
@@ -416,7 +563,7 @@ it('does not call an export ready when the store has none of many pictures', fun
         selPicture("mat-{$n}.png", stored: false);
     }
     selPress(selMember());
-    expect(selWork())->toBe(3)->and(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('storage');
+    expect(selWork())->toBe(3)->and(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('reading');
 });
 
 it('makes a file again when the private store refused it, and keeps the content to its one try', function (): void {
@@ -441,6 +588,126 @@ it('makes a file again when the private store refused it, and keeps the content 
     selPress(selMember(2), SiteExport::CONTENT, 2);
     selRun(selNext());
     expect(selLast(2)->status)->toBe(SiteExport::FAILED)->and(selLast(2)->error_code)->toBe('time');
+});
+
+it('makes a file again that ran out of its time', function (): void {
+    $second = selSecond($this->folder);
+    selLimits($this->folder, ['seconds' => -1]);
+    selRun($second);
+    expect(selLast()->status)->toBe(SiteExport::QUEUED)->and([selNext()->file, selNext()->attempt])->toBe([2, 2]);
+
+    selLimits($this->folder);
+    selRun(selNext());
+    expect(selLast()->status)->toBe(SiteExport::READY)->and(selAllPictures())->toBe(['thu-vien/mot-ab12.png', 'thu-vien/hai-cd34.png']);
+});
+
+it('makes a file again whose worker was killed, and lets a late word of the killed one end nothing', function (Closure $until): void {
+    $second = selSecond($this->folder);
+    $until($this->folder);
+    $second->failed(new MaxAttemptsExceededException);
+    $waiting = selLast()->getAttributes();
+    $retry = selNext();
+    expect($waiting['status'])->toBe(SiteExport::QUEUED)->and([$retry->file, $retry->attempt, $retry->delay])->toBe([2, 2, 60])
+        ->and(File::allFiles($this->folder))->toBe([]);
+
+    // while the retry waits
+    $second->failed(new MaxAttemptsExceededException);
+    selRun($second);
+    expect(selLast()->getAttributes())->toBe($waiting)->and(Queue::pushed(MakeSiteExport::class))->toHaveCount(3);
+
+    // while it runs
+    selStore(function (string $key, FilesystemAdapter $real) use ($second) {
+        $second->failed(new MaxAttemptsExceededException);
+
+        return $real->readStream($key);
+    });
+    selRun($retry);
+    $made = selLast();
+    expect($made->status)->toBe(SiteExport::READY)->and($made->files)->toHaveCount(2)
+        ->and(selAllPictures())->toBe(['thu-vien/mot-ab12.png', 'thu-vien/hai-cd34.png'])
+        ->and(Storage::disk('exports')->allFiles())->toHaveCount(2)->and(Queue::pushed(MakeSiteExport::class))->toHaveCount(3);
+
+    // after it ended
+    $second->failed(new MaxAttemptsExceededException);
+    $retry->failed(new MaxAttemptsExceededException);
+    expect(selLast()->getAttributes())->toBe($made->getAttributes());
+})->with([
+    'before it began' => [fn (string $folder) => null],
+    'while it ran' => [function (string $folder): void {
+        app(Tenancy::class)->enter(1, fn () => selLastInside()->update(['status' => SiteExport::RUNNING]));
+        File::ensureDirectoryExists($folder.'/site-exports/'.selLast()->ulid);
+        File::put($folder.'/site-exports/'.selLast()->ulid.'/0', 'half');
+    }],
+    'after its file was in the store' => [function (): void {
+        app(Tenancy::class)->enter(1, fn () => selLastInside()->update(['status' => SiteExport::RUNNING]));
+        Storage::disk('exports')->put(selLast()->storage_key.'-2', 'a file no row tells of');
+    }],
+]);
+
+it('lets a late word of a run that queued its own retry end nothing', function (): void {
+    $second = selSecond($this->folder);
+    $real = Storage::disk('exports');
+    $refuses = Mockery::mock(FilesystemAdapter::class);
+    $refuses->shouldReceive('put')->once()->andReturn(false);
+    Storage::set('exports', $refuses);
+    selRun($second);
+    Storage::set('exports', $real);
+    $second->failed(new MaxAttemptsExceededException);
+    expect(selLast()->status)->toBe(SiteExport::QUEUED);
+
+    selRun(selNext());
+    expect(selLast()->status)->toBe(SiteExport::READY)->and(Queue::pushed(MakeSiteExport::class))->toHaveCount(3);
+});
+
+it('fails an export whose worker is killed at every try, and the sweep takes its files', function (): void {
+    selSecond($this->folder);
+    foreach ([1, 2, 3] as $try) {
+        expect(selLast()->status)->toBe(SiteExport::QUEUED)->and(selNext()->attempt)->toBe($try);
+        app(Tenancy::class)->enter(1, fn () => selLastInside()->update(['status' => SiteExport::RUNNING]));
+        selNext()->failed(new MaxAttemptsExceededException);
+    }
+    expect(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('fault')
+        ->and(Queue::pushed(MakeSiteExport::class))->toHaveCount(4);
+
+    $this->artisan('exports:sweep')->assertSuccessful();
+    expect(Storage::disk('exports')->allFiles())->toBe([])->and(selLast()->storage_key)->toBeNull();
+});
+
+it('goes on with the files made when a run put back is reported dead while the one in its place works', function (): void {
+    $second = selSecond($this->folder);
+    $lock = Cache::lock(MakeSiteExport::LOCK, 360);
+    $lock->get();
+    selRun($second);
+    $lock->release();
+    $instead = selNext();
+    $told = false;
+    selStore(function (string $key, FilesystemAdapter $real) use ($second, &$told) {
+        if (! $told) {
+            $told = true;
+            $second->failed(new MaxAttemptsExceededException);
+        }
+
+        return $real->readStream($key);
+    });
+    selRun($instead);
+    expect($told)->toBeTrue()->and(selLast()->status)->toBe(SiteExport::QUEUED)->and(selNext()->attempt)->toBe(2)
+        ->and(Storage::disk('exports')->allFiles())->toContain((string) selLast()->storage_key);
+
+    selRun(selNext());
+    expect(selLast()->status)->toBe(SiteExport::READY)->and(selAllPictures())->toBe(['thu-vien/mot-ab12.png', 'thu-vien/hai-cd34.png']);
+});
+
+it('fails, and leaves no file, when the queue refuses the run of the next one', function (): void {
+    selLimits($this->folder, ['pictureBytes' => 1]);
+    selPicture('mot-ab12.png');
+    selPicture('hai-cd34.png');
+    selPress(selMember());
+    $first = selNext();
+    Queue::shouldReceive('connection')->andThrow(new RuntimeException('no queue'));
+    selRun($first);
+
+    expect(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('fault')->and(selLast()->storage_key)->toBeNull()
+        ->and(Storage::disk('exports')->allFiles())->toBe([])->and(File::allFiles($this->folder))->toBe([]);
 });
 
 it('does nothing in a run handed out twice, or in one of a file already made', function (): void {
@@ -517,6 +784,12 @@ it('waits for its next file as it waits for its first, and takes the files made 
     expect(selNext())->not->toBe($next)->and([selNext()->file, selNext()->since])->toBe([2, $next->since])
         ->and(selLast()->status)->toBe(SiteExport::QUEUED);
 
+    // which try it is stays with it, or the tries would never end
+    selNext()->failed(new MaxAttemptsExceededException);
+    $retry = selNext();
+    selRun($retry);
+    expect(selNext())->not->toBe($retry)->and([selNext()->file, selNext()->attempt])->toBe([2, 2]);
+
     $this->travel(MakeSiteExport::WAIT_SECONDS)->seconds();
     Cache::lock(MakeSiteExport::LOCK, 360)->get();
     selRun(selNext());
@@ -524,8 +797,20 @@ it('waits for its next file as it waits for its first, and takes the files made 
         ->and(Storage::disk('exports')->allFiles())->toBe([]);
 });
 
-it('fails a library that needs more files than an export may be', function (): void {
+it('says at once that a library is larger than all the files an export may be', function (string $scope): void {
     selLimits($this->folder, ['pictureBytes' => 1, 'maxFiles' => 2]);
+    foreach (range(1, 3) as $n) {
+        selPicture("anh-{$n}.png");
+    }
+    selStore(fn () => throw new LogicException('no picture is asked for'));
+    selPress(selMember(), $scope);
+
+    expect(selWork())->toBe(1)->and(selLast()->status)->toBe(SiteExport::FAILED)->and(selLast()->error_code)->toBe('too_many')
+        ->and(Storage::disk('exports')->allFiles())->toBe([]);
+})->with([SiteExport::MEDIA, SiteExport::SITE]);
+
+it('fails a library that needs more files than an export may be for the time it takes', function (): void {
+    selLimits($this->folder, ['pictureSeconds' => 0, 'maxFiles' => 2]);
     foreach (range(1, 3) as $n) {
         selPicture("anh-{$n}.png");
     }
@@ -639,7 +924,11 @@ it('tells by mail what the export holds, and never of a format pictures do not h
             }
         }
     }
-    expect(array_unique($seen['ready']))->toHaveCount(3)->and(array_unique($seen['failed']))->toHaveCount(3);
+    $said = fn (int $leftOut, ?string $error = null): string => app(Tenancy::class)->enter(1, fn (): string => implode(' ', (new SiteExportNotification(1, $error, '2027-01-02T03:00:00+00:00', null, SiteExport::MEDIA, $leftOut))->toMail($user)->introLines));
+    expect($said(27))->toContain('27')->not->toContain('site_export.')->and($said(0))->toBe($mail(SiteExport::MEDIA, null)[1])->and($said(27, 'reading'))->not->toContain('27')
+        // a picture that cannot be read is not a file that cannot be saved
+        ->and(__('site_export.error.reading'))->not->toBe(__('site_export.error.storage'))
+        ->and(array_unique($seen['ready']))->toHaveCount(3)->and(array_unique($seen['failed']))->toHaveCount(3);
     $less = selMember(1, SiteExportAccess::PERMISSIONS);
     expect(app(Tenancy::class)->enter(1, fn (): bool => (new SiteExportNotification(1, null, scope: SiteExport::SITE))->shouldSend($less, 'mail')))->toBeFalse();
 })->with(['vi', 'en', 'ja', 'zh']);
@@ -701,5 +990,5 @@ it('never makes a file larger than the plain ZIP format holds', function (): voi
     // packed without compression it takes what it holds and the names
     expect(2 * $limits->maxBytes)->toBeLessThan(4 * 1024 ** 3)
         ->and($limits->pictureBytes + $limits->roomBytes)->toBeLessThan($limits->maxBytes)
-        ->and($limits->pictureSeconds)->toBeLessThan($limits->seconds);
+        ->and($limits->pictureSeconds)->toBeLessThan($limits->lateSeconds)->and($limits->lateSeconds)->toBeLessThan($limits->seconds);
 });
