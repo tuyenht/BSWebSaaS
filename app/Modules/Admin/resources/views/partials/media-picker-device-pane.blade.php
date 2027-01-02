@@ -62,9 +62,8 @@
             <div class="text-body font-semibold text-text-strong">{{ __('media.picker_drop_title') }}</div>
             <div class="mt-0.5 text-small text-text-muted">{{ __('media.picker_device_or') }}</div>
         </div>
-        <span class="inline-flex items-center gap-1.5 rounded-lg bg-primary px-[18px] py-[9px] text-body font-semibold text-white">
-            <x-bs-admin::icon name="ri-folder-open" class="size-[15px]" />{{ __('media.picker_device_browse') }}
-        </span>
+        {{-- a press on it is a press on the whole box, which opens the computer's own window --}}
+        <x-bs-admin::button><x-bs-admin::icon name="ri-folder-open" class="size-[15px]" />{{ __('media.picker_device_browse') }}</x-bs-admin::button>
         {{-- the limits, with the switch on and off; the island shows the one that holds --}}
         <div data-rz-hint="on" class="text-small text-text-muted">{{ __($pickerManageMode ? 'media.picker_device_hint_shrink' : 'media.picker_device_hint_shrink_image', ['types' => $types, 'max' => $max]) }}</div>
         <div data-rz-hint="off" class="text-small text-text-muted" hidden>{{ __('media.picker_device_hint', ['types' => $types, 'max' => $max]) }}</div>

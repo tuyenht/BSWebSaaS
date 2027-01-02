@@ -128,12 +128,8 @@ export function createPickerUploader(el) {
         labels: parse(cfg.labels, {}),
         locale: document.documentElement.lang || 'vi',
         icon: (name) => icons[name]?.content.firstElementChild?.cloneNode(true) ?? null,
-        // where a keyboard user goes when the list has nothing left to focus: the dropzone
-        fallbackFocus: () => {
-            if (dropEl && !dropEl.hasAttribute('tabindex')) dropEl.tabIndex = -1;
-
-            return dropEl;
-        },
+        // where a keyboard user goes when the list has nothing left to focus: the button that chooses files
+        fallbackFocus: () => dropEl?.querySelector('button') ?? null,
         onRetry(id) {
             const file = kept.get(id);
             if (!file) return;

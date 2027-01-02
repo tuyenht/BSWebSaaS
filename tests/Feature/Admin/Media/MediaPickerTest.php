@@ -1433,6 +1433,7 @@ it('lets the «Ảnh trong máy» pane of a picture field take, and name, pictur
         expect($doc->querySelector('input[data-input]')?->getAttribute('accept'))->toBe(implode(',', $images))
             ->and($doc->querySelector('[data-picker-uploader]')?->getAttribute('data-allowed'))->toBe(implode(',', $images))
             ->and($doc->querySelector('[data-drop]')?->textContent)->toContain('JPG, PNG, WebP hoặc GIF · tối đa 10 MB mỗi tệp')->not->toContain('PDF')
+            ->and(trim((string) $doc->querySelector('[data-drop] > button[type="button"]')?->textContent))->toBe(__('media.picker_device_browse')) // a keyboard reaches it
             ->and($doc->querySelector('[data-picker-uploader]')?->getAttribute('data-msgs'))->not->toContain('PDF')
             ->and(trim((string) $doc->querySelector('[data-rz-hint="on"]')?->textContent))->toBe('JPG, PNG, WebP hoặc GIF · ảnh lớn được tự thu nhỏ · GIF và ảnh động tối đa 10 MB')
             ->and($doc->querySelector('#mp-rz-note')?->textContent)->toEndWith('Ảnh động giữ nguyên.')->not->toContain('PDF');
