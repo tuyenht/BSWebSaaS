@@ -4,6 +4,7 @@ use App\Modules\Admin\Http\Controllers\AccessRequestController;
 use App\Modules\Admin\Http\Controllers\AiCallExportController;
 use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
+use App\Modules\Admin\Http\Controllers\ChromePreviewController;
 use App\Modules\Admin\Http\Controllers\EditPresenceController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\GoogleDriveImportController;
@@ -571,6 +572,11 @@ Route::prefix(config('admin.prefix', 'admin'))
         // Header, top bar and footer words: the platform's super admins only, on a website through a
         // support session; checked by the component (anyone else gets the no-permission card).
         Route::get('/settings/header-footer', SiteChromeSettings::class)->name('admin.settings.chrome');
+        // Its preview frame: the website's header and footer drawn from the screen's UNSAVED draft, for whoever
+        // may open the screen (checked by the controller); writes nothing, every refusal a small page.
+        Route::post('/settings/header-footer/preview', ChromePreviewController::class)
+            ->middleware('throttle:'.ChromePreviewController::LIMITER)
+            ->name(ChromePreviewController::ROUTE);
         Route::get('/settings/appearance', WebsiteAppearanceSettings::class)->middleware('can:settings.manage')->name('admin.settings.appearance');
         Route::get('/settings/admin-ui', AdminUiSettings::class)->middleware('can:settings.manage')->name('admin.settings.admin-ui');
         Route::get('/settings/languages', LanguageSettings::class)->middleware('can:settings.manage')->name('admin.settings.languages');

@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Settings;
 use App\Modules\Admin\Support\GeneralSettingsStore;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteProfileTranslation;
 use App\Modules\Tenancy\Support\AppLinks;
@@ -207,7 +208,7 @@ final class SetContactDetails
      */
     private static function plain(mixed $value, string $field): string
     {
-        $value = is_string($value) ? str_replace(["\r\n", "\r", "\u{2028}", "\u{2029}", "\t"], ["\n", "\n", "\n", "\n", ' '], $value) : throw new SettingsChangeRejected('text_invalid', $field);
+        $value = is_string($value) ? PlainText::breaks($value) : throw new SettingsChangeRejected('text_invalid', $field);
         if (preg_match('/(?!\n)\p{Cc}|[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $value) !== 0) {
             throw new SettingsChangeRejected('text_invalid', $field);
         }

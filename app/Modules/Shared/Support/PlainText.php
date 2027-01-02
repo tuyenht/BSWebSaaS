@@ -103,6 +103,15 @@ final class PlainText
     }
 
     /**
+     * Lines as somebody types or pastes them: every kind of line break is one "\n", and a tab, which comes along
+     * with words copied from a table, a space. Nothing is removed.
+     */
+    public static function breaks(string $value): string
+    {
+        return str_replace(["\r\n", "\r", "\u{2028}", "\u{2029}", "\t"], ["\n", "\n", "\n", "\n", ' '], $value);
+    }
+
+    /**
      * Every string inside a nested array cleaned as multi-line text (keys and other values kept), for
      * structured content such as the page blocks. Text is not trimmed: spacing inside markup stays.
      *

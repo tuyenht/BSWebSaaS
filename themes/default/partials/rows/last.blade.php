@@ -13,7 +13,7 @@
     $rwCredit = $footerRows['last']['credit'];
     [$rwBy, $rwByEnd] = array_pad(explode($rwMark, __('storefront.credit', ['name' => $rwMark]), 2), 2, '');
 @endphp
-<div class="sf-rw sf-rw__last{{ $footerRows['last']['align'] === 'c' ? ' sf-rw__last--center' : '' }}" style="{{ $footerRows['last']['style'] }}">
+<div class="sf-rw sf-rw__last{{ $footerRows['last']['align'] === 'c' ? ' sf-rw__last--center' : '' }}" style="{{ $footerRows['last']['style'] }}"@isset($footerRows['last']['mark']) data-ch="{{ $footerRows['last']['mark'] }}"@endisset>
     <div class="sf-container">
         @if ($footerRows['last']['legal'] !== [])
         <p>{{ implode(' · ', $footerRows['last']['legal']) }}</p>

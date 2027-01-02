@@ -707,6 +707,20 @@ final readonly class PageRenderer
     }
 
     /**
+     * The admin's preview of a header and footer: both on a page with nothing else.
+     *
+     * @param  array<string, mixed>  $extra  the page chrome (PageChrome), `chromeNonce`, and `leadBlock` and `firstBlock` for a page that opens with a picture
+     */
+    public function renderChromePreview(string $title, array $extra): string
+    {
+        return BlockStyles::narrow($this->views->make('theme::layouts.chrome-preview', $this->head([], $title, $extra) + [
+            'title' => $title,
+            'tokens' => $this->theme->cssVariables(),
+            'notFound' => true,   // no page to describe, as below
+        ] + $extra)->render());
+    }
+
+    /**
      * Render a page with nothing of the site's content to show — the 404 page, or the page of a
      * site that is not open — on its own layout (theme::layouts.not-found), in the same header,
      * footer and tokens as every page. The <title> runs through the site's title template like any

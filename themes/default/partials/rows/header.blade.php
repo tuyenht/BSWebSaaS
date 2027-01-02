@@ -20,7 +20,7 @@
     $rwPhone = $rwOver === null ? $headerRows['phone'] : $rwOver['phone'];
 @endphp
 @if ($rwNotice !== null)
-<div class="sf-rw sf-rw__notice" style="{{ $rwNotice['style'] }}">
+<div class="sf-rw sf-rw__notice" style="{{ $rwNotice['style'] }}"@isset($rwNotice['mark']) data-ch="{{ $rwNotice['mark'] }}"@endisset>
     <div class="sf-container">
         <p>@if ($rwNotice['to'] !== null)<a class="sf-rw__link" href="{{ $rwNotice['to']['href'] }}"@if ($rwNotice['to']['blank']) target="_blank"@endif @if ($rwNotice['to']['blank'] || $rwNotice['to']['external']) rel="noopener"@endif{{ $rwNotice['to']['download'] ? ' download' : '' }}>{{ $rwNotice['text'] }}@if ($rwNotice['to']['blank'] || $rwNotice['to']['external'])<span class="sr-only"> {{ __('storefront.external') }}</span>@endif</a>@else{{ $rwNotice['text'] }}@endif</p>
     </div>
