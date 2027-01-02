@@ -410,15 +410,17 @@ final class Index extends Component
             $bases[$locale] = SeoFields::address($host, '/', $locale, false)['base'];
         }
 
+        $screen = $found === null ? null : app(CategoryScreen::class)->load($found, $actor);
+
         return view('admin::livewire.categories.index', [
             'state' => $state,
-            'screen' => $found === null ? null : app(CategoryScreen::class)->load($found, $actor),
+            'screen' => $screen,
             'products' => $found !== null && $found['root'] === null,
             // the plan does not give the section: nothing added, changed or re-ordered (CategoryLimitGuard)
             'closed' => $found !== null && ($found['root'] === null ? app(SectionWrites::class)->productCategoriesClosed() : app(SectionWrites::class)->closed($found['key'])),
             'label' => $found['label'] ?? '',
             'bases' => $bases,
-            'layouts' => TemplateCatalog::names(TemplateCatalog::ROLE_LIST, $found !== null && $found['root'] === null ? TemplateCatalog::KIND_PRODUCT : TemplateCatalog::KIND_POST),
+            'layouts' => TemplateCatalog::offeredLists($found !== null && $found['root'] === null ? TemplateCatalog::KIND_PRODUCT : TemplateCatalog::KIND_POST, array_column(array_column(Cast::arr($screen['rows'] ?? null), 'node'), 'listTemplate')),
             'detailLayouts' => $this->detailLayouts($found === null || $found['root'] !== null),
             'role' => RoleLabel::topOf($actor),
             'limitNames' => $limits === null ? null : $this->namesOf($limits, $main),

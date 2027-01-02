@@ -171,6 +171,18 @@ final readonly class ProductPage
         );
     }
 
+    /**
+     * Whether a product page of this website offers a way to ask (a call, a Zalo message or the quote
+     * page): what stands around the "price on request" sentence of a product with no price.
+     *
+     * @param  array<string, mixed>  $chrome  page chrome (PageChrome)
+     */
+    public function offersContact(array $chrome, string $locale): bool
+    {
+        return ProductDetail::contact(is_array($chrome['brand'] ?? null) ? $chrome['brand'] : null) !== null
+            || (($chrome['headerQuote'] ?? $this->products->quoteLink($locale, ContactPageSetting::ulid($this->settings->get(ContactPageSetting::GROUP, ContactPageSetting::KEY)))) ?: null) !== null;
+    }
+
     /** @return Builder<Product> */
     private function query(string $locale): Builder
     {
