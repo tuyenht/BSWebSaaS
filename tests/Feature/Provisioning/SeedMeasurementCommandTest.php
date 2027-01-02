@@ -157,6 +157,29 @@ it('with --consent-bar switches on one tool that waits for consent, so the home 
     expect((string) $this->get('http://cwv.platform.test/')->assertOk()->getContent())->not->toContain('data-sf-consent');
 });
 
+it('with --rows prints a header and a footer made of rows, and is the same when run again', function (): void {
+    $siteId = StorefrontCards::site('Đo tốc độ', 'cwv-consent.platform.test');
+    $this->artisan('site:seed-measurement', ['--host' => 'cwv-consent.platform.test', '--rows' => true])->assertSuccessful();
+    $first = measurementCounts($siteId);
+    $home = (string) $this->get('http://cwv-consent.platform.test/')->assertOk()->getContent();
+
+    expect($home)->toContain('<header')->toContain('sf-rw')
+        ->toContain('tel:0900000000')->toContain('tel:0900000001')->toContain('tel:0900000002')
+        ->toContain('lienhe@example.test')->toContain('Xưởng hai')->toContain('Cửa hàng');
+
+    app()->forgetScopedInstances();
+    $this->artisan('site:seed-measurement', ['--host' => 'cwv-consent.platform.test', '--rows' => true])->assertSuccessful();
+    app()->forgetScopedInstances();
+    expect(measurementCounts($siteId))->toBe($first)
+        ->and((string) $this->get('http://cwv-consent.platform.test/')->assertOk()->getContent())->toBe($home);
+
+    // the measurement site without the option keeps the older header
+    StorefrontCards::site('Đo tốc độ chính', 'cwv.platform.test');
+    $this->artisan('site:seed-measurement', ['--host' => 'cwv.platform.test'])->assertSuccessful();
+    app()->forgetScopedInstances();
+    expect((string) $this->get('http://cwv.platform.test/')->assertOk()->getContent())->not->toContain('sf-rw');
+});
+
 it('writes nothing to another site', function (): void {
     $other = StorefrontCards::site('Site khác', 'khac.platform.test');
     $before = measurementCounts($other);
