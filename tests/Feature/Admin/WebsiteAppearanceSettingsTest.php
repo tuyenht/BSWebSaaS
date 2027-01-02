@@ -18,7 +18,7 @@ use Livewire\Livewire;
  * the site's Image library, kept in a draft and saved in one step through SetBrandImages. Another
  * site's picture is refused; "Gỡ ảnh" empties a slot; the row above the fields says who saved last
  * and offers "Khôi phục mặc định" with "Hoàn tác". The admin panel's own look moved to
- * "Giao diện mặc định cho thành viên" (/settings/admin-ui), freeing the `appearance` key for this page.
+ * "Giao diện thành viên" (/settings/admin-ui), freeing the `appearance` key for this page.
  */
 
 beforeEach(function (): void {
@@ -107,7 +107,7 @@ it('draws the three images of the design in order, and nothing of the parts not 
 it('lists both looks in the settings menus under their own names and addresses, and the quick sign-in under its new name', function (): void {
     $html = (string) $this->actingAs(lookAdmin())->get('http://a.test/admin/settings/general')->assertOk()->getContent();
 
-    expect($html)->toContain('href="'.route('admin.settings.appearance').'"', 'href="'.route('admin.settings.admin-ui').'"', 'Giao diện website', 'Giao diện mặc định cho thành viên', 'Đăng nhập nhanh')
+    expect($html)->toContain('href="'.route('admin.settings.appearance').'"', 'href="'.route('admin.settings.admin-ui').'"', 'Giao diện website', 'Giao diện thành viên', 'Đăng nhập nhanh')
         ->and(route('admin.settings.admin-ui'))->toEndWith('/admin/settings/admin-ui')
         ->and(route('admin.settings.appearance'))->toEndWith('/admin/settings/appearance')
         ->and($html)->not->toContain('Đăng nhập Social');
@@ -125,7 +125,7 @@ it('still saves the admin panel look to admin_theme.config on its new address', 
 
         expect(SiteSetting::query()->where('group_name', 'admin_theme')->where('key', 'config')->value('value'))->toBe(['scheme' => 'dark']);
     });
-    $this->actingAs($admin)->get('http://a.test/admin/settings/admin-ui')->assertOk()->assertSee('Giao diện mặc định cho thành viên');
+    $this->actingAs($admin)->get('http://a.test/admin/settings/admin-ui')->assertOk()->assertSee('Giao diện thành viên');
 });
 
 it('picks each image from the library into the draft and saves the three in one step', function (): void {
