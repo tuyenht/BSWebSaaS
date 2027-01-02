@@ -13,7 +13,7 @@ import Dashboard from '@uppy/dashboard';
 import AwsS3 from '@uppy/aws-s3';
 import XHRUpload from '@uppy/xhr-upload';
 import Vietnamese from '@uppy/locales/lib/vi_VN';
-import { usePipeline } from './media-upload-pipeline.js';
+import { shrinkFirst, usePipeline } from './media-upload-pipeline.js';
 
 import '@uppy/core/css/style.min.css';
 import '@uppy/dashboard/css/style.min.css';
@@ -42,6 +42,7 @@ export function createMediaUploader(el) {
     });
 
     const { directToStorage, registerFile } = usePipeline(uppy, cfg, AwsS3, XHRUpload);
+    shrinkFirst(uppy, maxBytes);
     const pending = [];
 
     uppy.on('upload-success', (file) => {

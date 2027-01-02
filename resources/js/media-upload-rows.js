@@ -265,10 +265,11 @@ export function createUploadList(o) {
             r.sent = true;
             draw(id);
         },
-        done(id, { width = 0, height = 0 } = {}) {
+        /** The file sent may be a smaller copy of the one picked: the row then tells its name and size. */
+        done(id, { width = 0, height = 0, name = '', size = 0 } = {}) {
             const r = rows.get(id);
             if (!r) return;
-            Object.assign(r, { st: 'done', code: null, msg: '', pct: 100, w: Number(width) || 0, h: Number(height) || 0 });
+            Object.assign(r, { name: name || r.name, size: size || r.size, st: 'done', code: null, msg: '', pct: 100, w: Number(width) || 0, h: Number(height) || 0 });
             draw(id);
         },
         fail(id, code, serverMessage = '') {

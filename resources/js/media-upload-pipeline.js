@@ -3,6 +3,8 @@
 // tab (custom dropzone, media-picker-uploader.js) drive Uppy through THIS module, so the hardened
 // server flow lives in one place. See media-uppy.js header for the security rationale.
 
+import { shrinkPicture, sizeLimit } from './media-shrink.js';
+
 export function csrfToken() {
     return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '';
 }
@@ -87,6 +89,60 @@ export async function presign(presignUrl, file, extra = {}, signal = undefined) 
 }
 
 /**
+ * Large pictures are made smaller (media-shrink.js) before the upload plugin sees them: the file Uppy
+ * then holds, its name, type and size included, is the one that is signed for and sent. A picture that
+ * can be shrunk may be added above the server's limit; one still over it afterwards leaves Uppy and is
+ * refused as any too large file is.
+ *
+ * @param {import('@uppy/core').Uppy} uppy
+ * @param {number|null} maxBytes  the server's limit
+ * @param {(file: object) => void} [refused]  shows the refusal; by default Uppy's own sentence
+ */
+export function shrinkFirst(uppy, maxBytes, refused = (file) => uppy.info(uppy.validateSingleFile(file), 'error', 5000)) {
+    const made = new WeakMap(); // by the file picked: a second try does not shrink it again
+    const limit = (bytes) => {
+        uppy.opts.restrictions.maxFileSize = bytes; // read by Uppy each time it checks a file
+    };
+    const mayAdd = uppy.opts.onBeforeFileAdded;
+    uppy.setOptions({
+        onBeforeFileAdded(file, files) {
+            limit(sizeLimit(file, maxBytes)); // Uppy checks the size right after this call
+
+            return mayAdd(file, files);
+        },
+    });
+
+    uppy.addPreProcessor((ids) => Promise.all(ids.map(async (id) => {
+        const file = uppy.getFile(id);
+        if (!file) {
+            return;
+        }
+        const held = () => uppy.getFile(id)?.data === file.data; // false once it is removed, even if added again
+        const shrunk = made.get(file.data)
+            ?? await shrinkPicture(file.data, { name: file.name, type: file.type, maxBytes, wanted: held });
+        if (!held()) {
+            return;
+        }
+        made.set(file.data, shrunk);
+        const { file: data, after } = shrunk;
+        if (after) {
+            uppy.setFileState(id, {
+                data,
+                name: data.name,
+                type: data.type,
+                size: data.size,
+                extension: data.name.split('.').pop(),
+                meta: { ...uppy.getFile(id).meta, name: data.name, type: data.type, width: after.width, height: after.height },
+            });
+        } else if (maxBytes && file.size > maxBytes) {
+            uppy.removeFile(id);
+            limit(maxBytes);
+            refused(file);
+        }
+    })));
+}
+
+/**
  * Wire the presign/register (R2) or XHR (local dev) upload plugin onto an Uppy instance from the
  * island's data-* config. Returns { directToStorage, registerFile } — the caller calls registerFile
  * on each `upload-success` (R2 path) to finalize the row (the real magic-byte/size/hash gate).
@@ -103,7 +159,8 @@ export function usePipeline(uppy, cfg, AwsS3, XHRUpload) {
         uppy.use(AwsS3, {
             shouldUseMultipart: false, // one signed PUT per file (≤ 10MB cap)
             async getUploadParameters(file) {
-                const dims = await imageDimensions(file);
+                // a picture made smaller here has its sides already (shrinkFirst)
+                const dims = file.meta.width ? null : await imageDimensions(file);
                 if (dims) {
                     uppy.setFileMeta(file.id, dims);
                 }
