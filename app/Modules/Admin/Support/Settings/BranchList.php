@@ -8,6 +8,7 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
+use App\Modules\Tenancy\Support\MorePhones;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -160,10 +161,10 @@ final class BranchList
         return $items;
     }
 
-    /** Digits with the usual separators, long enough to dial (no letters: tel: would silently drop them). */
+    /** Wider than MorePhones::isNumber(): a place may hold two numbers in its one field since before, and its save must not be refused for them. */
     public static function isPhone(mixed $value): bool
     {
-        return is_string($value) && preg_match('/\A\+?[0-9 .()\-]{3,30}\z/', trim($value)) === 1 && SafeLink::tel($value) !== null;
+        return MorePhones::hasPhoneShape($value);
     }
 
     /**

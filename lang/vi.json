@@ -15532,6 +15532,7 @@
     "admin.audit.act.settings.notice_bar.changed": "Đổi thanh thông báo đầu trang của website",
     "admin.audit.act.settings.layout_blocks.changed": "Đổi khối ở các vị trí đặt của website",
     "admin.audit.act.settings.chrome.changed": "Đổi đầu trang và chân trang của website",
+    "admin.audit.act.settings.contact.changed": "Đổi thông tin liên hệ của website",
     "admin.audit.act.settings.places.changed": "Đổi danh sách địa điểm & chi nhánh",
     "admin.audit.act.settings.ai_voice.changed": "Đổi văn phong của website cho AI viết",
     "admin.audit.act.settings.ai_voice.deleted": "Xóa văn phong của website",
