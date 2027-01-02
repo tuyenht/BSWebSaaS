@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
 use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
 use App\Modules\Admin\Support\GeneralSettingsStore;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
+use App\Modules\Admin\Support\Settings\SettingsWrite;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -42,7 +43,10 @@ final class GeneralSettings extends Component
     use ShowsSettingsToast;
 
     /** Longest value a text column takes. */
-    public const int MAX = 255;
+    public const int MAX = GeneralSettingsStore::MAX;
+
+    /** Fields that only make sense with one another: one of them changed, all are saved as this screen shows them. */
+    private const array TOGETHER = [['provinceId', 'wardId'], ['days', 'opens', 'closes'], ['moitOn', 'moitUrl']];
 
     /** The timezones offered (the design's list), IANA name → label key. */
     public const array ZONES = ['Asia/Ho_Chi_Minh', 'Asia/Bangkok', 'Asia/Singapore', 'Asia/Shanghai', 'Asia/Tokyo',
@@ -152,11 +156,15 @@ final class GeneralSettings extends Component
             return false;
         }
 
-        $shared = $this->sharedDraft();
-        $date = DateTimeImmutable::createFromFormat('!d/m/Y', Cast::string($shared['licenseDate']));
-        $shared['licenseDate'] = $date === false ? '' : $date->format('Y-m-d');
         try {
-            app(GeneralSettingsStore::class)->save($this->i18nDraft(), $shared);
+            // the values are read again under the lock the save takes: nothing is written between the two
+            SettingsWrite::run('general', function (): void {
+                $store = app(GeneralSettingsStore::class);
+                ['i18n' => $i18n, 'shared' => $shared] = $this->overStored($store->load());
+                $date = DateTimeImmutable::createFromFormat('!d/m/Y', Cast::string($shared['licenseDate'] ?? null));
+                $shared['licenseDate'] = $date === false ? '' : $date->format('Y-m-d');
+                $store->save($i18n, $shared);
+            });
         } catch (SettingsChangeRejected $e) {
             if ($e->reason !== 'busy') {
                 throw $e;
@@ -302,6 +310,33 @@ final class GeneralSettings extends Component
         return $out;
     }
 
+    /**
+     * The draft over what is stored now: a field nobody touched here keeps what another screen or another person
+     * has saved since this one opened. Fields that only make sense together go together.
+     *
+     * @param  array{i18n: array<string, array<string, string>>, shared: array<string, string|bool>}  $now
+     * @return array{i18n: array<string, array<string, string>>, shared: array<string, string|bool>}
+     */
+    private function overStored(array $now): array
+    {
+        $draft = $this->sharedDraft();
+        $touched = array_keys(array_filter($draft, fn (string|bool $value, string $key): bool => $value !== ($this->saved['shared'][$key] ?? null), ARRAY_FILTER_USE_BOTH));
+        foreach (self::TOGETHER as $fields) {
+            if (array_intersect($fields, $touched) !== []) {
+                $touched = [...$touched, ...$fields];
+            }
+        }
+        foreach ($this->i18nDraft() as $locale => $row) {
+            foreach ($row as $field => $value) {
+                if ($value !== ($this->saved['i18n'][$locale][$field] ?? '')) {
+                    $now['i18n'][$locale][$field] = $value;
+                }
+            }
+        }
+
+        return ['i18n' => $now['i18n'], 'shared' => [...$now['shared'], ...array_intersect_key($draft, array_flip($touched))]];
+    }
+
     /** How many fields differ from the saved values. */
     private function changeCount(): int
     {
@@ -390,8 +425,9 @@ final class GeneralSettings extends Component
             'licenseDate' => $value === '' || self::isDate($value) ? null : __('admin.gs.err.licenseDate'),
             'moitUrl' => ($s['moitOn'] ?? false) !== true ? null
                 : ($value === '' ? __('admin.gs.req.moitUrl') : ($url($value) ? null : __('admin.gs.err.url'))),
-            'phone' => $value === '' || self::isPhone($value) ? null : __('admin.gs.err.phone'),
-            'email' => $value === '' || (preg_match('/\A[^\s@]+@[^\s@]+\.[a-z]{2,}\z/i', $value) === 1 && filter_var($value, FILTER_VALIDATE_EMAIL) !== false) ? null : __('admin.gs.err.email'),
+            // a number the business already has (a service number that was its hotline) never stops a save of the rest
+            'phone' => $value === '' || $value === ($this->saved['shared']['phone'] ?? null) || GeneralSettingsStore::isPhone($value) ? null : __('admin.gs.err.phone'),
+            'email' => $value === '' || GeneralSettingsStore::isEmail($value) ? null : __('admin.gs.err.email'),
             'facebook', 'youtube', 'tiktok', 'instagram', 'linkedin' => $value === '' || $url($value) ? null : __('admin.gs.err.url'),
             'provinceId' => $value === '' || (ctype_digit($value) && Province::query()->whereNull('valid_to')->whereKey((int) $value)->exists()) ? null : __('admin.gs.err.provinceId'),
             'wardId' => $this->checkWard($value, Cast::string($s['provinceId'] ?? null)),
@@ -424,17 +460,6 @@ final class GeneralSettings extends Component
         return ctype_digit($ward) && Ward::query()->where('province_id', $owner->id)->whereNull('valid_to')->whereKey((int) $ward)->exists()
             ? null
             : Cast::string(__('admin.gs.err.wardId', ['province' => $owner->name]));
-    }
-
-    /**
-     * A Vietnamese number: 0 or +84 first, spaces and dots allowed, and at least 8 digits in its
-     * national form (a leading 84 counts as the 0 it stands for: "+84 123 456" is too short).
-     */
-    private static function isPhone(string $value): bool
-    {
-        $national = (string) preg_replace('/\A84/', '0', (string) preg_replace('/\D/', '', $value));
-
-        return preg_match('/\A(0|\+84)[0-9\s.]{8,13}\z/', $value) === 1 && strlen($national) >= 8;
     }
 
     /** A real day written dd/mm/yyyy. */

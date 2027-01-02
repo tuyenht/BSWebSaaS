@@ -335,6 +335,27 @@ it('needs the MOIT link only while the switch is on, and forgets it when switche
     expect(gsProfile())->moit_registered->toBeFalse()->moit_url->toBeNull();
 });
 
+it('saves values that belong together as one, over what another member saved meanwhile', function (): void {
+    $admin = gsAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $unit = fn (string $table, string $code): string => (string) gsUnit($table, $code);
+        gsValid(Livewire::actingAs($admin)->test(GeneralSettings::class))
+            ->set('form.provinceId', $unit('provinces', 'Z1'))->set('form.wardId', $unit('wards', 'Z101'))
+            ->set('form.days', 'mon-fri')->set('form.opens', '07:00')->set('form.closes', '12:00')->call('save')->assertHasNoErrors();
+        $mine = Livewire::actingAs($admin)->test(GeneralSettings::class);
+
+        Livewire::actingAs($admin)->test(GeneralSettings::class)
+            ->set('form.provinceId', $unit('provinces', 'Z2'))->set('form.wardId', $unit('wards', 'Z201'))
+            ->set('form.opens', '13:00')->set('form.closes', '17:00')->call('save')->assertHasNoErrors();
+        // only the ward and the closing time are changed here: their province, days and opening time go with them
+        $mine->set('form.wardId', $unit('wards', 'Z102'))->set('form.closes', '11:00')->call('save')->assertHasNoErrors();
+    });
+
+    expect(gsProfile())->province_id->toBe(gsUnit('provinces', 'Z1'))->ward_id->toBe(gsUnit('wards', 'Z102'))
+        ->business_hours->toBe(['days' => 'mon-fri', 'opens' => '07:00', 'closes' => '11:00']);
+});
+
 it('refuses a ward of another province, checked on the server', function (): void {
     $admin = gsAdmin();
 
