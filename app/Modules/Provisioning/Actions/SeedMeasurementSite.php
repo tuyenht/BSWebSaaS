@@ -169,7 +169,7 @@ final readonly class SeedMeasurementSite
         $site = new SiteFacts([$locale], $locale, headquarters: true, branches: array_column($places, 'key'));
         foreach (['header' => TemplateFitter::header('phone_numbers', $site), 'footer' => [...TemplateFitter::footer('branch_lines', $site) ?? [], 'factories' => $places]] as $key => $rows) {
             $setting = SiteSetting::query()->firstOrNew(['group_name' => 'storefront', 'key' => $key]);
-            $setting->fill(['value' => [...(is_array($setting->value) ? $setting->value : []), ...$rows ?? []]])->save();
+            $setting->fill(['value' => [...$setting->value ?? [], ...$rows ?? []]])->save();
         }
     }
 
