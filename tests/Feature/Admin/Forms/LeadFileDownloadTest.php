@@ -44,6 +44,7 @@ beforeEach(function (): void {
     Storage::fake('leads');
     // the disk binds the callback to itself: the links it signs are kept in an object both can see
     $this->signed = $signed = new ArrayObject;
+    $this->freezeSecond();   // the seconds of the link are counted from now(), which may pass into the next one meanwhile
     Storage::disk('leads')->buildTemporaryUrlsUsing(function (string $path, DateTimeInterface $expires, array $options) use ($signed): string {
         $signed[] = ['path' => $path, 'seconds' => $expires->getTimestamp() - now()->getTimestamp(), 'options' => $options];
 
