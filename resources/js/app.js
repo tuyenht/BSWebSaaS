@@ -261,7 +261,7 @@ document.addEventListener('alpine:init', () => {
 // Picker «Chụp ảnh» pane: loaded only when the pane renders; a used photo is staged like dropped files
 // and handed to the «Ảnh trong máy» uploader, so they go up through the same pipeline.
 // The camera goes off whenever the pane stops being seen: the picker's ✕, «Hủy», Escape and backdrop
-// only hide it (`shut` on the picker root, no redraw), so that is watched here; leaving the pane
+// only hide it (`shut` on the picker root, no redraw; the library page has none), so that is watched here; leaving the pane
 // (another source, «Nguồn») removes it and runs destroy(); a wire:navigate stops it before the swap.
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('pickerCamera', () => ({
@@ -270,11 +270,13 @@ document.addEventListener('alpine:init', () => {
         async init() {
             this._off = () => this.destroy();
             document.addEventListener('livewire:navigating', this._off);
-            this.$watch('shut', (shut) => {
-                if (shut) {
-                    this.destroy();
-                }
-            });
+            if (this.$el.closest('[data-picker-root]')) {
+                this.$watch('shut', (shut) => {
+                    if (shut) {
+                        this.destroy();
+                    }
+                });
+            }
             const { createPickerCamera } = await import('./media-picker-camera.js');
             // the pane may have been removed, or the picker closed, during the import
             if (this.$el.isConnected && !this.shut && this._off) {

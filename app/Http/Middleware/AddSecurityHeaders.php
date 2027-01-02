@@ -69,7 +69,10 @@ final readonly class AddSecurityHeaders
         if ($response->headers->get('Referrer-Policy') !== 'no-referrer') {
             $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
         }
-        $response->headers->set('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+        // The camera is for a website's admin alone («Chụp ảnh» in the library and the picture picker), and
+        // for its own pages only: never for a page it frames, the storefront or the console.
+        $camera = $this->isSiteAdmin($request) ? '(self)' : '()';
+        $response->headers->set('Permissions-Policy', 'geolocation=(), microphone=(), camera='.$camera);
 
         // ── Content-Security-Policy: storefront plane only ───────────────────
         // A page that printed the website's extra embed code (only for a visitor with no session, on
@@ -155,14 +158,27 @@ final readonly class AddSecurityHeaders
      */
     private function isStorefrontPlane(Request $request): bool
     {
-        $rawHost = config('tenancy.platform_host');
-        if ($request->getHost() === (is_string($rawHost) ? $rawHost : '')) {
-            return false;
-        }
+        return ! $this->isConsole($request) && ! $this->isUnderAdminPrefix($request);
+    }
 
+    /** A website's admin, its sign-in included: the browser takes the policy from the first page it loads, and the screens that follow come without another. */
+    private function isSiteAdmin(Request $request): bool
+    {
+        return ! $this->isConsole($request) && $this->isUnderAdminPrefix($request);
+    }
+
+    private function isConsole(Request $request): bool
+    {
+        $rawHost = config('tenancy.platform_host');
+
+        return $request->getHost() === (is_string($rawHost) ? $rawHost : '');
+    }
+
+    private function isUnderAdminPrefix(Request $request): bool
+    {
         $rawPrefix = config('admin.prefix', 'admin');
         $adminPrefix = trim(is_string($rawPrefix) ? $rawPrefix : 'admin', '/');
 
-        return ! $request->is($adminPrefix, $adminPrefix.'/*');
+        return $request->is($adminPrefix, $adminPrefix.'/*');
     }
 }

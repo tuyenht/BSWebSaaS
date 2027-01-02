@@ -200,6 +200,8 @@
                     @include('admin::partials.media-picker-device-pane')
                 @elseif ($pickerSource === 'gdrive')
                     @include('admin::partials.media-picker-gdrive-pane')
+                @elseif ($pickerSource === 'camera')
+                    @include('admin::partials.media-picker-camera-pane')
                 @else
                     @include('admin::partials.media-picker-sources')
                 @endif

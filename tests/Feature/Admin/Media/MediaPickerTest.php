@@ -1453,6 +1453,31 @@ it('lets the library page’s upload pane take, and name, every type the server 
     });
 });
 
+it('opens a pane on the library page for every source that can be pressed there', function (): void {
+    $user = pickerManager(['media.upload']);
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $page = Livewire::actingAs($user)->test(Library::class)->call('openUpload');
+        $doc = HTMLDocument::createFromString($page->html(), LIBXML_NOERROR);
+        $sources = [];
+        foreach ($doc->querySelectorAll('[data-upload-folder] button:not([disabled])') as $button) {
+            if (preg_match('/^openPickerSource\(\'(\w+)\'\)$/', (string) $button->getAttribute('wire:click'), $m) === 1) {
+                $sources[] = $m[1];
+            }
+        }
+        expect($sources)->toBe(['device', 'camera']); // no cloud source is ready here
+
+        foreach (['device' => '[data-picker-uploader]', 'camera' => '[data-picker-camera]'] as $source => $pane) {
+            $opened = HTMLDocument::createFromString($page->call('openPickerSource', $source)->html(), LIBXML_NOERROR);
+            expect($opened->querySelector('[data-upload-folder] '.$pane))->not->toBeNull($source)
+                ->and($opened->querySelector('[data-mp-big]'))->toBeNull($source);
+            $back = HTMLDocument::createFromString($page->call('backToPickerSources')->html(), LIBXML_NOERROR);
+            expect($back->querySelector($pane))->toBeNull($source)
+                ->and($back->querySelector('[data-mp-big="camera"]'))->not->toBeNull($source);
+        }
+    });
+});
+
 it('draws the grid and the list as one listbox of options named by ulid, with one Tab stop', function (string $view, string $mode, string $multi): void {
     $user = pickerManager();
 

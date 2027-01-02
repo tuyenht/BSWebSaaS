@@ -274,6 +274,7 @@ test('a camera held by another app has its own words; «Thử lại» opens it o
 /** The island as Alpine runs it inside the picker: `shut` comes from the picker root and is watched. */
 function island(openPickerSource = async () => {}) {
     const p = pane();
+    p.el.parentElement.setAttribute('data-picker-root', '');
     const watchers = [];
     let shut = false;
     const self = parts.pickerCamera();
@@ -294,6 +295,21 @@ test('closing the picker turns the camera off', async () => {
     self.shut = true;
     assert.equal(d.live(), 0);
     self.destroy();
+});
+
+test('the library page has no picker around the pane: the camera opens there, and goes off when the pane leaves', async () => {
+    const d = device();
+    const p = pane();
+    document.body.removeAttribute('data-picker-root');
+    const self = parts.pickerCamera();
+    self.$el = p.el;
+    self.$watch = (key) => assert.fail(`nothing on this page has «${key}» to watch`);
+    await self.init();
+    await tick();
+    assert.equal(p.state(), 'live');
+    assert.equal(d.live(), 1);
+    self.destroy();
+    assert.equal(d.live(), 0);
 });
 
 test('leaving the page turns the camera off', async () => {

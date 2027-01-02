@@ -108,7 +108,7 @@ it('admin login carries baseline headers but no Content-Security-Policy', functi
         ->assertHeader('X-Content-Type-Options', 'nosniff')
         ->assertHeader('X-Frame-Options', 'SAMEORIGIN')
         ->assertHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
-        ->assertHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()')
+        ->assertHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=(self)')
         ->assertHeaderMissing('Content-Security-Policy');
 });
 
@@ -130,15 +130,15 @@ it('platform login carries baseline headers but no Content-Security-Policy', fun
 
 const PLATFORM_HSTS = 'max-age=31536000; includeSubDomains';
 
-/** The five baseline headers, each sent once. */
-function assertBaselineHeaders(TestResponse $response, string $hsts = PLATFORM_HSTS): void
+/** The five baseline headers, each sent once. The camera is open to a website's admin pages and to nothing else. */
+function assertBaselineHeaders(TestResponse $response, string $hsts = PLATFORM_HSTS, bool $siteAdmin = false): void
 {
     foreach ([
         'Strict-Transport-Security' => $hsts,
         'X-Content-Type-Options' => 'nosniff',
         'X-Frame-Options' => 'SAMEORIGIN',
         'Referrer-Policy' => 'strict-origin-when-cross-origin',
-        'Permissions-Policy' => 'geolocation=(), microphone=(), camera=()',
+        'Permissions-Policy' => 'geolocation=(), microphone=(), camera='.($siteAdmin ? '(self)' : '()'),
     ] as $name => $value) {
         expect($response->headers->all($name))->toBe([$value], $name);
     }
@@ -176,7 +176,7 @@ it('leaves no route without the headers but the ones that draw no page of ours',
 it('sends a guest to the sign-in with the baseline headers', function (string $url, string $signIn): void {
     $response = $this->get($url)->assertRedirect($signIn)->assertHeaderMissing('Content-Security-Policy');
 
-    assertBaselineHeaders($response);
+    assertBaselineHeaders($response, siteAdmin: str_starts_with($url, 'http://a.test/admin'));
 })->with([
     'the admin' => ['http://a.test/admin/content', 'http://a.test/admin/login'],
     'the console' => ['http://platform.bswebsaas.test/tenants', 'http://platform.bswebsaas.test/login'],
@@ -195,7 +195,7 @@ it('refuses a missing form token with the baseline headers', function (string $u
 
     $response = $this->post($url)->assertStatus(419);
 
-    assertBaselineHeaders($response);
+    assertBaselineHeaders($response, siteAdmin: str_starts_with($url, 'http://a.test/admin'));
     expect($response->headers->all('Content-Security-Policy'))->toBe($policy ? [StorefrontCsp::header()] : []);
 })->with([
     'the admin' => ['http://a.test/admin/logout', false],
@@ -210,7 +210,7 @@ it('answers a request over a limit with the baseline headers', function (string 
     $this->get($url)->assertOk();
     $response = $this->get($url)->assertTooManyRequests()->assertHeaderMissing('Content-Security-Policy');
 
-    assertBaselineHeaders($response);
+    assertBaselineHeaders($response, siteAdmin: str_starts_with($url, 'http://a.test/admin'));
 })->with([
     'the admin' => ['http://a.test/admin/_headers/limited'],
     'the console' => ['http://platform.bswebsaas.test/_headers/limited'],
@@ -226,7 +226,7 @@ it('keeps the answer in hand when the kind of host cannot be looked up', functio
 
     $response = $this->get('http://no-lookup.example/admin/content')->assertRedirect('http://no-lookup.example/admin/login');
 
-    assertBaselineHeaders($response, 'max-age=2592000');
+    assertBaselineHeaders($response, 'max-age=2592000', siteAdmin: true);
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'no lookup');
 });
 
@@ -241,6 +241,19 @@ it('answers the sign-up host with the baseline headers and the strict policy, ea
     'closed' => [false, '/dang-ky', 404],
     'open, the sign-up page' => [true, '/dang-ky', 200],
     'open, an address that is not for sign-up' => [true, '/tin-tuc', 404],
+]);
+
+it('opens the camera to the pages of a website\'s admin only, never to an address that merely looks like one', function (string $url, string $camera): void {
+    seedHomepage(1, 'Trang chủ');
+
+    expect($this->get($url)->headers->all('Permissions-Policy'))->toBe(['geolocation=(), microphone=(), camera='.$camera]);
+})->with([
+    'the admin\'s front door' => ['http://a.test/admin', '(self)'],
+    'the library' => ['http://a.test/admin/media', '(self)'],
+    'a page whose name starts like the admin' => ['http://a.test/administrator', '()'],
+    'the storefront' => ['http://a.test/', '()'],
+    'the console' => ['http://platform.bswebsaas.test/login', '()'],
+    'the console under the admin\'s prefix' => ['http://platform.bswebsaas.test/admin/login', '()'],
 ]);
 
 // ── The storefront's policy and caching ──────────────────────────────────────
