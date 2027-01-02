@@ -1173,7 +1173,10 @@
     font-size: 0.75rem;
 }
 
-/* two buttons a line; one whose longest word does not fit in half takes a line of its own */
+/*
+ * Two buttons a line. One alone, and the third of three, fills its line; so does one whose longest word does not fit
+ * in half of it. None is wider than the card.
+ */
 .sf-bmap__actions {
     display: flex;
     flex-wrap: wrap;
@@ -1187,7 +1190,7 @@
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    min-width: min-content;
+    min-width: auto;
     max-width: 100%;
     overflow-wrap: break-word;
     min-height: 2.75rem;

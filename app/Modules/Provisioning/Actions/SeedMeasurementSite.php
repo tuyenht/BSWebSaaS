@@ -145,6 +145,8 @@ final readonly class SeedMeasurementSite
      * every phone number with its name and the footer that ends with every place on one line, so the job measures
      * the rows on a page besides the older header and footer.
      * Runs after handle(), which writes the two settings. Inside the site's tenant context. Idempotent.
+     * A later run without the option gives the site the older header and footer back; the contact details saved
+     * here (phone numbers, email, address, hours, social links) stay in the site's profile.
      */
     public function useRows(): void
     {

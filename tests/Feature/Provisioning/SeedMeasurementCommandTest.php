@@ -12,6 +12,7 @@ use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Illuminate\Support\Str;
 use Tests\Fixtures\StorefrontCards;
 
 /*
@@ -163,9 +164,15 @@ it('with --rows prints a header and a footer made of rows, and is the same when 
     $first = measurementCounts($siteId);
     $home = (string) $this->get('http://cwv-consent.platform.test/')->assertOk()->getContent();
 
-    expect($home)->toContain('<header')->toContain('sf-rw')
+    // the numbers in the header, the places in the footer
+    $header = Str::before(Str::after($home, '<header'), '</header>');
+    $footer = Str::before(Str::after($home, '<footer'), '</footer>');
+    expect($header)->toContain('sf-rw__head')->not->toContain('sf-rw__foot')
         ->toContain('tel:0900000000')->toContain('tel:0900000001')->toContain('tel:0900000002')
-        ->toContain('lienhe@example.test')->toContain('Xưởng hai')->toContain('Cửa hàng');
+        ->and($footer)->toContain('sf-rw__foot')->not->toContain('sf-rw__head')
+        ->toContain('Nhà máy')->toContain('Xưởng hai')->toContain('Cửa hàng')
+        ->toContain('tel:0900000011')->toContain('tel:0900000012')->toContain('tel:0900000013')
+        ->and($home)->toContain('lienhe@example.test');
 
     $this->artisan('site:seed-measurement', ['--host' => 'cwv-consent.platform.test', '--rows' => true])->assertSuccessful();
     expect(measurementCounts($siteId))->toBe($first)
