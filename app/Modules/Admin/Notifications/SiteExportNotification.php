@@ -35,6 +35,9 @@ final class SiteExportNotification extends Notification implements ShouldQueue
     /** What the export holds. Not promoted: a mail queued without it reads this value. */
     public string $scope = SiteExport::CONTENT;
 
+    /** How many items of the library are missing in a ready export. Not promoted, as above. */
+    public int $leftOut = 0;
+
     /**
      * @param  string|null  $error  why it failed (SiteExportOutcome::CODES); null: the file is ready
      * @param  string|null  $keptUntil  when the file goes (ISO 8601)
@@ -46,9 +49,11 @@ final class SiteExportNotification extends Notification implements ShouldQueue
         public readonly ?string $keptUntil = null,
         public readonly ?string $url = null,
         string $scope = SiteExport::CONTENT,
+        int $leftOut = 0,
     ) {
         $this->tenantSiteId = $siteId;
         $this->scope = $scope;
+        $this->leftOut = $leftOut;
     }
 
     /** @return list<int> */
@@ -87,8 +92,11 @@ final class SiteExportNotification extends Notification implements ShouldQueue
             ->subject(__(($ready ? 'site_export.mail.ready_subject' : 'site_export.mail.failed_subject').$what))
             ->greeting(__('rbac.invitation.mail_greeting'));
         if ($ready) {
-            $mail->line(__('site_export.mail.ready_line'.$what))
-                ->line(__('site_export.mail.ready_until', ['time' => (string) $time->forDisplay($until)?->format('H:i'), 'day' => $time->day($until, app()->getLocale())]));
+            $mail->line(__('site_export.mail.ready_line'.$what));
+            if ($this->leftOut > 0) {
+                $mail->line(__('site_export.mail.left_out', ['count' => $this->leftOut]));
+            }
+            $mail->line(__('site_export.mail.ready_until', ['time' => (string) $time->forDisplay($until)?->format('H:i'), 'day' => $time->day($until, app()->getLocale())]));
         } else {
             $mail->line(__('site_export.mail.failed_line'.$what))->line(SiteExportOutcome::sentence($this->error, $this->scope));
         }

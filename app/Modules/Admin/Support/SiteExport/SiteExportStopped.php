@@ -22,6 +22,9 @@ final class SiteExportStopped extends RuntimeException
     /** The file could not be written, or not be put in the private store. */
     public const string STORAGE = 'storage';
 
+    /** The store does not give the library's pictures. */
+    public const string READING = 'reading';
+
     /** The library needs more files than one export may be. */
     public const string TOO_MANY = 'too_many';
 

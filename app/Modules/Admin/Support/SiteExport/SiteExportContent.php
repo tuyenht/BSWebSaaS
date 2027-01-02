@@ -472,12 +472,13 @@ final class SiteExportContent
      *
      * @param  array<string, int>  $counts
      * @param  list<string>  $pictures  what it says of the pictures
+     * @param  string  $title  what the whole export is
      * @return list<string>
      */
-    public function about(int $siteId, string $locale, bool $texts, array $counts, bool $unread, array $pictures): array
+    public function about(int $siteId, string $locale, bool $texts, array $counts, bool $unread, array $pictures, string $title = 'readme_title'): array
     {
         return [
-            self::word('readme_title', $locale, ['time' => $this->madeAt($siteId)]),
+            self::word($title, $locale, ['time' => $this->madeAt($siteId)]),
             '',
             self::word('readme_counts', $locale, $counts),
             self::word('readme_tables', $locale),

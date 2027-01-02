@@ -32,7 +32,10 @@ use Illuminate\Support\Carbon;
  * @property int|null $bytes of all its files together
  * @property array<string, int>|null $counts items by kind
  * @property int|null $next_media_id the last picture already packed, the next file begins after it
+ * @property int|null $last_media_id the last picture the library held when the first file was begun
  * @property list<array{bytes: int, pictures: int}>|null $files its finished files in order; null for one of the content
+ * @property int $attempt which try of the file after those it waits for, or is at
+ * @property int $unanswered pictures in a row, up to the last one packed, the store gave no answer for
  * @property string|null $error_code why it failed: a code the screen has a sentence for
  * @property Carbon $requested_at
  * @property Carbon|null $started_at
@@ -85,7 +88,10 @@ final class SiteExport extends Model
             'bytes' => 'integer',
             'counts' => 'array',
             'next_media_id' => 'integer',
+            'last_media_id' => 'integer',
             'files' => 'array',
+            'attempt' => 'integer',
+            'unanswered' => 'integer',
             'requested_at' => 'datetime',
             'started_at' => 'datetime',
             'worked_at' => 'datetime',
@@ -104,6 +110,12 @@ final class SiteExport extends Model
     public function finishedFiles(): int
     {
         return count($this->files ?? []);
+    }
+
+    /** Whether it stands at try $attempt of file $file: nothing later was made or queued of it. */
+    public function isAt(int $file, int $attempt): bool
+    {
+        return $this->finishedFiles() === $file - 1 && $this->attempt === $attempt;
     }
 
     /** Whether its file is offered now: ready, and its time not over, swept or not. */

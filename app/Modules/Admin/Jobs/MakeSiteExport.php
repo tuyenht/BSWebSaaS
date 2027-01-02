@@ -30,8 +30,11 @@ use Throwable;
  *  - After a file that is not the last, the row goes back to queued with what is done so far and the next run
  *    is queued for later, past the time any other export waits before it asks again: the platform's
  *    one place is open to them between two files.
- *  - A run goes on only while the export waits for the very file it makes ($file), so one handed out twice
- *    does nothing. A file with pictures that fails on the store or on time is tried again, RETRIES times at most.
+ *  - A run goes on, and ends the export, only while the export stands at the very try of the very file it
+ *    makes ($file, $attempt; SiteExport::isAt()): one handed out twice does nothing, and the late word that
+ *    a worker died ends no other run.
+ *  - A file with pictures is tried again, RETRIES times at most, when the store or the time failed it and when
+ *    its worker was killed (a release stops the workers): hours of finished files would go with it.
  *  - It runs beside the steps AI writes (WritePostStep), on the connection whose retry_after is longer than
  *    $timeout. One export of the whole platform at a time, so the other workers stay with AI: one that finds
  *    another running is queued anew for later, WAIT_SECONDS at most, then fails with a sentence.
@@ -42,6 +45,8 @@ use Throwable;
  *    here takes the files made before with it.
  *  - $tries is 1: a worker killed in the middle leaves the job to be handed out once more after retry_after,
  *    which ends in failed(). Were the queue itself lost, the sweep marks the export failed.
+ *  - The next run is queued before the row that waits for it is committed: a worker killed between the two then
+ *    leaves a run that does nothing, never an export without one. Its delay is far longer than the commit.
  *  - Its files on the server's disk go in every case: here, in failed(), or else with the next export's start.
  */
 final class MakeSiteExport implements ShouldQueue
@@ -99,7 +104,7 @@ final class MakeSiteExport implements ShouldQueue
 
     public function handle(Tenancy $tenancy, SiteExportContent $content, SiteExportLibrary $library, SiteExportLimits $limits, SiteExportAccess $access, SiteExportOutcome $outcome): void
     {
-        $export = $tenancy->enter($this->siteId, fn (): ?SiteExport => SiteExport::query()->whereKey($this->exportId)->first(['id', 'site_id', 'status', 'files']));
+        $export = $tenancy->enter($this->siteId, fn (): ?SiteExport => SiteExport::query()->whereKey($this->exportId)->first(['id', 'site_id', 'status', 'files', 'attempt']));
         if (! $this->isNext($export)) {
             return;
         }
@@ -124,27 +129,36 @@ final class MakeSiteExport implements ShouldQueue
     }
 
     /**
-     * The worker died, ran out of time, or the job broke: the export says so, and its files here go. An export
-     * already past this run's file is left alone.
+     * The worker died, ran out of time, or the job broke: the file is made again, or the export says that it
+     * failed; what this run left on the server's disk goes. An export already past this run is left alone.
      */
     public function failed(?Throwable $e = null): void
     {
         try {
-            $export = app(Tenancy::class)->enter($this->siteId, fn (): ?SiteExport => SiteExport::query()->whereKey($this->exportId)->first(['id', 'site_id', 'ulid', 'files']));
-            if ($export === null || $export->finishedFiles() !== $this->file - 1) {
+            $tenancy = app(Tenancy::class);
+            $export = $tenancy->enter($this->siteId, fn (): ?SiteExport => SiteExport::query()->whereKey($this->exportId)->first(['id', 'site_id', 'ulid', 'scope', 'files', 'attempt']));
+            if ($export === null || ! $export->isAt($this->file, $this->attempt)) {
                 return;
             }
-            app(SiteExportOutcome::class)->failed($this->siteId, $this->exportId, SiteExportOutcome::FAULT, $this->screenUrl);
+            if (! $this->tryAgain($tenancy, $export)) {
+                app(SiteExportOutcome::class)->failed($this->siteId, $this->exportId, SiteExportOutcome::FAULT, $this->screenUrl, run: $this->run());
+            }
             SiteExportFile::clear($export->ulid, app(SiteExportLimits::class));
         } catch (Throwable $error) {
             report($error);
         }
     }
 
-    /** Whether the export waits for the file this run makes. */
+    /** Whether the export waits for this run. */
     private function isNext(?SiteExport $export): bool
     {
-        return $export !== null && $export->status === SiteExport::QUEUED && $export->finishedFiles() === $this->file - 1;
+        return $export !== null && $export->status === SiteExport::QUEUED && $export->isAt($this->file, $this->attempt);
+    }
+
+    /** @return array{file: int, attempt: int} */
+    private function run(): array
+    {
+        return ['file' => $this->file, 'attempt' => $this->attempt];
     }
 
     /** Mark it as being made; the code of what stops it; null when it no longer waits. */
@@ -172,7 +186,7 @@ final class MakeSiteExport implements ShouldQueue
             $file->check();
             $part = $export->scope === SiteExport::CONTENT
                 ? ['counts' => $content->write($this->siteId, $export->format, $export->locale, $file), 'last' => true]
-                : $library->fill($export, $this->file, $file);
+                : $library->fill($export, $this->file, $file, $this->attempt > self::RETRIES);
             if (! $part['last'] && $this->file >= $limits->maxFiles) {
                 throw new SiteExportStopped(SiteExportStopped::TOO_MANY);
             }
@@ -185,14 +199,16 @@ final class MakeSiteExport implements ShouldQueue
             SiteExportStorage::put(SiteExportStorage::ofFile($first, $this->file), $path);
             $files = isset($part['pictures']) ? [...$export->files ?? [], ['bytes' => $bytes, 'pictures' => $part['pictures']]] : null;
             $stands = $files === null || $part['last']
-                ? $outcome->ready($this->siteId, $export->id, $files === null ? $bytes : array_sum(array_column($files, 'bytes')), $part['counts'], $this->screenUrl, $files)
-                : $this->goOn($tenancy, ['files' => $files, 'counts' => $part['counts'], 'next_media_id' => $part['next']]);
+                ? $outcome->ready($this->siteId, $export->id, $files === null ? $bytes : array_sum(array_column($files, 'bytes')), $part['counts'], $this->screenUrl, $files, $this->run())
+                : $this->goOn($tenancy, ['files' => $files, 'counts' => $part['counts'], ...$part['place']]);
             if (! $stands) {
                 $this->discard($tenancy, $first);
             }
         } catch (Throwable $e) {
             report($e);
-            if (! $this->tryAgain($tenancy, $export, $e)) {
+            // these another moment may not have; anything else would only fail again
+            $passes = $e instanceof SiteExportStopped && in_array($e->reason, [SiteExportStopped::STORAGE, SiteExportStopped::READING, SiteExportStopped::TIME], true);
+            if (! $passes || ! $this->tryAgain($tenancy, $export)) {
                 $this->fail($tenancy, $outcome, $e instanceof SiteExportStopped ? $e->reason : SiteExportOutcome::FAULT, $first);
             }
         } finally {
@@ -222,11 +238,10 @@ final class MakeSiteExport implements ShouldQueue
         return $this->requeue($tenancy, $done, new self($this->siteId, $this->exportId, now()->getTimestamp(), $this->screenUrl, $this->file + 1), self::NEXT_FILE_SECONDS);
     }
 
-    /** Queue the same file once more after a failure another moment may not have; false when it may not be, or not any more. */
-    private function tryAgain(Tenancy $tenancy, SiteExport $export, Throwable $e): bool
+    /** Queue the same file once more; false when its tries are used up, or the export is not at this run any more. */
+    private function tryAgain(Tenancy $tenancy, SiteExport $export): bool
     {
-        if ($export->scope === SiteExport::CONTENT || $this->attempt > self::RETRIES
-            || ! $e instanceof SiteExportStopped || ! in_array($e->reason, [SiteExportStopped::STORAGE, SiteExportStopped::TIME], true)) {
+        if ($export->scope === SiteExport::CONTENT || $this->attempt > self::RETRIES) {
             return false;
         }
         try {
@@ -239,7 +254,7 @@ final class MakeSiteExport implements ShouldQueue
     }
 
     /**
-     * The running export waits again, and $next is queued once that is committed.
+     * The export waits for $next, which is queued; false, and nothing changes, when it is not at this run any more.
      *
      * @param  array<string, mixed>  $change
      */
@@ -247,20 +262,20 @@ final class MakeSiteExport implements ShouldQueue
     {
         return $tenancy->enter($this->siteId, function () use ($change, $next, $seconds): bool {
             $export = SiteExport::query()->whereKey($this->exportId)->lockForUpdate()->first();
-            if ($export === null || $export->status !== SiteExport::RUNNING || $export->finishedFiles() !== $this->file - 1) {
+            if ($export === null || ! $export->isActive() || ! $export->isAt($this->file, $this->attempt)) {
                 return false;
             }
-            $export->update([...$change, 'status' => SiteExport::QUEUED, 'worked_at' => now()]);
-            dispatch($next->delay($seconds));
+            $export->update([...$change, 'status' => SiteExport::QUEUED, 'attempt' => $next->attempt, 'worked_at' => now()]);
+            dispatch($next->beforeCommit()->delay($seconds));
 
             return true;
         });
     }
 
-    /** End the export as failed, and delete every file it has in the store. */
+    /** End the export as failed, and delete every file it has in the store; nothing when another run makes it. */
     private function fail(Tenancy $tenancy, SiteExportOutcome $outcome, string $code, ?string $first = null): void
     {
-        $outcome->failed($this->siteId, $this->exportId, $code, $this->screenUrl);
+        $outcome->failed($this->siteId, $this->exportId, $code, $this->screenUrl, run: $this->run());
         $this->discard($tenancy, $first);
     }
 
@@ -271,8 +286,8 @@ final class MakeSiteExport implements ShouldQueue
     private function discard(Tenancy $tenancy, ?string $first): void
     {
         $export = $tenancy->enter($this->siteId, fn (): ?SiteExport => SiteExport::query()->whereKey($this->exportId)->first(['id', 'site_id', 'status', 'storage_key']));
-        if ($export?->status === SiteExport::READY) {
-            return; // only its mail failed: its files are offered
+        if ($export !== null && ($export->status === SiteExport::READY || $export->isActive())) {
+            return; // only its mail failed, and its files are offered; or another run goes on with them
         }
         $first = $export->storage_key ?? $first;
         if ($first !== null && SiteExportStorage::deleteFiles($first, $this->file)) {
