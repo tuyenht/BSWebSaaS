@@ -322,8 +322,10 @@ const MENU = async (labels) => {
 
 // header or footer as a clip of the page; the header element itself has no box
 const AREA = (selector) => {
-    const boxes = [...document.querySelectorAll(selector)].flatMap((e) => (getComputedStyle(e).display === 'contents' ? [...e.children] : [e]))
-        .filter((e) => e.checkVisibility() && !['absolute', 'fixed'].includes(getComputedStyle(e).position) || e.matches('.sf-rw'))
+    // a row laid over the photo has no height of its own: what it holds tells where it is
+    const held = (e) => (getComputedStyle(e).display === 'contents' || e.getBoundingClientRect().height <= 1 ? [...e.children].flatMap(held) : [e]);
+    const boxes = [...document.querySelectorAll(selector)].flatMap(held)
+        .filter((e) => e.checkVisibility() && getComputedStyle(e).position !== 'fixed')
         .map((e) => e.getBoundingClientRect()).filter((r) => r.width > 1 && r.height > 1);
     if (boxes.length === 0) { return null; }
     const top = Math.min(...boxes.map((r) => r.top)) + scrollY;
@@ -385,7 +387,8 @@ async function measure(page, entry, width, seen) {
     for (const region of ['header', 'footer']) {
         const items = first.measure.filter((m) => m.region === region);
         const clip = await page.evaluate(AREA, REGIONS[region]);
-        if (items.length === 0 || clip === null) { continue; }
+        if (items.length === 0) { continue; }
+        if (clip === null) { unmeasured += items.length; continue; }
         const png = (await page.screenshot({ clip, fullPage: true })).toString('base64');
         const judged = await page.evaluate(JUDGE, { png, origin: { x: clip.x, y: clip.y }, items, scale: 1 });
         faults.push(...judged.found);
