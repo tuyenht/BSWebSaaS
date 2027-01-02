@@ -303,7 +303,7 @@ it('tells the head office from the branches, and gives it the main number', func
     $office = $card('hq');
     expect(substr_count($office, 'class="sf-rw__place-name"'))->toBe(1)
         ->and($office)->toContain('<p class="sf-rw__place-name">Trụ sở chính</p><p>Số 1 Đường Thử, TP Hà Nội</p>')
-        ->toContain('href="tel:0901234567">0901 234 567</a>');
+        ->toContain('href="tel:0901234567" dir="ltr">0901 234 567</a>');
 
     $branches = $card('all');
     expect(substr_count($branches, 'class="sf-rw__place-name"'))->toBe(3)
