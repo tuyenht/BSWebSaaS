@@ -6,6 +6,7 @@ use App\Modules\Storefront\Support\Rows\RowsView;
 use App\Modules\Theme\Chrome\Rows\ChromeRows;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use Illuminate\Support\HtmlString;
+use Illuminate\Support\Str;
 
 /*
  * What a visitor keeps whatever a header made of rows was saved with: the menu button, a way to call, the
@@ -186,6 +187,22 @@ it('keeps large panels within reach of a wide screen that has no room for the me
         ->and($html)->toContain('Khối 1')->toContain('Khối 9')->toMatch('~sf-rw__rest.*href="/muc-2"~s');
     // panels alone: no «Thêm» with nothing in it
     expect(rkHeader(rkSaved(RK_ROWS), array_map($panel, range(1, 9)))['rows'])->toContain('Khối 9')->not->toContain('sf-rw__rest');
+});
+
+it('keeps the house first in the row, so the words of no other link are hidden', function (int $panels): void {
+    $rows = [['cells' => [[['t' => 'nav', 'home' => true], ['t' => 'phone']], [['t' => 'logo']], [['t' => 'text', 'text' => ['vi' => str_repeat('Một câu rất dài ', 7)]]]]]];
+    $menu = [...array_map(static fn (int $n): array => rkLink('Nhóm sản phẩm lớn '.$n, '#', ['panel' => new HtmlString('<p>Khối '.$n.'</p>')]), range(1, $panels)), ...rkMenu(5)];
+    ['printed' => $printed, 'rows' => $html] = rkHeader(rkSaved($rows), $menu);
+    $first = Str::betweenFirst($html, 'sf-rw__nav--home', '</li>');
+
+    expect($printed['narrow'])->toBeFalse()->and($first)->toContain('href="/"')->not->toContain('Khối')
+        ->and(Str::before($html, 'sf-rw__rest'))->toContain('Khối 1')->toContain('Khối '.$panels);
+})->with([1, 4]);
+
+it('shows the phone row at every width when the row of the menu has no menu to show', function (): void {
+    $rows = [['cells' => [[['t' => 'nav']], [], [['t' => 'search']]]]];
+    expect(rkHeader(rkSaved($rows), [], ['brand' => ['name' => 'Xưởng Mẫu']])['printed']['narrow'])->toBeTrue()
+        ->and(rkHeader(rkSaved($rows), rkMenu(3))['printed']['narrow'])->toBeFalse();
 });
 
 it('leaves the menu less room beside a search box that offers the product groups', function (): void {

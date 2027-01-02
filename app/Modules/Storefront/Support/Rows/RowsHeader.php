@@ -100,7 +100,7 @@ final readonly class RowsHeader
 
     /**
      * `wide`: the menu needs a screen of 1280px, and the phone row stays up to there; `narrow`: it has no room
-     * there either, or no row has the logo or the menu, and the phone row stays at every width. `over`: the last row and the phone row as they are
+     * there either, or no row shows the logo or the menu, and the phone row stays at every width. `over`: the last row and the phone row as they are
      * drawn over the page's first picture (null = the saved header asks for no such row). `drawerLanguages`:
      * the phone menu lists the languages the way it does on a website without rows. `size`: the text size is offered
      * somewhere, so a page opens in the one the visitor chose.
@@ -129,8 +129,10 @@ final readonly class RowsHeader
         $printed = [];
         $over = null;
         $from = 'lg';
+        $leads = false;
         foreach ($desktop as $row) {
-            [$one, $fits] = $this->row($row, 'header', $rows, $opens);
+            [$one, $fits, $has] = $this->row($row, 'header', $rows, $opens);
+            $leads = $leads || $has;
             if ($one !== null) {
                 $printed[] = $one;
                 // a logo may be wider over the picture (on a plate): the menu changes at one width on every page
@@ -154,7 +156,7 @@ final readonly class RowsHeader
             'drawer' => $drawer,
             'drawerLanguages' => in_array('theme::partials.drawer-langs', array_column($drawer, 'view'), true),
             'wide' => $from !== 'lg',
-            'narrow' => $phone !== null && ($from === null || ! in_array(true, array_column($printed, 'main'), true)),
+            'narrow' => $phone !== null && ($from === null || ! $leads),
             'over' => $over,
             'sticky' => in_array(true, array_column($all, 'sticky'), true),
             'opens' => $opens,
@@ -267,14 +269,14 @@ final readonly class RowsHeader
         return $items;
     }
 
-    /** @return array{0: HeaderRow|null, 1: 'lg'|'xl'|null} the row, and the screen from which it stands on one line (null = none) */
+    /** @return array{0: HeaderRow|null, 1: 'lg'|'xl'|null, 2: bool} the row, the screen from which it stands on one line (null = none), and whether the logo, the menu or what stands for it is in it */
     private function row(ChromeRow $row, string $place, ChromeRows $rows, bool $opens): array
     {
         $dark = RowTones::for($row->bg, $this->roles)['dark'];
         $main = $place === 'header' && self::holds([$row], ItemType::Logo, ItemType::Nav);
         $cells = [];
         $widths = [0.0, 0.0, 0.0];
-        $logo = false;
+        $logo = $leads = false;
         $nav = null;
         foreach ($row->cells as $index => $stored) {
             $items = [];
@@ -287,6 +289,7 @@ final readonly class RowsHeader
                 if ($one === null) {
                     continue;
                 }
+                $leads = $leads || $item->type === ItemType::Logo || $item->type === ItemType::Nav;
                 $logo = $logo || ($index === 1 && $item->type === ItemType::Logo);
                 $cuts = $nav === null && isset($one['data']['rwMenu']);
                 if ($cuts) {
@@ -300,7 +303,7 @@ final readonly class RowsHeader
             }
         }
         if ($cells === []) {
-            return [null, 'lg'];
+            return [null, 'lg', false];
         }
 
         // the menu takes the room the other items leave it, screen by screen
@@ -357,7 +360,7 @@ final readonly class RowsHeader
                 default => '',
             },
             'cells' => $cells,
-        ], $fits['lg'] ? 'lg' : ($fits['xl'] || $nav === null ? 'xl' : null)];
+        ], $fits['lg'] ? 'lg' : ($fits['xl'] || $nav === null ? 'xl' : null), $leads];
     }
 
     /**
@@ -374,7 +377,7 @@ final readonly class RowsHeader
         if (self::menuWidth($links, $data) <= $room) {
             return $links;
         }
-        for ($keep = count($links) - 1; $keep >= 0; $keep--) {
+        for ($keep = count($links) - 1; $keep >= self::house($data); $keep--) {
             [$row, $rest] = self::split($links, $keep);
             if (count($row) < self::LINKS) {
                 break;
@@ -396,9 +399,29 @@ final readonly class RowsHeader
      */
     private static function onlyPanels(array $data): ?array
     {
-        [$row, $rest] = self::split(self::links($data), 0);
+        $links = self::links($data);
+        if (! array_any($links, self::opensPanelAlone(...))) {
+            return null;
+        }
+        [$row, $rest] = self::split($links, self::house($data));
 
-        return $row === [] ? null : ($rest === [] ? $row : [...$row, self::more($rest)]);
+        return $rest === [] ? $row : [...$row, self::more($rest)];
+    }
+
+    /**
+     * How many links stay in the row whatever happens: the house, drawn without its words, is always its first.
+     *
+     * @param  array<string, mixed>  $data  the menu item's (see nav())
+     */
+    private static function house(array $data): int
+    {
+        return ($data['rwHome'] ?? false) === true ? 1 : 0;
+    }
+
+    /** @param  array<string, mixed>  $link */
+    private static function opensPanelAlone(array $link): bool
+    {
+        return ($link['url'] ?? '#') === '#' && empty($link['children']);
     }
 
     /**
@@ -430,7 +453,7 @@ final readonly class RowsHeader
     {
         $row = $rest = [];
         foreach ($links as $at => $link) {
-            if ($at < $keep || (($link['url'] ?? '#') === '#' && empty($link['children']))) {
+            if ($at < $keep || self::opensPanelAlone($link)) {
                 $row[] = $link;
             } else {
                 // in the list a heading without a page is words, never a link that leads nowhere
