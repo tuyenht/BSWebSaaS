@@ -5,7 +5,7 @@
     // beside it when that changes (not the counts under it, which move every few seconds); its one button stays
     // the same element in every state, so the focus stays on it: «Tạo bản xuất», «Đang tạo…» (nothing to
     // press), «Tải về». With several files the board draws no button there: it is shown only while it holds the
-    // focus. «Đã bấm tải» is the browser's alone, for this visit. The line keeps room for two rows of text, so
+    // focus. «Đã bấm tải» is the browser's alone, for this visit. Alone, the line keeps room for two rows of text, so
     // the row does not jump as it changes.
     $glyph = 'size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0';
     $label = 'text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong';
@@ -75,7 +75,7 @@
             <div class="flex flex-wrap items-center gap-x-4 gap-y-3 bg-surface-muted px-4 py-3">
                 <div class="min-w-0 flex-[1_1_16em]">
                     <p class="m-0 font-medium break-words text-text-strong">{{ __('site_export.screen.create') }}</p>
-                    <div id="dx-says" class="mt-0.5 min-h-[3.25em] max-w-[46rem] text-caption leading-relaxed [overflow-wrap:anywhere]">
+                    <div id="dx-says" @class(['mt-0.5 max-w-[46rem] text-caption leading-relaxed [overflow-wrap:anywhere]', 'min-h-[3.25em]' => $progress === null && ! $several])>
                         <p @class(['m-0', 'text-danger-text' => $row['state'] === 'failed', 'text-text-muted' => $row['state'] !== 'failed'])>{{ $row['says'] }}</p>
                         @if ($support)
                             <p class="m-0 text-text">{{ __('admin.support.locked') }}</p>
