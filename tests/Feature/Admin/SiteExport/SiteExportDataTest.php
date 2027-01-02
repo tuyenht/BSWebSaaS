@@ -303,7 +303,7 @@ it('writes every kind of row by its public name, in each language', function ():
             'sale_starts_at' => '2026-12-01T00:00:00Z', 'sale_ends_at' => null, 'stock' => 7, 'is_featured' => true, 'is_bestseller' => false, 'gallery' => [$second->ulid, $cover->ulid],
             'terms' => [['ulid' => $group->ulid, 'position' => 0]], 'videos' => [['yt' => 'abcdefghijk', 'title' => 'Chạy thử']], 'versions' => [
                 'en' => ['name' => 'Lathe', 'slug' => 'lathe', 'summary' => null, 'description' => null, 'seo_title' => null, 'seo_description' => null],
-                'vi' => ['name' => 'Máy tiện', 'slug' => 'may-tien', 'summary' => 'Ngắn', 'description' => '<p>Dài</p><img data-media-id="'.$second->ulid.'" alt="">', 'seo_title' => null, 'seo_description' => null],
+                'vi' => ['name' => 'Máy tiện', 'slug' => 'may-tien', 'summary' => 'Ngắn', 'description' => '<p>Dài</p>', 'seo_title' => null, 'seo_description' => null],
             ],
         ]])
         ->and($entries)->toHaveCount(3)
@@ -535,7 +535,7 @@ it('holds nothing internal in any value of any line', function (): void {
 
     expect($seen)->toBeGreaterThan(80)
         ->and($all)->toContain('TEN-TAC-GIA')->not->toContain('BI-MAT')->not->toContain('a.test')->not->toMatch('/8123456|8123457|7700\d{5}/')
-        ->and(preg_match_all('/data-media-id=\\\\"([^"\\\\]*)/i', $all, $named))->toBeGreaterThan(3)
+        ->and(preg_match_all('/data-media-id=\\\\"([^"\\\\]*)/i', $all, $named))->toBeGreaterThan(2)
         ->and(array_values(array_unique($named[1])))->toBe([$media->ulid]);
 });
 
@@ -751,6 +751,8 @@ it('takes a file\'s number out of every tag, and leaves words that only name the
 })->with([
     'words between tags' => ['<p>Viết data-media-id="5" trong thẻ</p>', '<p>Viết data-media-id="5" trong thẻ</p>'],
     'words in the description of a picture' => ['<img data-media-id="{id}" alt="Thuộc tính data-media-id=5" data-size="full" />', '<img data-media-id="{ulid}" alt="Thuộc tính data-media-id=5" data-size="full" />'],
+    'words at the end of a description' => ['<img data-media-id="{id}" alt="Viết data-media-id=" data-size="full" />', '<img data-media-id="{ulid}" alt="Viết data-media-id=" data-size="full" />'],
+    'words at the end of a description before the name' => ['<img alt="Viết data-media-id=" data-media-id="{id}" />', '<img data-media-id="{ulid}" alt="Viết data-media-id=" />'],
     'words beside a video' => ['<iframe src="https://player.vimeo.com/video/1">Video</iframe><p>data-media-id=5</p>', '<iframe src="https://player.vimeo.com/video/1">Video</iframe><p>data-media-id=5</p>'],
     'a picture that is gone' => ['<p>a</p><img data-media-id="5" alt="" /><p>b</p>', '<p>a</p><p>b</p>'],
     'a picture not named by a number' => ['<p>a</p><img data-media-id="x5" alt="" />', '<p>a</p>'],
@@ -767,11 +769,20 @@ it('takes a file\'s number out of every tag, and leaves words that only name the
     'in a comment' => ['<!-- data-media-id="{id}" --><p>x</p>', '<p>x</p>'],
 ]);
 
-it('keeps the pictures an old description of a product names by their address', function (): void {
-    $html = '<p>data-media-id<img data-media-id=7 alt=a><img src="https://anh.example/x.png" alt="b"></p>';
+it('keeps the pictures an old description of a product names by their address', function (string $html): void {
+    $ids = [];
+    $out = SiteExportLabels::html($html, function (int $id) use (&$ids): ?string {
+        $ids[] = $id;
 
-    expect(SiteExportLabels::html($html, fn (int $id): ?string => null, product: true))->toContain('src="https://anh.example/x.png"')->not->toContain('data-media-id=');
-});
+        return null;
+    }, product: true);
+
+    expect($out)->toContain('src="https://anh.example/x.png"')->not->toContain('data-media-id=')->and($ids)->toBe([])
+        ->and(app(SiteExportLabels::class)->refs([], [$html])['ids'])->toBe([]);
+})->with([
+    'not in the shape of today' => '<p>data-media-id<img data-media-id=7 alt=a><img src="https://anh.example/x.png" alt="b"></p>',
+    'in the shape of today' => '<p><img src="https://anh.example/x.png" data-media-id="7" alt="b" /></p>',
+]);
 
 it('describes in the first file of a whole website what its texts name beside what it holds, each once', function (): void {
     sedLimits($this->folder, ['pictureBytes' => 40_000]);

@@ -40,7 +40,7 @@ final readonly class SiteExportLabels
 
     /**
      * One tag as RichTextSanitizer prints it (RichHtml::looksSanitized). Where every `<` of a text opens one of these,
-     * a browser sees the same tags.
+     * a browser sees no other tags.
      */
     private const string TAG = '~<(/?[a-z][a-z0-9]*+)((?: [a-z][a-z-]*+="[^"<>]*+")*+)( /)?+>~';
 
@@ -53,7 +53,7 @@ final readonly class SiteExportLabels
      * What these blocks and formatted texts name: files by id, by ulid and by the key in their address, and menus.
      *
      * @param  iterable<array<array-key, mixed>>  $lists  block lists
-     * @param  iterable<string>  $htmls
+     * @param  iterable<string>  $htmls  descriptions of products
      * @return Refs
      */
     public function refs(iterable $lists, iterable $htmls = []): array
@@ -69,7 +69,7 @@ final readonly class SiteExportLabels
             $this->named($this->blocks($blocks, $name)['blocks'], $refs);
         }
         foreach ($htmls as $html) {
-            self::html($html, $name);
+            self::html($html, $name, product: true);
             $this->named([$html], $refs);
         }
 
@@ -108,7 +108,8 @@ final readonly class SiteExportLabels
 
     /**
      * Formatted text with each picture tag naming its file by ulid. A text that mentions the attribute and has not
-     * the shape the sanitizer prints is from before it: it is cleaned first, as a save of it would.
+     * the shape the sanitizer prints is from before it, and is cleaned first. The description of a product always is:
+     * its sanitizer keeps a picture by address and drops the number beside it.
      *
      * @param  Closure(int): (string|null)  $name
      * @param  bool  $product  whether it is the description of a product, which keeps pictures by address
@@ -118,10 +119,11 @@ final readonly class SiteExportLabels
         if (stripos($html, self::NAMED) === false) {
             return $html;
         }
-        $clean = static fn (): string => $product ? app(RichTextSanitizer::class)->full($html) : app(RichTextSanitizer::class)->cms($html);
+        $out = $product
+            ? self::tags(app(RichTextSanitizer::class)->full($html), $name)
+            : self::tags($html, $name) ?? self::tags(app(RichTextSanitizer::class)->cms($html), $name);
 
-        // words alone when even that cannot be read: no id may leave
-        return self::tags($html, $name) ?? self::tags($clean(), $name) ?? strip_tags($html);
+        return $out ?? strip_tags($html);   // words alone when even that cannot be read: no id may leave
     }
 
     /**
@@ -131,15 +133,24 @@ final readonly class SiteExportLabels
     private static function tags(string $html, Closure $name): ?string
     {
         $out = preg_replace_callback(self::TAG, static function (array $tag) use ($name): string {
-            if (preg_match('~ '.self::NAMED.'="([^"]*+)"~', $tag[2], $named) !== 1) {
+            $named = null;
+            // attribute by attribute: a value may hold the words of another one
+            $rest = (string) preg_replace_callback('~ ([a-z][a-z-]*+)="([^"]*+)"~', static function (array $attribute) use (&$named): string {
+                if ($attribute[1] !== self::NAMED) {
+                    return $attribute[0];
+                }
+                $named ??= $attribute[2];   // the first one counts, as in a browser
+
+                return '';
+            }, $tag[2]);
+            if ($named === null) {
                 return $tag[0];
             }
-            $id = MediaRefs::id(trim($named[1]));
+            $id = MediaRefs::id(trim($named));
             $ulid = $tag[1] !== 'img' || $id === null ? null : $name($id);
             if ($tag[1] === 'img' && $ulid === null) {
                 return '';
             }
-            $rest = (string) preg_replace('~ '.self::NAMED.'="[^"]*+"~', '', $tag[2]);
 
             return '<'.$tag[1].($ulid === null ? '' : ' '.self::NAMED.'="'.$ulid.'"').$rest.($tag[3] ?? '').'>';
         }, $html, -1, $tags);
