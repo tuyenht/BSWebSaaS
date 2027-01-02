@@ -131,6 +131,7 @@ it('loosens only scripts, pixels, connections, frames, styles and fonts to https
         ->not->toContain('unsafe-eval')
         ->not->toMatch('#(?:\s)http:#')
         // a hash would make the browser ignore 'unsafe-inline', so the boot scripts' hashes are left out
+        ->not->toContain(StorefrontChrome::lateHeaderBootHash())
         ->not->toContain(StorefrontChrome::textSizeBootHash())
         ->not->toContain(StorefrontChrome::consentBarBootHash());
 });
